@@ -25,6 +25,10 @@ namespace PenguinWall
         private WebView2 _web;
         private bool _uiReady;
         private bool _reallyClosing;
+        private System.Windows.Threading.DispatcherTimer _boundsTimer;
+
+        /// <summary>Width of the invisible grip left around the WebView2 for edge resizing.</summary>
+        private const int Grip = 6;
 
         /// <summary>The flattened panel document in %TEMP%; deleted on exit.</summary>
         public string RuntimeFile { get; private set; }
@@ -35,11 +39,20 @@ namespace PenguinWall
             _options = options;
 
             Title = "企鹅壁纸";
-            Width = 1360;
-            Height = 860;
             MinWidth = 1080;
             MinHeight = 680;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Width = Math.Max(MinWidth, _engine.Config.GetInt("window_width", 1360));
+            Height = Math.Max(MinHeight, _engine.Config.GetInt("window_height", 860));
+
+            // A 1360x860 panel is taller than the work area on a 1080p screen at 125%, and
+            // WindowStartupLocation.CenterScreen centres on the whole screen: the title bar
+            // ended up above the screen edge (top = -22), which put its buttons out of reach.
+            Rect area = SystemParameters.WorkArea;
+            Width = Math.Min(Width, Math.Max(MinWidth, area.Width));
+            Height = Math.Min(Height, Math.Max(MinHeight, area.Height));
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = area.Left + (area.Width - Width) / 2;
+            Top = area.Top + (area.Height - Height) / 2;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.CanResize;
             Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(15, 17, 22));
@@ -55,10 +68,26 @@ namespace PenguinWall
 
             _web = new WebView2();
             _web.DefaultBackgroundColor = Color.FromArgb(15, 17, 22);
-            Content = _web;
 
-            Loaded += delegate { InitializeWebView(); };
+            // The WebView2 is a native child window covering the whole client area, so mouse
+            // messages (including WM_NCHITTEST) go straight to it and the WindowChrome resize
+            // borders never get a chance to answer: the window was impossible to resize. Leaving
+            // a few pixels of WPF around it gives the edges something to hit.
+            System.Windows.Controls.Border frame = new System.Windows.Controls.Border();
+            frame.Background = Background;
+            frame.Padding = new Thickness(Grip);
+            frame.SnapsToDevicePixels = true;
+            frame.Child = _web;
+            Content = frame;
+
+            Loaded += delegate
+            {
+                if (_engine.Config.GetBool("window_maximized", false)) WindowState = WindowState.Maximized;
+                InitializeWebView();
+            };
             Closing += OnClosing;
+            SizeChanged += delegate { ScheduleSaveBounds(); };
+            StateChanged += delegate { ScheduleSaveBounds(); };
 
             _engine.Changed += OnEngineChanged;
             _engine.StatusChanged += OnStatusChanged;
@@ -70,7 +99,48 @@ namespace PenguinWall
             if (_reallyClosing) return;
             // Closing the panel keeps the wallpaper alive in the tray - same as WE.
             e.Cancel = true;
+            SaveBounds();
             Hide();
+        }
+
+        /// <summary>Remembers the panel size between runs - dragging resizes fire a lot of
+        /// events, so it waits for them to stop before touching the ini.</summary>
+        private void ScheduleSaveBounds()
+        {
+            if (_boundsTimer == null)
+            {
+                _boundsTimer = new System.Windows.Threading.DispatcherTimer(
+                    System.Windows.Threading.DispatcherPriority.Background, Dispatcher);
+                _boundsTimer.Interval = TimeSpan.FromMilliseconds(400);
+                _boundsTimer.Tick += delegate
+                {
+                    _boundsTimer.Stop();
+                    SaveBounds();
+                };
+            }
+            _boundsTimer.Stop();
+            _boundsTimer.Start();
+        }
+
+        private void SaveBounds()
+        {
+            try
+            {
+                Rect bounds = WindowState == WindowState.Normal
+                    ? new Rect(Left, Top, ActualWidth, ActualHeight)
+                    : RestoreBounds;
+                if (bounds.Width >= MinWidth && bounds.Height >= MinHeight)
+                {
+                    _engine.Config.Set("window_width", (int)Math.Round(bounds.Width));
+                    _engine.Config.Set("window_height", (int)Math.Round(bounds.Height));
+                }
+                _engine.Config.Set("window_maximized", WindowState == WindowState.Maximized);
+                _engine.Config.Save();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("window: could not save bounds: " + ex.Message);
+            }
         }
 
         public void Shutdown()
@@ -280,10 +350,13 @@ namespace PenguinWall
                         new IntPtr(Native.HTCAPTION), IntPtr.Zero);
                     break;
 
+                case "min":
                 case "minimize":
+                    // the panel's window buttons send data-win="min" / "max"
                     WindowState = WindowState.Minimized;
                     break;
 
+                case "max":
                 case "maximize":
                     WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
                     SendStatus();
