@@ -1,0 +1,13 @@
+# 编译产物（build.cmd 生成，并复制到 E:\penguin-wall2 部署）
+bin/
+
+# 壁纸内容不随仓库分发：本地内置壁纸、用户丢进来的图片/视频
+wallpapers/
+
+# 运行时文件
+*.log
+*.ini
+webview2-data/
+webview2-ui/
+EBWebView/
+ui/runtime-*.html

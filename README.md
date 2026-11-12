@@ -1,0 +1,182 @@
+# 企鹅壁纸 2 — 桌面动态壁纸（Penguin Wall 2）
+
+上一版只有托盘菜单，这次按 Wallpaper Engine 的做法重做：**一个真正的控制面板 + 一个只管渲染的内核**。
+
+- **控制面板**：HTML/CSS 写在 WebView2 里（WE 用的是 CEF，思路一样），库、播放列表、设置三个页面，卡片式壁纸墙 + 右侧实时预览。
+- **渲染内核**：每块屏一个 `HwndSource`，`SetParent` 进 Explorer 的 `WorkerW`，画面在桌面图标**下面**。
+- **直接读你的 Wallpaper Engine 库**：自动扫 Steam 创意工坊（`431960`）和你自己的 `projects\myprojects`，认 `project.json` 的 `title` / `file` / `preview`。视频和网页类型的壁纸直接能放。
+- **播放列表**：按顺序或随机轮换，到点自动换；关掉面板它照样跑，退出才停。
+
+![控制面板](.shots/panel-video.png)
+
+---
+
+## 快速开始
+
+1. 程序在 `E:\penguin-wall2\`（**必须在普通目录里**，见下面「为什么挂不上桌面」）。
+2. 双击 `penguin-wall.exe`：控制面板弹出，壁纸同时出现在桌面图标层下面。
+3. 关掉面板 ≠ 退出：壁纸继续跑，图标在托盘里，双击托盘图标可以叫回面板。
+4. 把图片 / 视频 / HTML 丢进 `E:\penguin-wall2\wallpapers\`，或在设置里「添加文件夹」，再点「重新扫描」。
+
+首次启动会自动建 `wallpapers\`（里面已带三张内置动态壁纸）和 `penguin-wall.ini`（记住当前壁纸和各项设置）。
+
+---
+
+## 界面
+
+**库**：壁纸卡片墙，可按 视频 / 网页 / 图片 筛选、按名字搜索。卡片角上标类型，正在用的那张带「正在使用」徽标和描边。点卡片在右侧看详情——视频会**当场播放**、网页会**当场渲染**，下面是「应用到桌面」「打开所在文件夹」。
+
+**播放列表**：勾「启用」后按 `N 分钟` 自动换，可「随机」，可上移下移、立即显示、移出列表；列表为空时「下一张」会在整个库里轮换。
+
+**设置**：
+| 项 | 说明 |
+| --- | --- |
+| 帧率上限 | 24 / 30 / 60。动态壁纸 30 帧足够 |
+| 全屏程序在跑时暂停 | 独占全屏游戏 / 播放器时停渲染，切回来自动恢复（默认开） |
+| 窗口最大化时暂停 | 比全屏更激进，默认**关**——最大化窗口后面的壁纸本来也看不见 |
+| 添加文件夹 / 重新扫描 | 壁纸来源管理 |
+| 开机自动启动 | 写 `HKCU\...\Run`，以 `--tray` 静默启动，只留托盘 |
+| 打开日志 / 退出 | 排错和真正退出 |
+
+托盘菜单：打开控制面板 / 暂停渲染 / 下一张 / 打开壁纸文件夹 / 退出。
+
+---
+
+## 壁纸类型
+
+| 类型 | 认什么 | 怎么渲染 |
+| --- | --- | --- |
+| 图片 | `.jpg .jpeg .png .bmp .webp .tif .tiff` | WPF `Image` + 70 秒一轮的极慢推拉 |
+| 视频 | `.mp4 .m4v .webm .mkv .avi .mov .wmv` | `MediaElement` 静音循环，解码走系统 Media Foundation（H.264 mp4 最稳） |
+| 网页 | `.html` / `index.html` | WebView2（系统自带 Edge 运行时），CSS/Canvas/WebGL 都能跑 |
+| WE 工程 | 文件夹里有 `project.json` | 读 `title`/`file`/`preview`，`type: scene`（`.pkg`）明确跳过并在日志里记一行 |
+
+自带三张动态壁纸（全部离线 Canvas，不联网、无外部资源）：`极光雪原`、`深海光带`、`雨窗城市`。
+
+---
+
+## 架构
+
+```
+penguin-wall2/
+  build.cmd              用系统自带 csc.exe 编译（不需要 .NET SDK）
+  src/
+    Program.cs           入口、单实例、命令行参数、截图/自测开关
+    MainWindow.cs        控制面板窗口（WebView2 承载 ui/）+ postMessage 协议
+    TrayIcon.cs          托盘
+    Icons.cs             运行时画的应用图标
+    Engine.cs            每屏一块表面 + 库 + 播放列表 + 暂停策略 + 守夜定时器
+    Surface.cs           一块屏幕的渲染窗口（HwndSource）
+    DesktopHost.cs       找 WorkerW、SetParent、失败原因翻译成人话
+    Sources.cs           图片 / 视频 / 网页 / 兜底渐变
+    Library.cs           扫描目录、解析 project.json、找 Steam 工坊与工程
+    Playlist.cs          轮换顺序、随机、间隔
+    Thumbs.cs            预览图 → JPEG data URI
+    Settings.cs          ini 读写 + 开机自启
+    Interop.cs           Win32 / DWM / 完整性级别
+  ui/
+    index.html           面板骨架（标题栏 + 左导航 + 主区 + 右侧详情）
+    style.css            深色主题
+    app.js               三个页面的渲染与交互，和后端全部走 JSON 消息
+  wallpapers/            三张内置壁纸（index.html + project.json + preview.png）
+```
+
+**面板 ↔ 内核协议**（`window.chrome.webview.postMessage`）：
+
+```
+前端 → 后端  {cmd:ready} {cmd:apply,id} {cmd:next} {cmd:prev} {cmd:pause,value}
+             {cmd:settings...} {cmd:playlist,enabled,shuffle,interval,ids[]}
+             {cmd:rescan} {cmd:retryAttach} {cmd:addFolder} {cmd:openFolder,path}
+             {cmd:drag} {cmd:minimize} {cmd:maximize} {cmd:close} {cmd:quit}
+后端 → 前端  {type:state,...}  全量状态（库 / 当前 / 播放列表 / 设置 / 状态）
+             {type:status,...} 渲染状态（每 1 秒内的变化才推）
+             {type:thumb,id,thumb} 缩略图按需异步补上，先出卡片不卡界面
+             {type:toast,text,level}
+```
+
+**挂载**：先按 Win11 新布局找 `Progman` 的 `WorkerW` 子窗口；找不到才给 `Progman` 发 `0x052C` 让 Explorer 生出旧布局的顶层 `WorkerW`。**新布局下不发这条消息**——实测每发一次 Explorer 就会多生一个 `WorkerW`，宿主句柄跟着变，画面会被换到新层上闪一下。
+
+**省电**：守夜定时器 1 秒一次，只做四件事：宿主窗口是否还在、要不要重挂、要不要暂停、播放列表到点没有。暂停 = `MediaElement.Pause()` + Storyboard 暂停 + WebView2 `Collapsed`，画面定格不产帧。
+
+---
+
+## 编译
+
+```bat
+build.cmd
+```
+
+产物 `bin\penguin-wall.exe`，依赖只有 exe 同目录的三个 WebView2 dll（`lib\` 里有，build 自动拷），不需要 .NET SDK，不需要安装任何东西。
+
+**编译完会自动部署**：`build.cmd` 最后把 exe、dll、`ui\`、`runtimes\`、`wallpapers\`、`README.md` 复制到 `E:\penguin-wall2\`，打印 `DEPLOYED -> ...`。
+
+> ⚠️ **运行 `E:\penguin-wall2\penguin-wall.exe`，不要运行 `bin\` 里那一份。** 源码目录 `E:\deepseekworkspace` 带低完整性标签，在那儿编译/运行的 exe 也跟着变成低完整性，挂不上桌面。从 `bin\` 启动时程序只会弹一个提示框告诉你该双击哪个文件，然后退出。
+
+仓库里**不含 `wallpapers\`**（壁纸素材不随源码上传，`.gitignore` 里排掉了）：克隆下来是空库，程序启动会自己建目录。把图片 / HTML / 视频丢进去，或在设置里「添加文件夹」指向 Wallpaper Engine 的 `workshop\content\431960`，库里就有内容了。
+
+> 面板的 HTML/CSS/JS 在启动时被合成**单个文档**写到 `%TEMP%\penguin-wall\`，用随机文件名打开。这么做是因为 WebView2 会缓存 `file://` 文档（连 query 都忽略），否则改了界面看不到变化。
+
+---
+
+## 命令行参数
+
+日常双击即可，下面是调试和自测用的：
+
+| 参数 | 作用 |
+| --- | --- |
+| `--tray` | 静默启动（开机自启用这个），只有托盘 |
+| `--file <路径>` | 直接播放这一张 |
+| `--fps N` | 帧率上限 |
+| `--paused` | 启动即暂停 |
+| `--seconds N` | N 秒后自动退出 |
+| `--ui-shot <png>` | 用 DevTools 协议截面板本身（最可靠，不需要窗口在最前） |
+| `--shot <png>` | 抓面板窗口所在的屏幕区域 |
+| `--desktop-shot <png>` | 抓整个虚拟屏幕（配 `--tray` 看桌面效果） |
+| `--snapshot <png>` | 6 秒后把桌面渲染面抓成 PNG（WPF 内容，网页壁纸抓不到属正常） |
+| `--eval-file <js>` | 在面板里执行一段 JS，用来测协议 |
+| `--no-tray` / `--no-dialog` / `--no-we-library` | 关托盘 / 关弹窗 / 不扫 WE 库 |
+
+---
+
+## 这次验证到什么程度
+
+| 项 | 证据 |
+| --- | --- |
+| 挂到桌面（新布局） | `attach: new layout, WorkerW child of Progman = 20860` → `adopt: ok, child=50842 host=20860 rect=0,0 1920x1080`，同一进程内不再反复重建 |
+| 视频壁纸在桌面上**真的出画** | `--snapshot` 抓桌面渲染面，得到 Gargantua 的真实视频帧（`snapshot -> desk-video.png 1536x864`） |
+| 网页壁纸在桌面上真的出画 | 整屏截图里桌面区域出现「雨窗城市」的虚焦光斑；面板里的 iframe 预览渲染出「极光雪原」 |
+| WE 工坊库接入 | `library: 16 wallpaper(s), 20 scene project(s) skipped`，16 张里 12 张来自 `workshop\content\431960`，卡片封面是工坊自带的 `preview.jpg` |
+| 面板 = 真实 HTML（不是死图） | CDP 截图 `panel-video.png`：库、缩略图、视频在右侧**实时播放**、标题栏、筛选计数全在 |
+| 面板 → 内核协议 | `--eval-file` 发 `apply` / `playlist` / `setting`：日志出现 `engine: apply <mp4>`、`ui: playlist ids=3`，ini 里 `playlist=...`、`fps=60`、`pause_maximized=1` 全部落盘 |
+| 播放列表到点换图 | 间隔 30 秒跑 42 秒：`20:11:33 playlist: rotating to gargantua...` → `engine: apply ...Gargantua_BGM.mp4` |
+| 失败有话说 | `SetParent` 返回 5 时按进程完整性级别给出「程序在低完整性目录里」这类可执行建议，并每 5 秒自动重试 |
+
+**没验证的**：托盘菜单逐项点击、开机自启重启后的实际表现、多显示器（本机单屏）、4K 屏下的长时间稳定性、WE `scene` 类型（不支持）。
+
+---
+
+## 为什么挂不上桌面：低完整性目录
+
+`SetParent` 一直返回错误 5（拒绝访问），先看 exe 放在哪个目录：
+
+```
+> icacls E:\deepseekworkspace
+  ... Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)
+```
+
+带**低完整性（Low IL）**标签的目录里编译/运行的 exe 也是 Low IL，而 explorer 是 Medium IL，UIPI 会拒绝跨进程 `SetParent`。现象就是日志里一句 `adopt: SetParent refused, err=5`、桌面上什么都没有。
+
+**对策**：把整个程序目录放到普通位置运行（现在是 `E:\penguin-wall2`，`build.cmd` 会自动部署）。面板设置页会显示挂载状态和失败原因，点「重试挂载」不用重启。
+
+低完整性进程也**没法让外壳替它拉起一份正常副本**：`Process.Start(UseShellExecute = true)` 只是继承自己的低令牌，`explorer.exe <路径>` 和 `Shell.Application` 的 `ShellExecute` 都被 UIPI 拦下且不报错（都实测过）。所以低完整性那一份只做一件事——弹出提示，写明该运行哪个文件。
+
+---
+
+## 已知限制
+
+- **不支持 WE 的 `scene` 类型**（`.pkg` 场景包需要 WE 自己的着色器引擎），日志里会逐条记 `skipping scene project`。
+- 多屏只支持「所有屏幕同一张壁纸」；没有按显示器分别设置，也没有按电源/电池切换画质。
+- 工坊只读：不会下载/订阅，只扫描本机已经装好的内容。
+- 没有 `preview.jpg` 的**本地视频**只能显示占位图（工坊项目和图片都正常）。选中后右侧仍然实时播放。
+- 没有音频可视化、没有鼠标交互壁纸、没有属性面板（WE 的 `general.properties` 忽略）。
+- 不支持自动更新、没有安装包；升级就是换掉这个文件夹里的 exe 和 ui。

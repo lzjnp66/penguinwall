@@ -1,0 +1,60 @@
+@echo off
+setlocal
+set ROOT=%~dp0
+set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
+set CSC=%FW%\csc.exe
+rem Where the runnable copy lives. The source folder is low integrity here, so the binary
+rem must be started from a normal folder - build publishes it there.
+set DEPLOY=E:\penguin-wall2
+
+if not exist "%ROOT%bin" mkdir "%ROOT%bin"
+if not exist "%ROOT%bin\runtimes\win-x64\native" mkdir "%ROOT%bin\runtimes\win-x64\native"
+
+"%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /utf8output /codepage:65001 ^
+ /win32manifest:"%ROOT%src\app.manifest" ^
+ /out:"%ROOT%bin\penguin-wall.exe" ^
+ /r:"%FW%\System.dll" ^
+ /r:"%FW%\System.Core.dll" ^
+ /r:"%FW%\System.Drawing.dll" ^
+ /r:"%FW%\System.Windows.Forms.dll" ^
+ /r:"%FW%\System.Web.Extensions.dll" ^
+ /r:"%FW%\System.Xaml.dll" ^
+ /r:"%FW%\WPF\WindowsBase.dll" ^
+ /r:"%FW%\WPF\PresentationCore.dll" ^
+ /r:"%FW%\WPF\PresentationFramework.dll" ^
+ /r:"%ROOT%lib\Microsoft.Web.WebView2.Core.dll" ^
+ /r:"%ROOT%lib\Microsoft.Web.WebView2.Wpf.dll" ^
+ "%ROOT%src\*.cs"
+
+if errorlevel 1 (
+  echo BUILD FAILED
+  exit /b 1
+)
+
+copy /y "%ROOT%lib\Microsoft.Web.WebView2.Core.dll" "%ROOT%bin\" >nul
+copy /y "%ROOT%lib\Microsoft.Web.WebView2.Wpf.dll" "%ROOT%bin\" >nul
+copy /y "%ROOT%lib\WebView2Loader.dll" "%ROOT%bin\" >nul
+copy /y "%ROOT%lib\WebView2Loader.dll" "%ROOT%bin\runtimes\win-x64\native\" >nul
+
+if exist "%ROOT%ui" (
+  if not exist "%ROOT%bin\ui" mkdir "%ROOT%bin\ui"
+  xcopy /y /q /e "%ROOT%ui\*" "%ROOT%bin\ui\" >nul
+)
+
+if exist "%ROOT%README.md" copy /y "%ROOT%README.md" "%ROOT%bin\README.md" >nul
+
+if exist "%ROOT%wallpapers" (
+  if not exist "%ROOT%bin\wallpapers" mkdir "%ROOT%bin\wallpapers"
+  xcopy /y /q /e "%ROOT%wallpapers\*" "%ROOT%bin\wallpapers\" >nul
+)
+
+echo BUILD OK -^> %ROOT%bin\penguin-wall.exe
+
+if not exist "%DEPLOY%" mkdir "%DEPLOY%"
+copy /y "%ROOT%bin\penguin-wall.exe" "%DEPLOY%\" >nul
+copy /y "%ROOT%bin\*.dll" "%DEPLOY%\" >nul
+if exist "%ROOT%bin\README.md" copy /y "%ROOT%bin\README.md" "%DEPLOY%\README.md" >nul
+if exist "%ROOT%bin\ui" xcopy /y /q /e "%ROOT%bin\ui\*" "%DEPLOY%\ui\" >nul
+if exist "%ROOT%bin\runtimes" xcopy /y /q /e "%ROOT%bin\runtimes\*" "%DEPLOY%\runtimes\" >nul
+if exist "%ROOT%bin\wallpapers" xcopy /y /q /e "%ROOT%bin\wallpapers\*" "%DEPLOY%\wallpapers\" >nul
+echo DEPLOYED -^> %DEPLOY%\penguin-wall.exe   (run this one, not the copy in bin\)

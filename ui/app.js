@@ -1,0 +1,695 @@
+/* 企鹅壁纸 控制面板
+   Talks to the C# engine over WebView2 postMessage. Everything is plain DOM:
+   no framework, no build step, no network. */
+(function () {
+  "use strict";
+
+  // ------------------------------------------------------------------ bridge
+
+  var host = window.chrome && window.chrome.webview ? window.chrome.webview : null;
+  var mock = !host;
+
+  function send(message) {
+    if (host) host.postMessage(JSON.stringify(message));
+  }
+
+  function log(text) {
+    send({ cmd: "log", text: String(text) });
+  }
+
+  window.addEventListener("error", function (event) {
+    log("js error: " + event.message + " @ " + event.filename + ":" + event.lineno);
+  });
+  window.addEventListener("unhandledrejection", function (event) {
+    log("js rejection: " + (event.reason && event.reason.message ? event.reason.message : event.reason));
+  });
+
+  // ------------------------------------------------------------------ state
+
+  var S = {
+    items: [],
+    current: null,
+    paused: false,
+    playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
+    settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false },
+    status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
+    folders: []
+  };
+
+  var view = "library";
+  var filter = "all";
+  var query = "";
+  var selectedId = null;
+  var lastStageId = null;
+  var toastTimer = null;
+
+  // ------------------------------------------------------------------ helpers
+
+  function $(id) { return document.getElementById(id); }
+
+  function esc(text) {
+    return String(text == null ? "" : text)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function itemById(id) {
+    for (var i = 0; i < S.items.length; i++) if (S.items[i].id === id) return S.items[i];
+    return null;
+  }
+
+  function selectedItem() {
+    return itemById(selectedId) || itemById(S.current);
+  }
+
+  function hue(text) {
+    var h = 0;
+    for (var i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) % 360;
+    return h;
+  }
+
+  function placeholderStyle(text) {
+    var h = hue(text || "penguin");
+    return "background:linear-gradient(135deg,hsl(" + h + ",42%,26%) 0%,hsl(" + ((h + 46) % 360) + ",48%,12%) 70%,#0a0c11 100%)";
+  }
+
+  function placeholder(text) {
+    return '<div class="placeholder" style="' + placeholderStyle(text) + '">' +
+      esc((text || "?").slice(0, 1)) + "</div>";
+  }
+
+  function sizeLabel(mb) {
+    if (!mb) return "—";
+    if (mb < 1) return Math.max(1, Math.round(mb * 1024)) + " KB";
+    return mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : mb.toFixed(1) + " MB";
+  }
+
+  function renderWindowState(maximized) {
+    var button = $("winMax");
+    if (!button) return;
+    button.innerHTML = maximized
+      ? '<svg viewBox="0 0 12 12"><rect x="2.4" y="4.2" width="5.4" height="5.4" rx="1"/><path d="M4.6 4.2V2.4h5v5H7.9"/></svg>'
+      : '<svg viewBox="0 0 12 12"><rect x="2.4" y="2.4" width="7.2" height="7.2" rx="1.2"/></svg>';
+    button.title = maximized ? "还原" : "最大化";
+  }
+
+  function resLabel(item) {
+    if (!item.w || !item.h) return "—";
+    return item.w + " × " + item.h;
+  }
+
+  function kindsOf(items) {
+    var map = { all: 0, video: 0, web: 0, image: 0 };
+    items.forEach(function (item) { map.all++; map[item.kind] = (map[item.kind] || 0) + 1; });
+    return map;
+  }
+
+  function visibleItems() {
+    return S.items.filter(function (item) {
+      if (filter !== "all" && item.kind !== filter) return false;
+      if (query && item.title.toLowerCase().indexOf(query) < 0) return false;
+      return true;
+    });
+  }
+
+  function toast(text, level) {
+    var el = $("toast");
+    el.textContent = text;
+    el.className = "toast show" + (level === "warn" ? " warn" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = "toast"; }, 3200);
+  }
+
+  // ------------------------------------------------------------------ header
+
+  var VIEW_META = {
+    library: ["库", "把壁纸贴到桌面图标层下面"],
+    playlist: ["播放列表", "按顺序自动轮换，到点自己换一张"],
+    settings: ["设置", "渲染、暂停规则和壁纸来源"]
+  };
+
+  function renderHeader() {
+    var meta = VIEW_META[view];
+    $("viewTitle").textContent = meta[0];
+    $("viewSub").textContent = meta[1];
+    var searchBox = document.querySelector(".search");
+    if (searchBox) searchBox.style.display = view === "library" ? "" : "none";
+
+    var icon = $("pauseIcon");
+    icon.innerHTML = S.paused ? '<path d="M8 5l11 7-11 7z"/>' : '<path d="M9 5v14M15 5v14"/>';
+    $("btnPause").title = S.paused ? "继续渲染" : "暂停渲染";
+    $("btnPause").classList.toggle("primary", S.paused);
+  }
+
+  function renderRail() {
+    document.querySelectorAll(".nav").forEach(function (button) {
+      button.classList.toggle("active", button.dataset.view === view);
+    });
+
+    var dot = $("statusDot");
+    var text = $("statusText");
+    var status = S.status || {};
+    if (status.attached) {
+      dot.className = "dot on";
+      text.textContent = S.paused ? "已暂停" : "桌面运行中";
+    } else {
+      dot.className = "dot warn";
+      text.textContent = "未挂载";
+    }
+    $("railStatus").title = status.attached
+      ? "已挂到桌面 · " + (status.surfaces || 0) + " 块屏幕 · " + (status.render || "")
+      : (status.error || "还没有挂到桌面");
+  }
+
+  // ------------------------------------------------------------------ library view
+
+  function cardHtml(item) {
+    var isCurrent = item.id === S.current;
+    var thumb = item.thumb
+      ? '<img src="' + item.thumb + '" alt="">'
+      : placeholder(item.title);
+
+    return '<article class="card' + (item.id === selectedId ? " selected" : "") + '" data-card="' + esc(item.id) + '">' +
+      '<div class="thumb">' + thumb +
+        '<span class="tag">' + esc(item.kindLabel) + "</span>" +
+        (isCurrent ? '<span class="using">正在使用</span>' : "") +
+        '<div class="hover">' + (isCurrent ? "已应用到桌面" : "点击查看 · 双击应用") + "</div>" +
+      "</div>" +
+      '<div class="meta">' +
+        '<div class="t" title="' + esc(item.title) + '">' + esc(item.title) + "</div>" +
+        '<div class="s"><span>' + esc(item.origin) + '</span><span class="dotsep">' + esc(item.ext) + "</span></div>" +
+      "</div>" +
+      "</article>";
+  }
+
+  function renderLibrary() {
+    var counts = kindsOf(S.items);
+    var chips = [["all", "全部", counts.all], ["video", "视频", counts.video || 0],
+                 ["web", "网页", counts.web || 0], ["image", "图片", counts.image || 0]];
+    var list = visibleItems();
+
+    var html = '<div class="filters">';
+    chips.forEach(function (chip) {
+      html += '<button class="chipf' + (filter === chip[0] ? " active" : "") + '" data-filter="' + chip[0] + '">' +
+        chip[1] + " " + chip[2] + "</button>";
+    });
+    html += '<span class="count">' + list.length + " 张" + (query ? "匹配" : "") + "</span></div>";
+
+    if (!S.items.length) {
+      html += '<div class="empty-state"><b>库还是空的</b>' +
+        "把图片、视频或 HTML 放进 wallpapers 文件夹，或者点「添加壁纸文件夹」。<br>" +
+        "装了 Wallpaper Engine 的话，它的工程和创意工坊内容会自动出现在这里。<br><br>" +
+        '<button class="btn" data-cmd="openWallpapers">打开壁纸文件夹</button></div>';
+    } else if (!list.length) {
+      html += '<div class="empty-state"><b>没有匹配的壁纸</b>换个关键词或筛选条件试试。</div>';
+    } else {
+      html += '<div class="grid">';
+      list.forEach(function (item) { html += cardHtml(item); });
+      html += "</div>";
+    }
+
+    $("content").innerHTML = html;
+  }
+
+  // ------------------------------------------------------------------ playlist view
+
+  function playlistRows() {
+    return S.playlist.ids.map(itemById).filter(Boolean);
+  }
+
+  function renderPlaylist() {
+    var rows = playlistRows();
+    var pool = S.items.filter(function (item) { return S.playlist.ids.indexOf(item.id) < 0; });
+
+    var html = '<div class="pl-lead">' +
+      '<div class="grow"><h3>自动轮换</h3><p>' +
+        (S.playlist.enabled
+          ? "每 " + Math.round(S.playlist.interval / 60 * 10) / 10 + " 分钟换一张" + (S.playlist.shuffle ? "，随机顺序" : "，按列表顺序")
+          : "关着的时候只有你点「下一张」才会换") +
+      "</p></div>" +
+      '<div class="ctl"><span style="font-size:12px;color:var(--muted)">启用</span>' +
+      '<label class="switch"><input type="checkbox" id="plEnabled"' + (S.playlist.enabled ? " checked" : "") + "><span></span></label></div>" +
+      '<div class="ctl"><span style="font-size:12px;color:var(--muted)">随机</span>' +
+      '<label class="switch"><input type="checkbox" id="plShuffle"' + (S.playlist.shuffle ? " checked" : "") + "><span></span></label></div>" +
+      '<select id="plInterval">' +
+        [60, 300, 600, 1800, 3600].map(function (seconds) {
+          return '<option value="' + seconds + '"' + (S.playlist.interval === seconds ? " selected" : "") + ">" +
+            (seconds / 60) + " 分钟</option>";
+        }).join("") +
+      "</select></div>";
+
+    if (!rows.length) {
+      html += '<div class="empty-state"><b>播放列表是空的</b>从下面挑几张加进来（列表空着的时候，「下一张」会在整个库里走）。</div>';
+    } else {
+      html += '<div class="pl-list">';
+      rows.forEach(function (item, index) {
+        html += '<div class="pl-row' + (item.id === S.current ? " playing" : "") + '">' +
+          '<span class="n">' + (index + 1) + "</span>" +
+          '<div class="th">' + (item.thumb ? '<img src="' + item.thumb + '" alt="">' : "") + "</div>" +
+          '<div class="txt"><div class="t">' + esc(item.title) + "</div>" +
+            '<div class="s">' + esc(item.kindLabel) + " · " + esc(item.origin) +
+            (item.id === S.current ? " · 正在显示" : "") + "</div></div>" +
+          '<div class="ops">' +
+            '<button class="btn ghost" data-pl-up="' + index + '" title="上移"><svg viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"/></svg></button>' +
+            '<button class="btn ghost" data-pl-down="' + index + '" title="下移"><svg viewBox="0 0 24 24"><path d="M6 10l6 6 6-6"/></svg></button>' +
+            '<button class="btn ghost" data-pl-apply="' + esc(item.id) + '" title="立即显示"><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg></button>' +
+            '<button class="btn ghost danger" data-pl-remove="' + esc(item.id) + '" title="移出列表"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' +
+          "</div></div>";
+      });
+      html += "</div>";
+    }
+
+    if (rows.length && pool.length) {
+      html += '<h3 style="margin:22px 0 4px;font-size:12px;letter-spacing:1.2px;color:var(--muted)">可以加入的</h3><div class="add-grid">';
+      pool.slice(0, 40).forEach(function (item) {
+        html += '<div class="add-item" data-pl-add="' + esc(item.id) + '">' +
+          '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>' +
+          '<span class="t">' + esc(item.title) + "</span>" +
+          "<span style='font-size:11px;color:var(--muted)'>" + esc(item.kindLabel) + "</span></div>";
+      });
+      html += "</div>";
+    }
+
+    $("content").innerHTML = html;
+
+    var enabled = $("plEnabled");
+    var shuffle = $("plShuffle");
+    var interval = $("plInterval");
+    if (enabled) enabled.onchange = function () { pushPlaylist({ enabled: enabled.checked }); };
+    if (shuffle) shuffle.onchange = function () { pushPlaylist({ shuffle: shuffle.checked }); };
+    if (interval) interval.onchange = function () { pushPlaylist({ interval: parseInt(interval.value, 10) }); };
+  }
+
+  function pushPlaylist(patch) {
+    var next = {
+      enabled: patch.enabled !== undefined ? patch.enabled : S.playlist.enabled,
+      shuffle: patch.shuffle !== undefined ? patch.shuffle : S.playlist.shuffle,
+      interval: patch.interval !== undefined ? patch.interval : S.playlist.interval,
+      ids: patch.ids !== undefined ? patch.ids : S.playlist.ids
+    };
+    S.playlist.enabled = next.enabled;
+    S.playlist.shuffle = next.shuffle;
+    S.playlist.interval = next.interval;
+    S.playlist.ids = next.ids;
+    send({ cmd: "playlist", enabled: next.enabled, shuffle: next.shuffle, interval: next.interval, ids: next.ids });
+    renderContent();
+  }
+
+  // ------------------------------------------------------------------ settings view
+
+  function switchHtml(id, checked) {
+    return '<label class="switch"><input type="checkbox" id="' + id + '"' + (checked ? " checked" : "") + "><span></span></label>";
+  }
+
+  function renderSettings() {
+    var s = S.settings;
+    var html = "";
+
+    html += '<div class="section"><h3>渲染</h3>' +
+      '<div class="row"><div class="info"><b>帧率上限</b><span>画面每秒最多更新多少次。30 帧对动态壁纸足够，60 帧更顺但更耗电。</span></div>' +
+      '<div class="ctl"><select id="setFps">' +
+        [24, 30, 60].map(function (fps) {
+          return '<option value="' + fps + '"' + (s.fps === fps ? " selected" : "") + ">" + fps + " 帧</option>";
+        }).join("") + "</select></div></div>" +
+      "</div>";
+
+    html += '<div class="section"><h3>什么时候不画</h3>' +
+      '<div class="row"><div class="info"><b>全屏程序在跑时暂停</b><span>独占全屏的游戏或播放器把桌面整个盖住时，停掉渲染省电。切换窗口会自动恢复。</span></div>' +
+      '<div class="ctl">' + switchHtml("setFullscreen", s.pauseFullscreen) + "</div></div>" +
+      '<div class="row"><div class="info"><b>窗口最大化时暂停</b><span>有窗口铺满屏幕就停（比全屏更激进）。默认关掉，因为壁纸在最大化窗口后面本来就看不见。</span></div>' +
+      '<div class="ctl">' + switchHtml("setMaximized", s.pauseMaximized) + "</div></div>" +
+      "</div>";
+
+    html += '<div class="section"><h3>壁纸库</h3>' +
+      '<div class="row"><div class="info"><b>添加文件夹</b><span>图片、视频、HTML 或者 Wallpaper Engine 工程都认。</span></div>' +
+      '<div class="ctl"><button class="btn" data-cmd="addFolder">选择文件夹…</button></div></div>' +
+      '<div class="row"><div class="info"><b>重新扫描</b><span>往文件夹里拷了新东西之后点这里。</span></div>' +
+      '<div class="ctl"><button class="btn" data-cmd="rescan">重新扫描</button></div></div>' +
+      '<div class="row"><div class="info"><b>正在扫描的位置</b><div class="folder-list">' +
+        (S.folders.length ? S.folders.map(function (folder) {
+          return '<div><em>' + esc(folder.origin) + "</em><span title=\"" + esc(folder.path) + "\">" + esc(folder.path) + "</span></div>";
+        }).join("") : "<div>（没有可用的壁纸文件夹）</div>") +
+      "</div></div></div>" +
+      "</div>";
+
+    html += '<div class="section"><h3>系统</h3>' +
+      '<div class="row"><div class="info"><b>开机自动启动</b><span>登录 Windows 后自动把壁纸挂上，只留托盘图标，不弹面板。</span></div>' +
+      '<div class="ctl">' + switchHtml("setAutostart", s.autostart) + "</div></div>" +
+      '<div class="row"><div class="info"><b>日志</b><span>出问题时先看日志，里面记着挂载过程和失败原因。</span></div>' +
+      '<div class="ctl"><button class="btn" data-cmd="openLog">打开日志</button></div></div>' +
+      '<div class="row"><div class="info"><b>退出企鹅壁纸</b><span>退出后桌面恢复成原来的静态壁纸。关掉这个窗口不会退出。</span></div>' +
+      '<div class="ctl"><button class="btn danger" data-cmd="quit">退出</button></div></div>' +
+      "</div>";
+
+    html += '<div class="section"><h3>桌面挂载</h3>' +
+      '<div class="row"><div class="info"><b>' +
+        (S.status.attached ? "已经贴在图标下面" : "还没有挂上桌面") + "</b><span>" +
+        (S.status.attached
+          ? (S.status.surfaces + " 块屏幕正在渲染 · 当前：" + esc(S.status.title || "内置渐变"))
+          : esc(S.status.error || "正在重试…")) +
+      "</span></div>" +
+      '<div class="ctl"><button class="btn" data-cmd="retryAttach">重试挂载</button></div></div>' +
+      "</div>";
+
+    $("content").innerHTML = html;
+
+    var fps = $("setFps");
+    if (fps) fps.onchange = function () { send({ cmd: "setting", key: "fps", value: parseInt(fps.value, 10) }); };
+    var fullscreen = $("setFullscreen");
+    if (fullscreen) fullscreen.onchange = function () { send({ cmd: "setting", key: "pauseFullscreen", value: fullscreen.checked }); };
+    var maximized = $("setMaximized");
+    if (maximized) maximized.onchange = function () { send({ cmd: "setting", key: "pauseMaximized", value: maximized.checked }); };
+    var autostart = $("setAutostart");
+    if (autostart) autostart.onchange = function () { send({ cmd: "setting", key: "autostart", value: autostart.checked }); };
+  }
+
+  // ------------------------------------------------------------------ side panel
+
+  function updateStage(item) {
+    var stage = $("stage");
+    if (!item) { stage.innerHTML = ""; lastStageId = null; return; }
+    if (lastStageId === item.id) return;
+    lastStageId = item.id;
+
+    var media = '<div class="media">';
+    var tag = "";
+    if (item.kind === "video" && item.src) {
+      media += '<video src="' + esc(item.src) + '" muted loop autoplay playsinline></video>';
+      tag = "视频预览";
+    } else if (item.kind === "web" && item.src) {
+      media += '<iframe src="' + esc(item.src) + '" style="pointer-events:none"></iframe>';
+      tag = "网页预览";
+    } else if (item.kind === "image" && item.src) {
+      media += '<img src="' + esc(item.src) + '" alt="">';
+    } else if (item.thumb) {
+      media += '<img src="' + item.thumb + '" alt="">';
+    } else {
+      media += '<div class="empty" style="' + placeholderStyle(item.title) + '">' +
+        esc(item.kindLabel) + " · 暂无预览图</div>";
+    }
+    media += "</div>";
+    stage.innerHTML = media + (tag ? '<span class="tag">' + tag + "</span>" : "");
+  }
+
+  function renderSide() {
+    var item = selectedItem();
+    if (!item) {
+      $("side").querySelector(".side-empty").hidden = false;
+      $("sideBody").hidden = true;
+      updateStage(null);
+      return;
+    }
+    $("side").querySelector(".side-empty").hidden = true;
+    $("sideBody").hidden = false;
+
+    updateStage(item);
+
+    $("pvTitle").textContent = item.title;
+
+    var chips = [
+      '<b>' + esc(item.kindLabel) + "</b>",
+      '<b>' + esc(item.origin) + "</b>",
+      '<b>' + esc(item.ext) + "</b>"
+    ];
+    if (item.id === S.current) chips.unshift('<b style="background:rgba(69,224,192,.16);border-color:rgba(69,224,192,.4);color:#7cf0d8">正在使用</b>');
+    $("pvChips").innerHTML = chips.join("");
+
+    var apply = $("btnApply");
+    if (item.id === S.current) {
+      apply.textContent = "已应用到桌面";
+      apply.disabled = true;
+    } else {
+      apply.textContent = "应用到桌面";
+      apply.disabled = false;
+      apply.onclick = function () { send({ cmd: "apply", id: item.id }); };
+    }
+    $("btnOpenFolder").onclick = function () { send({ cmd: "openFolder", path: item.folder }); };
+
+    var facts = [
+      ["类型", item.kindLabel],
+      ["来源", item.origin],
+      ["分辨率", resLabel(item)],
+      ["大小", sizeLabel(item.size)],
+      ["位置", item.folder]
+    ];
+    $("pvFacts").innerHTML = facts.map(function (row) {
+      return "<dt>" + esc(row[0]) + "</dt><dd>" + esc(row[1]) + "</dd>";
+    }).join("");
+
+    $("pvHint").textContent = item.kind === "web"
+      ? "网页壁纸会整页渲染在图标下面，CSS 动画、Canvas、WebGL 都能跑。"
+      : item.kind === "video"
+        ? "视频静音循环播放，解码走系统 Media Foundation（H.264 的 mp4 最稳）。"
+        : "图片会加一层很慢的推拉，桌面不会像死图一样钉住。";
+  }
+
+  // ------------------------------------------------------------------ render
+
+  function renderContent() {
+    if (view === "library") renderLibrary();
+    else if (view === "playlist") renderPlaylist();
+    else renderSettings();
+  }
+
+  function renderAll() {
+    renderHeader();
+    renderRail();
+    renderWindowState(!!S.status.maximized);
+    renderContent();
+    renderSide();
+  }
+
+  function applyState(state) {
+    var scrollTop = $("content").scrollTop;
+    var hadItems = S.items.length;
+
+    S.items = state.items || [];
+    S.current = state.current;
+    S.paused = !!state.paused;
+    S.playlist = state.playlist || S.playlist;
+    S.settings = state.settings || S.settings;
+    S.status = state.status || S.status;
+    S.folders = state.folders || [];
+
+    if (!selectedId && S.current) selectedId = S.current;
+    if (selectedId && !itemById(selectedId)) selectedId = S.current;
+
+    renderAll();
+    $("content").scrollTop = scrollTop;
+    if (!hadItems && S.items.length) log("ui: library loaded " + S.items.length + " item(s)");
+  }
+
+  function applyStatus(status) {
+    S.status = status || S.status;
+    S.paused = !!S.status.paused;
+    if (typeof status.current !== "undefined") S.current = status.current;
+    renderRail();
+    renderHeader();
+    renderWindowState(!!S.status.maximized);
+    if (view === "settings") renderContent();
+    if (view === "library") {
+      document.querySelectorAll(".card").forEach(function (card) {
+        var isCurrent = card.dataset.card === S.current;
+        var thumb = card.querySelector(".thumb");
+        var badge = thumb.querySelector(".using");
+        if (isCurrent && !badge) {
+          var span = document.createElement("span");
+          span.className = "using";
+          span.textContent = "正在使用";
+          thumb.appendChild(span);
+        } else if (!isCurrent && badge) {
+          badge.remove();
+        }
+      });
+    }
+    if (S.status.current !== undefined && S.status.current !== selectedId && !selectedId) selectedId = S.status.current;
+    renderSide();
+  }
+
+  function applyThumb(message) {
+    var item = itemById(message.id);
+    if (!item || !message.thumb) return;
+    item.thumb = message.thumb;
+    var card = document.querySelector('[data-card="' + CSS.escape(item.id) + '"] .thumb');
+    if (card) {
+      var placeholderEl = card.querySelector(".placeholder");
+      if (placeholderEl) {
+        var img = document.createElement("img");
+        img.src = message.thumb;
+        img.alt = "";
+        placeholderEl.replaceWith(img);
+      }
+      var first = card.firstElementChild;
+      if (first && first.tagName === "IMG" && first.src !== message.thumb) first.src = message.thumb;
+    }
+  }
+
+  // ------------------------------------------------------------------ events
+
+  document.addEventListener("click", function (event) {
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply]");
+    if (!target) return;
+
+    if (target.dataset.view) {
+      view = target.dataset.view;
+      renderAll();
+      return;
+    }
+
+    if (target.dataset.filter) {
+      filter = target.dataset.filter;
+      renderContent();
+      return;
+    }
+
+    if (target.dataset.card) {
+      selectedId = target.dataset.card;
+      if (view !== "library") view = "library";
+      renderAll();
+      return;
+    }
+
+    if (target.dataset.cmd) {
+      var cmd = target.dataset.cmd;
+      if (cmd === "addFolder" || cmd === "rescan" || cmd === "openLog" || cmd === "openWallpapers"
+          || cmd === "retryAttach" || cmd === "quit") {
+        send({ cmd: cmd });
+      }
+      return;
+    }
+
+    if (target.dataset.plAdd) {
+      pushPlaylist({ ids: S.playlist.ids.concat([target.dataset.plAdd]) });
+      return;
+    }
+    if (target.dataset.plRemove) {
+      pushPlaylist({ ids: S.playlist.ids.filter(function (id) { return id !== target.dataset.plRemove; }) });
+      return;
+    }
+    if (target.dataset.plApply) {
+      send({ cmd: "apply", id: target.dataset.plApply });
+      return;
+    }
+    if (target.dataset.plUp || target.dataset.plDown) {
+      var ids = S.playlist.ids.slice();
+      var index = parseInt(target.dataset.plUp || target.dataset.plDown, 10);
+      var swap = target.dataset.plUp ? index - 1 : index + 1;
+      if (swap < 0 || swap >= ids.length) return;
+      var tmp = ids[index];
+      ids[index] = ids[swap];
+      ids[swap] = tmp;
+      pushPlaylist({ ids: ids });
+    }
+  });
+
+  document.addEventListener("dblclick", function (event) {
+    var card = event.target.closest("[data-card]");
+    if (!card) return;
+    send({ cmd: "apply", id: card.dataset.card });
+  });
+
+  $("search").addEventListener("input", function (event) {
+    query = event.target.value.trim().toLowerCase();
+    renderContent();
+  });
+
+  $("btnPause").addEventListener("click", function () {
+    send({ cmd: "pause", value: !S.paused });
+  });
+
+  $("btnNext").addEventListener("click", function () {
+    send({ cmd: "next" });
+  });
+
+  $("railStatus").addEventListener("click", function () {
+    view = "settings";
+    renderAll();
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+      selectedId = S.current;
+      renderAll();
+    }
+  });
+
+  document.querySelector(".tb-buttons").addEventListener("click", function (event) {
+    var button = event.target.closest("[data-win]");
+    if (!button) return;
+    send({ cmd: button.dataset.win });
+  });
+
+  var titlebar = $("titlebar");
+  titlebar.addEventListener("pointerdown", function (event) {
+    if (event.target.closest("[data-win]")) return;
+    if (event.button !== 0) return;
+    send({ cmd: "drag" });
+  });
+  titlebar.addEventListener("dblclick", function (event) {
+    if (event.target.closest("[data-win]")) return;
+    send({ cmd: "maximize" });
+  });
+
+  // ------------------------------------------------------------------ boot
+
+  try {
+    var params = new URLSearchParams(location.search);
+    if (params.get("view")) view = params.get("view");
+    if (params.get("probe")) {
+      setTimeout(function () {
+        var r = document.getElementById("stage").getBoundingClientRect();
+        document.title = "stage " + Math.round(r.width) + "x" + Math.round(r.height) +
+          " side " + Math.round(document.getElementById("side").getBoundingClientRect().width);
+      }, 500);
+    }
+  } catch (e) { }
+
+  if (host) {
+    host.addEventListener("message", function (event) {
+      var message = event.data;
+      if (!message || !message.type) return;
+      if (message.type === "state") applyState(message);
+      else if (message.type === "status") applyStatus(message);
+      else if (message.type === "thumb") applyThumb(message);
+      else if (message.type === "toast") toast(message.text, message.level);
+    });
+    send({ cmd: "ready" });
+  } else {
+    // Opened outside the app (design check in a browser): show sample data.
+    applyState(mockState());
+    document.title = "企鹅壁纸 · 预览";
+  }
+
+  function mockState() {
+    function item(title, kind, origin, w, h) {
+      return {
+        id: "C:\\demo\\" + title, title: title, kind: kind,
+        kindLabel: kind === "video" ? "视频" : kind === "web" ? "网页" : "图片",
+        ext: kind === "video" ? "MP4" : kind === "web" ? "HTML" : "JPG",
+        origin: origin, w: w || 0, h: h || 0, size: 12.4, thumb: null,
+        src: null, folder: "C:\\demo\\" + title
+      };
+    }
+    return {
+      items: [
+        item("Gargantua 卡冈图雅黑洞", "video", "WE 工坊", 1920, 1080),
+        item("极光雪原", "web", "本地"),
+        item("深海光带", "web", "本地"),
+        item("雨窗城市", "web", "本地"),
+        item("夜空延时摄影", "video", "WE 工坊", 3840, 2160),
+        item("雪山晨光", "image", "本地", 5760, 3840),
+        item("Neon Drive", "video", "WE 工程", 1920, 1080),
+        item("湖面倒影", "image", "本地", 3840, 2160)
+      ],
+      current: "C:\\demo\\Gargantua 卡冈图雅黑洞",
+      paused: false,
+      playlist: { enabled: true, shuffle: false, interval: 600, ids: ["C:\\demo\\极光雪原", "C:\\demo\\雨窗城市"] },
+      settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: true },
+      status: { attached: true, surfaces: 1, render: "运行中", error: "ok", title: "Gargantua 卡冈图雅黑洞", paused: false, fps: 30 },
+      folders: [
+        { path: "E:\\penguin-wall2\\wallpapers", origin: "本地" },
+        { path: "D:\\steam\\steamapps\\workshop\\content\\431960", origin: "WE 工坊" }
+      ]
+    };
+  }
+})();

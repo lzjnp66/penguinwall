@@ -1,0 +1,51 @@
+using System;
+using System.Globalization;
+
+namespace PenguinWall
+{
+    internal sealed class Options
+    {
+        public int Fps = 30;
+        public bool Preview;
+        public bool NoDialog;
+        public bool NoTray;
+        public bool StartHidden;
+        public bool StartPaused;
+        public bool NoWallpaperEngineLibrary;
+        public string File;
+        public string Snapshot;
+        public string Shot;
+        public string UiShot;
+        public string EvalFile;
+        public string DesktopShot;
+        public int Seconds;
+        public string LogPath;
+
+        public static Options Parse(string[] args)
+        {
+            Options o = new Options();
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (a == "--fps" && i + 1 < args.Length) o.Fps = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                else if (a == "--seconds" && i + 1 < args.Length) o.Seconds = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                else if (a == "--file" && i + 1 < args.Length) o.File = args[++i];
+                else if (a == "--snapshot" && i + 1 < args.Length) o.Snapshot = args[++i];
+                else if (a == "--shot" && i + 1 < args.Length) o.Shot = args[++i];
+                else if (a == "--ui-shot" && i + 1 < args.Length) o.UiShot = args[++i];
+                else if (a == "--eval-file" && i + 1 < args.Length) o.EvalFile = args[++i];
+                else if (a == "--desktop-shot" && i + 1 < args.Length) o.DesktopShot = args[++i];
+                else if (a == "--log" && i + 1 < args.Length) o.LogPath = args[++i];
+                else if (a == "--paused") o.StartPaused = true;
+                else if (a == "--no-tray") o.NoTray = true;
+                else if (a == "--tray") o.StartHidden = true;
+                else if (a == "--no-dialog") o.NoDialog = true;
+                else if (a == "--window") o.Preview = true;
+                else if (a == "--no-we-library") o.NoWallpaperEngineLibrary = true;
+            }
+            if (o.Fps < 12) o.Fps = 12;
+            if (o.Fps > 144) o.Fps = 144;
+            return o;
+        }
+    }
+}

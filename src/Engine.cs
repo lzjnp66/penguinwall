@@ -1,0 +1,550 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Windows.Threading;
+using WF = System.Windows.Forms;
+
+namespace PenguinWall
+{
+    /// <summary>
+    /// The render core: one surface per monitor, the library, the playlist and the
+    /// "when may we burn GPU time" policy. Everything runs on the WPF dispatcher thread.
+    /// </summary>
+    internal sealed class Engine : IDisposable
+    {
+        private readonly Dispatcher _dispatcher;
+        private readonly List<Surface> _surfaces = new List<Surface>();
+        private readonly DispatcherTimer _housekeeping;
+        private readonly DispatcherTimer _cursor;
+        private readonly DispatcherTimer _thumbs;
+        private readonly Playlist _playlist;
+        private readonly List<string> _pendingThumbs = new List<string>();
+
+        private POINT _lastCursor;
+        private IntPtr _progman;
+        private IntPtr _host;
+        private bool _suspended;
+        private bool _reported;
+        private DateTime _lastAttempt = DateTime.MinValue;
+        private DateTime _lastSwitch = DateTime.MinValue;
+        private int _attempts;
+
+        public Engine(Dispatcher dispatcher, Settings config, Options options)
+        {
+            _dispatcher = dispatcher;
+            Config = config;
+            Options = options;
+            Fps = config.GetInt("fps", options.Fps);
+            if (Fps < 12) Fps = 12;
+            if (Fps > 144) Fps = 144;
+
+            PauseOnFullscreen = config.GetBool("pause_fullscreen", true);
+            PauseOnMaximized = config.GetBool("pause_maximized", false);
+
+            Folders = new List<LibraryFolder>();
+            BuildFolders();
+            Library.EnsureFolder(Library.DefaultFolder());
+
+            _playlist = new Playlist(config);
+            Items = new List<WallpaperItem>();
+
+            _housekeeping = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
+            _housekeeping.Interval = TimeSpan.FromSeconds(1);
+            _housekeeping.Tick += delegate { Housekeeping(); };
+
+            _cursor = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
+            _cursor.Interval = TimeSpan.FromMilliseconds(50);
+            _cursor.Tick += delegate { TrackCursor(); };
+
+            _thumbs = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
+            _thumbs.Interval = TimeSpan.FromMilliseconds(25);
+            _thumbs.Tick += delegate { PumpThumbnails(); };
+        }
+
+        public event Action Changed;          // library / selection / playlist changed
+        public event Action StatusChanged;    // render state changed
+        public event Action<WallpaperItem> ThumbReady;
+
+        public Settings Config { get; private set; }
+        public Options Options { get; private set; }
+        public List<WallpaperItem> Items { get; private set; }
+        public List<LibraryFolder> Folders { get; private set; }
+        public Playlist Playlist { get { return _playlist; } }
+        public string CurrentId { get; private set; }
+        public bool UserPaused { get; private set; }
+        public bool Attached { get { return _host != IntPtr.Zero && _surfaces.Count > 0; } }
+        public string AttachError { get { return DesktopHost.LastError; } }
+        public int SurfaceCount { get { return _surfaces.Count; } }
+        public int Fps { get; private set; }
+        public bool PauseOnFullscreen;
+        public bool PauseOnMaximized;
+
+        public WallpaperItem Current
+        {
+            get { return Find(CurrentId); }
+        }
+
+        public WallpaperItem Find(string id)
+        {
+            if (id == null) return null;
+            foreach (WallpaperItem item in Items)
+                if (string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase)) return item;
+            return null;
+        }
+
+        // ---------------------------------------------------------------- lifecycle
+
+        /// <summary>Re-reads the folder list from the ini (called after the user adds a folder).</summary>
+        public void RefreshFolders()
+        {
+            BuildFolders();
+            Rescan(true);
+        }
+
+        private void BuildFolders()
+        {
+            Folders.Clear();
+            Folders.Add(new LibraryFolder(Library.DefaultFolder(), "本地"));
+            foreach (string extra in Config.Get("folders", "").Split(';'))
+            {
+                string path = extra.Trim();
+                if (path.Length == 0) continue;
+                if (Directory.Exists(path)) Folders.Add(new LibraryFolder(path, "本地"));
+            }
+            if (!Options.NoWallpaperEngineLibrary)
+                foreach (LibraryFolder folder in Library.WallpaperEngineFolders()) Folders.Add(folder);
+        }
+
+        public void Start()
+        {
+            Rescan(false);
+            string wanted = Options.File ?? Config.Get("current", null);
+            WallpaperItem item = Find(wanted);
+            if (item == null && Items.Count > 0) item = Items[0];
+            CurrentId = item == null ? null : item.Id;
+
+            Rebuild();
+            if (Options.StartPaused)
+            {
+                UserPaused = true;
+                foreach (Surface s in _surfaces) s.Suspend("user");
+            }
+            _housekeeping.Start();
+            _cursor.Start();
+            _thumbs.Start();
+            _lastSwitch = DateTime.UtcNow;
+            Log.Write("engine: started, wallpaper=" + (CurrentId ?? "<built-in gradient>")
+                      + " fps=" + Fps + " playlist=" + (_playlist.Enabled ? "on" : "off"));
+        }
+
+        /// <summary>Reattach everything, e.g. after the user pressed "重试挂载".</summary>
+        public void RetryAttach()
+        {
+            Log.Write("engine: manual re-attach");
+            _reported = false;
+            _lastAttempt = DateTime.MinValue;
+            Rebuild();
+        }
+
+        private void Rebuild()
+        {
+            _lastAttempt = DateTime.UtcNow;
+            CloseSurfaces();
+
+            if (Options.Preview)
+            {
+                Log.Write("engine: preview mode, not touching the desktop");
+                return;
+            }
+
+            _progman = DesktopHost.Progman;
+            _host = DesktopHost.Attach();
+            if (_host == IntPtr.Zero)
+            {
+                RaiseStatus();
+                return;
+            }
+
+            POINT origin = DesktopHost.Origin(_host);
+            foreach (WF.Screen screen in WF.Screen.AllScreens)
+            {
+                try
+                {
+                    Surface surface = Surface.Create(_host, origin, screen, Fps);
+                    if (surface != null) _surfaces.Add(surface);
+                }
+                catch (Exception ex)
+                {
+                    DesktopHost.LastError = "建渲染窗口失败：" + ex.Message;
+                    Log.Write("create surface failed on " + screen.DeviceName + ": " + ex);
+                }
+            }
+            Log.Write("engine: rebuild, surfaces=" + _surfaces.Count);
+            _suspended = false;
+            ApplyAll();
+            Evaluate();
+            if (_surfaces.Count == 0) ReportFailure();
+            RaiseStatus();
+        }
+
+        /// <summary>Zero surfaces means the user sees nothing at all - say why, exactly once.</summary>
+        private void ReportFailure()
+        {
+            if (_reported) return;
+            _reported = true;
+            Log.Write("engine: no surface on the desktop (" + DesktopHost.LastError + ")");
+            if (Options.NoDialog) return;
+            try
+            {
+                System.Windows.MessageBox.Show(
+                    "没能把壁纸贴到桌面上。\r\n\r\n原因：" + DesktopHost.LastError +
+                    "\r\n\r\n控制面板里可以点「重试挂载」，程序也会每 5 秒自动重试。\r\n日志：" +
+                    (Log.Path ?? "penguin-wall.log"),
+                    "企鹅壁纸", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("dialog failed: " + ex.Message);
+            }
+        }
+
+        private void CloseSurfaces()
+        {
+            foreach (Surface surface in _surfaces) surface.Dispose();
+            _surfaces.Clear();
+        }
+
+        // ---------------------------------------------------------------- library
+
+        public void Rescan(bool notify)
+        {
+            string previous = CurrentId;
+            Items = Library.Scan(Folders);
+
+            // Playlist may reference wallpapers that were deleted: drop those entries.
+            _playlist.Prune(delegate(string id) { return Find(id) != null; });
+
+            if (CurrentId != null && Find(CurrentId) == null)
+            {
+                CurrentId = Items.Count > 0 ? Items[0].Id : null;
+                Log.Write("library: current wallpaper vanished, switching to " + CurrentId);
+            }
+            if (notify) Changed();
+
+            foreach (WallpaperItem item in Items)
+            {
+                if (item.Thumb == null && !_pendingThumbs.Contains(item.Id)) _pendingThumbs.Add(item.Id);
+            }
+            if (previous != null) { }
+        }
+
+        private void PumpThumbnails()
+        {
+            while (_pendingThumbs.Count > 0)
+            {
+                string id = _pendingThumbs[0];
+                _pendingThumbs.RemoveAt(0);
+                WallpaperItem item = Find(id);
+                if (item == null || item.Thumb != null) continue;
+
+                string source = item.PreviewPath;
+                item.Thumb = Thumbs.DataUri(source, 448);
+                if (ThumbReady != null) ThumbReady(item);
+                return; // one per tick keeps the UI honest
+            }
+            _thumbs.Stop();
+        }
+
+        public void EnsureThumbnails()
+        {
+            foreach (WallpaperItem item in Items)
+                if (item.Thumb == null && !_pendingThumbs.Contains(item.Id)) _pendingThumbs.Add(item.Id);
+            if (_pendingThumbs.Count > 0 && !_thumbs.IsEnabled) _thumbs.Start();
+        }
+
+        // ---------------------------------------------------------------- selection
+
+        public void Apply(string id, bool persist)
+        {
+            WallpaperItem item = Find(id);
+            if (item == null) return;
+            CurrentId = id;
+            Log.Write("engine: apply " + id);
+            if (persist)
+            {
+                Config.Set("current", id);
+                Config.Save();
+            }
+            ApplyAll();
+            _lastSwitch = DateTime.UtcNow;
+            Changed();
+            RaiseStatus();
+        }
+
+        public void Next()
+        {
+            WallpaperItem next = _playlist.Next(Find(CurrentId), Items);
+            if (next == null) return;
+            Apply(next.Id, true);
+        }
+
+        public void Previous()
+        {
+            WallpaperItem previous = _playlist.Previous(Find(CurrentId), Items);
+            if (previous == null) return;
+            Apply(previous.Id, true);
+        }
+
+        private void ApplyAll()
+        {
+            WallpaperItem item = Current;
+            foreach (Surface surface in _surfaces)
+            {
+                WallpaperSource source = WallpaperSource.Create(item, surface.StageWidth, surface.StageHeight, Fps);
+                surface.Load(source);
+            }
+        }
+
+        public void SetPaused(bool paused)
+        {
+            if (UserPaused == paused) return;
+            UserPaused = paused;
+            Log.Write(paused ? "engine: paused by user" : "engine: resumed by user");
+            Evaluate();
+            RaiseStatus();
+        }
+
+        public void SetFps(int fps)
+        {
+            if (fps < 12) fps = 12;
+            if (fps > 144) fps = 144;
+            Fps = fps;
+            Config.Set("fps", fps);
+            Config.Save();
+            // Frame rate is applied by the sources; reload so it takes effect immediately.
+            ApplyAll();
+            Changed();
+        }
+
+        public void SetPauseRules(bool fullscreen, bool maximized)
+        {
+            PauseOnFullscreen = fullscreen;
+            PauseOnMaximized = maximized;
+            Config.Set("pause_fullscreen", fullscreen);
+            Config.Set("pause_maximized", maximized);
+            Config.Save();
+            Evaluate();
+            Changed();
+        }
+
+        public void SavePlaylist(bool enabled, bool shuffle, int intervalSeconds, List<string> ids)
+        {
+            _playlist.Set(ids, enabled, shuffle, intervalSeconds);
+            _playlist.Save(Config);
+            _lastSwitch = DateTime.UtcNow;
+            Changed();
+        }
+
+        // ---------------------------------------------------------------- housekeeping
+
+        private void Housekeeping()
+        {
+            if (Options.Preview) return;
+
+            if (_host == IntPtr.Zero || !Native.IsWindow(_host)
+                || DesktopHost.Progman != _progman || _progman == IntPtr.Zero)
+            {
+                Log.Write("housekeeping: desktop host changed, re-attaching");
+                Rebuild();
+                return;
+            }
+
+            if (_surfaces.Count == 0)
+            {
+                if ((DateTime.UtcNow - _lastAttempt).TotalSeconds < 5) return;
+                _attempts++;
+                Log.Write("housekeeping: no surface, retry #" + _attempts);
+                Rebuild();
+                return;
+            }
+
+            Evaluate();
+            RotateIfDue();
+        }
+
+        private void RotateIfDue()
+        {
+            if (!_playlist.Enabled || UserPaused) return;
+            if (_playlist.IntervalSeconds <= 0) return;
+            if ((DateTime.UtcNow - _lastSwitch).TotalSeconds < _playlist.IntervalSeconds) return;
+            _lastSwitch = DateTime.UtcNow;
+            WallpaperItem next = _playlist.Next(Find(CurrentId), Items);
+            if (next == null) return;
+            Log.Write("playlist: rotating to " + next.Title);
+            Apply(next.Id, false);
+        }
+
+        public string SuspendReason = "none";
+
+        private void Evaluate()
+        {
+            if (Options.Preview) return;
+
+            bool suspend = UserPaused;
+            string reason = "user";
+
+            if (!suspend)
+            {
+                int state = Native.NotificationState();
+                if (state == Native.QUNS_RUNNING_D3D_FULL_SCREEN && PauseOnFullscreen)
+                {
+                    suspend = true;
+                    reason = "全屏程序";
+                }
+                else if (state == Native.QUNS_NOT_PRESENT)
+                {
+                    suspend = true;
+                    reason = "锁屏";
+                }
+                else if (PauseOnMaximized)
+                {
+                    IntPtr cover = CoveringForeground();
+                    if (cover != IntPtr.Zero)
+                    {
+                        suspend = true;
+                        reason = "被窗口遮住";
+                    }
+                }
+            }
+
+            if (suspend != _suspended)
+            {
+                _suspended = suspend;
+                SuspendReason = reason;
+                Log.Write(suspend ? "render off -> " + reason : "render on");
+                foreach (Surface surface in _surfaces)
+                {
+                    if (suspend)
+                    {
+                        if (!surface.Suspended) surface.Suspend(reason);
+                    }
+                    else
+                    {
+                        if (surface.Suspended) surface.Resume();
+                    }
+                }
+                RaiseStatus();
+            }
+        }
+
+        /// <summary>
+        /// Foreground window that covers a monitor almost completely. Only maximized windows
+        /// count: raw rectangle coverage alone produced false positives from the shell's
+        /// invisible XAML islands.
+        /// </summary>
+        private IntPtr CoveringForeground()
+        {
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg == IntPtr.Zero || fg == _host || fg == _progman) return IntPtr.Zero;
+            if (!Native.IsWindowVisible(fg)) return IntPtr.Zero;
+            if (Native.IsIconic(fg)) return IntPtr.Zero;
+            if (!Native.IsZoomed(fg)) return IntPtr.Zero;
+
+            string cls = Native.ClassOf(fg);
+            if (cls == "WorkerW" || cls == "Progman" || cls == "Shell_TrayWnd") return IntPtr.Zero;
+
+            uint pid;
+            Native.GetWindowThreadProcessId(fg, out pid);
+            if (pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id) return IntPtr.Zero;
+
+            RECT frame = Native.VisibleFrame(fg);
+            long area = (long)frame.Width * frame.Height;
+            if (area <= 0) return IntPtr.Zero;
+
+            foreach (WF.Screen screen in WF.Screen.AllScreens)
+            {
+                Rectangle b = screen.Bounds;
+                int left = Math.Max(frame.Left, b.Left);
+                int top = Math.Max(frame.Top, b.Top);
+                int right = Math.Min(frame.Right, b.Right);
+                int bottom = Math.Min(frame.Bottom, b.Bottom);
+                if (right <= left || bottom <= top) continue;
+                double covered = (double)(right - left) * (bottom - top) / ((double)b.Width * b.Height);
+                if (covered >= 0.92) return fg;
+            }
+            return IntPtr.Zero;
+        }
+
+        private void TrackCursor()
+        {
+            if (_suspended || _surfaces.Count == 0) return;
+            POINT p;
+            if (!Native.GetCursorPos(out p)) return;
+            if (p.X == _lastCursor.X && p.Y == _lastCursor.Y) return;
+            _lastCursor = p;
+
+            Point point = new Point(p.X, p.Y);
+            WF.Screen screen = WF.Screen.FromPoint(point);
+            foreach (Surface surface in _surfaces)
+            {
+                if (surface.Monitor == null || surface.Monitor.DeviceName != screen.DeviceName) continue;
+                Rectangle b = screen.Bounds;
+                double nx = (p.X - (b.X + b.Width / 2.0)) / (b.Width / 2.0);
+                double ny = (p.Y - (b.Y + b.Height / 2.0)) / (b.Height / 2.0);
+                if (nx > 1) nx = 1; else if (nx < -1) nx = -1;
+                if (ny > 1) ny = 1; else if (ny < -1) ny = -1;
+                surface.SetParallax(nx, ny);
+            }
+        }
+
+        // ---------------------------------------------------------------- diagnostics
+
+        public string RenderState
+        {
+            get
+            {
+                if (UserPaused) return "已暂停";
+                if (_suspended) return "暂停中 · " + SuspendReason;
+                return "运行中";
+            }
+        }
+
+        public void Snapshot(string path)
+        {
+            if (_surfaces.Count == 0)
+            {
+                Log.Write("snapshot: no surface to capture");
+                return;
+            }
+            for (int i = 0; i < _surfaces.Count; i++)
+            {
+                string target = i == 0 ? path : path.Replace(".png", "-" + i + ".png");
+                _surfaces[i].SaveSnapshot(target);
+            }
+        }
+
+        public void RaiseStatus()
+        {
+            if (StatusChanged != null) StatusChanged();
+        }
+
+        public void RaiseChanged()
+        {
+            if (Changed != null) Changed();
+        }
+
+        public void Dispose()
+        {
+            _housekeeping.Stop();
+            _cursor.Stop();
+            _thumbs.Stop();
+            CloseSurfaces();
+            if (_host != IntPtr.Zero)
+            {
+                Native.RedrawWindow(_host, IntPtr.Zero, IntPtr.Zero,
+                    Native.RDW_INVALIDATE | Native.RDW_ALLCHILDREN | Native.RDW_UPDATENOW);
+            }
+        }
+    }
+}

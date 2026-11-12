@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>企鹅壁纸</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="shell">
+
+  <div class="titlebar" id="titlebar">
+    <div class="tb-left">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="16.5" rx="9" ry="10" fill="#22304c"/><ellipse cx="16" cy="18" rx="5.6" ry="6.4" fill="#eef4fb"/><circle cx="13.4" cy="12.6" r="1.1" fill="#0c1018"/><circle cx="18.6" cy="12.6" r="1.1" fill="#0c1018"/><path d="M16 14.6 L18 16 L16 16.9 L14 16 Z" fill="#f6b24a"/></svg>
+      <span>企鹅壁纸</span>
+    </div>
+    <div class="tb-buttons">
+      <button class="winbtn" data-win="min" title="最小化"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+      <button class="winbtn" data-win="max" id="winMax" title="最大化"><svg viewBox="0 0 12 12"><rect x="2.4" y="2.4" width="7.2" height="7.2" rx="1.2"/></svg></button>
+      <button class="winbtn close" data-win="close" title="隐藏到托盘"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+    </div>
+  </div>
+
+<div class="app" id="app">
+
+  <!-- ------------------------------------------------------------- rail -->
+  <nav class="rail">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <defs>
+          <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#1b2a4a"/><stop offset="1" stop-color="#0a0e18"/>
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="32" height="32" rx="9" fill="url(#bg)"/>
+        <ellipse cx="16" cy="16.5" rx="9" ry="10" fill="#1e2e4a"/>
+        <ellipse cx="16" cy="18" rx="5.6" ry="6.4" fill="#eef4fb"/>
+        <circle cx="13.4" cy="12.6" r="1.1" fill="#0c1018"/>
+        <circle cx="18.6" cy="12.6" r="1.1" fill="#0c1018"/>
+        <path d="M16 14.6 L18 16 L16 16.9 L14 16 Z" fill="#f6b24a"/>
+      </svg>
+    </div>
+
+    <button class="nav active" data-view="library">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>
+      <span>库</span>
+    </button>
+    <button class="nav" data-view="playlist">
+      <svg viewBox="0 0 24 24"><path d="M4 6h12M4 12h12M4 18h8"/><circle cx="18.5" cy="17" r="2.5"/><path d="M21 17V9"/></svg>
+      <span>播放列表</span>
+    </button>
+    <button class="nav" data-view="settings">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M4.5 12H2.1M21.9 12h-2.4M6.7 6.7 5 5M19 19l-1.7-1.7M6.7 17.3 5 19M19 5l-1.7 1.7"/></svg>
+      <span>设置</span>
+    </button>
+
+    <div class="rail-status" id="railStatus" title="点击查看详情">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusText">连接中</span>
+    </div>
+  </nav>
+
+  <!-- ------------------------------------------------------------- main -->
+  <main class="main">
+    <header class="header">
+      <div class="titles">
+        <h1 id="viewTitle">库</h1>
+        <p id="viewSub">把壁纸贴到桌面图标层下面</p>
+      </div>
+      <div class="tools">
+        <label class="search">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <input id="search" type="search" placeholder="搜索壁纸…" autocomplete="off">
+        </label>
+        <button class="btn ghost icon" id="btnPause" title="暂停 / 继续">
+          <svg viewBox="0 0 24 24" id="pauseIcon"><path d="M9 5v14M15 5v14"/></svg>
+        </button>
+        <button class="btn ghost icon" id="btnNext" title="下一张">
+          <svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7z"/><path d="M18 5v14"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="content" id="content"></section>
+  </main>
+
+  <!-- ------------------------------------------------------------- preview -->
+  <aside class="side" id="side">
+    <div class="side-empty">
+      <div class="empty-art"></div>
+      <p>选一张壁纸看详情</p>
+      <span>双击卡片直接应用到桌面</span>
+    </div>
+    <div class="side-body" id="sideBody" hidden>
+      <div class="stage" id="stage"></div>
+      <div class="side-scroll">
+        <h2 id="pvTitle">—</h2>
+        <div class="chips" id="pvChips"></div>
+        <div class="actions">
+          <button class="btn primary" id="btnApply">应用到桌面</button>
+          <button class="btn ghost" id="btnOpenFolder" title="打开所在文件夹">
+            <svg viewBox="0 0 24 24"><path d="M3 7.5h6l2 2.5h10v9.5H3z"/></svg>
+          </button>
+        </div>
+        <dl class="facts" id="pvFacts"></dl>
+        <p class="hint" id="pvHint"></p>
+      </div>
+    </div>
+  </aside>
+</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
