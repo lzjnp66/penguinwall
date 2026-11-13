@@ -125,6 +125,15 @@ namespace PenguinWall
         [DllImport("user32.dll")]
         public static extern bool GetCursorPos(out POINT lpPoint);
 
+        /// <summary>High bit set while the virtual key is held - used to read the mouse buttons
+        /// without owning a window that owns the mouse.</summary>
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int vKey);
+
+        public const int VK_LBUTTON = 0x01;
+        public const int VK_RBUTTON = 0x02;
+        public const int VK_MBUTTON = 0x04;
+
         [DllImport("user32.dll")]
         public static extern bool IsWindow(IntPtr hWnd);
 

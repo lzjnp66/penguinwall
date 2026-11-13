@@ -301,7 +301,8 @@ namespace PenguinWall
             WallpaperItem item = Current;
             foreach (Surface surface in _surfaces)
             {
-                WallpaperSource source = WallpaperSource.Create(item, surface.StageWidth, surface.StageHeight, Fps);
+                WallpaperSource source = WallpaperSource.Create(item, surface.StageWidth, surface.StageHeight, Fps,
+                    surface.Monitor == null ? new System.Drawing.Rectangle(0, 0, 1, 1) : surface.Monitor.Bounds);
                 surface.Load(source);
             }
         }

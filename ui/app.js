@@ -99,7 +99,7 @@
   }
 
   function kindsOf(items) {
-    var map = { all: 0, video: 0, web: 0, image: 0 };
+    var map = { all: 0, video: 0, web: 0, image: 0, scene: 0 };
     items.forEach(function (item) { map.all++; map[item.kind] = (map[item.kind] || 0) + 1; });
     return map;
   }
@@ -185,7 +185,8 @@
   function renderLibrary() {
     var counts = kindsOf(S.items);
     var chips = [["all", "全部", counts.all], ["video", "视频", counts.video || 0],
-                 ["web", "网页", counts.web || 0], ["image", "图片", counts.image || 0]];
+                 ["web", "网页", counts.web || 0], ["image", "图片", counts.image || 0],
+                 ["scene", "场景", counts.scene || 0]];
     var list = visibleItems();
 
     var html = '<div class="filters">';
@@ -381,6 +382,10 @@
       tag = "网页预览";
     } else if (item.kind === "image" && item.src) {
       media += '<img src="' + esc(item.src) + '" alt="">';
+    } else if (item.kind === "scene" && item.src) {
+      // scenes get their author-published preview: a looping GIF or a still
+      media += '<img src="' + esc(item.src) + '" alt="">';
+      tag = "场景预览";
     } else if (item.thumb) {
       media += '<img src="' + item.thumb + '" alt="">';
     } else {
@@ -437,10 +442,12 @@
     }).join("");
 
     $("pvHint").textContent = item.kind === "web"
-      ? "网页壁纸会整页渲染在图标下面，CSS 动画、Canvas、WebGL 都能跑。"
+      ? "网页壁纸会整页渲染在图标下面，CSS 动画、Canvas、WebGL 都能跑；鼠标位置会实时送进页面，所以跟随鼠标的互动效果是活的（页面拿不到的是键盘输入）。"
       : item.kind === "video"
         ? "视频静音循环播放，解码走系统 Media Foundation（H.264 的 mp4 最稳）。"
-        : "图片会加一层很慢的推拉，桌面不会像死图一样钉住。";
+        : item.kind === "scene"
+          ? "场景类（.pkg）是 Wallpaper Engine 自己的引擎产物，这里跑不了它的着色器和粒子；桌面显示的是作者随包发布的预览图（多数是循环 GIF）。"
+          : "图片会加一层很慢的推拉，桌面不会像死图一样钉住。";
   }
 
   // ------------------------------------------------------------------ render

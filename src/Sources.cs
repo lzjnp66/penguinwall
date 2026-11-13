@@ -29,15 +29,17 @@ namespace PenguinWall
         }
 
         /// <summary>Never returns null: any failure falls back to the built-in animated gradient.</summary>
-        public static WallpaperSource Create(WallpaperItem item, double width, double height, int fps)
+        public static WallpaperSource Create(WallpaperItem item, double width, double height, int fps,
+                                             System.Drawing.Rectangle bounds)
         {
             if (item == null) return new GradientWallpaper(width, height, fps);
             try
             {
                 switch (item.Kind)
                 {
-                    case WallpaperKind.Web: return new WebWallpaper(item.MediaPath, width, height);
+                    case WallpaperKind.Web: return new WebWallpaper(item.MediaPath, width, height, bounds);
                     case WallpaperKind.Video: return new VideoWallpaper(item.MediaPath, width, height);
+                    case WallpaperKind.Scene: return SceneSource(item, width, height, fps, bounds);
                     default: return new ImageWallpaper(item.MediaPath, width, height);
                 }
             }
@@ -46,6 +48,56 @@ namespace PenguinWall
                 Log.Write("source: cannot play " + item.MediaPath + ": " + ex.Message);
             }
             return new GradientWallpaper(width, height, fps);
+        }
+
+        /// <summary>
+        /// A WE scene (.pkg) cannot be played here: the package holds Wallpaper Engine's own
+        /// compiled effects and shaders, not something another engine can interpret. What it does
+        /// hold is the author's preview - a looping GIF for most workshop items, a still image
+        /// otherwise - so that is what we show.
+        /// </summary>
+        private static WallpaperSource SceneSource(WallpaperItem item, double width, double height,
+                                                   int fps, System.Drawing.Rectangle bounds)
+        {
+            string path = item.MediaPath;
+            if (!string.IsNullOrEmpty(path) && path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+                return new WebWallpaper(GifDocument(path), width, height, bounds);
+            if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                return new ImageWallpaper(path, width, height);
+            return new GradientWallpaper(width, height, fps);
+        }
+
+        /// <summary>A GIF only fills the screen through a page: Chromium would letterbox the raw
+        /// file at its natural size.</summary>
+        private static string GifDocument(string gif)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "penguin-wall");
+            string file = Path.Combine(dir, "scene-" + ShortHash(gif) + ".html");
+            string html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>" +
+                          "html,body{margin:0;height:100%;background:#000;overflow:hidden}" +
+                          "img{width:100%;height:100%;object-fit:cover;display:block}" +
+                          "</style></head><body><img src=\"" + new Uri(gif).AbsoluteUri + "\"></body></html>";
+            try
+            {
+                Directory.CreateDirectory(dir);
+                if (!File.Exists(file)) File.WriteAllText(file, html, new System.Text.UTF8Encoding(false));
+            }
+            catch (Exception ex)
+            {
+                Log.Write("scene: cannot write " + file + ": " + ex.Message);
+            }
+            return file;
+        }
+
+        private static string ShortHash(string text)
+        {
+            uint hash = 2166136261;
+            foreach (char c in text)
+            {
+                hash ^= c;
+                hash *= 16777619;
+            }
+            return hash.ToString("x8");
         }
     }
 
@@ -223,13 +275,15 @@ namespace PenguinWall
         private readonly Canvas _canvas;
         private readonly WebView2 _view;
         private readonly Uri _uri;
+        private readonly System.Drawing.Rectangle _bounds;
         private bool _initialising;
         private bool _ready;
         private bool _visible = true;
 
-        public WebWallpaper(string path, double width, double height)
+        public WebWallpaper(string path, double width, double height, System.Drawing.Rectangle bounds)
         {
             _uri = new Uri(path, UriKind.Absolute);
+            _bounds = bounds;
 
             _view = new WebView2();
             _view.Width = width;
@@ -272,9 +326,13 @@ namespace PenguinWall
                     Log.Write("web: process failed (" + e.ProcessFailedKind + ") for " + _uri);
                 };
 
+                // Runs in every document this view loads, before the page's own scripts.
+                await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(Bridge);
+
                 _view.CoreWebView2.Navigate(_uri.AbsoluteUri);
                 _ready = true;
                 if (!_visible) _view.Visibility = Visibility.Collapsed;
+                Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
                 Log.Write("web: " + _uri);
             }
             catch (Exception ex)
@@ -304,20 +362,65 @@ namespace PenguinWall
         public override void Suspend()
         {
             _visible = false;
-            if (_ready) _view.Visibility = Visibility.Collapsed;
+            if (_ready)
+            {
+                _view.Visibility = Visibility.Collapsed;
+                Pointer.Detach(_view.CoreWebView2);
+            }
         }
 
         public override void Resume()
         {
             _visible = true;
-            if (_ready) _view.Visibility = Visibility.Visible;
+            if (_ready)
+            {
+                _view.Visibility = Visibility.Visible;
+                Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
+            }
         }
 
         public override void Dispose()
         {
-            try { _view.Dispose(); }
+            try
+            {
+                if (_ready) Pointer.Detach(_view.CoreWebView2);
+                _view.Dispose();
+            }
             catch (Exception) { }
         }
+
+        /// <summary>
+        /// Re-dispatches the forwarded cursor as ordinary DOM events, so a workshop wallpaper
+        /// written against document/window mouse listeners reacts without knowing about us.
+        /// </summary>
+        private const string Bridge = @"
+(function () {
+  if (window.__penguinBridge) return;
+  window.__penguinBridge = true;
+  var lastX = null, lastY = null, lastButtons = 0;
+  function hit(x, y) { return document.elementFromPoint(x, y) || document.body || document.documentElement; }
+  function fire(type, x, y, buttons) {
+    var el = hit(x, y);
+    if (!el) return;
+    var opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y,
+                 button: 0, buttons: buttons || 0 };
+    try { el.dispatchEvent(new MouseEvent(type, opts)); } catch (e) { }
+    window.__penguinMouse = { x: x, y: y, buttons: buttons || 0 };
+  }
+  function handle(m) {
+    if (!m || m.type !== 'penguin-mouse') return;
+    var x = m.x, y = m.y, b = m.buttons || 0;
+    if (x !== lastX || y !== lastY) fire('mousemove', x, y, b);
+    if ((b & 1) && !(lastButtons & 1)) fire('mousedown', x, y, b);
+    if (!(b & 1) && (lastButtons & 1)) { fire('mouseup', x, y, b); fire('click', x, y, b); }
+    lastX = x; lastY = y; lastButtons = b;
+  }
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', function (e) { handle(e.data); });
+  }
+  // Small public surface so a page can poll instead of listening for events.
+  window.wallpaperMouse = { position: function () { return window.__penguinMouse || null; } };
+})();";
     }
 
     // ------------------------------------------------------------------ fallback

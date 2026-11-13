@@ -46,12 +46,35 @@
 
 ## 壁纸类型
 
+| 类型 | 能不能跑 | 说明 |
+| --- | --- | --- |
+| 视频（MP4 / WebM / MKV …） | ✅ | 走 WPF `MediaElement`（Media Foundation），静音循环 |
+| 网页（HTML） | ✅ | 整页跑在 WebView2 里，CSS 动画 / Canvas / WebGL 都行 |
+| 图片（JPG / PNG / BMP / WebP / TIF） | ✅ | 加一层很慢的推拉，避免桌面像死图 |
+| **场景（`.pkg`）** | ⚠️ 只能放预览 | 见下 |
+
+### 网页壁纸的鼠标互动
+
+桌面壁纸层在图标后面，收不到真实鼠标消息。所以内核以 25 Hz 轮询 `GetCursorPos` + 三个按键状态（`Pointer.cs`），把坐标和按键边沿 `PostWebMessageAsJson` 送进页面；每个文档创建时注入一段 bridge 脚本（`Sources.cs` 里的 `Bridge`），把它重新派发成普通的 `mousemove` / `mousedown` / `mouseup` / `click` 事件。工坊里那些用 `document.addEventListener('mousemove', ...)` 写的跟随鼠标壁纸，不需要改一行代码就能活。
+
+- 坐标换算：屏幕物理像素 → 该显示器的 DIP → 页面 CSS 像素（页面和桌面分辨率按 125% 缩放时也对得上）
+- 另外暴露了 `window.wallpaperMouse.position()` 供页面主动查询
+- 页面切到后台（壁纸暂停 / 被全屏程序遮挡）时自动 detach，不再推送
+- **没有**实现的：键盘输入、滚轮、多点触控 —— 这些 WE 有，这里暂时没有
+
+### 场景（.pkg）为什么只能放预览
+
+`.pkg` 是 Wallpaper Engine 自己的引擎产物：里面是它编译好的着色器、粒子系统、材质和场景图，只有 WE 的 DirectX 引擎能解释；换个程序想"播放"它，等于重写 WE 的整套特效管线。
+
+能拿到的部分是**作者随包发布的预览图**：本机 13 个场景工程里 9 个带 `preview.gif`（循环动画），其余是 `preview.jpg`。所以场景壁纸现在会进库、会显示在桌面上——GIF 用 WebView2 播放（`Sources.SceneSource` 生成一个 `object-fit: cover` 的临时文档），静态图走图片源。界面上标 `场景 · 预览`、扩展名显示 `PKG`，避免和真渲染混淆。
+
+
 | 类型 | 认什么 | 怎么渲染 |
 | --- | --- | --- |
 | 图片 | `.jpg .jpeg .png .bmp .webp .tif .tiff` | WPF `Image` + 70 秒一轮的极慢推拉 |
 | 视频 | `.mp4 .m4v .webm .mkv .avi .mov .wmv` | `MediaElement` 静音循环，解码走系统 Media Foundation（H.264 mp4 最稳） |
 | 网页 | `.html` / `index.html` | WebView2（系统自带 Edge 运行时），CSS/Canvas/WebGL 都能跑 |
-| WE 工程 | 文件夹里有 `project.json` | 读 `title`/`file`/`preview`，`type: scene`（`.pkg`）明确跳过并在日志里记一行 |
+| WE 工程 | 文件夹里有 `project.json` | 读 `title`/`file`/`preview`；`type: scene` 走 `preview.gif` / `preview.jpg` |
 
 自带三张动态壁纸（全部离线 Canvas，不联网、无外部资源）：`极光雪原`、`深海光带`、`雨窗城市`。
 
@@ -70,7 +93,8 @@ penguin-wall2/
     Engine.cs            每屏一块表面 + 库 + 播放列表 + 暂停策略 + 守夜定时器
     Surface.cs           一块屏幕的渲染窗口（HwndSource）
     DesktopHost.cs       找 WorkerW、SetParent、失败原因翻译成人话
-    Sources.cs           图片 / 视频 / 网页 / 兜底渐变
+    Sources.cs           图片 / 视频 / 网页 / 场景预览 / 兜底渐变，含注入给网页的鼠标 bridge
+    Pointer.cs           全局光标轮询 → 把鼠标位置和按键送进网页壁纸
     Library.cs           扫描目录、解析 project.json、找 Steam 工坊与工程
     Playlist.cs          轮换顺序、随机、间隔
     Thumbs.cs            预览图 → JPEG data URI
@@ -176,9 +200,10 @@ build.cmd
 
 ## 已知限制
 
-- **不支持 WE 的 `scene` 类型**（`.pkg` 场景包需要 WE 自己的着色器引擎），日志里会逐条记 `skipping scene project`。
+- **场景（`.pkg`）不是真渲染**：只播放作者随包发布的 `preview.gif` / `preview.jpg`。真渲染要重写 WE 的着色器与粒子管线，见上面「场景（.pkg）为什么只能放预览」。
+- **网页壁纸拿不到键盘和滚轮**：鼠标位置与左/右/中键有，键盘、滚轮、触控没有。
 - 多屏只支持「所有屏幕同一张壁纸」；没有按显示器分别设置，也没有按电源/电池切换画质。
 - 工坊只读：不会下载/订阅，只扫描本机已经装好的内容。
 - 没有 `preview.jpg` 的**本地视频**只能显示占位图（工坊项目和图片都正常）。选中后右侧仍然实时播放。
-- 没有音频可视化、没有鼠标交互壁纸、没有属性面板（WE 的 `general.properties` 忽略）。
+- 没有音频可视化、没有属性面板（WE 的 `general.properties` 忽略）。
 - 不支持自动更新、没有安装包；升级就是换掉这个文件夹里的 exe 和 ui。
