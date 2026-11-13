@@ -1,5 +1,4 @@
 using System;
-using System.Windows;
 using WF = System.Windows.Forms;
 
 namespace PenguinWall
@@ -17,12 +16,7 @@ namespace PenguinWall
 
             WF.ContextMenuStrip menu = new WF.ContextMenuStrip();
             WF.ToolStripMenuItem panel = new WF.ToolStripMenuItem("打开控制面板");
-            panel.Click += delegate
-            {
-                window.Show();
-                if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
-                window.Activate();
-            };
+            panel.Click += delegate { window.Raise(); };
             menu.Items.Add(panel);
 
             WF.ToolStripMenuItem pause = new WF.ToolStripMenuItem("暂停渲染");
@@ -48,11 +42,7 @@ namespace PenguinWall
             menu.Items.Add(exit);
 
             _icon.ContextMenuStrip = menu;
-            _icon.DoubleClick += delegate
-            {
-                window.Show();
-                window.Activate();
-            };
+            _icon.DoubleClick += delegate { window.Raise(); };
             _icon.Visible = true;
 
             engine.StatusChanged += delegate

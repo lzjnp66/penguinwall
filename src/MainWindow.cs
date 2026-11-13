@@ -149,6 +149,33 @@ namespace PenguinWall
             Close();
         }
 
+        /// <summary>
+        /// Restores and brings the panel to the front. Windows only grants SetForegroundWindow to
+        /// a process the user just clicked in, so a panel opened from the tray - and in
+        /// particular one restored from the minimised state our own title bar button creates -
+        /// stayed behind the window the user was working in. The topmost flip is the one raise
+        /// that goes through regardless, and it leaves the panel a normal window.
+        /// </summary>
+        public void Raise()
+        {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Show();
+            try
+            {
+                IntPtr handle = new WindowInteropHelper(this).Handle;
+                Native.SetWindowPos(handle, Native.HWND_TOPMOST, 0, 0, 0, 0,
+                    Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_SHOWWINDOW);
+                Native.SetWindowPos(handle, Native.HWND_NOTOPMOST, 0, 0, 0, 0,
+                    Native.SWP_NOMOVE | Native.SWP_NOSIZE);
+                Native.SetForegroundWindow(handle);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("window: raise failed: " + ex.Message);
+            }
+            Activate();
+        }
+
         // ---------------------------------------------------------------- webview
 
         private async void InitializeWebView()
@@ -678,7 +705,7 @@ namespace PenguinWall
                 IntPtr handle = new WindowInteropHelper(this).Handle;
                 // The screen copy needs the panel on top: raise it, give DWM a moment to
                 // compose, then grab the very same rectangle.
-                Native.SetWindowPos(handle, new IntPtr(-1) /* HWND_TOPMOST */, 0, 0, 0, 0,
+                Native.SetWindowPos(handle, Native.HWND_TOPMOST, 0, 0, 0, 0,
                     Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_SHOWWINDOW);
                 Native.SetForegroundWindow(handle);
                 System.Threading.Thread.Sleep(450);
@@ -696,7 +723,7 @@ namespace PenguinWall
                     bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
                 }
 
-                Native.SetWindowPos(handle, new IntPtr(-2) /* HWND_NOTOPMOST */, 0, 0, 0, 0,
+                Native.SetWindowPos(handle, Native.HWND_NOTOPMOST, 0, 0, 0, 0,
                     Native.SWP_NOMOVE | Native.SWP_NOSIZE);
                 Log.Write("ui: window captured -> " + path + " (" + width + "x" + height + ")");
                 return true;

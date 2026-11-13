@@ -390,31 +390,115 @@ namespace PenguinWall
         }
 
         /// <summary>
-        /// Re-dispatches the forwarded cursor as ordinary DOM events, so a workshop wallpaper
-        /// written against document/window mouse listeners reacts without knowing about us.
+        /// Re-dispatches the forwarded cursor as the event sequence a real mouse produces: the
+        /// Pointer Event first and the mouse event it stands for. Contemporary workshop
+        /// wallpapers listen to pointer events - the pond here feeds its fish from the canvas's
+        /// own 'pointerdown' - and a dispatched MouseEvent never produces one, so mouse events
+        /// alone left every interactive wallpaper dead to clicks.
         /// </summary>
         private const string Bridge = @"
 (function () {
   if (window.__penguinBridge) return;
   window.__penguinBridge = true;
-  var lastX = null, lastY = null, lastButtons = 0;
-  function hit(x, y) { return document.elementFromPoint(x, y) || document.body || document.documentElement; }
-  function fire(type, x, y, buttons) {
+
+  var POINTER_ID = 1;
+  var lastX = null, lastY = null, lastButtons = 0, hot = null, downEl = null;
+
+  // A page that grabs the pointer would otherwise abort its own handler on our synthetic id.
+  try {
+    var capture = Element.prototype.setPointerCapture;
+    Element.prototype.setPointerCapture = function (id) {
+      try { capture.call(this, id); } catch (e) { }
+    };
+    var release = Element.prototype.releasePointerCapture;
+    Element.prototype.releasePointerCapture = function (id) {
+      try { release.call(this, id); } catch (e) { }
+    };
+  } catch (e) { }
+
+  function hit(x, y) {
+    return document.elementFromPoint(x, y) || document.body || document.documentElement;
+  }
+
+  function shared(x, y, buttons, button) {
+    return { bubbles: true, cancelable: true, composed: true, view: window,
+             clientX: x, clientY: y, screenX: x, screenY: y,
+             button: button || 0, buttons: buttons || 0 };
+  }
+
+  function pointer(type, el, x, y, buttons, button, down, bubbles) {
+    if (!el) return;
+    var o = shared(x, y, buttons, button);
+    o.bubbles = bubbles !== false;
+    o.pointerId = POINTER_ID;
+    o.pointerType = 'mouse';
+    o.isPrimary = true;
+    o.width = 1;
+    o.height = 1;
+    o.pressure = down ? 0.5 : 0;
+    o.tiltX = 0;
+    o.tiltY = 0;
+    try { el.dispatchEvent(new PointerEvent(type, o)); } catch (e) { }
+  }
+
+  function mouse(type, el, x, y, buttons, button) {
+    if (!el) return;
+    try { el.dispatchEvent(new MouseEvent(type, shared(x, y, buttons, button))); } catch (e) { }
+  }
+
+  // Hover transitions, so a page that reveals its controls on pointerover still sees them.
+  function hover(el, x, y, buttons) {
+    if (el === hot) return;
+    if (hot) {
+      pointer('pointerout', hot, x, y, 0, 0, false);
+      pointer('pointerleave', hot, x, y, 0, 0, false, false);
+      mouse('mouseout', hot, x, y, 0, 0);
+    }
+    hot = el;
+    if (!el) return;
+    pointer('pointerover', el, x, y, buttons, 0, false);
+    pointer('pointerenter', el, x, y, buttons, 0, false, false);
+    mouse('mouseover', el, x, y, buttons, 0);
+  }
+
+  function step(kind, x, y, buttons, button) {
     var el = hit(x, y);
     if (!el) return;
-    var opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y,
-                 button: 0, buttons: buttons || 0 };
-    try { el.dispatchEvent(new MouseEvent(type, opts)); } catch (e) { }
+    hover(el, x, y, buttons);
+    if (kind === 'move') {
+      pointer('pointermove', el, x, y, buttons, 0, false);
+      mouse('mousemove', el, x, y, buttons, 0);
+    } else if (kind === 'down') {
+      downEl = el;
+      pointer('pointerdown', el, x, y, buttons, button, true);
+      mouse('mousedown', el, x, y, buttons, button);
+    } else {
+      pointer('pointerup', el, x, y, buttons, button, false);
+      mouse('mouseup', el, x, y, buttons, button);
+      // Only one click, and only when press and release stayed on the same element - a drag
+      // across the desktop must not read as a click. Chromium's own click is a PointerEvent.
+      if (downEl && (el === downEl || (el.contains && el.contains(downEl)))) {
+        pointer('click', el, x, y, buttons, button, false);
+      }
+      downEl = null;
+    }
     window.__penguinMouse = { x: x, y: y, buttons: buttons || 0 };
   }
+
+  var BUTTONS = [{ mask: 1, button: 0 }, { mask: 2, button: 2 }, { mask: 4, button: 1 }];
+
   function handle(m) {
     if (!m || m.type !== 'penguin-mouse') return;
     var x = m.x, y = m.y, b = m.buttons || 0;
-    if (x !== lastX || y !== lastY) fire('mousemove', x, y, b);
-    if ((b & 1) && !(lastButtons & 1)) fire('mousedown', x, y, b);
-    if (!(b & 1) && (lastButtons & 1)) { fire('mouseup', x, y, b); fire('click', x, y, b); }
+    if (x !== lastX || y !== lastY) step('move', x, y, b, 0);
+    for (var i = 0; i < BUTTONS.length; i++) {
+      var bit = BUTTONS[i];
+      if ((b & bit.mask) && !(lastButtons & bit.mask)) step('down', x, y, b, bit.button);
+      else if (!(b & bit.mask) && (lastButtons & bit.mask)) step('up', x, y, b & ~bit.mask, bit.button);
+    }
     lastX = x; lastY = y; lastButtons = b;
   }
+
   if (window.chrome && window.chrome.webview) {
     window.chrome.webview.addEventListener('message', function (e) { handle(e.data); });
   }

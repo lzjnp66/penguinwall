@@ -52,6 +52,12 @@ echo BUILD OK -^> %ROOT%bin\penguin-wall.exe
 
 if not exist "%DEPLOY%" mkdir "%DEPLOY%"
 copy /y "%ROOT%bin\penguin-wall.exe" "%DEPLOY%\" >nul
+if errorlevel 1 (
+  echo DEPLOY FAILED: %DEPLOY%\penguin-wall.exe is in use.
+  echo Right click the penguin in the tray, choose Quit, then run build.cmd again.
+  echo The copy in bin\ is fine - only this folder could not be updated.
+  exit /b 1
+)
 copy /y "%ROOT%bin\*.dll" "%DEPLOY%\" >nul
 if exist "%ROOT%bin\README.md" copy /y "%ROOT%bin\README.md" "%DEPLOY%\README.md" >nul
 if exist "%ROOT%bin\ui" xcopy /y /q /e "%ROOT%bin\ui\*" "%DEPLOY%\ui\" >nul
