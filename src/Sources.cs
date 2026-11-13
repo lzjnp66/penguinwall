@@ -16,6 +16,12 @@ namespace PenguinWall
     {
         public UIElement Visual { get; protected set; }
 
+        /// <summary>
+        /// A page asked for the top layer (open = true) or gave it back. The desktop host answers
+        /// whether it could honour that; only a web source ever calls it.
+        /// </summary>
+        public Func<bool, bool> Overlay;
+
         public abstract void Start();
         public abstract void Suspend();
         public abstract void Resume();
@@ -329,6 +335,10 @@ namespace PenguinWall
                 // Runs in every document this view loads, before the page's own scripts.
                 await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(Bridge);
 
+                // The page tells us when it wants the top layer (a dialog, a fullscreen card):
+                // the wallpaper layer itself is always behind the desktop icons.
+                _view.CoreWebView2.WebMessageReceived += OnPageMessage;
+
                 _view.CoreWebView2.Navigate(_uri.AbsoluteUri);
                 _ready = true;
                 if (!_visible) _view.Visibility = Visibility.Collapsed;
@@ -338,6 +348,32 @@ namespace PenguinWall
             catch (Exception ex)
             {
                 Log.Write("web: cannot start WebView2 for " + _uri + ": " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// The page's overlay report. While it wants the top layer the surface is lifted above
+        /// the desktop icons and stops receiving the synthetic cursor - the real mouse reaches it
+        /// there, which is what makes a dialog's own buttons work.
+        /// </summary>
+        private void OnPageMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            string text;
+            try { text = e.TryGetWebMessageAsString(); }
+            catch (Exception) { return; }
+            if (string.IsNullOrEmpty(text)) return;
+            if (text.IndexOf("penguin-overlay", StringComparison.Ordinal) < 0) return;
+
+            bool open = text.IndexOf("\"open\":true", StringComparison.Ordinal) >= 0;
+            Func<bool, bool> handler = Overlay;
+            bool honoured = handler != null && handler(open);
+            Log.Write("web: page " + (open ? "wants" : "left") + " the top layer"
+                      + (honoured ? "" : " (host could not move the surface)") + " for " + _uri);
+
+            if (honoured)
+            {
+                if (open) Pointer.Detach(_view.CoreWebView2);
+                else if (_visible) Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
             }
         }
 
@@ -504,6 +540,69 @@ namespace PenguinWall
   }
   // Small public surface so a page can poll instead of listening for events.
   window.wallpaperMouse = { position: function () { return window.__penguinMouse || null; } };
+
+  // ---------------------------------------------------------------- top layer
+  // The wallpaper is drawn behind the desktop icon window, so a page's own dialog or card is
+  // covered by the icons. Whenever the page puts something up that belongs on top - a <dialog>,
+  // a modal built out of divs, a fullscreen element - tell the host, which lifts the whole
+  // surface above the icon layer until the page gives it back.
+  var overlayOpen = false, overlayTimer = null;
+
+  function shown(el) {
+    var r = el.getBoundingClientRect();
+    if (r.width * r.height < 4) return false;
+    var s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
+  }
+
+  function wantsTopLayer() {
+    if (document.fullscreenElement) return true;
+    var dialogs = document.querySelectorAll('dialog[open],[aria-modal=true],[role=dialog],[role=alertdialog]');
+    for (var i = 0; i < dialogs.length; i++) if (shown(dialogs[i])) return true;
+    // A modal built from plain elements: pinned, stacked high, and covering a good part of the page.
+    var all = document.body ? document.body.getElementsByTagName('*') : [];
+    if (all.length > 4000) return false;
+    var minArea = innerWidth * innerHeight * 0.18;
+    for (var j = 0; j < all.length; j++) {
+      var el = all[j], tag = el.tagName;
+      if (tag === 'CANVAS' || tag === 'VIDEO' || tag === 'IMG' || tag === 'svg') continue;
+      var s = getComputedStyle(el);
+      if (s.position !== 'fixed') continue;
+      if ((Number(s.zIndex) || 0) < 500) continue;
+      if (!shown(el)) continue;
+      var r = el.getBoundingClientRect();
+      if (r.width * r.height >= minArea) return true;
+    }
+    return false;
+  }
+
+  function report(open) {
+    if (open === overlayOpen) return;
+    overlayOpen = open;
+    try {
+      if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+        window.chrome.webview.postMessage(JSON.stringify({ type: 'penguin-overlay', open: open }));
+      }
+    } catch (e) { }
+  }
+
+  function scan() {
+    overlayTimer = null;
+    try { report(wantsTopLayer()); } catch (e) { }
+  }
+
+  function schedule() {
+    if (overlayTimer) return;
+    overlayTimer = setTimeout(scan, 200);
+  }
+
+  try {
+    new MutationObserver(schedule).observe(document.documentElement,
+      { childList: true, subtree: true, attributes: true,
+        attributeFilter: ['open', 'class', 'style', 'hidden', 'aria-modal'] });
+  } catch (e) { }
+  addEventListener('load', schedule);
+  setInterval(schedule, 1500);
 })();";
     }
 

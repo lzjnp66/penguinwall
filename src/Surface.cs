@@ -18,6 +18,10 @@ namespace PenguinWall
         private HwndSource _source;
         private Canvas _stage;
         private WallpaperSource _content;
+        private IntPtr _host = IntPtr.Zero;
+        private IntPtr _progman = IntPtr.Zero;
+        private System.Drawing.Rectangle _bounds;
+        private bool _aboveIcons;
 
         public WF.Screen Monitor;
         public double Scale = 1.0;
@@ -40,12 +44,15 @@ namespace PenguinWall
         }
 
         /// <summary>Returns null when the desktop refused the window (nothing is left on screen).</summary>
-        public static Surface Create(IntPtr host, POINT origin, WF.Screen screen, int fps)
+        public static Surface Create(IntPtr host, IntPtr progman, POINT origin, WF.Screen screen, int fps)
         {
             System.Drawing.Rectangle b = screen.Bounds;
 
             Surface surface = new Surface();
             surface.Monitor = screen;
+            surface._host = host;
+            surface._progman = progman;
+            surface._bounds = b;
 
             HwndSourceParameters p = new HwndSourceParameters("PenguinWallSurface" + screen.DeviceName.Replace("\\", ""));
             p.WindowStyle = Native.WS_POPUP | Native.WS_VISIBLE;
@@ -107,13 +114,52 @@ namespace PenguinWall
                 _content = null;
             }
             _stage.Children.Clear();
+            // A page that asked for the top layer is gone: the next one starts underneath.
+            SetAboveIcons(false);
 
             if (source == null) return;
             _content = source;
+            _content.Overlay = SetAboveIcons;
             _stage.Children.Add(source.Visual);
 
             if (Suspended) source.Suspend();
             else source.Start();
+        }
+
+        /// <summary>
+        /// Moves this surface above the desktop icon window (true) or back under it (false), for a
+        /// page that is showing UI which has to be seen whole. The icons live in a window of their
+        /// own inside Progman, so the surface can only be a sibling placed above it - going above
+        /// the icons is the one way a page's own dialog stops being covered by them. Returns
+        /// whether the desktop allowed it.
+        /// </summary>
+        public bool SetAboveIcons(bool above)
+        {
+            if (_source == null || _host == IntPtr.Zero || _progman == IntPtr.Zero) return false;
+            if (above == _aboveIcons) return true;
+
+            IntPtr parent = above ? _progman : _host;
+            Native.SetParent(_source.Handle, parent);
+            if (Native.GetAncestor(_source.Handle, Native.GA_PARENT) != parent)
+            {
+                Log.Write("surface: desktop refused to move the surface "
+                          + (above ? "above" : "below") + " the icons (err="
+                          + System.Runtime.InteropServices.Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture)
+                          + ")");
+                return false;
+            }
+
+            POINT origin = DesktopHost.Origin(parent);
+            Native.SetWindowPos(_source.Handle, Native.HWND_TOP,
+                _bounds.X - origin.X, _bounds.Y - origin.Y, _bounds.Width, _bounds.Height,
+                Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW | Native.SWP_FRAMECHANGED);
+            Native.RedrawWindow(_source.Handle, IntPtr.Zero, IntPtr.Zero,
+                Native.RDW_INVALIDATE | Native.RDW_UPDATENOW | Native.RDW_ALLCHILDREN);
+
+            _aboveIcons = above;
+            Log.Write("surface " + (Monitor == null ? "?" : Monitor.DeviceName) + ": "
+                      + (above ? "lifted above the desktop icons" : "back under the desktop icons"));
+            return true;
         }
 
         public void SetParallax(double nx, double ny)
@@ -166,6 +212,7 @@ namespace PenguinWall
 
         public void Dispose()
         {
+            SetAboveIcons(false);
             if (_content != null)
             {
                 try { _content.Dispose(); }

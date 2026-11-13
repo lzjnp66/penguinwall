@@ -171,7 +171,7 @@ namespace PenguinWall
             {
                 try
                 {
-                    Surface surface = Surface.Create(_host, origin, screen, Fps);
+                    Surface surface = Surface.Create(_host, _progman, origin, screen, Fps);
                     if (surface != null) _surfaces.Add(surface);
                 }
                 catch (Exception ex)

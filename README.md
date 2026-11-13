@@ -55,12 +55,23 @@
 
 ### 网页壁纸的鼠标互动
 
-桌面壁纸层在图标后面，收不到真实鼠标消息。所以内核以 25 Hz 轮询 `GetCursorPos` + 三个按键状态（`Pointer.cs`），把坐标和按键边沿 `PostWebMessageAsJson` 送进页面；每个文档创建时注入一段 bridge 脚本（`Sources.cs` 里的 `Bridge`），把它重新派发成普通的 `mousemove` / `mousedown` / `mouseup` / `click` 事件。工坊里那些用 `document.addEventListener('mousemove', ...)` 写的跟随鼠标壁纸，不需要改一行代码就能活。
+桌面壁纸层在图标后面，收不到真实鼠标消息。所以内核以 25 Hz 轮询 `GetCursorPos` + 三个按键状态（`Pointer.cs`），把坐标和按键边沿 `PostWebMessageAsJson` 送进页面；每个文档创建时注入一段 bridge 脚本（`Sources.cs` 里的 `Bridge`），把它重新派发成**真实鼠标会产生的整串事件**：先 `pointerdown` 再 `mousedown`，`pointermove` / `mousemove`，`pointerup` / `mouseup`，最后只补一次 `click`（Chromium 的 click 本身就是 PointerEvent，两种都派会跑两遍）。工坊里那些按 `pointerdown` / `pointermove` 写的互动壁纸（比如荷塘观鱼：点水面投鱼食）不需要改一行代码就能用。
 
 - 坐标换算：屏幕物理像素 → 该显示器的 DIP → 页面 CSS 像素（页面和桌面分辨率按 125% 缩放时也对得上）
+- 悬停在元素之间切换时补 `pointerover` / `pointerenter` / `pointerout` / `pointerleave`，页面靠 hover 才出现的控件也能出来
+- `setPointerCapture` 对合成 pointerId 会抛异常，bridge 把它兜住，页面自己的拖拽逻辑不会中断
 - 另外暴露了 `window.wallpaperMouse.position()` 供页面主动查询
 - 页面切到后台（壁纸暂停 / 被全屏程序遮挡）时自动 detach，不再推送
 - **没有**实现的：键盘输入、滚轮、多点触控 —— 这些 WE 有，这里暂时没有
+
+### 页面自己的界面会浮到图标上面
+
+壁纸层在桌面图标窗口**下面**，所以网页壁纸弹出的 `<dialog>`、模态卡片、全屏层会被桌面图标盖住（荷塘观鱼的「POND JOURNAL」排行榜就是这样）。bridge 会盯着 DOM：只要页面出现需要置顶的东西——`<dialog open>`、`[aria-modal]` / `[role=dialog]`、或者 `position: fixed` + `z-index ≥ 500` 且覆盖屏幕 18% 以上的元素、`document.fullscreenElement`——就通知内核，内核把这块屏幕的表面 `SetParent` 到 `Progman` 并置顶，**临时盖住桌面图标**，直到页面收回为止（`Surface.SetAboveIcons`）。
+
+- 抬起来的那段时间页面收到的是**真实鼠标**（点对话框里的按钮、拖滑块都正常），所以合成光标推送同时停掉，避免一套事件两条来源
+- 界面收起来后表面回到 `WorkerW` 里，图标照旧；换壁纸 / 暂停 / 退出时也会先归位
+- 判定是通用的，不针对某张壁纸：工坊里任何用 `<dialog>` 或 div 模态的面板都适用
+
 
 ### 场景（.pkg）为什么只能放预览
 
@@ -91,7 +102,7 @@ penguin-wall2/
     TrayIcon.cs          托盘
     Icons.cs             运行时画的应用图标
     Engine.cs            每屏一块表面 + 库 + 播放列表 + 暂停策略 + 守夜定时器
-    Surface.cs           一块屏幕的渲染窗口（HwndSource）
+    Surface.cs           一块屏幕的渲染窗口（HwndSource），页面要置顶时抬到图标之上
     DesktopHost.cs       找 WorkerW、SetParent、失败原因翻译成人话
     Sources.cs           图片 / 视频 / 网页 / 场景预览 / 兜底渐变，含注入给网页的鼠标 bridge
     Pointer.cs           全局光标轮询 → 把鼠标位置和按键送进网页壁纸
