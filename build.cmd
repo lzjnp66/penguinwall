@@ -59,6 +59,7 @@ if errorlevel 1 (
   exit /b 1
 )
 copy /y "%ROOT%bin\*.dll" "%DEPLOY%\" >nul
+if errorlevel 1 echo NOTE: a dll is still open in the running program - quit it and run build.cmd again. The WebView2 dlls only change when lib\ changes.
 if exist "%ROOT%bin\README.md" copy /y "%ROOT%bin\README.md" "%DEPLOY%\README.md" >nul
 if exist "%ROOT%bin\ui" xcopy /y /q /e "%ROOT%bin\ui\*" "%DEPLOY%\ui\" >nul
 if exist "%ROOT%bin\runtimes" xcopy /y /q /e "%ROOT%bin\runtimes\*" "%DEPLOY%\runtimes\" >nul
