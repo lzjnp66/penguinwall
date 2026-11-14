@@ -16,6 +16,10 @@ namespace PenguinWall
         public string Music;
         /// <summary>-1 = keep whatever the ini says.</summary>
         public int MusicVolume = -1;
+        /// <summary>Show the lyric layer on every screen (M2 demo path).</summary>
+        public bool LyricDemo;
+        /// <summary>DevTools screenshot of the lyric page, written after a few seconds.</summary>
+        public string LyricShot;
         public string Snapshot;
         public string Shot;
         public string UiShot;
@@ -35,6 +39,8 @@ namespace PenguinWall
                 else if (a == "--file" && i + 1 < args.Length) o.File = args[++i];
                 else if (a == "--music" && i + 1 < args.Length) o.Music = args[++i];
                 else if (a == "--music-volume" && i + 1 < args.Length) o.MusicVolume = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                else if (a == "--lyric-demo") o.LyricDemo = true;
+                else if (a == "--lyric-shot" && i + 1 < args.Length) o.LyricShot = args[++i];
                 else if (a == "--snapshot" && i + 1 < args.Length) o.Snapshot = args[++i];
                 else if (a == "--shot" && i + 1 < args.Length) o.Shot = args[++i];
                 else if (a == "--ui-shot" && i + 1 < args.Length) o.UiShot = args[++i];

@@ -79,6 +79,11 @@ namespace PenguinWall
                     After(application.Dispatcher, 6.0, delegate { engine.Snapshot(options.Snapshot); });
                 }
 
+                if (!string.IsNullOrEmpty(options.LyricShot))
+                {
+                    After(application.Dispatcher, 8.0, delegate { engine.SnapshotLyric(options.LyricShot); });
+                }
+
                 if (!string.IsNullOrEmpty(options.Shot))
                 {
                     After(application.Dispatcher, 5.0, delegate

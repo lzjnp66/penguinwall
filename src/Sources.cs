@@ -30,6 +30,11 @@ namespace PenguinWall
         {
         }
 
+        /// <summary>Position of the audio, in milliseconds. Only lyric-aware sources care.</summary>
+        public virtual void SetClock(double positionMs, bool playing, double durationMs)
+        {
+        }
+
         public virtual void Dispose()
         {
         }
@@ -377,7 +382,7 @@ namespace PenguinWall
             }
         }
 
-        private static Task<CoreWebView2Environment> Environment()
+        internal static Task<CoreWebView2Environment> Environment()
         {
             if (_environment == null)
             {

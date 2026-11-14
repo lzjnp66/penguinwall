@@ -48,6 +48,11 @@ if exist "%ROOT%wallpapers" (
   xcopy /y /q /e "%ROOT%wallpapers\*" "%ROOT%bin\wallpapers\" >nul
 )
 
+if exist "%ROOT%assets" (
+  if not exist "%ROOT%bin\assets" mkdir "%ROOT%bin\assets"
+  xcopy /y /q /e "%ROOT%assets\*" "%ROOT%bin\assets\" >nul
+)
+
 echo BUILD OK -^> %ROOT%bin\penguin-wall.exe
 
 if not exist "%DEPLOY%" mkdir "%DEPLOY%"
@@ -64,4 +69,5 @@ if exist "%ROOT%bin\README.md" copy /y "%ROOT%bin\README.md" "%DEPLOY%\README.md
 if exist "%ROOT%bin\ui" xcopy /y /q /e "%ROOT%bin\ui\*" "%DEPLOY%\ui\" >nul
 if exist "%ROOT%bin\runtimes" xcopy /y /q /e "%ROOT%bin\runtimes\*" "%DEPLOY%\runtimes\" >nul
 if exist "%ROOT%bin\wallpapers" xcopy /y /q /e "%ROOT%bin\wallpapers\*" "%DEPLOY%\wallpapers\" >nul
+if exist "%ROOT%bin\assets" xcopy /y /q /e "%ROOT%bin\assets\*" "%DEPLOY%\assets\" >nul
 echo DEPLOYED -^> %DEPLOY%\penguin-wall.exe   (run this one, not the copy in bin\)

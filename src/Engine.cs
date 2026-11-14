@@ -63,6 +63,12 @@ namespace PenguinWall
 
             // One audio player for the whole app: it is the clock every wallpaper layer follows.
             Music = new MusicEngine(dispatcher, config);
+            Music.Tick += OnMusicTick;
+        }
+
+        private void OnMusicTick(double positionMs, bool playing, double durationMs)
+        {
+            foreach (Surface surface in _surfaces) surface.SetClock(positionMs, playing, durationMs);
         }
 
         public event Action Changed;          // library / selection / playlist changed
@@ -311,9 +317,44 @@ namespace PenguinWall
             WallpaperItem item = Current;
             foreach (Surface surface in _surfaces)
             {
-                WallpaperSource source = WallpaperSource.Create(item, surface.StageWidth, surface.StageHeight, Fps,
-                    surface.Monitor == null ? new System.Drawing.Rectangle(0, 0, 1, 1) : surface.Monitor.Bounds);
+                WallpaperSource source = Options.LyricDemo
+                    ? LyricSource(surface)
+                    : WallpaperSource.Create(item, surface.StageWidth, surface.StageHeight, Fps,
+                        surface.Monitor == null ? new System.Drawing.Rectangle(0, 0, 1, 1) : surface.Monitor.Bounds);
                 surface.Load(source);
+            }
+        }
+
+        /// <summary>
+        /// The lyric layer for one screen. For now it renders its own demo page; M3 will point it at
+        /// the real scene/video/image page and inject the same lyric script on top.
+        /// </summary>
+        private WallpaperSource LyricSource(Surface surface)
+        {
+            string page = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "lyric", "demo.html");
+            if (!File.Exists(page))
+            {
+                Log.Write("engine: lyric page missing " + page + ", keeping the wallpaper");
+                WallpaperItem item = Current;
+                return WallpaperSource.Create(item, surface.StageWidth, surface.StageHeight, Fps,
+                    surface.Monitor == null ? new System.Drawing.Rectangle(0, 0, 1, 1) : surface.Monitor.Bounds);
+            }
+            return new LyricWallpaper(page, surface.StageWidth, surface.StageHeight,
+                delegate { return Music.PositionMs; });
+        }
+
+        /// <summary>Screenshots every lyric surface, so a wallpaper page can be inspected at all.</summary>
+        public void SnapshotLyric(string path)
+        {
+            if (_surfaces.Count == 0)
+            {
+                Log.Write("lyric snapshot: no surface");
+                return;
+            }
+            for (int i = 0; i < _surfaces.Count; i++)
+            {
+                string target = i == 0 ? path : path.Replace(".png", "-" + i + ".png");
+                _surfaces[i].CaptureLyric(target);
             }
         }
 

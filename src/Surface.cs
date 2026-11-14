@@ -167,6 +167,21 @@ namespace PenguinWall
             if (_content != null && !Suspended) _content.SetParallax(nx, ny);
         }
 
+        /// <summary>Forwards the audio clock to whatever this screen is showing.</summary>
+        public void SetClock(double positionMs, bool playing, double durationMs)
+        {
+            if (_content == null || Suspended) return;
+            _content.SetClock(positionMs, playing, durationMs);
+        }
+
+        /// <summary>Asks a lyric layer for a DevTools screenshot of its own page.</summary>
+        public void CaptureLyric(string path)
+        {
+            LyricWallpaper lyric = _content as LyricWallpaper;
+            if (lyric == null) return;
+            lyric.CapturePng(path);
+        }
+
         public void Suspend(string reason)
         {
             if (Suspended) return;
