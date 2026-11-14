@@ -29,6 +29,8 @@ namespace PenguinWall
         private DateTime _lastAttempt = DateTime.MinValue;
         private DateTime _lastSwitch = DateTime.MinValue;
         private int _attempts;
+        /// <summary>The parsed lyric document, kept so a re-attach does not lose it.</summary>
+        private Dictionary<string, object> _lyricDoc;
 
         public Engine(Dispatcher dispatcher, Settings config, Options options)
         {
@@ -179,20 +181,39 @@ namespace PenguinWall
                 }
                 else
                 {
+                    CoreSidecar core = Core;
                     string spec = Options.MusicLx;
-                    Core.ResolveLx(spec, delegate(string url, string error)
-                    {
-                        _dispatcher.BeginInvoke((Action)delegate
+                    core.ResolveLx(Options.LxSource, Options.LxId, Options.LxQuality,
+                        delegate(string url, string error)
                         {
-                            if (error != null)
+                            _dispatcher.BeginInvoke((Action)delegate
                             {
-                                Log.Write("music: lx " + spec + " failed: " + error);
-                                return;
-                            }
-                            Log.Write("music: lx " + spec + " -> " + url);
-                            Music.Open(url, true);
+                                if (error != null)
+                                {
+                                    Log.Write("music: lx " + spec + " failed: " + error);
+                                    return;
+                                }
+                                Log.Write("music: lx " + spec + " -> " + url);
+                                Music.Open(url, true);
+                            });
                         });
-                    });
+
+                    // Lyrics come from the same source, in parallel: neither waits for the other.
+                    if (Options.Lyrics)
+                        core.ResolveLyric(Options.LxSource, Options.LxId,
+                            delegate(Dictionary<string, object> doc, string error)
+                            {
+                                _dispatcher.BeginInvoke((Action)delegate
+                                {
+                                    if (doc == null)
+                                    {
+                                        Log.Write("lyric: no doc for " + spec + ": " + error);
+                                        ApplyLyricDoc(EmptyLyric());
+                                        return;
+                                    }
+                                    ApplyLyricDoc(doc);
+                                });
+                            });
                 }
             }
         }
@@ -359,6 +380,74 @@ namespace PenguinWall
         {
             WallpaperItem item = Current;
             foreach (Surface surface in _surfaces) surface.Load(BuildSource(surface, item));
+            // A page that was just created has no document yet: hand it what we already have.
+            if (_lyricDoc != null)
+                foreach (Surface surface in _surfaces) surface.SetLyric(_lyricDoc);
+        }
+
+        /// <summary>Keeps the parsed document and pushes it to every screen; also survives a rebuild.</summary>
+        private void ApplyLyricDoc(Dictionary<string, object> doc)
+        {
+            _lyricDoc = doc;
+            int lines = 0;
+            int words = 0;
+            int translated = 0;
+            string format = "?";
+            object raw;
+
+            if (doc != null && doc.TryGetValue("lines", out raw))
+            {
+                object[] list = AsArray(raw);
+                foreach (object entry in list ?? new object[0])
+                {
+                    Dictionary<string, object> line = entry as Dictionary<string, object>;
+                    if (line == null) continue;
+                    lines++;
+                    object extra;
+                    object[] wordsOfLine;
+                    if (line.TryGetValue("words", out extra)
+                        && (wordsOfLine = AsArray(extra)) != null) words += wordsOfLine.Length;
+                    if (line.TryGetValue("translation", out extra) && extra != null
+                        && Convert.ToString(extra).Length > 0) translated++;
+                }
+            }
+
+            if (doc != null && doc.TryGetValue("source", out raw))
+            {
+                Dictionary<string, object> source = raw as Dictionary<string, object>;
+                object field;
+                if (source != null && source.TryGetValue("format", out field) && field != null)
+                    format = Convert.ToString(field);
+            }
+
+            Log.Write("lyric: doc " + lines + " lines, " + words + " words, " + translated
+                      + " translated, format=" + format);
+            foreach (Surface surface in _surfaces) surface.SetLyric(doc);
+        }
+
+        /// <summary>An empty document: the page clears the layer instead of showing the demo text.</summary>
+        private static Dictionary<string, object> EmptyLyric()
+        {
+            Dictionary<string, object> doc = new Dictionary<string, object>();
+            doc["schema"] = "lyra.lyric.v1";
+            doc["offsetMs"] = 0;
+            doc["lines"] = new object[0];
+            return doc;
+        }
+
+        /// <summary>
+        /// JSON arrays do not always come back as object[] (JavaScriptSerializer may hand over an
+        /// ArrayList), and the difference is invisible until a count silently reads zero.
+        /// </summary>
+        private static object[] AsArray(object value)
+        {
+            object[] array = value as object[];
+            if (array != null) return array;
+            System.Collections.IList list = value as System.Collections.IList;
+            if (list == null) return null;
+            object[] copy = new object[list.Count];
+            list.CopyTo(copy, 0);
+            return copy;
         }
 
         /// <summary>

@@ -38,6 +38,11 @@ namespace PenguinWall
         {
         }
 
+        /// <summary>The lyric document to draw. Sources without a lyric layer ignore it.</summary>
+        public virtual void SetLyric(Dictionary<string, object> doc)
+        {
+        }
+
         public virtual void Dispose()
         {
         }
@@ -311,6 +316,8 @@ namespace PenguinWall
         private double _durationMs;
         private int _acks;
         private double _maxDrift;
+        /// <summary>Set once the sidecar has parsed real lyrics; null keeps the demo document.</summary>
+        private Dictionary<string, object> _lyricDoc;
 
         public WebWallpaper(string path, double width, double height, System.Drawing.Rectangle bounds,
                             string extraScript, bool lyrics, Func<double> clockNow)
@@ -438,15 +445,27 @@ namespace PenguinWall
             Post(message);
         }
 
-        /// <summary>Ships the lyric document. Hard-coded for now: the sidecar parses real lyrics in M6.</summary>
+        /// <summary>Ships the lyric document. Real lyrics once the sidecar has them, demo until then.</summary>
         private void SendDoc()
         {
             if (!_ready || !_lyricReady) return;
             Dictionary<string, object> message = new Dictionary<string, object>();
             message["type"] = "penguin-lyric";
-            message["doc"] = Lyrics.DemoDoc();
+            message["doc"] = _lyricDoc ?? Lyrics.DemoDoc();
             Post(message);
             _sentDoc = true;
+        }
+
+        /// <summary>
+        /// The engine hands over a parsed document (or an empty one, to clear the layer). Pages that
+        /// are still loading just keep it: OnNavigationCompleted sends it as soon as they are up.
+        /// </summary>
+        public override void SetLyric(Dictionary<string, object> doc)
+        {
+            _lyricDoc = doc;
+            if (!_lyrics) return;
+            if (_lyricReady && _ready) SendDoc();
+            else _sentDoc = false;
         }
 
         private void Post(Dictionary<string, object> payload)

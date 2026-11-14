@@ -174,6 +174,13 @@ namespace PenguinWall
             _content.SetClock(positionMs, playing, durationMs);
         }
 
+        /// <summary>Hands the parsed lyric document to whatever this screen is showing.</summary>
+        public void SetLyric(System.Collections.Generic.Dictionary<string, object> doc)
+        {
+            if (_content == null) return;
+            _content.SetLyric(doc);
+        }
+
         /// <summary>Asks a page for a DevTools screenshot of itself.</summary>
         public void CaptureLyric(string path)
         {
@@ -188,8 +195,7 @@ namespace PenguinWall
         }
 
         public void Suspend(string reason)
-        {
-            if (Suspended) return;
+        {            if (Suspended) return;
             Suspended = true;
             SuspendReason = reason;
             if (_content != null) _content.Suspend();

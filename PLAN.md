@@ -17,7 +17,8 @@
 | M4 | 边车骨架 | ✅ 2026-11-14 | `E:\tools\media-test\m4\core.log`：`core: node=… spawned pid=…` → `core: listening on 127.0.0.1:4680` → `core: ready {…}`；`/v1/health`、`/v1/now`、`/v1/tracks` 均 200（带 token），无 token 401；`taskkill /F` 掉 node 后 `core: exited (code=1) restarting in 1s`，**3 秒内**新 pid 起来并 ready（要求 10 秒内）；退出时 `core: stopped`、连接文件删除、node 进程不残留；强杀壁纸本体时边车 2.5 秒内自行退出（stdin EOF） |
 | M5 | 代理与音源（代理 + 转码兜底） | ✅ 2026-11-14 | 三个 harness 全绿（`E:\tools\media-test\m5\`）：`proxy-test.mjs` 12/12 —— 上游认 Range 时原样 206、上游不认 Range 时**自己切片仍回 206 且字节一致**、`bytes=0-`、Referer 转发、无 token 401、ogg→WAV 后 Range 206 与缓存；`music-test.mjs` 10/10 —— 真壁纸播远端 mp3 走 `music: via proxy` → `music: opened duration=00:00:30.07`，ogg 先 `music: failed` 再 `music: fallback transcode` → `music: opened duration=00:00:30`，只失败一次；`seek-test.mjs` 5/5 —— 播放中跳到 20 s，位置 1.1 s → 20.0 s 并继续推进 |
 | M5b | LX 音源沙箱 + `--music-lx` | ✅ 2026-11-14 | 真实星海脚本（LX 的 `user_api.json`）在沙箱里跑起来并报出 6 个源；`E:\tools\media-test\m5b\lx-fixture-test.mjs` **20/20** —— 脚本→`lx.request`→URL→`/proxy` 206 字节一致、lyric 原样透传、`require`/`process`/`fetch`/未声明域名全被挡（日志 `tried a blocked host`）、死循环 25.0 s 被杀且边车与另一支脚本照常工作、同文本脚本去重只起一个进程；`app-lx-test.mjs` **7/7** —— 真壁纸 `--music-lx test:1` → `music: lx test:1 -> http://127.0.0.1:…/file.mp3` → `music: via proxy` → `music: opened duration=00:00:03.05` → `music: tick position=00:00:01.19 playing=True`，退出后无 node 残留。星海本身仍取不到地址：它的后端 `yy.zddyr.top` 在本机被 DNS 拦（见 §2 第 17 条），代码侧已确认不是我们的问题 |
-| M6–M8 | 解析 / 面板 / 托盘 | 待做 | — |
+| M6 | 歌词解析（LRC/增强 LRC/VTT/YRC） | ✅ 2026-11-14 | `node --test core/test/` **9/9** —— LRC 多时间戳与 `offset`、增强 LRC 逐字、VTT 的 NOTE/标签/实体/行内时间戳、YRC 逐字相对与绝对两种写法的区分、翻译按时间匹配与按行序兜底、空/脏输入不抛；`E:\tools\media-test\m6\app-lyric-test.mjs` **6/6** —— 真壁纸 `--music-lx test:1 --lyrics` 拿到 `lyric: doc 7 lines, 92 words, 7 translated, format=lrc`，注入「池畔小记」场景页后截图（`m6\lyric-shot.png`）里能看到上一行灰字、当前行蓝光扫到一半、翻译行；同一个 ID 第二次请求 `cached: true` |
+| M7–M8 | 面板音乐页 / 托盘 + 媒体键 | 待做 | — |
 | M9 | 参数系统 + 示范壁纸 | 待做 | — |
 
 ---
@@ -67,6 +68,7 @@
 15. LX Music 的用户音源脚本**不在安装目录**，在 `%APPDATA%\lx-music-desktop\LxDatas\user_api.json`；`script` 字段以 `gz_` 开头 = base64 后接 **zlib deflate（不是 gzip）**，`zlib.inflateSync` 解得 20162 字节 JS（`gunzipSync`/`inflateRawSync` 都会失败，代码里三个都试一遍）。
 16. LX 脚本的 API 面就 4 个入口：`lx.on(EVENT_NAMES.request, ({action,source,info}))`、`lx.send(EVENT_NAMES.inited,{status,sources})`、`lx.request(url,{method,timeout,headers},cb)`（`cb(err,{statusCode,headers,body})`，body 已是 JSON 对象）、可选 `lx.utils.buffer`。**脚本只负责"歌→地址"**：星海只提供 wy/tx/kg/kw/mg/qs 六个源的 `musicUrl`/`lyric`/`pic`，**不做搜索**——搜索是 LX 内核干的，所以 `musicInfo`（id/songmid/hash/name/singer/album/interval）必须由调用方给。
 17. 星海音乐源 v3.2.18 的后端 `yy.zddyr.top` **在本机不可达**：本地 DNS 返回 `::`/`0.0.0.0`，AliDNS 解析到 `154.219.110.116`，按 IP + SNI 直连 10 秒超时（hosts 无条目，怀疑本地 DNS/代理过滤）。所以该源当前对**任何**请求都抛自己的中文错误 `GD接口失败: 获取服务器令牌失败，请检查网络后重试`（它的所有请求都过 `httpFetch` 的服务器令牌门槛）。我们这边把这句话原样带回日志，说明脚本在沙箱里是正常工作的。
+18. `JavaScriptSerializer.Deserialize<Dictionary<string,object>>` 拿到的 JSON 数组**不一定是 `object[]`**（可能是 `ArrayList`）。M6 第一版就靠 `raw is object[]` 数行数，结果边车明明回了 7 行、日志却写 `0 lines`——统计一律走 `AsArray()`（`object[]` / `IList` 都认）。
 
 ---
 
@@ -152,9 +154,10 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 
 ### M6 · 歌词解析（1–2 天）
 
-**文件**：☆`core/lyric.mjs`、`core/test/lyric.test.mjs`。
-**要点**：LRC / 增强 LRC / VTT / YRC → `LyricDoc`（`lines[].words[]` 恒非空，逐行源按字数+标点合成逐字）。
-**验收**：`node --test core/test/` 全绿；把真实歌词喂进去，页面高亮位置对得上。
+**文件**：☆`core/lyric.mjs`、☆`core/test/lyric.test.mjs`；★`core/api.mjs`（`/v1/lyric`）、`src/Core.cs`（`ResolveLyric`）、`src/Engine.cs`（`ApplyLyricDoc`）、`src/Sources.cs`（`WallpaperSource.SetLyric` → `WebWallpaper._lyricDoc`）、`src/Surface.cs`（转发）。
+**要点**：LRC（多时间戳、`[offset:]`）/ 增强 LRC（`<mm:ss.xx>` 逐字）/ WebVTT（NOTE、标签、实体、行内时间戳）/ QQ 风格 `[start,dur](start,dur,0)字`（逐字时间用相对行首还是绝对，靠"第一个字是否早于行首"判定）→ 统一 `LyricDoc`：`lines[].words[]` **恒非空**（逐行源按字数+标点合成），行尾 = 下一行开始，翻译按时间 ±0.4 s 匹配、匹配不到按行序兜底；边车把文档缓存在 `lyric` 表（键 `lx:源:ID`），`?refresh=1` 强制重取，第二次请求 `cached: true`。C# 侧在 `--music-lx` 解析出地址的**同时**要歌词，两条路互不等待；文档到了就发给所有屏，`ApplyAll` 重建页面后自动补发。
+**验收**：`node --test core/test/` 9/9；端到端见进度表（截图 `E:\tools\media-test\m6\lyric-shot.png`）。
+**回滚**：不传 `--music-lx` 时页面仍用内置 demo 文档，M2/M3 行为不变；歌词取不到时推空文档清屏，不回落到 demo 词。
 
 ### M7 · 面板音乐页（2–3 天）
 

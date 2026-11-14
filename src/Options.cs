@@ -18,6 +18,10 @@ namespace PenguinWall
         public string Music;
         /// <summary>source:id[:quality] - ask a connected LX script (core/lx.mjs) for the track.</summary>
         public string MusicLx;
+        /// <summary>The three parts of <see cref="MusicLx"/>, empty when it is malformed.</summary>
+        public string LxSource;
+        public string LxId;
+        public string LxQuality;
         /// <summary>-1 = keep whatever the ini says.</summary>
         public int MusicVolume = -1;
         /// <summary>Show the lyric layer on every screen (M2 demo path).</summary>
@@ -66,7 +70,21 @@ namespace PenguinWall
             }
             if (o.Fps < 12) o.Fps = 12;
             if (o.Fps > 144) o.Fps = 144;
+            if (!string.IsNullOrEmpty(o.MusicLx)) o.SplitLx();
             return o;
+        }
+
+        /// <summary>--music-lx source:id[:quality]: the address and the lyrics both need the parts.</summary>
+        private void SplitLx()
+        {
+            string[] parts = MusicLx.Split(':');
+            if (parts.Length < 2) return;
+            string source = parts[0].Trim();
+            string id = parts[1].Trim();
+            if (source.Length == 0 || id.Length == 0) return;
+            LxSource = source;
+            LxId = id;
+            LxQuality = parts.Length > 2 && parts[2].Trim().Length > 0 ? parts[2].Trim() : "320k";
         }
     }
 }

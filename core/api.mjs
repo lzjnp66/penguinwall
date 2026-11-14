@@ -8,6 +8,8 @@
  * lyric pipeline arrive in M5 and M6 as more routes on this same router.
  */
 
+import { parseLyric, mergeTranslation } from './lyric.mjs';
+
 const IDLE = {
   state: 'idle',        // idle | loading | playing | paused
   positionMs: 0,
@@ -106,6 +108,56 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
               error: String((error && error.message) || error),
             });
           }
+          return;
+        }
+
+        // ---- 歌词：问音源要一份，解析成页面认识的文档，然后缓存 --------------------
+        // /v1/lx/lyric 给的是脚本原样返回的字符串，这个路由给的是能直接画的文档。
+        case '/v1/lyric': {
+          if (!lx) { send(res, 503, { ok: false, error: 'lx 音源未启用' }); return; }
+          const source = url.searchParams.get('source') || '';
+          const musicInfo = musicInfoOf(url.searchParams);
+          const id = musicInfo.id || musicInfo.songmid || musicInfo.hash || '';
+          if (!source || !id) {
+            send(res, 400, { ok: false, error: 'source= 和 id= 都要给' });
+            return;
+          }
+
+          const key = 'lx:' + source + ':' + id;
+          if (!url.searchParams.get('refresh')) {
+            const cached = store.getLyric(key);
+            if (cached) { send(res, 200, { ok: true, doc: cached, cached: true }); return; }
+          }
+
+          let raw;
+          try {
+            raw = await lx.ask(source, 'lyric', { musicInfo });
+          } catch (error) {
+            send(res, error && error.pending ? 404 : 502, {
+              ok: false,
+              pending: !!(error && error.pending),
+              error: String((error && error.message) || error),
+            });
+            return;
+          }
+
+          // Scripts answer with { lyric, tlyric, rlyric, lxlyric } - or, rarely, a bare string.
+          // lxlyric is the one carrying word timings when the source has them.
+          const text = typeof raw === 'string' ? raw : (raw && (raw.lxlyric || raw.lyric)) || '';
+          if (!text) { send(res, 200, { ok: true, doc: null, reason: '音源没给歌词' }); return; }
+
+          const doc = parseLyric(text, {
+            providerId: 'lx:' + source,
+            format: url.searchParams.get('format') || undefined,
+          });
+          if (raw && typeof raw === 'object' && raw.tlyric) mergeTranslation(doc, raw.tlyric);
+          if (doc.lines.length) store.putLyric(key, doc);
+          send(res, 200, {
+            ok: true,
+            doc,
+            cached: false,
+            translated: doc.lines.filter((line) => line.translation).length,
+          });
           return;
         }
 

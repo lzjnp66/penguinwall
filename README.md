@@ -116,8 +116,9 @@ penguin-wall2/
     Core.cs              Node 边车守护：拉起、1 Hz 探活、退避重启、退出清理
   core/                  Node 边车（只用内置模块，不需要 npm install）
     index.mjs            启动、写连接文件、优雅退出
-    api.mjs              /v1/health /v1/now /v1/tracks /proxy /fallback /v1/lx/*，token 校验 + CORS
+    api.mjs              /v1/health /v1/now /v1/tracks /proxy /fallback /v1/lx/* /v1/lyric，token 校验 + CORS
     store.mjs            node:sqlite 建库（track / playlist / lyric / state）
+    lyric.mjs            LRC / 增强 LRC / WebVTT / QQ 逐字 → 统一的 LyricDoc（逐行源自动合成逐字）
     proxy.mjs            给 MediaPlayer 的流代理：Range/206、UA/Referer、上游不认 Range 自己切片
     fallback.mjs         Media Foundation 解不了的（ogg 等）用 ffmpeg 转 16-bit WAV，带缓存
     lx.mjs               LX 音源：读 LX 已装好的脚本、一支脚本一个子进程、拷发网络请求、超时
@@ -155,6 +156,8 @@ penguin-wall2/
 对外路由：`/v1/lx/sources` 看加载了哪些脚本和它们支持的平台，`/v1/lx/url?source=&id=[&quality=]`、`/v1/lx/lyric`、`/v1/lx/pic` 拿地址/歌词/封面；脚本还没报到（比如刚启动）时回 404 + `pending: true`，内核会等到 20 秒。命令行用 `--music-lx wy:347230:320k` 直接出声，音源与 ID 就是 LX 里那份脚本能认的值。
 
 一个实情：本机装的「星海音乐源 v3.2.18」能正常加载（`sources=wy,tx,kg,kw,mg,qs`），但它自己的后端 `yy.zddyr.top` 在这台机器上被 DNS 挡了（解析到 `0.0.0.0`，按 IP 直连也超时），所以它现在对任何请求都回自己的那句「获取服务器令牌失败，请检查网络后重试」——日志里原样带着这句，说明脚本在沙箱里没问题，缺的是网络。修好 DNS/代理，或换一支不依赖自家服务器的脚本，代码不用改。
+
+**歌词**：`--lyrics` 和 `--music-lx` 一起用就有真歌词——同一支脚本顺手给 `lyric`，边车把 LRC / 增强 LRC / WebVTT / QQ 逐字四种写法解析成一份文档（`schema: lyra.lyric.v1`，每行都带逐字时间轴，逐行的源按字数加标点停顿合成），翻译行按时间对上就往里塞，然后缓存在 sqlite 的 `lyric` 表里（同一个 ID 第二次直接命中，`?refresh=1` 强制重取）。拿到文档的内核按 25 Hz 推时钟、每秒收一次页面回执，页面照着文档自己扫光；重建挂载后文档会自动补发，不会再退回内置那 10 句演示词。
 
 ---
 

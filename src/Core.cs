@@ -134,30 +134,36 @@ namespace PenguinWall
         }
 
         /// <summary>
-        /// source:id[:quality] -> a playable address, resolved by whatever LX script the sidecar
-        /// loaded. Scripts announce themselves a few seconds after start, so a "not yet" answer is
-        /// retried until the deadline; done(url, error) is called exactly once, off the UI thread.
+        /// source + id -> a playable address, resolved by whatever LX script the sidecar loaded.
+        /// done(url, error) is called exactly once, off the UI thread.
         /// </summary>
-        public void ResolveLx(string spec, Action<string, string> done)
+        public void ResolveLx(string source, string id, string quality, Action<string, string> done)
         {
-            string[] parts = (spec ?? "").Split(':');
-            if (parts.Length < 2 || parts[0].Length == 0 || parts[1].Length == 0)
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id))
             {
-                Log.Write("core: --music-lx wants source:id[:quality], got " + spec);
+                Log.Write("core: lx url needs source:id, got " + (source ?? "?") + ":" + (id ?? "?"));
                 if (done != null) done(null, "格式应为 源:ID[:音质]，例如 wy:347230:320k");
                 return;
             }
+            if (string.IsNullOrEmpty(quality)) quality = "320k";
 
-            string source = parts[0].Trim();
-            string id = parts[1].Trim();
-            string quality = parts.Length > 2 && parts[2].Trim().Length > 0 ? parts[2].Trim() : "320k";
+            string path = "/v1/lx/url?source=" + Uri.EscapeDataString(source)
+                          + "&id=" + Uri.EscapeDataString(id)
+                          + "&quality=" + Uri.EscapeDataString(quality);
             Log.Write("core: lx ask " + source + ":" + id + " quality=" + quality);
 
             ThreadPool.QueueUserWorkItem(delegate
             {
-                string url;
                 string error;
-                AskLx(source, id, quality, out url, out error);
+                string url = null;
+                Dictionary<string, object> json = RequestWithPending(path, out error);
+                if (json != null)
+                {
+                    object result;
+                    if (json.TryGetValue("result", out result) && result != null)
+                        url = Convert.ToString(result, CultureInfo.InvariantCulture);
+                    if (string.IsNullOrEmpty(url)) error = "音源脚本没有给出地址";
+                }
                 if (done != null)
                 {
                     try { done(url, error); }
@@ -166,13 +172,47 @@ namespace PenguinWall
             });
         }
 
-        private void AskLx(string source, string id, string quality, out string url, out string error)
+        /// <summary>
+        /// source + id -> the whole parsed lyric document, from the sidecar's cache or freshly
+        /// asked from the script. Same threading rules as ResolveLx.
+        /// </summary>
+        public void ResolveLyric(string source, string id, Action<Dictionary<string, object>, string> done)
         {
-            url = null;
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id))
+            {
+                if (done != null) done(null, "没有音源，取不了歌词");
+                return;
+            }
+
+            string path = "/v1/lyric?source=" + Uri.EscapeDataString(source)
+                          + "&id=" + Uri.EscapeDataString(id);
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string error;
+                Dictionary<string, object> doc = null;
+                Dictionary<string, object> json = RequestWithPending(path, out error);
+                if (json != null)
+                {
+                    object raw;
+                    if (json.TryGetValue("doc", out raw)) doc = raw as Dictionary<string, object>;
+                    if (doc == null) error = Field(json, "reason") ?? "音源没有给出歌词";
+                }
+                if (done != null)
+                {
+                    try { done(doc, error); }
+                    catch (Exception ex) { Log.Write("core: lyric callback failed: " + ex.Message); }
+                }
+            });
+        }
+
+        /// <summary>
+        /// A GET that understands the sidecar's "not yet" answer: a 404 with pending=true means a
+        /// script has not announced its sources, so ask again until the deadline.
+        /// </summary>
+        private Dictionary<string, object> RequestWithPending(string path, out string error)
+        {
             error = null;
-            string path = "/v1/lx/url?source=" + Uri.EscapeDataString(source)
-                          + "&id=" + Uri.EscapeDataString(id)
-                          + "&quality=" + Uri.EscapeDataString(quality);
             DateTime deadline = DateTime.UtcNow.AddSeconds(LxReadySeconds);
 
             while (!_stopping)
@@ -184,19 +224,11 @@ namespace PenguinWall
                     // Node has not opened its port yet (cold start, or a restart between ticks).
                     if (DateTime.UtcNow < deadline) { Sleep(500); continue; }
                     error = "边车没有响应（" + _status + "）";
-                    return;
+                    return null;
                 }
 
                 Dictionary<string, object> json = Json(body);
-                if (status == 200)
-                {
-                    object result;
-                    if (json != null && json.TryGetValue("result", out result) && result != null)
-                        url = Convert.ToString(result, CultureInfo.InvariantCulture);
-                    if (!string.IsNullOrEmpty(url)) return;
-                    error = "音源脚本没有给出地址";
-                    return;
-                }
+                if (status == 200) return json ?? new Dictionary<string, object>();
 
                 string message = Field(json, "error") ?? body;
                 object flag;
@@ -205,11 +237,12 @@ namespace PenguinWall
                 if (!waiting || DateTime.UtcNow >= deadline)
                 {
                     error = message;
-                    return;
+                    return null;
                 }
                 Sleep(500);   // a script still announcing its sources: ask again
             }
             error = "已停止";
+            return null;
         }
 
         private Dictionary<string, object> Json(string text)
