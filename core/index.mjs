@@ -14,6 +14,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { openStore } from './store.mjs';
 import { createApi } from './api.mjs';
+import { createProxy } from './proxy.mjs';
+import { createFallback } from './fallback.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -26,8 +28,15 @@ const dbFile = args.db || path.join(defaultFolder(), 'core.db');
 if (!token) fail('no --token given');
 if (!connectionFile) fail('no --file given');
 
+const log = (message) => console.error(message);
 const store = openStore(dbFile);
-const api = createApi({ store, token, startedAt, version: VERSION });
+const proxy = createProxy({ log });
+const fallback = createFallback({
+  cacheDir: path.join(defaultFolder(), 'cache', 'audio'),
+  ffmpeg: args.ffmpeg || findFfmpeg(),
+  log,
+});
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }
@@ -89,6 +98,20 @@ process.stdin.on('error', () => shutdown('parent gone'));
 function defaultFolder() {
   const root = process.env.LOCALAPPDATA || process.cwd();
   return path.join(root, 'penguin-wall');
+}
+
+/** ffmpeg on PATH, unless the kernel passed --ffmpeg (it knows the ini setting). */
+function findFfmpeg() {
+  const names = process.platform === 'win32' ? ['ffmpeg.exe', 'ffmpeg'] : ['ffmpeg'];
+  const dirs = String(process.env.PATH || '').split(path.delimiter);
+  for (const dir of dirs) {
+    if (!dir) continue;
+    for (const name of names) {
+      const candidate = path.join(dir.trim(), name);
+      try { if (fs.existsSync(candidate)) return candidate; } catch { /* unreadable entry */ }
+    }
+  }
+  return null;
 }
 
 function parseArgs(argv) {

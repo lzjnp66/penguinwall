@@ -34,6 +34,7 @@ namespace PenguinWall
         private volatile string _status = "off";
         private Process _process;
         private string _node;
+        private string _ffmpeg;
         private string _script;
         private string _token;
         private string _lastProbeError = "";
@@ -84,7 +85,7 @@ namespace PenguinWall
 
         public void Start()
         {
-            _node = FindNode(_config.Get("core_node", null));
+            _node = FindTool(_config.Get("core_node", null), "node.exe");
             _script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "core", "index.mjs");
             if (_node == null)
             {
@@ -99,9 +100,33 @@ namespace PenguinWall
                 Log.Write("core: missing " + _script + " (build.cmd copies core\\ next to the exe)");
                 return;
             }
+            _ffmpeg = FindTool(_config.Get("ffmpeg_path", null), "ffmpeg.exe");
             _status = "starting";
-            Log.Write("core: node=" + _node + " script=" + _script + " db=" + DatabaseFile);
+            Log.Write("core: node=" + _node + " script=" + _script + " db=" + DatabaseFile
+                      + " ffmpeg=" + (_ffmpeg ?? "not found"));
             _thread.Start();
+        }
+
+        /// <summary>MediaPlayer needs Range/206 and often a Referer: remote bytes come through here.</summary>
+        public string ProxyUrl(string remote)
+        {
+            return Endpoint("proxy", remote);
+        }
+
+        /// <summary>ffmpeg conversion, for containers Media Foundation will not open (Ogg).</summary>
+        public string FallbackUrl(string remote)
+        {
+            return Endpoint("fallback", remote);
+        }
+
+        private string Endpoint(string route, string remote)
+        {
+            int port = _port;
+            string token = _token;
+            if (port <= 0 || string.IsNullOrEmpty(token) || string.IsNullOrEmpty(remote)) return null;
+            return "http://127.0.0.1:" + port + "/" + route
+                   + "?token=" + Uri.EscapeDataString(token)
+                   + "&u=" + Uri.EscapeDataString(remote);
         }
 
         public void Dispose()
@@ -143,7 +168,8 @@ namespace PenguinWall
             info.Arguments = Quote(_script)
                              + " --port 0 --token " + token
                              + " --file " + Quote(ConnectionFile)
-                             + " --db " + Quote(DatabaseFile);
+                             + " --db " + Quote(DatabaseFile)
+                             + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg));
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardInput = true;   // kept open: EOF is how node learns we died
@@ -350,23 +376,23 @@ namespace PenguinWall
         }
 
         /// <summary>
-        /// node.exe, in the order a user would expect: the ini override, the usual install
+        /// An external tool, in the order a user would expect: the ini override, the usual install
         /// folders, then PATH. First hit wins; nothing is installed on the user's behalf.
         /// </summary>
-        internal static string FindNode(string configured)
+        internal static string FindTool(string configured, string exeName)
         {
             if (!string.IsNullOrEmpty(configured))
             {
                 if (File.Exists(configured)) return configured;
-                Log.Write("core: core_node=" + configured + " does not exist");
+                Log.Write("core: " + exeName + " path in the ini does not exist: " + configured);
             }
 
             string[] fixedPaths = new string[]
             {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", exeName),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", exeName),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                             "Programs", "nodejs", "node.exe")
+                             "Programs", "nodejs", exeName)
             };
             foreach (string candidate in fixedPaths)
             {
@@ -383,7 +409,7 @@ namespace PenguinWall
                     if (dir.Length == 0) continue;
                     try
                     {
-                        string candidate = Path.Combine(dir, "node.exe");
+                        string candidate = Path.Combine(dir, exeName);
                         if (File.Exists(candidate)) return candidate;
                     }
                     catch (Exception) { }

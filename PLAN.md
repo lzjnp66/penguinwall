@@ -15,7 +15,9 @@
 | M2 | 时钟通道 + 歌词层 | ✅ 2026-11-14 | `E:\tools\media-test\m2-long.log`：62 秒 15 次回执，`drift` 稳定 **0 / -1 ms**（首帧 -15 ms），远低于 100 ms 目标；`m2-lyric3.png` 在 8.23 s 停在第三句、点亮到约 2/3，上一句暗显；`--lyric-shot` 是新增的 DevTools 截图开关 |
 | M3 | 页面内视频/图片渲染 | ✅ 2026-11-14 | 三张 DevTools 截图：`E:\tools\media-test\m3-video.png`（mp4 帧 + 歌词同页）、`m3-image.png`（图片 + 歌词）、`m3-inject.png`（第三方网页场景 + 歌词）；日志 `m3-video.log` / `m3-image.log` / `m3-inject.log` 有 `lyric: mode=media-page video|image` 与 `mode=inject-page`、`music: page drift` 稳定 **0 / -1 ms**，且**没有** `video: opened`（不再走 MediaElement）；顺带修掉 WebView2 线程上下文与 2 MB JSON 上限两个真 bug（见 §2 第 6、7 条）。`--lyrics` 是新增开关 |
 | M4 | 边车骨架 | ✅ 2026-11-14 | `E:\tools\media-test\m4\core.log`：`core: node=… spawned pid=…` → `core: listening on 127.0.0.1:4680` → `core: ready {…}`；`/v1/health`、`/v1/now`、`/v1/tracks` 均 200（带 token），无 token 401；`taskkill /F` 掉 node 后 `core: exited (code=1) restarting in 1s`，**3 秒内**新 pid 起来并 ready（要求 10 秒内）；退出时 `core: stopped`、连接文件删除、node 进程不残留；强杀壁纸本体时边车 2.5 秒内自行退出（stdin EOF） |
-| M5–M8 | 代理 / 解析 / 面板 / 托盘 | 待做 | — |
+| M5 | 代理与音源（代理 + 转码兜底） | ✅ 2026-11-14 | 三个 harness 全绿（`E:\tools\media-test\m5\`）：`proxy-test.mjs` 12/12 —— 上游认 Range 时原样 206、上游不认 Range 时**自己切片仍回 206 且字节一致**、`bytes=0-`、Referer 转发、无 token 401、ogg→WAV 后 Range 206 与缓存；`music-test.mjs` 10/10 —— 真壁纸播远端 mp3 走 `music: via proxy` → `music: opened duration=00:00:30.07`，ogg 先 `music: failed` 再 `music: fallback transcode` → `music: opened duration=00:00:30`，只失败一次；`seek-test.mjs` 5/5 —— 播放中跳到 20 s，位置 1.1 s → 20.0 s 并继续推进 |
+| M5b | LX 脚本沙箱 | 待做 | 依赖：先确定音源形态（LX 脚本 / 直链 / 本地） |
+| M6–M8 | 解析 / 面板 / 托盘 | 待做 | — |
 | M9 | 参数系统 + 示范壁纸 | 待做 | — |
 
 ---
@@ -59,6 +61,9 @@
 9. `node:sqlite` 在 Node 26 上**不需要任何 flag**，也不用编译原生模块；建库开 WAL 即可。
 10. 连接文件 `%LOCALAPPDATA%\penguin-wall\core.json`（`port/token/pid/startedAt`）由边车**先写临时文件再 rename**，内核这边永远不会读到半个文件；token 每次启动重生成，内核用 `HttpWebRequest` + `Proxy=null` 探活（系统代理不能碰 loopback）。
 11. 边车靠**stdin EOF** 判断内核已死：内核重定向 stdin 但从不写入，进程一走管道就断，node 立刻退出——所以壁纸被强杀也不会留下孤儿 node 占着数据库和端口。
+12. MediaPlayer 走我们的代理：它用 `Range: bytes=0-` 开流，代理回 206；30 秒的小文件拖动进度条时 MF 在**已开的流里**跳（不会重新发请求），位置确实从 1.1 s 跳到 20.0 s 并继续走。验证工具 `E:\tools\dev-probes\probe-mediaplayer.exe <url> [seekMs]`。
+13. ogg 实测：`music: failed`（"安装的编码解码器不支持媒体文件格式"）→ `/fallback` 用 ffmpeg 转 44.1 kHz 16-bit WAV → `music: opened duration=00:00:30`，30 秒 ogg 转码约 0.6 秒，之后吃缓存。`ffmpeg` 不在 PATH 时要在 ini 里写 `ffmpeg_path=`。
+14. 上游不认 Range（回 200 全量）时，代理自己跳过/截断再回 206，实测与本地切片逐字节一致——这是拖进度不卡的前提。
 
 ---
 
@@ -129,13 +134,11 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 
 ### M5 · 代理与音源（2–3 天）
 
-**文件**：☆`core/proxy.mjs`、`core/lx.mjs`、`core/fallback.mjs`；★`src/Music.cs`（播代理地址）。
-**要点**：Range 直通 + `206`/`Content-Range`；Referer/UA 补齐；LX 脚本每脚本独立进程、`lx` 桩、禁 fs、网络白名单、超时；MediaPlayer 打不开 → `ffmpeg` 转 16-bit WAV 再播。
-**验收**：
-```bat
-curl -s -D - -o nul -H "Range: bytes=0-1023" "http://127.0.0.1:PORT/proxy?u=..."   :: 期望 206
-```
-ogg 文件播放日志出现 `music: fallback transcode` 后正常起播；连播 1 小时 `music: drift=` 每 60 秒一行。
+**文件**：☆`core/proxy.mjs`、`core/fallback.mjs`；★`core/index.mjs`、`core/api.mjs`、`src/Music.cs`、`src/Core.cs`（ffmpeg 路径）、`src/Engine.cs`（接线）。
+**要点**：`/proxy?u=` 直通 Range 与重定向、补 UA/Referer，上游不认 Range 就自己切片并仍回 206/`Content-Range`；`/fallback?u=` 用 ffmpeg 转 16-bit WAV（44.1 kHz 立体声）并按 Range 提供，结果缓存到 `%LOCALAPPDATA%\penguin-wall\cache\audio`；C# 侧远端曲目一律先转成 loopback 代理地址，边车没起来就先等 6 秒再直连；`MediaFailed` 只在**第一次**失败时换兜底地址，避免循环。
+**验收**：`proxy-test.mjs`（Range/206/切片/Referer/token/兜底/Range+缓存）、`music-test.mjs`（真壁纸 → 代理 → 播放；ogg → 转码 → 播放）、`seek-test.mjs`（播放中跳 20 s）。
+**待办**：LX 脚本沙箱拆到 **M5b**——没有真实脚本可验的话，比起交付一个"看起来兼容"的沙箱，不如先定音源形态。
+**回滚**：`--no-core` 后远端曲目退回直连（日志 `music: no proxy after 6s`）。
 
 ### M6 · 歌词解析（1–2 天）
 
@@ -192,4 +195,4 @@ ogg 文件播放日志出现 `music: fallback transcode` 后正常起播；连�
 
 ## 7. 下一步
 
-M0 → M4 已完成：桌面上的网页/视频/图片壁纸都能挂同一层歌词（时钟 1 ms 级），Node 边车起得来、被杀能自愈、退出不留孤儿。下一个是 **M5 代理与音源**（`/proxy?u=` 支持 `Range` → 206，LX 脚本沙箱，ogg 用 ffmpeg 兜底转码）。
+M0 → M5 已完成：网页/视频/图片壁纸都能挂歌词（时钟 1 ms 级），边车起得来、被杀能自愈、退出不留孤儿，远端曲目能走代理播、ogg 能转码兜底、播放中能拖进度。**下一步要你定音源形态**：M5b（LX 脚本沙箱，需要你给一两支实际在用的脚本）还是先做 M6（歌词解析）＋M7（面板音乐页）。

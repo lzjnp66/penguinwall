@@ -116,8 +116,10 @@ penguin-wall2/
     Core.cs              Node 边车守护：拉起、1 Hz 探活、退避重启、退出清理
   core/                  Node 边车（只用内置模块，不需要 npm install）
     index.mjs            启动、写连接文件、优雅退出
-    api.mjs              /v1/health /v1/now /v1/tracks，token 校验 + CORS
+    api.mjs              /v1/health /v1/now /v1/tracks /proxy /fallback，token 校验 + CORS
     store.mjs            node:sqlite 建库（track / playlist / lyric / state）
+    proxy.mjs            给 MediaPlayer 的流代理：Range/206、UA/Referer、上游不认 Range 自己切片
+    fallback.mjs         Media Foundation 解不了的（ogg 等）用 ffmpeg 转 16-bit WAV，带缓存
   ui/
     index.html           面板骨架（标题栏 + 左导航 + 主区 + 右侧详情）
     style.css            深色主题
@@ -143,6 +145,8 @@ penguin-wall2/
 **省电**：守夜定时器 1 秒一次，只做四件事：宿主窗口是否还在、要不要重挂、要不要暂停、播放列表到点没有。暂停 = `MediaElement.Pause()` + Storyboard 暂停 + WebView2 `Collapsed`，画面定格不产帧。
 
 **边车（Node）**：`core/` 是一个独立的 node 进程，由 `src/Core.cs` 拉起。端口由系统分配，写进 `%LOCALAPPDATA%\penguin-wall\core.json`（port/token/pid，token 每轮新生成），除 `/v1/health` 外都要带 `?token=`。内核每秒探活一次，进程没了按 1→2→4→8→16→30 秒退避重启；壁纸被强杀时 node 靠 stdin EOF 自己退出，不留孤儿。找不到 node 时只写一行日志（在 `penguin-wall.ini` 里设 `core_node=<node.exe 路径>` 可指定），壁纸本身照常工作，`--no-core` 或 `core_enabled=0` 可整块关掉。
+
+**音频怎么走**：本地文件直接交给 `MediaPlayer`；远端地址一律先换成 `127.0.0.1` 上的 `/proxy?u=`——那样才有 `Range`/206（拖进度靠它）和补齐的 UA/Referer。`MediaPlayer` 打不开的格式（实测 ogg）会先报一次 `music: failed`，随后 `/fallback?u=` 用 ffmpeg 转成 16-bit WAV 再播，转换结果缓存在 `%LOCALAPPDATA%\penguin-wall\cache\audio`。ffmpeg 不在 PATH 时在 ini 里写 `ffmpeg_path=E:\tools\ffmpeg\bin\ffmpeg.exe`。
 
 ---
 

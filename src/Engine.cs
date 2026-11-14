@@ -160,6 +160,11 @@ namespace PenguinWall
             if (!Options.NoCore && Config.GetBool("core_enabled", true))
             {
                 Core = new CoreSidecar(Config);
+                CoreSidecar core = Core;
+                // Remote tracks go through the sidecar: Range/206 for seeking, UA and Referer for
+                // hosts that want them, ffmpeg for containers Media Foundation cannot open.
+                Music.ProxyUrl = delegate(string url) { return core.ProxyUrl(url); };
+                Music.FallbackUrl = delegate(string url) { return core.FallbackUrl(url); };
                 Core.Start();
             }
         }

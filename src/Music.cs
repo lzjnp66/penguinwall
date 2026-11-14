@@ -17,7 +17,11 @@ namespace PenguinWall
         private readonly DispatcherTimer _timer;
         private readonly bool _pauseOnLock;
 
-        private string _target;
+        private string _target;          // what the user (or the panel) asked for - what logs show
+        private string _address;         // what MediaPlayer was actually given (may be loopback)
+        private string _pending;         // a remote target waiting for the sidecar's proxy
+        private DateTime _pendingAt;
+        private bool _fallbackTried;
         private bool _opened;
         private bool _userPaused;
         private bool _policyPaused;
@@ -51,6 +55,17 @@ namespace PenguinWall
                 _opened = false;
                 Log.Write("music: failed target=" + _target + ": "
                           + (e.ErrorException == null ? "?" : e.ErrorException.Message));
+
+                // Media Foundation has no Ogg decoder (and friends). Ask the sidecar for a
+                // converted copy once instead of leaving the desktop silent.
+                if (_fallbackTried || _target == null) return;
+                Func<string, string> fallback = FallbackUrl;
+                if (fallback == null || !IsRemote(_target)) return;
+                string address = fallback(_target);
+                if (address == null) return;
+                _fallbackTried = true;
+                Log.Write("music: fallback transcode " + _target);
+                PlayAddress(address, true);
             };
             _player.MediaEnded += delegate
             {
@@ -66,7 +81,19 @@ namespace PenguinWall
         public event Action<double, bool, double> Tick;
         public event Action Ended;
 
+        /// <summary>
+        /// Remote address -> loopback address that supplies Range/206 and a Referer. Null from the
+        /// delegate means the sidecar is not up yet; the player waits for it.
+        /// </summary>
+        public Func<string, string> ProxyUrl;
+
+        /// <summary>Remote address -> converted copy (ffmpeg), used when the player cannot decode.</summary>
+        public Func<string, string> FallbackUrl;
+
         public string Target { get { return _target; } }
+
+        /// <summary>What MediaPlayer is actually reading - the loopback proxy for remote tracks.</summary>
+        public string Address { get { return _address; } }
         public bool IsOpen { get { return _opened; } }
         public bool Playing { get { return _opened && !_userPaused && !_policyPaused; } }
 
@@ -105,22 +132,81 @@ namespace PenguinWall
 
             Close();
             _target = pathOrUrl;
+            _address = null;
+            _fallbackTried = false;
             _userPaused = false;
             _policyPaused = false;
             _opened = false;
             _ticks = 0;
+
+            // A remote track goes through the sidecar's proxy: Media Foundation opens with
+            // `Range: bytes=0-`, needs 206, and many hosts refuse without their own Referer.
+            // At startup the sidecar is still coming up, so wait for it instead of failing.
+            if (IsRemote(pathOrUrl))
+            {
+                _pending = pathOrUrl;
+                _pendingAt = DateTime.UtcNow;
+                if (!_timer.IsEnabled) _timer.Start();
+                TryStartPending(autoplay);
+                return;
+            }
+
+            PlayAddress(pathOrUrl, autoplay);
+        }
+
+        /// <summary>Starts a remote track once the proxy can answer; otherwise the next tick tries again.</summary>
+        private void TryStartPending(bool autoplay)
+        {
+            if (_pending == null) return;
+            string address = null;
+            Func<string, string> proxy = ProxyUrl;
+            if (proxy != null) address = proxy(_pending);
+
+            if (address == null)
+            {
+                // Six seconds covers a cold sidecar start; after that play it the hard way, so a
+                // missing sidecar degrades to a plain (possibly unseekable) connection.
+                if ((DateTime.UtcNow - _pendingAt).TotalSeconds < 6) return;
+                address = _pending;
+                Log.Write("music: no proxy after 6s, opening " + _pending + " directly");
+            }
+            else
+            {
+                Log.Write("music: via proxy " + _pending);
+            }
+
+            _pending = null;
+            PlayAddress(address, autoplay);
+        }
+
+        private void PlayAddress(string address, bool autoplay)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(address, UriKind.Absolute, out uri))
+            {
+                Log.Write("music: bad address " + address);
+                return;
+            }
+            _address = address;
+            _opened = false;
             try
             {
                 _player.Open(uri);
             }
             catch (Exception ex)
             {
-                Log.Write("music: open threw for " + pathOrUrl + ": " + ex.Message);
+                Log.Write("music: open threw for " + _target + ": " + ex.Message);
                 return;
             }
             if (autoplay) Play();
-            _timer.Start();
-            Log.Write("music: open " + pathOrUrl);
+            if (!_timer.IsEnabled) _timer.Start();
+            Log.Write("music: open " + _target);
+        }
+
+        private static bool IsRemote(string target)
+        {
+            return target.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                   || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
         }
 
         public void Play()
@@ -182,6 +268,11 @@ namespace PenguinWall
 
         private void Pump()
         {
+            if (_pending != null)
+            {
+                TryStartPending(!_userPaused);
+                return;
+            }
             if (!_opened) return;
             if (Tick != null)
             {
@@ -199,6 +290,7 @@ namespace PenguinWall
         private void Close()
         {
             _timer.Stop();
+            _pending = null;
             try
             {
                 _player.Stop();

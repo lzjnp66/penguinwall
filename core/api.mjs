@@ -17,7 +17,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -51,6 +51,15 @@ export function createApi({ store, token, startedAt, version }) {
 
     try {
       switch (url.pathname) {
+        // The audio path. MediaPlayer only ever sees loopback; these two hand the bytes over.
+        case '/proxy':
+          await proxy(req, res, url);
+          return;
+
+        case '/fallback':
+          await fallback(req, res, url);
+          return;
+
         case '/v1/now':
           send(res, 200, {
             ok: true,
