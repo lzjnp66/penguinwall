@@ -174,12 +174,17 @@ namespace PenguinWall
             _content.SetClock(positionMs, playing, durationMs);
         }
 
-        /// <summary>Asks a lyric layer for a DevTools screenshot of its own page.</summary>
+        /// <summary>Asks a page for a DevTools screenshot of itself.</summary>
         public void CaptureLyric(string path)
         {
-            LyricWallpaper lyric = _content as LyricWallpaper;
-            if (lyric == null) return;
-            lyric.CapturePng(path);
+            WebWallpaper page = _content as WebWallpaper;
+            if (page == null)
+            {
+                Log.Write("lyric snapshot: " + (Monitor == null ? "?" : Monitor.DeviceName)
+                          + " is not showing a web page");
+                return;
+            }
+            page.CapturePng(path);
         }
 
         public void Suspend(string reason)

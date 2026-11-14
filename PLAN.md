@@ -13,7 +13,7 @@
 | M0 | 页面探针工具 | ✅ 2026-11-14 | `E:\tools\dev-probes\probe-page.exe URL out.png 秒数`；出图 `E:\tools\media-test\probe-out.png`：视频帧 + 歌词层 + 时间 5.55s 同页；diag `readyState=4 paused=false currentTime=5.46 videoWidth=1280` |
 | M1 | 音频与时钟 | ✅ 2026-11-14 | `E:\tools\media-test\m1-{mp3,flac,m4a,bad,ogg}.log`：`opened duration=00:00:30.07 / 00:00:30 / 00:00:30`，`tick position=` 每约 1.2 s 一行且 `playing=True`；坏路径与 ogg 均 `music: failed`，进程不崩 |
 | M2 | 时钟通道 + 歌词层 | ✅ 2026-11-14 | `E:\tools\media-test\m2-long.log`：62 秒 15 次回执，`drift` 稳定 **0 / -1 ms**（首帧 -15 ms），远低于 100 ms 目标；`m2-lyric3.png` 在 8.23 s 停在第三句、点亮到约 2/3，上一句暗显；`--lyric-shot` 是新增的 DevTools 截图开关 |
-| M3 | 页面内视频/图片渲染 | 待做 | 库内 mp4×9 / webm×3 已确认可由 chromium 播放 |
+| M3 | 页面内视频/图片渲染 | ✅ 2026-11-14 | 三张 DevTools 截图：`E:\tools\media-test\m3-video.png`（mp4 帧 + 歌词同页）、`m3-image.png`（图片 + 歌词）、`m3-inject.png`（第三方网页场景 + 歌词）；日志 `m3-video.log` / `m3-image.log` / `m3-inject.log` 有 `lyric: mode=media-page video|image` 与 `mode=inject-page`、`music: page drift` 稳定 **0 / -1 ms**，且**没有** `video: opened`（不再走 MediaElement）；顺带修掉 WebView2 线程上下文与 2 MB JSON 上限两个真 bug（见 §2 第 6、7 条）。`--lyrics` 是新增开关 |
 | M4–M8 | 边车 / 代理 / 解析 / 面板 / 托盘 | 待做 | — |
 | M9 | 参数系统 + 示范壁纸 | 待做 | — |
 
@@ -52,6 +52,9 @@
 3. `ffmpeg -i x.flac -f s16le -ac 1 -ar 22050 -` 输出字节数与理论值一致 → 离线频谱可取数。
 4. 壁纸 WebView2 环境带 `--mute-audio` → 网页里永远不出声，音频只能在 C#。
 5. `Engine.ApplyAll` 给所有屏上同一张壁纸；一块表面只挂一个 `Visual`（图层要在源内部做）。
+6. 桌面表面在 **WPF 消息循环之前** 就初始化 WebView2，那时线程上的 `SynchronizationContext` 只是基类 → `await` 续体落到线程池 → WebView2 报 `CoreWebView2Controller members can only be accessed from the UI thread`（内层 `E_NOINTERFACE`）。修法：初始化前显式装 `DispatcherSynchronizationContext`（`Sources.cs` 的 `WebWallpaper.Initialise`）。面板那条路不走这段，所以一直没事。
+7. DevTools 整屏截图的 JSON 会超过 `JavaScriptSerializer` 默认 2 MB → 必须 `MaxJsonLength = int.MaxValue`，否则截 1080p 页面报"字符串的长度超过了 maxJsonLength"。
+8. 歌词画布基线在屏高 80%，压到过第三方页面自己的底部控件（池畔小记的番茄钟条）；位置留成参数是 M9 的事。
 
 ---
 
@@ -108,10 +111,10 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 
 ### M3 · 页面内视频/图片渲染（1–2 天）
 
-**文件**：☆`src/PageMediaWallpaper.cs`（照 `Sources.GifDocument` 的写法生成临时 HTML）；★`src/Sources.cs`、`src/Library.cs`、`src/Engine.cs`。
-**要点**：新增"当歌词层启用时，mp4/webm → `<video autoplay loop muted playsinline>`；图片 → `<img>`；歌词 canvas 叠在上面"。Chromium 不支持的容器（mkv/avi/wmv）继续走 WPF `MediaElement`，这类壁纸暂不叠歌词（或留 M3b）。
-**验收**：库里的 mp4 与 webm 各挑一张，`probe-page` 截图看到视频帧 + 歌词；日志不再出现 `video: opened`（说明没走 MediaElement），改成 `web: playing in page`。
-**回滚**：判定逻辑集中在一处（源工厂），关一个 ini 开关 `lyrics_in_page=0` 即回到旧路径。
+**文件**：☆`src/Lyrics.cs`（读注入脚本、生成临时 HTML）；★`src/Sources.cs`（`WebWallpaper` 增加注入脚本 + 时钟通道 + 截图）、`src/Engine.cs`（`BuildSource`，按模式选源）、`src/Surface.cs`、`src/Options.cs`；删 `src/LyricLayer.cs`（能力并入 `WebWallpaper`，不再需要第二个 Web 宿主）。
+**要点**：mp4/m4v/webm/ogv → `<video autoplay loop muted playsinline>`；jpg/jpeg/png/webp/gif/bmp → `<img>`；两者都是 `object-fit:cover` 的临时页，注入同一个 `lyric-layer.js`，歌词 canvas 自然在上层。网页壁纸直接注入，不换页。Chromium 解不了的容器（mkv/avi/wmv）仍走 WPF `MediaElement`，不叠歌词（要歌词就上 M3b）。
+**验收**：库内真实 mp4 + 一张图片 + 第三方网页场景各跑一次 `--lyrics --music .. --lyric-shot out.png`，DevTools 截图看到画面 + 歌词，日志有 `lyric: mode=...`、`music: page drift` 稳定在毫秒级，且不再出现 `video: opened`。
+**回滚**：判定集中在 `Engine.BuildSource`；不加 `--lyrics` 即完全回到旧路径（已回归验证：视频仍走 MediaElement、网页仍正常加载）。
 
 ### M4 · 边车骨架（1–2 天）
 
@@ -184,6 +187,4 @@ ogg 文件播放日志出现 `music: fallback transcode` 后正常起播；连�
 
 ## 7. 下一步
 
-从 **M0** 开始（0.5 天，先解决"怎么看到证据"这件事，否则后面每个模块都只能靠嘴说）。M0 做完我给你一张 `probe-page` 出的图，图上应该有视频帧 + 歌词层 + 时间在走。
-
-需要你点头的只有一句：**按 M0 → M1 → M2 → M3 这个顺序往下走吗？**
+M0 → M3 已完成：桌面上的网页/视频/图片壁纸都能挂同一层歌词，时钟 1 ms 级。下一个是 **M4 边车骨架**（`core/index.mjs` + `api.mjs` + `store.mjs` + `src/Core.cs` 守护与连接文件），做完给 `curl /v1/now` 的返回和 kill 后自愈的日志。

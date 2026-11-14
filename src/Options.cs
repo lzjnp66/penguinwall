@@ -18,6 +18,9 @@ namespace PenguinWall
         public int MusicVolume = -1;
         /// <summary>Show the lyric layer on every screen (M2 demo path).</summary>
         public bool LyricDemo;
+        /// <summary>Overlay lyrics on the wallpaper itself: injected into a scene page, or into a
+        /// generated page for video/image wallpapers.</summary>
+        public bool Lyrics;
         /// <summary>DevTools screenshot of the lyric page, written after a few seconds.</summary>
         public string LyricShot;
         public string Snapshot;
@@ -40,6 +43,7 @@ namespace PenguinWall
                 else if (a == "--music" && i + 1 < args.Length) o.Music = args[++i];
                 else if (a == "--music-volume" && i + 1 < args.Length) o.MusicVolume = int.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (a == "--lyric-demo") o.LyricDemo = true;
+                else if (a == "--lyrics") o.Lyrics = true;
                 else if (a == "--lyric-shot" && i + 1 < args.Length) o.LyricShot = args[++i];
                 else if (a == "--snapshot" && i + 1 < args.Length) o.Snapshot = args[++i];
                 else if (a == "--shot" && i + 1 < args.Length) o.Shot = args[++i];

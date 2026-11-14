@@ -315,32 +315,65 @@ namespace PenguinWall
         private void ApplyAll()
         {
             WallpaperItem item = Current;
-            foreach (Surface surface in _surfaces)
-            {
-                WallpaperSource source = Options.LyricDemo
-                    ? LyricSource(surface)
-                    : WallpaperSource.Create(item, surface.StageWidth, surface.StageHeight, Fps,
-                        surface.Monitor == null ? new System.Drawing.Rectangle(0, 0, 1, 1) : surface.Monitor.Bounds);
-                surface.Load(source);
-            }
+            foreach (Surface surface in _surfaces) surface.Load(BuildSource(surface, item));
         }
 
         /// <summary>
-        /// The lyric layer for one screen. For now it renders its own demo page; M3 will point it at
-        /// the real scene/video/image page and inject the same lyric script on top.
+        /// Picks what one screen shows. With the lyric layer on, the picture has to live in the
+        /// same WebView2 page as the lyrics, so a video or image wallpaper becomes a generated
+        /// page (M3) and a web scene just gets the renderer injected (M3). Anything Chromium
+        /// cannot decode keeps the WPF path and simply goes without lyrics.
         /// </summary>
-        private WallpaperSource LyricSource(Surface surface)
+        private WallpaperSource BuildSource(Surface surface, WallpaperItem item)
         {
-            string page = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "lyric", "demo.html");
-            if (!File.Exists(page))
+            double width = surface.StageWidth;
+            double height = surface.StageHeight;
+            Rectangle bounds = surface.Monitor == null
+                ? new Rectangle(0, 0, 1, 1) : surface.Monitor.Bounds;
+
+            if (Options.LyricDemo)
             {
-                Log.Write("engine: lyric page missing " + page + ", keeping the wallpaper");
-                WallpaperItem item = Current;
-                return WallpaperSource.Create(item, surface.StageWidth, surface.StageHeight, Fps,
-                    surface.Monitor == null ? new System.Drawing.Rectangle(0, 0, 1, 1) : surface.Monitor.Bounds);
+                string page = Lyrics.DemoPage();
+                if (File.Exists(page))
+                {
+                    Log.Write("lyric: mode=demo " + page);
+                    return new WebWallpaper(page, width, height, bounds, null, true,
+                        delegate { return Music.PositionMs; });
+                }
+                Log.Write("lyric: demo page missing " + page);
+                return WallpaperSource.Create(item, width, height, Fps, bounds);
             }
-            return new LyricWallpaper(page, surface.StageWidth, surface.StageHeight,
-                delegate { return Music.PositionMs; });
+
+            if (!Options.Lyrics || item == null)
+                return WallpaperSource.Create(item, width, height, Fps, bounds);
+
+            string script = Lyrics.Script();
+            if (script == null)
+            {
+                Log.Write("lyric: no renderer, " + item.Kind.ToString().ToLowerInvariant()
+                          + " keeps the plain path");
+                return WallpaperSource.Create(item, width, height, Fps, bounds);
+            }
+
+            if (item.Kind == WallpaperKind.Web)
+            {
+                Log.Write("lyric: mode=inject-page " + item.MediaPath);
+                return new WebWallpaper(item.MediaPath, width, height, bounds, script, true,
+                    delegate { return Music.PositionMs; });
+            }
+
+            if (Lyrics.PageCanRender(item))
+            {
+                bool video = item.Kind == WallpaperKind.Video;
+                string page = Lyrics.MediaPage(item.MediaPath, video);
+                Log.Write("lyric: mode=media-page " + (video ? "video " : "image ") + item.MediaPath);
+                return new WebWallpaper(page, width, height, bounds, script, true,
+                    delegate { return Music.PositionMs; });
+            }
+
+            Log.Write("lyric: cannot put " + Path.GetFileName(item.MediaPath)
+                      + " in a page (Chromium has no decoder), keeping the WPF path without lyrics");
+            return WallpaperSource.Create(item, width, height, Fps, bounds);
         }
 
         /// <summary>Screenshots every lyric surface, so a wallpaper page can be inspected at all.</summary>

@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -48,7 +51,7 @@ namespace PenguinWall
             {
                 switch (item.Kind)
                 {
-                    case WallpaperKind.Web: return new WebWallpaper(item.MediaPath, width, height, bounds);
+                    case WallpaperKind.Web: return new WebWallpaper(item.MediaPath, width, height, bounds, null, false, null);
                     case WallpaperKind.Video: return new VideoWallpaper(item.MediaPath, width, height);
                     case WallpaperKind.Scene: return SceneSource(item, width, height, fps, bounds);
                     default: return new ImageWallpaper(item.MediaPath, width, height);
@@ -72,7 +75,7 @@ namespace PenguinWall
         {
             string path = item.MediaPath;
             if (!string.IsNullOrEmpty(path) && path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
-                return new WebWallpaper(GifDocument(path), width, height, bounds);
+                return new WebWallpaper(GifDocument(path), width, height, bounds, null, false, null);
             if (!string.IsNullOrEmpty(path) && File.Exists(path))
                 return new ImageWallpaper(path, width, height);
             return new GradientWallpaper(width, height, fps);
@@ -278,7 +281,11 @@ namespace PenguinWall
 
     // ------------------------------------------------------------------ web
 
-    /// <summary>HTML/CSS/JS/WebGL wallpaper, rendered by the installed WebView2 runtime.</summary>
+    /// <summary>
+    /// HTML/CSS/JS/WebGL wallpaper, rendered by the installed WebView2 runtime. The same view also
+    /// hosts the lyric layer: the injected renderer paints its own canvas above whatever the page
+    /// draws (scene, video or image), so lyrics and picture never need two windows.
+    /// </summary>
     internal sealed class WebWallpaper : WallpaperSource
     {
         private static Task<CoreWebView2Environment> _environment;
@@ -287,14 +294,32 @@ namespace PenguinWall
         private readonly WebView2 _view;
         private readonly Uri _uri;
         private readonly System.Drawing.Rectangle _bounds;
+        private readonly string _extraScript;
+        private readonly bool _lyrics;
+        private readonly Func<double> _clockNow;
+        private readonly JavaScriptSerializer _json = Json();
+
         private bool _initialising;
         private bool _ready;
         private bool _visible = true;
 
-        public WebWallpaper(string path, double width, double height, System.Drawing.Rectangle bounds)
+        // Clock channel - only alive when this page carries a lyric layer.
+        private bool _lyricReady;
+        private bool _sentDoc;
+        private double _positionMs;
+        private bool _playing;
+        private double _durationMs;
+        private int _acks;
+        private double _maxDrift;
+
+        public WebWallpaper(string path, double width, double height, System.Drawing.Rectangle bounds,
+                            string extraScript, bool lyrics, Func<double> clockNow)
         {
             _uri = new Uri(path, UriKind.Absolute);
             _bounds = bounds;
+            _extraScript = extraScript;
+            _lyrics = lyrics;
+            _clockNow = clockNow;
 
             _view = new WebView2();
             _view.Width = width;
@@ -321,6 +346,16 @@ namespace PenguinWall
         {
             try
             {
+                // Surfaces start before WPF's message loop, and the ambient context there is a plain
+                // SynchronizationContext: every await inside WebView2's own initialisation would then
+                // resume on the thread pool, where it refuses to touch its controller ("members can
+                // only be accessed from the UI thread"). Pin the thread to its dispatcher first.
+                if (!(System.Threading.SynchronizationContext.Current
+                      is System.Windows.Threading.DispatcherSynchronizationContext))
+                {
+                    System.Threading.SynchronizationContext.SetSynchronizationContext(
+                        new System.Windows.Threading.DispatcherSynchronizationContext(_view.Dispatcher));
+                }
                 CoreWebView2Environment environment = await Environment();
                 await _view.EnsureCoreWebView2Async(environment);
 
@@ -340,21 +375,170 @@ namespace PenguinWall
                 // Runs in every document this view loads, before the page's own scripts.
                 await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(Bridge);
 
+                // The lyric renderer, for pages that do not carry it themselves. Injected at the
+                // same moment, so it exists before the page starts drawing anything.
+                if (!string.IsNullOrEmpty(_extraScript))
+                    await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(_extraScript);
+
                 // The page tells us when it wants the top layer (a dialog, a fullscreen card):
                 // the wallpaper layer itself is always behind the desktop icons.
                 _view.CoreWebView2.WebMessageReceived += OnPageMessage;
+                if (_lyrics) _view.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
 
                 _view.CoreWebView2.Navigate(_uri.AbsoluteUri);
                 _ready = true;
                 if (!_visible) _view.Visibility = Visibility.Collapsed;
                 Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
-                Log.Write("web: " + _uri);
+                Log.Write("web: " + _uri + (_lyrics ? " (lyric layer)" : ""));
             }
             catch (Exception ex)
             {
-                Log.Write("web: cannot start WebView2 for " + _uri + ": " + ex.Message);
+                Log.Write("web: cannot start WebView2 for " + _uri + ": " + ex);
             }
         }
+
+        // ---------------------------------------------------------------- lyric layer
+
+        /// <summary>
+        /// The page finished loading: the renderer is live, so hand it the document and the first
+        /// clock sample. Until this moment messages would land in a page that has no listener yet.
+        /// </summary>
+        private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
+        {
+            if (!e.IsSuccess)
+            {
+                Log.Write("lyric: page failed to load " + _uri + " (" + e.WebErrorStatus + ")");
+                return;
+            }
+            _lyricReady = true;
+            SendDoc();
+            PostClock();
+            Log.Write("lyric: page ready " + _uri
+                      + (_extraScript == null ? " (renderer from the page)" : " (renderer injected)"));
+        }
+
+        /// <summary>Called from the engine's music tick: 25 messages a second, one per surface.</summary>
+        public override void SetClock(double positionMs, bool playing, double durationMs)
+        {
+            _positionMs = positionMs;
+            _playing = playing;
+            _durationMs = durationMs;
+            if (!_lyrics || !_lyricReady) return;
+            if (!_sentDoc) SendDoc();
+            PostClock();
+        }
+
+        private void PostClock()
+        {
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "penguin-clock";
+            message["positionMs"] = Math.Round(_positionMs, 1);
+            message["playing"] = _playing;
+            message["durationMs"] = Math.Round(_durationMs, 1);
+            Post(message);
+        }
+
+        /// <summary>Ships the lyric document. Hard-coded for now: the sidecar parses real lyrics in M6.</summary>
+        private void SendDoc()
+        {
+            if (!_ready || !_lyricReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "penguin-lyric";
+            message["doc"] = Lyrics.DemoDoc();
+            Post(message);
+            _sentDoc = true;
+        }
+
+        private void Post(Dictionary<string, object> payload)
+        {
+            try
+            {
+                _view.CoreWebView2.PostWebMessageAsJson(_json.Serialize(payload));
+            }
+            catch (Exception ex)
+            {
+                Log.Write("lyric: post failed for " + _uri + ": " + ex.Message);
+            }
+        }
+
+        /// <summary>A full screen PNG arrives as a base64 blob well over the 2 MB default limit.</summary>
+        private static JavaScriptSerializer Json()
+        {
+            JavaScriptSerializer json = new JavaScriptSerializer();
+            json.MaxJsonLength = int.MaxValue;
+            return json;
+        }
+
+        /// <summary>The renderer reports what its own clock says once a second; the difference to
+        /// the player is the only honest measure of whether lyrics track the audio.</summary>
+        private void OnAck(string text)
+        {
+            Dictionary<string, object> message;
+            try { message = _json.Deserialize<Dictionary<string, object>>(text); }
+            catch (Exception) { return; }
+            if (message == null || _clockNow == null) return;
+
+            // A page that has not received its first clock yet has nothing to compare against.
+            object first;
+            if (message.TryGetValue("seen", out first) && first is bool && !(bool)first) return;
+
+            object raw;
+            if (!message.TryGetValue("positionMs", out raw) || raw == null) return;
+            double pageMs;
+            if (!double.TryParse(Convert.ToString(raw, CultureInfo.InvariantCulture),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out pageMs)) return;
+
+            double clockMs = _clockNow();
+            double drift = pageMs - clockMs;
+            if (Math.Abs(drift) > Math.Abs(_maxDrift)) _maxDrift = drift;
+
+            _acks++;
+            if (_acks <= 3 || _acks % 5 == 0)
+            {
+                Log.Write(string.Format(CultureInfo.InvariantCulture,
+                    "music: page drift={0:+0;-0;0}ms (page={1:0}ms clock={2:0}ms playing={3} max={4:+0;-0;0}ms"
+                    + " index={5} lines={6} first={7} last={8} offset={9})",
+                    drift, pageMs, clockMs, _playing, _maxDrift,
+                    Str(message, "index"), Str(message, "lines"), Str(message, "first"),
+                    Str(message, "last"), Str(message, "offsetMs")));
+            }
+        }
+
+        private static string Str(Dictionary<string, object> message, string key)
+        {
+            object value;
+            return message.TryGetValue(key, out value) && value != null
+                ? Convert.ToString(value, CultureInfo.InvariantCulture) : "?";
+        }
+
+        /// <summary>DevTools screenshot of this page - the only way to see what a wallpaper renders.</summary>
+        public async void CapturePng(string path)
+        {
+            try
+            {
+                if (!_lyricReady) { Log.Write("lyric: capture skipped, page not ready"); return; }
+                string json = await _view.CoreWebView2.CallDevToolsProtocolMethodAsync(
+                    "Page.captureScreenshot", "{\"format\":\"png\"}");
+                Dictionary<string, object> result = _json.Deserialize<Dictionary<string, object>>(json);
+                object data;
+                if (result == null || !result.TryGetValue("data", out data) || data == null)
+                {
+                    Log.Write("lyric: capture returned no data");
+                    return;
+                }
+                byte[] bytes = Convert.FromBase64String(Convert.ToString(data, CultureInfo.InvariantCulture));
+                File.WriteAllBytes(path, bytes);
+                Log.Write("lyric: captured " + path + " (" + bytes.Length + " bytes)"
+                          + " at positionMs=" + Math.Round(_positionMs, 1)
+                          + " acks=" + _acks);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("lyric: capture failed: " + ex.Message);
+            }
+        }
+
+        // ---------------------------------------------------------------- page messages
 
         /// <summary>
         /// The page's overlay report. While it wants the top layer the surface is lifted above
@@ -367,6 +551,11 @@ namespace PenguinWall
             try { text = e.TryGetWebMessageAsString(); }
             catch (Exception) { return; }
             if (string.IsNullOrEmpty(text)) return;
+            if (text.IndexOf("penguin-ack", StringComparison.Ordinal) >= 0)
+            {
+                if (_lyrics) OnAck(text);
+                return;
+            }
             if (text.IndexOf("penguin-overlay", StringComparison.Ordinal) < 0) return;
 
             bool open = text.IndexOf("\"open\":true", StringComparison.Ordinal) >= 0;
