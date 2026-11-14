@@ -1,0 +1,175 @@
+# 音乐中枢接入企鹅壁纸 2 · 计划书 v3（分模块执行）
+
+**日期**：2026-11-14
+**基线**：`penguin-wall2` @ `d9a8ee6`（源码 `E:\deepseekworkspace\penguin-wall2`，部署副本 `E:\penguin-wall2`）
+**v3 变更**：不做 `scene.json`（v2 已定）；本轮改为**模块化推进**——一次只做一个模块，做完先验收再进下一个。每个模块产出一次 commit，可单独回滚。
+
+---
+
+## 0. 需求定调（你这次说的两条）
+
+| 需求 | 技术路线 | 结论 |
+|---|---|---|
+| **歌词要与场景壁纸同时渲染** | 场景 = 网页/WebGL 页面 → 歌词层和场景层**画在同一个 WebView2 页面的两层 canvas 上**，一个 `rAF` 驱动，零合成成本 | 无风险，M2 直接做 |
+| **视频、图片上歌词要盖在上面** | 优先把视频/图片也**放进页面**（`<video>` / `<img>`），歌词就是页面里的上层 canvas，天然在上面；只有 Chromium 解不了的容器（mkv/avi/wmv）才回落到 WPF `MediaElement` + 透明覆盖层 | 本机壁纸库实测：视频只有 **mp4 ×9、webm ×3**，chromium 都能放 → **主路线 100% 覆盖**，透明层降级为可选 |
+
+**顺带否掉的坑**：`E:\penguin-wall2\wallpapers\` 里放测试页跑了一次 `--desktop-shot`，整屏截图全被上层窗口挡住——**桌面截图不能用来验收壁纸页面**。所以第一个模块先做一个"页面探针"（M0），后面每个模块都用它出证据。
+
+---
+
+## 1. 环境（已完成，不再是待办）
+
+| 项 | 版本 / 位置 | 状态 |
+|---|---|---|
+| ffmpeg + ffprobe | 6.1.1-essentials @ `E:\tools\ffmpeg\bin\` | ✅ 已验证 `-version`、PCM 输出字节数精确 |
+| 测试音频 | 30 s 440 Hz @ `E:\tools\media-test\tone.{mp3,flac,m4a,ogg}` | ✅ ogg 是故意留的负例 |
+| 测试视频 | 10 s 720p H.264+AAC @ `E:\tools\media-test\video-test\clip.mp4` | ✅ 用于 M3 |
+| 解码探针 | `E:\tools\dev-probes\probe-mediaplayer.exe` | ✅ 已用于格式矩阵 |
+| Node / npm | v26.13.0 @ `E:\nodejs` / 11.20.0（`node:sqlite` 实测可用） | ✅ |
+| csc / .NET / WebView2 | 14.8.10001.0（C# 5）/ 4.8.1 / 157.0.4341.46 | ✅ |
+| 不装 | Windows SDK（SMTC）、.NET SDK、pnpm、Electron、ffmpeg 上 PATH | 已在 v2 说明理由 |
+
+---
+
+## 2. 已实测的技术事实（后续模块都建在这上面）
+
+1. `MediaPlayer`：wav / mp3 / flac / m4a 可播且时长准确；**ogg(Vorbis) 打不开**；`Position` 0.5 s 内推进 0.5005 s。
+2. `MediaPlayer` 播 `http://` 可用；Media Foundation 发 `Range: bytes=0-`（UA `NSPlayer/12.00...`）→ **代理必须回 206**。
+3. `ffmpeg -i x.flac -f s16le -ac 1 -ar 22050 -` 输出字节数与理论值一致 → 离线频谱可取数。
+4. 壁纸 WebView2 环境带 `--mute-audio` → 网页里永远不出声，音频只能在 C#。
+5. `Engine.ApplyAll` 给所有屏上同一张壁纸；一块表面只挂一个 `Visual`（图层要在源内部做）。
+
+---
+
+## 3. 模块总表
+
+顺序即执行顺序。**每个模块单独验收、单独 commit**，验收不过不许进下一个。
+
+| # | 模块 | 工期 | 依赖 | 一句话产出 |
+|---|---|---|---|---|
+| M0 | 页面探针工具 | 0.5 天 | — | 能给任意壁纸页面出"真实渲染"截图，作为后续所有验收的证据源 |
+| M1 | 音频与时钟 | 2 天 | — | C# 能播歌，`Position` 稳定，日志有 duration 与漂移 |
+| M2 | 时钟通道 + 歌词层 | 2 天 | M0 M1 | 桌面出现跟着音乐走的歌词（与场景同页两层 canvas） |
+| M3 | 页面内视频/图片渲染 | 1–2 天 | M2 | 视频/图片壁纸上也有歌词，且不用透明层 |
+| M4 | 边车骨架 + 连接文件 | 1–2 天 | — | Core 起得来、被 kill 能自愈、`/v1/now` 有响应 |
+| M5 | 代理与音源 | 2–3 天 | M4 | 真直链能播、拖进度、ogg 自动转码兜底 |
+| M6 | 歌词解析流水线 | 1–2 天 | M4 | LRC/VTT/YRC → `LyricDoc`，有 `node --test` |
+| M7 | 面板音乐页 | 2–3 天 | M4 M5 | 面板里能搜、能播、能拖进度 |
+| M8 | 托盘 + 媒体键 | 0.5–1 天 | M7 | 不用开面板也能控 |
+| M9 | 参数系统 + 示范壁纸 | 1–2 周 | M3 | `wallpaper.json` 出控件；2 个 WebGL 示范壁纸 |
+| M3b | 透明覆盖层实验（**可选**） | 0.5 天 | M3 | 只在"必须用 WPF 解码 mkv 且还要歌词"时才做 |
+
+**最小可用** = M0+M1+M2+M3（约 5–6 天）→ 桌面有歌词、视频图片也盖得住。
+**能用** = 再加 M4–M7（约 2 周）→ 能搜能播能拖。
+
+---
+
+## 4. 模块定义（做的时候照这个走）
+
+### M0 · 页面探针工具（0.5 天）
+
+**为什么**：桌面截图会被上层窗口挡住，DevTools 截图才能看到壁纸页面真实渲染。面板已经有同款实现（`MainWindow.CapturePage`，`CallDevToolsProtocolMethodAsync("Page.captureScreenshot")`），抄它。
+**做什么**：`E:\tools\dev-probes\probe-page`（不放进仓库）：一个隐藏 WPF 窗口 + WebView2，加载传入 URL，等 N 秒后 DevTools 截图存 PNG，命令行 `probe-page <url> <png> [秒]`。
+**验收**：对 `E:\tools\media-test\video-test\index.html` 出一张 PNG，图里能同时看到**视频画面帧 + 歌词层高亮文字 + 底部时间在走**。
+**风险**：WebView2 在某些会话下要 GPU 才能出帧；出不来就加 `--disable-gpu` 对照一次。
+
+### M1 · 音频与时钟（2 天）
+
+**文件**：☆`src/Music.cs`；★`src/Engine.cs`、`src/Options.cs`、`src/Program.cs`、`src/Settings.cs`。
+**要点**：`MediaPlayer` 单实例；`Open/Play/Pause/Seek/Volume`；`DispatcherTimer` 33 ms 取 `Position`；`MediaOpened/MediaFailed/MediaEnded` 写日志；`--music <file|url>`；ini `music_volume`；暂停策略与音频解耦（全屏游戏不停音乐）。
+**验收**：
+```bat
+build.cmd
+E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test\tone.mp3 ^
+  --seconds 20 --log E:\deepseekworkspace\m1.log
+```
+日志有 `music: opened ... duration=00:00:30`、`music: tick position=..`；换成 flac/m4a 各一次；喂一个坏路径 → `music: failed ...` 且不崩。
+**回滚**：这些改动都在新文件 + 少量接线，`git revert` 单个 commit 即可。
+
+### M2 · 时钟通道 + 歌词层（2 天）
+
+**文件**：☆`src/LyricLayer.cs`、`assets/lyric/demo.html`；★`src/Engine.cs`、`src/Surface.cs`、`src/Sources.cs`、`build.cmd`。
+**要点**：歌词源内部是一个 WebView2，页面里两层 canvas（背景层先用渐变占位，歌词层画逐字高亮）；C# 每 40 ms 发 `{"type":"penguin-clock","positionMs":..,"durationMs":..,"playing":..}`；页面用 `performance.now()` 插值、绝不累加；页面每秒回执 `penguin-ack` 供漂移统计。
+**验收**：`probe-page` 截图看到歌词随拍走；日志 `music: page drift=..ms` 60 秒内 |max| < 100 ms；`--seconds 40` 自动退出无残留。
+
+### M3 · 页面内视频/图片渲染（1–2 天）
+
+**文件**：☆`src/PageMediaWallpaper.cs`（照 `Sources.GifDocument` 的写法生成临时 HTML）；★`src/Sources.cs`、`src/Library.cs`、`src/Engine.cs`。
+**要点**：新增"当歌词层启用时，mp4/webm → `<video autoplay loop muted playsinline>`；图片 → `<img>`；歌词 canvas 叠在上面"。Chromium 不支持的容器（mkv/avi/wmv）继续走 WPF `MediaElement`，这类壁纸暂不叠歌词（或留 M3b）。
+**验收**：库里的 mp4 与 webm 各挑一张，`probe-page` 截图看到视频帧 + 歌词；日志不再出现 `video: opened`（说明没走 MediaElement），改成 `web: playing in page`。
+**回滚**：判定逻辑集中在一处（源工厂），关一个 ini 开关 `lyrics_in_page=0` 即回到旧路径。
+
+### M4 · 边车骨架（1–2 天）
+
+**文件**：☆`core/index.mjs`、`core/api.mjs`、`core/store.mjs`、`src/Core.cs`。
+**要点**：HTTP 端口 0 → 系统分配；连接文件 `%LOCALAPPDATA%\penguin-wall\core.json`（port/token/pid）；`node:sqlite` 存曲目；C# 侧 1 Hz 健康检查、崩溃退避重启、退出只杀自己拉起的 pid。
+**验收**：`curl /v1/now` 有 JSON；任务管理器里 kill 掉 node → 日志 `core: exited (code=..) restarting in 1s`，10 秒内恢复。
+
+### M5 · 代理与音源（2–3 天）
+
+**文件**：☆`core/proxy.mjs`、`core/lx.mjs`、`core/fallback.mjs`；★`src/Music.cs`（播代理地址）。
+**要点**：Range 直通 + `206`/`Content-Range`；Referer/UA 补齐；LX 脚本每脚本独立进程、`lx` 桩、禁 fs、网络白名单、超时；MediaPlayer 打不开 → `ffmpeg` 转 16-bit WAV 再播。
+**验收**：
+```bat
+curl -s -D - -o nul -H "Range: bytes=0-1023" "http://127.0.0.1:PORT/proxy?u=..."   :: 期望 206
+```
+ogg 文件播放日志出现 `music: fallback transcode` 后正常起播；连播 1 小时 `music: drift=` 每 60 秒一行。
+
+### M6 · 歌词解析（1–2 天）
+
+**文件**：☆`core/lyric.mjs`、`core/test/lyric.test.mjs`。
+**要点**：LRC / 增强 LRC / VTT / YRC → `LyricDoc`（`lines[].words[]` 恒非空，逐行源按字数+标点合成逐字）。
+**验收**：`node --test core/test/` 全绿；把真实歌词喂进去，页面高亮位置对得上。
+
+### M7 · 面板音乐页（2–3 天）
+
+**文件**：★`ui/index.html`、`ui/app.js`、`ui/style.css`、`src/MainWindow.cs`。
+**要点**：侧栏 `data-view="music"`；搜索/结果/队列/当前曲/进度/音量；`{cmd:"music",action:...}`；`musicState` 全量 + `musicTick` 1 Hz，避免整页重渲染。
+**验收**：面板里搜→播→下一首→拖进度；关掉面板桌面继续放。
+
+### M8 · 托盘 + 媒体键（0.5–1 天）
+
+**文件**：★`src/TrayIcon.cs`、☆`src/Hotkeys.cs`。
+**要点**：`RegisterHotKey` 绑 `VK_MEDIA_*`，设置里可关（会抢别的播放器，要提示）。
+**验收**：媒体键生效；关掉开关后恢复交给系统。
+
+### M9 · 参数系统 + 示范壁纸（可延后）
+
+**要点**：`wallpaper.json`（`properties` / `bindings`）→ 面板自动出控件 → `{cmd:"setProperty"}` 即时生效并持久化；两个示范壁纸：全景视差、音频反应粒子（频谱用 `ffmpeg` 离线算 `.ana.json`）。
+**验收**：拖 slider 桌面立刻变；重启后保留；低端机 30 fps。
+
+### M3b · 透明覆盖层实验（可选，0.5 天）
+
+只在"必须 WPF 解码 mkv 且还要歌词"时才做：一个表面里 WPF 视频 + 透明 WebView2，看视频是否透出。做不出来就把这条写进 README「已知限制」。
+
+---
+
+## 5. 工作方式（按你的要求：分步、分模块）
+
+1. **一次只做一个模块**，做完先给你验收证据（截图/日志片段），你点头再进下一个。
+2. **每个模块一个 commit**，消息前缀 `M1:` / `M2:` …，方便单独回滚。
+3. 每次提交前的**回归三件套**：`build.cmd` 通过、`probe-page` 出图正常、连续播放 10 分钟无崩溃。
+4. 模块内如果出现"必须改架构"的发现，先停下来告诉你，不擅自扩大范围。
+5. 不碰与本模块无关的文件；`ui/`、`src/` 之外的临时产物一律放 `E:\tools`，不进仓库。
+
+---
+
+## 6. 风险与对策（按模块归属）
+
+| 模块 | 风险 | 对策 |
+|---|---|---|
+| M0 | WebView2 在隐藏窗口里不出帧 | 显式 `EnsureCoreWebView2Async` + 等 `NavigationCompleted` + 必要时 `--disable-gpu` 对照 |
+| M1 | 某些音源地址 302/无 Range | 先只确认本地文件与 HTTP 直链；复杂情况留到 M5 的代理 |
+| M2 | 页面自己累加时间导致漂移 | 页面只插值；C# seek/换歌立刻重发；`penguin-ack` 量化漂移 |
+| M3 | 某张视频页面里放不出来（编码怪异） | 判定失败回落 WPF 路径（无歌词），日志写清楚原因 |
+| M4 | 边车端口/杀进程处理不当 | 端口 0 系统分配；只杀自己启动的 pid；连接文件退出即删 |
+| M5 | LX 脚本卡死拖垮边车 | 每脚本独立进程 + 超时 + 内存上限 |
+| M6 | 逐字合成质量 | 先按字数均分 + 标点停顿，后面再上静音检测 |
+
+---
+
+## 7. 下一步
+
+从 **M0** 开始（0.5 天，先解决"怎么看到证据"这件事，否则后面每个模块都只能靠嘴说）。M0 做完我给你一张 `probe-page` 出的图，图上应该有视频帧 + 歌词层 + 时间在走。
+
+需要你点头的只有一句：**按 M0 → M1 → M2 → M3 这个顺序往下走吗？**
