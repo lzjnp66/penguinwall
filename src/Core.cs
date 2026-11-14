@@ -1,0 +1,395 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+namespace PenguinWall
+{
+    /// <summary>
+    /// The Node sidecar: music sources, the stream proxy and lyric parsing all live in a separate
+    /// process, so a provider that hangs or a parser that throws cannot take the desktop down.
+    /// This class only supervises it - spawn node with a fresh token, wait for the connection
+    /// file, poll /v1/health once a second, restart with backoff, and shut down the pid it started.
+    ///
+    /// All of it runs on its own thread: the checks block on HTTP, and the UI thread is busy
+    /// drawing the wallpaper.
+    /// </summary>
+    internal sealed class CoreSidecar : IDisposable
+    {
+        private const int MaxBackoffSeconds = 30;
+        private const int HealthTimeoutMs = 900;
+        /// <summary>How long node may take to start listening before it counts as a failed start.</summary>
+        private const int StartTimeoutSeconds = 8;
+
+        private readonly Settings _config;
+        private readonly Thread _thread;
+        private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
+
+        private volatile bool _stopping;
+        private volatile string _status = "off";
+        private Process _process;
+        private string _node;
+        private string _script;
+        private string _token;
+        private string _lastProbeError = "";
+        private int _port;
+        private int _pid;
+        private int _restarts;
+        private bool _healthy;
+        private DateTime _spawnedAt = DateTime.MinValue;
+        private DateTime _healthyAt = DateTime.MinValue;
+
+        public CoreSidecar(Settings config)
+        {
+            _config = config;
+            _thread = new Thread(Supervise);
+            _thread.IsBackground = true;
+            _thread.Name = "penguin-core";
+        }
+
+        public bool Started { get { return _node != null; } }
+        public bool Ready { get { return _healthy; } }
+        public int Port { get { return _port; } }
+        public int Pid { get { return _pid; } }
+        public string Token { get { return _token; } }
+        public string Status { get { return _status; } }
+
+        /// <summary>Where a caller (the panel, a diagnostics command) should send requests.</summary>
+        public string BaseUrl
+        {
+            get { return _port > 0 ? "http://127.0.0.1:" + _port + "/" : null; }
+        }
+
+        public static string Folder()
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "penguin-wall");
+        }
+
+        /// <summary>Written by the sidecar once it listens: port, token, pid. Deleted by both sides.</summary>
+        public static string ConnectionFile
+        {
+            get { return Path.Combine(Folder(), "core.json"); }
+        }
+
+        public static string DatabaseFile
+        {
+            get { return Path.Combine(Folder(), "core.db"); }
+        }
+
+        public void Start()
+        {
+            _node = FindNode(_config.Get("core_node", null));
+            _script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "core", "index.mjs");
+            if (_node == null)
+            {
+                _status = "no node";
+                Log.Write("core: node.exe not found - set core_node=<full path to node.exe> in "
+                          + "penguin-wall.ini; music sources, proxy and lyrics stay off");
+                return;
+            }
+            if (!File.Exists(_script))
+            {
+                _status = "no script";
+                Log.Write("core: missing " + _script + " (build.cmd copies core\\ next to the exe)");
+                return;
+            }
+            _status = "starting";
+            Log.Write("core: node=" + _node + " script=" + _script + " db=" + DatabaseFile);
+            _thread.Start();
+        }
+
+        public void Dispose()
+        {
+            _stopping = true;
+            Kill(_process);
+            try { _thread.Join(3000); } catch (Exception) { }
+            try { if (File.Exists(ConnectionFile)) File.Delete(ConnectionFile); } catch (Exception) { }
+            if (_node != null) Log.Write("core: stopped");
+            _status = "off";
+        }
+
+        // ---------------------------------------------------------------- supervisor
+
+        private void Supervise()
+        {
+            while (!_stopping)
+            {
+                try
+                {
+                    if (_process == null) Spawn();
+                    else Poll();
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("core: supervisor: " + ex.Message);
+                }
+                Sleep(1000);
+            }
+        }
+
+        private void Spawn()
+        {
+            if (_stopping) return;
+            string token = Guid.NewGuid().ToString("N");
+            try { if (File.Exists(ConnectionFile)) File.Delete(ConnectionFile); } catch (Exception) { }
+
+            ProcessStartInfo info = new ProcessStartInfo(_node);
+            info.Arguments = Quote(_script)
+                             + " --port 0 --token " + token
+                             + " --file " + Quote(ConnectionFile)
+                             + " --db " + Quote(DatabaseFile);
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            info.RedirectStandardInput = true;   // kept open: EOF is how node learns we died
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
+            info.StandardOutputEncoding = Encoding.UTF8;
+            info.StandardErrorEncoding = Encoding.UTF8;
+            info.WorkingDirectory = Path.GetDirectoryName(_script);
+
+            Process process = new Process();
+            process.StartInfo = info;
+            process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
+            {
+                if (!string.IsNullOrEmpty(e.Data)) Log.Write("core: " + e.Data);
+            };
+            process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
+            {
+                if (!string.IsNullOrEmpty(e.Data)) Log.Write("core: err " + e.Data);
+            };
+
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+
+            _process = process;
+            _token = token;
+            _pid = process.Id;
+            _port = 0;
+            _healthy = false;
+            _spawnedAt = DateTime.UtcNow;
+            _status = "spawned";
+            Log.Write("core: spawned pid=" + _pid);
+        }
+
+        private void Poll()
+        {
+            Process process = _process;
+            if (process == null) return;
+
+            bool exited;
+            try { exited = process.HasExited; }
+            catch (Exception) { exited = true; }
+            if (exited)
+            {
+                HandleExit();
+                return;
+            }
+
+            if (_port <= 0)
+            {
+                int port;
+                string token;
+                if (ReadConnection(out port, out token))
+                {
+                    _port = port;
+                    _token = token;
+                }
+                else if ((DateTime.UtcNow - _spawnedAt).TotalSeconds > StartTimeoutSeconds)
+                {
+                    Log.Write("core: no connection file after " + StartTimeoutSeconds
+                              + "s, killing pid=" + _pid);
+                    Kill(process);
+                    return;
+                }
+                else return;
+            }
+
+            string body;
+            if (TryGet("/v1/health", out body))
+            {
+                if (!_healthy)
+                {
+                    _healthy = true;
+                    _healthyAt = DateTime.UtcNow;
+                    _status = "ready";
+                    Log.Write("core: ready " + body.Trim());
+                }
+                else if (_restarts > 0 && (DateTime.UtcNow - _healthyAt).TotalSeconds > 30)
+                {
+                    // It stayed up: a later crash starts over at 1 s instead of the long backoff.
+                    _restarts = 0;
+                    Log.Write("core: up for 30s, backoff reset");
+                }
+            }
+            else if (_healthy)
+            {
+                _healthy = false;
+                _status = "unhealthy";
+                Log.Write("core: health check failed: " + _lastProbeError);
+            }
+        }
+
+        private void HandleExit()
+        {
+            Process process = _process;
+            _process = null;
+            _port = 0;
+            _pid = 0;
+            _healthy = false;
+            _status = "exited";
+
+            int code = -1;
+            if (process != null)
+            {
+                try { code = process.ExitCode; } catch (Exception) { }
+                try { process.Dispose(); } catch (Exception) { }
+            }
+            try { if (File.Exists(ConnectionFile)) File.Delete(ConnectionFile); } catch (Exception) { }
+
+            int delay = BackoffSeconds(_restarts);
+            _restarts++;
+            if (_stopping) return;
+            Log.Write("core: exited (code=" + code + ") restarting in " + delay + "s");
+            Sleep(delay * 1000);
+        }
+
+        /// <summary>1, 2, 4, 8, 16, then 30 s - a crash loop must not spin the CPU.</summary>
+        private static int BackoffSeconds(int restarts)
+        {
+            int seconds = 1 << Math.Min(restarts, 5);
+            return Math.Min(MaxBackoffSeconds, seconds);
+        }
+
+        private void Sleep(int milliseconds)
+        {
+            int slept = 0;
+            while (slept < milliseconds && !_stopping)
+            {
+                int slice = Math.Min(100, milliseconds - slept);
+                Thread.Sleep(slice);
+                slept += slice;
+            }
+        }
+
+        private static void Kill(Process process)
+        {
+            if (process == null) return;
+            try
+            {
+                if (!process.HasExited) process.Kill();
+                process.WaitForExit(2000);
+            }
+            catch (Exception) { }
+        }
+
+        // ---------------------------------------------------------------- helpers
+
+        private bool ReadConnection(out int port, out string token)
+        {
+            port = 0;
+            token = null;
+            try
+            {
+                if (!File.Exists(ConnectionFile)) return false;
+                string text = File.ReadAllText(ConnectionFile, Encoding.UTF8);
+                Dictionary<string, object> json = _json.Deserialize<Dictionary<string, object>>(text);
+                if (json == null) return false;
+
+                object raw;
+                if (!json.TryGetValue("port", out raw) || raw == null) return false;
+                port = Convert.ToInt32(raw, CultureInfo.InvariantCulture);
+                if (json.TryGetValue("token", out raw) && raw != null)
+                    token = Convert.ToString(raw, CultureInfo.InvariantCulture);
+                return port > 0 && !string.IsNullOrEmpty(token);
+            }
+            catch (Exception)
+            {
+                // Half-written or already deleted: the next tick tries again.
+                return false;
+            }
+        }
+
+        private bool TryGet(string path, out string body)
+        {
+            body = null;
+            try
+            {
+                string url = "http://127.0.0.1:" + _port + path + "?token=" + _token;
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+                request.Method = "GET";
+                // A system proxy (the ones people run for music sites) must never see loopback.
+                request.Proxy = null;
+                request.Timeout = HealthTimeoutMs;
+                request.ReadWriteTimeout = HealthTimeoutMs;
+                request.KeepAlive = false;
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                using (Stream stream = response.GetResponseStream())
+                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                {
+                    body = reader.ReadToEnd();
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                _lastProbeError = ex.Message;
+                return false;
+            }
+        }
+
+        private static string Quote(string value)
+        {
+            return "\"" + value + "\"";
+        }
+
+        /// <summary>
+        /// node.exe, in the order a user would expect: the ini override, the usual install
+        /// folders, then PATH. First hit wins; nothing is installed on the user's behalf.
+        /// </summary>
+        internal static string FindNode(string configured)
+        {
+            if (!string.IsNullOrEmpty(configured))
+            {
+                if (File.Exists(configured)) return configured;
+                Log.Write("core: core_node=" + configured + " does not exist");
+            }
+
+            string[] fixedPaths = new string[]
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                             "Programs", "nodejs", "node.exe")
+            };
+            foreach (string candidate in fixedPaths)
+            {
+                try { if (File.Exists(candidate)) return candidate; }
+                catch (Exception) { }
+            }
+
+            string path = Environment.GetEnvironmentVariable("PATH");
+            if (!string.IsNullOrEmpty(path))
+            {
+                foreach (string entry in path.Split(';'))
+                {
+                    string dir = entry.Trim().Trim('"');
+                    if (dir.Length == 0) continue;
+                    try
+                    {
+                        string candidate = Path.Combine(dir, "node.exe");
+                        if (File.Exists(candidate)) return candidate;
+                    }
+                    catch (Exception) { }
+                }
+            }
+            return null;
+        }
+    }
+}

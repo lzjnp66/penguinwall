@@ -111,6 +111,13 @@ penguin-wall2/
     Thumbs.cs            预览图 → JPEG data URI
     Settings.cs          ini 读写 + 开机自启
     Interop.cs           Win32 / DWM / 完整性级别
+    Music.cs             单实例 MediaPlayer：音频与时钟真值（网页那边永远静音）
+    Lyrics.cs            注入式歌词层：读渲染脚本、把视频/图片包成临时页、占位歌词文档
+    Core.cs              Node 边车守护：拉起、1 Hz 探活、退避重启、退出清理
+  core/                  Node 边车（只用内置模块，不需要 npm install）
+    index.mjs            启动、写连接文件、优雅退出
+    api.mjs              /v1/health /v1/now /v1/tracks，token 校验 + CORS
+    store.mjs            node:sqlite 建库（track / playlist / lyric / state）
   ui/
     index.html           面板骨架（标题栏 + 左导航 + 主区 + 右侧详情）
     style.css            深色主题
@@ -134,6 +141,8 @@ penguin-wall2/
 **挂载**：先按 Win11 新布局找 `Progman` 的 `WorkerW` 子窗口；找不到才给 `Progman` 发 `0x052C` 让 Explorer 生出旧布局的顶层 `WorkerW`。**新布局下不发这条消息**——实测每发一次 Explorer 就会多生一个 `WorkerW`，宿主句柄跟着变，画面会被换到新层上闪一下。
 
 **省电**：守夜定时器 1 秒一次，只做四件事：宿主窗口是否还在、要不要重挂、要不要暂停、播放列表到点没有。暂停 = `MediaElement.Pause()` + Storyboard 暂停 + WebView2 `Collapsed`，画面定格不产帧。
+
+**边车（Node）**：`core/` 是一个独立的 node 进程，由 `src/Core.cs` 拉起。端口由系统分配，写进 `%LOCALAPPDATA%\penguin-wall\core.json`（port/token/pid，token 每轮新生成），除 `/v1/health` 外都要带 `?token=`。内核每秒探活一次，进程没了按 1→2→4→8→16→30 秒退避重启；壁纸被强杀时 node 靠 stdin EOF 自己退出，不留孤儿。找不到 node 时只写一行日志（在 `penguin-wall.ini` 里设 `core_node=<node.exe 路径>` 可指定），壁纸本身照常工作，`--no-core` 或 `core_enabled=0` 可整块关掉。
 
 ---
 
@@ -171,6 +180,12 @@ build.cmd
 | `--desktop-shot <png>` | 抓整个虚拟屏幕（配 `--tray` 看桌面效果） |
 | `--snapshot <png>` | 6 秒后把桌面渲染面抓成 PNG（WPF 内容，网页壁纸抓不到属正常） |
 | `--eval-file <js>` | 在面板里执行一段 JS，用来测协议 |
+| `--music <文件或URL>` | 用桌面之下的音频播放器播这个歌（网页壁纸永远静音，声音只能从这里出） |
+| `--music-volume N` | 音乐音量 0–100（先开 2–3 试声音） |
+| `--lyrics` | 在壁纸页面上叠歌词层：网页壁纸直接注入，视频/图片包成同页播放 |
+| `--lyric-demo` | 用内置演示页看歌词层本身 |
+| `--lyric-shot <png>` | 8 秒后用 DevTools 协议把歌词页截成 PNG（桌面上看不出来的靠它） |
+| `--no-core` | 不启动 Node 边车 |
 | `--no-tray` / `--no-dialog` / `--no-we-library` | 关托盘 / 关弹窗 / 不扫 WE 库 |
 
 ---

@@ -1,0 +1,102 @@
+/* The sidecar's HTTP surface.
+ *
+ * Loopback only, one token per run (the kernel generates it and passes it on the command line,
+ * the connection file hands it back), JSON in and out, CORS open so the panel - which lives on
+ * file:// - can call it with plain fetch().
+ *
+ * M4 only needs to prove the channel works: /v1/health and /v1/now. Sources, the proxy and the
+ * lyric pipeline arrive in M5 and M6 as more routes on this same router.
+ */
+
+const IDLE = {
+  state: 'idle',        // idle | loading | playing | paused
+  positionMs: 0,
+  durationMs: 0,
+  volume: 80,
+  track: null,
+  updatedAt: 0,
+};
+
+export function createApi({ store, token, startedAt, version }) {
+  return async function handle(req, res) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+
+    // The kernel polls this to know whether we are alive; it says nothing about the library.
+    if (url.pathname === '/v1/health') {
+      send(res, 200, {
+        ok: true,
+        version,
+        pid: process.pid,
+        uptimeMs: Date.now() - startedAt,
+        db: store.file,
+      });
+      return;
+    }
+
+    if (!authorized(req, url, token)) {
+      send(res, 401, { ok: false, error: 'unauthorized' });
+      return;
+    }
+
+    try {
+      switch (url.pathname) {
+        case '/v1/now':
+          send(res, 200, {
+            ok: true,
+            now: Date.now(),
+            playback: store.getState('playback', IDLE),
+          });
+          return;
+
+        case '/v1/tracks': {
+          const limit = clamp(Number(url.searchParams.get('limit')) || 100, 1, 500);
+          send(res, 200, {
+            ok: true,
+            total: store.countTracks(),
+            tracks: store.tracks(limit),
+          });
+          return;
+        }
+
+        default:
+          send(res, 404, { ok: false, error: 'not found', path: url.pathname });
+      }
+    } catch (error) {
+      send(res, 500, { ok: false, error: String((error && error.message) || error) });
+    }
+  };
+}
+
+function authorized(req, url, token) {
+  if (!token) return false;
+  const given = req.headers['x-penguin-token'] || url.searchParams.get('token') || '';
+  if (given.length !== token.length) return false;
+  // Length-checked, byte-by-byte: no early exit on the first mismatch.
+  let diff = 0;
+  for (let i = 0; i < token.length; i++) diff |= given.charCodeAt(i) ^ token.charCodeAt(i);
+  return diff === 0;
+}
+
+function send(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}

@@ -1,0 +1,110 @@
+/* PenguinWall sidecar - the process behind the wallpaper that is allowed to fail.
+ *
+ * Started by the kernel (src/Core.cs) with a token and a connection-file path. It opens the
+ * SQLite store, listens on a system-assigned loopback port, then publishes {port, token, pid}
+ * in that file so the kernel - and the panel - know where to talk. stdout/stderr go straight
+ * into the wallpaper's log.
+ *
+ * Nothing here is allowed to keep the desktop waiting: if this process dies the wallpaper
+ * keeps rendering, and the kernel restarts it.
+ */
+
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { openStore } from './store.mjs';
+import { createApi } from './api.mjs';
+
+const VERSION = 'penguin-core/1';
+const startedAt = Date.now();
+
+const args = parseArgs(process.argv.slice(2));
+const token = args.token || '';
+const connectionFile = args.file || '';
+const dbFile = args.db || path.join(defaultFolder(), 'core.db');
+
+if (!token) fail('no --token given');
+if (!connectionFile) fail('no --file given');
+
+const store = openStore(dbFile);
+const api = createApi({ store, token, startedAt, version: VERSION });
+const server = http.createServer((req, res) => {
+  api(req, res).catch((error) => {
+    try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }
+    console.error('request failed: ' + ((error && error.stack) || error));
+  });
+});
+
+server.on('error', (error) => {
+  console.error('cannot listen: ' + ((error && error.message) || error));
+  process.exit(1);
+});
+
+server.listen(Number(args.port) || 0, '127.0.0.1', () => {
+  const port = server.address().port;
+  writeConnection({ port, token, pid: process.pid, startedAt, version: VERSION, db: dbFile });
+  // One line on stderr, so it lands in the wallpaper's log with the kernel's own lines around it.
+  console.log('listening on 127.0.0.1:' + port + ' pid=' + process.pid + ' db=' + dbFile);
+});
+
+function writeConnection(payload) {
+  try {
+    fs.mkdirSync(path.dirname(connectionFile), { recursive: true });
+    const temporary = connectionFile + '.tmp';
+    fs.writeFileSync(temporary, JSON.stringify(payload, null, 2) + '\n');
+    fs.renameSync(temporary, connectionFile);   // atomic: the kernel never reads half a file
+  } catch (error) {
+    fail('cannot write ' + connectionFile + ': ' + ((error && error.message) || error));
+  }
+}
+
+function shutdown(signal) {
+  console.log(signal + ', shutting down');
+  try { server.close(); } catch { /* not listening */ }
+  try { if (fs.existsSync(connectionFile)) fs.unlinkSync(connectionFile); } catch { /* fine */ }
+  store.close();
+  process.exit(0);
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('exit', () => {
+  try { if (fs.existsSync(connectionFile)) fs.unlinkSync(connectionFile); } catch { /* fine */ }
+});
+process.on('uncaughtException', (error) => {
+  console.error('uncaught: ' + ((error && error.stack) || error));
+  process.exit(1);
+});
+process.on('unhandledRejection', (error) => {
+  console.error('unhandled rejection: ' + ((error && error.stack) || error));
+  process.exit(1);
+});
+
+// The kernel holds our stdin open and never writes to it. If it crashes, the pipe closes and we
+// see EOF - exit instead of lingering as an orphan holding the database and the port.
+process.stdin.resume();
+process.stdin.on('end', () => shutdown('parent gone'));
+process.stdin.on('error', () => shutdown('parent gone'));
+
+function defaultFolder() {
+  const root = process.env.LOCALAPPDATA || process.cwd();
+  return path.join(root, 'penguin-wall');
+}
+
+function parseArgs(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith('--')) continue;
+    const key = arg.slice(2);
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith('--')) out[key] = true;
+    else { out[key] = next; i++; }
+  }
+  return out;
+}
+
+function fail(message) {
+  console.error(message);
+  process.exit(2);
+}

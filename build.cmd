@@ -53,6 +53,12 @@ if exist "%ROOT%assets" (
   xcopy /y /q /e "%ROOT%assets\*" "%ROOT%bin\assets\" >nul
 )
 
+rem The Node sidecar (sources, proxy, lyrics). No npm install: node:sqlite ships with node.
+if exist "%ROOT%core" (
+  if not exist "%ROOT%bin\core" mkdir "%ROOT%bin\core"
+  xcopy /y /q /e "%ROOT%core\*" "%ROOT%bin\core\" >nul
+)
+
 echo BUILD OK -^> %ROOT%bin\penguin-wall.exe
 
 if not exist "%DEPLOY%" mkdir "%DEPLOY%"
@@ -70,4 +76,5 @@ if exist "%ROOT%bin\ui" xcopy /y /q /e "%ROOT%bin\ui\*" "%DEPLOY%\ui\" >nul
 if exist "%ROOT%bin\runtimes" xcopy /y /q /e "%ROOT%bin\runtimes\*" "%DEPLOY%\runtimes\" >nul
 if exist "%ROOT%bin\wallpapers" xcopy /y /q /e "%ROOT%bin\wallpapers\*" "%DEPLOY%\wallpapers\" >nul
 if exist "%ROOT%bin\assets" xcopy /y /q /e "%ROOT%bin\assets\*" "%DEPLOY%\assets\" >nul
+if exist "%ROOT%bin\core" xcopy /y /q /e "%ROOT%bin\core\*" "%DEPLOY%\core\" >nul
 echo DEPLOYED -^> %DEPLOY%\penguin-wall.exe   (run this one, not the copy in bin\)

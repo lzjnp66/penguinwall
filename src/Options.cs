@@ -12,6 +12,8 @@ namespace PenguinWall
         public bool StartHidden;
         public bool StartPaused;
         public bool NoWallpaperEngineLibrary;
+        /// <summary>Do not start the Node sidecar (music sources, proxy, lyrics).</summary>
+        public bool NoCore;
         public string File;
         public string Music;
         /// <summary>-1 = keep whatever the ini says.</summary>
@@ -57,6 +59,7 @@ namespace PenguinWall
                 else if (a == "--no-dialog") o.NoDialog = true;
                 else if (a == "--window") o.Preview = true;
                 else if (a == "--no-we-library") o.NoWallpaperEngineLibrary = true;
+                else if (a == "--no-core") o.NoCore = true;
             }
             if (o.Fps < 12) o.Fps = 12;
             if (o.Fps > 144) o.Fps = 144;

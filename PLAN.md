@@ -14,7 +14,8 @@
 | M1 | 音频与时钟 | ✅ 2026-11-14 | `E:\tools\media-test\m1-{mp3,flac,m4a,bad,ogg}.log`：`opened duration=00:00:30.07 / 00:00:30 / 00:00:30`，`tick position=` 每约 1.2 s 一行且 `playing=True`；坏路径与 ogg 均 `music: failed`，进程不崩 |
 | M2 | 时钟通道 + 歌词层 | ✅ 2026-11-14 | `E:\tools\media-test\m2-long.log`：62 秒 15 次回执，`drift` 稳定 **0 / -1 ms**（首帧 -15 ms），远低于 100 ms 目标；`m2-lyric3.png` 在 8.23 s 停在第三句、点亮到约 2/3，上一句暗显；`--lyric-shot` 是新增的 DevTools 截图开关 |
 | M3 | 页面内视频/图片渲染 | ✅ 2026-11-14 | 三张 DevTools 截图：`E:\tools\media-test\m3-video.png`（mp4 帧 + 歌词同页）、`m3-image.png`（图片 + 歌词）、`m3-inject.png`（第三方网页场景 + 歌词）；日志 `m3-video.log` / `m3-image.log` / `m3-inject.log` 有 `lyric: mode=media-page video|image` 与 `mode=inject-page`、`music: page drift` 稳定 **0 / -1 ms**，且**没有** `video: opened`（不再走 MediaElement）；顺带修掉 WebView2 线程上下文与 2 MB JSON 上限两个真 bug（见 §2 第 6、7 条）。`--lyrics` 是新增开关 |
-| M4–M8 | 边车 / 代理 / 解析 / 面板 / 托盘 | 待做 | — |
+| M4 | 边车骨架 | ✅ 2026-11-14 | `E:\tools\media-test\m4\core.log`：`core: node=… spawned pid=…` → `core: listening on 127.0.0.1:4680` → `core: ready {…}`；`/v1/health`、`/v1/now`、`/v1/tracks` 均 200（带 token），无 token 401；`taskkill /F` 掉 node 后 `core: exited (code=1) restarting in 1s`，**3 秒内**新 pid 起来并 ready（要求 10 秒内）；退出时 `core: stopped`、连接文件删除、node 进程不残留；强杀壁纸本体时边车 2.5 秒内自行退出（stdin EOF） |
+| M5–M8 | 代理 / 解析 / 面板 / 托盘 | 待做 | — |
 | M9 | 参数系统 + 示范壁纸 | 待做 | — |
 
 ---
@@ -55,6 +56,9 @@
 6. 桌面表面在 **WPF 消息循环之前** 就初始化 WebView2，那时线程上的 `SynchronizationContext` 只是基类 → `await` 续体落到线程池 → WebView2 报 `CoreWebView2Controller members can only be accessed from the UI thread`（内层 `E_NOINTERFACE`）。修法：初始化前显式装 `DispatcherSynchronizationContext`（`Sources.cs` 的 `WebWallpaper.Initialise`）。面板那条路不走这段，所以一直没事。
 7. DevTools 整屏截图的 JSON 会超过 `JavaScriptSerializer` 默认 2 MB → 必须 `MaxJsonLength = int.MaxValue`，否则截 1080p 页面报"字符串的长度超过了 maxJsonLength"。
 8. 歌词画布基线在屏高 80%，压到过第三方页面自己的底部控件（池畔小记的番茄钟条）；位置留成参数是 M9 的事。
+9. `node:sqlite` 在 Node 26 上**不需要任何 flag**，也不用编译原生模块；建库开 WAL 即可。
+10. 连接文件 `%LOCALAPPDATA%\penguin-wall\core.json`（`port/token/pid/startedAt`）由边车**先写临时文件再 rename**，内核这边永远不会读到半个文件；token 每次启动重生成，内核用 `HttpWebRequest` + `Proxy=null` 探活（系统代理不能碰 loopback）。
+11. 边车靠**stdin EOF** 判断内核已死：内核重定向 stdin 但从不写入，进程一走管道就断，node 立刻退出——所以壁纸被强杀也不会留下孤儿 node 占着数据库和端口。
 
 ---
 
@@ -118,9 +122,10 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 
 ### M4 · 边车骨架（1–2 天）
 
-**文件**：☆`core/index.mjs`、`core/api.mjs`、`core/store.mjs`、`src/Core.cs`。
-**要点**：HTTP 端口 0 → 系统分配；连接文件 `%LOCALAPPDATA%\penguin-wall\core.json`（port/token/pid）；`node:sqlite` 存曲目；C# 侧 1 Hz 健康检查、崩溃退避重启、退出只杀自己拉起的 pid。
-**验收**：`curl /v1/now` 有 JSON；任务管理器里 kill 掉 node → 日志 `core: exited (code=..) restarting in 1s`，10 秒内恢复。
+**文件**：☆`core/index.mjs`、`core/api.mjs`、`core/store.mjs`、`src/Core.cs`；★`src/Engine.cs`、`src/Options.cs`、`build.cmd`。
+**要点**：HTTP 端口 0 → 系统分配；连接文件 `%LOCALAPPDATA%\penguin-wall\core.json`（port/token/pid，临时文件 + rename 原子发布）；`node:sqlite` 存曲目（`track/playlist/lyric/state/meta`，WAL）；token 每轮生成，除 `/v1/health` 外都要带；C# 侧 1 Hz 健康检查、崩溃 1→2→4→8→16→30 s 退避重启、稳定 30 s 后复位，退出只杀自己拉起的 pid；node 侧靠 stdin EOF 自杀，防止孤儿。
+**验收**：`curl /v1/now` 有 JSON；任务管理器里 kill 掉 node → 日志 `core: exited (code=..) restarting in 1s`，10 秒内恢复；强杀壁纸本体不留 node 进程。
+**回滚**：`--no-core` 或 ini `core_enabled=0` 即完全不启动边车（已验证 0 行 core 日志）。
 
 ### M5 · 代理与音源（2–3 天）
 
@@ -187,4 +192,4 @@ ogg 文件播放日志出现 `music: fallback transcode` 后正常起播；连�
 
 ## 7. 下一步
 
-M0 → M3 已完成：桌面上的网页/视频/图片壁纸都能挂同一层歌词，时钟 1 ms 级。下一个是 **M4 边车骨架**（`core/index.mjs` + `api.mjs` + `store.mjs` + `src/Core.cs` 守护与连接文件），做完给 `curl /v1/now` 的返回和 kill 后自愈的日志。
+M0 → M4 已完成：桌面上的网页/视频/图片壁纸都能挂同一层歌词（时钟 1 ms 级），Node 边车起得来、被杀能自愈、退出不留孤儿。下一个是 **M5 代理与音源**（`/proxy?u=` 支持 `Range` → 206，LX 脚本沙箱，ogg 用 ffmpeg 兜底转码）。

@@ -78,6 +78,8 @@ namespace PenguinWall
         public Settings Config { get; private set; }
         public Options Options { get; private set; }
         public MusicEngine Music { get; private set; }
+        /// <summary>The Node sidecar (sources, proxy, lyrics), null when it is switched off.</summary>
+        public CoreSidecar Core { get; private set; }
         public List<WallpaperItem> Items { get; private set; }
         public List<LibraryFolder> Folders { get; private set; }
         public Playlist Playlist { get { return _playlist; } }
@@ -151,6 +153,14 @@ namespace PenguinWall
             {
                 if (Options.MusicVolume >= 0) Music.SetVolume(Options.MusicVolume);
                 Music.Open(Options.Music, true);
+            }
+
+            // The sidecar owns everything that can hang or be replaced: sources, the stream proxy,
+            // lyric parsing. The desktop never waits for it, so it starts last.
+            if (!Options.NoCore && Config.GetBool("core_enabled", true))
+            {
+                Core = new CoreSidecar(Config);
+                Core.Start();
             }
         }
 
@@ -632,6 +642,7 @@ namespace PenguinWall
             _housekeeping.Stop();
             _cursor.Stop();
             _thumbs.Stop();
+            if (Core != null) Core.Dispose();
             if (Music != null) Music.Dispose();
             CloseSurfaces();
             if (_host != IntPtr.Zero)
