@@ -25,6 +25,10 @@ namespace PenguinWall
         private const int HealthTimeoutMs = 900;
         /// <summary>How long node may take to start listening before it counts as a failed start.</summary>
         private const int StartTimeoutSeconds = 8;
+        /// <summary>How long an LX script may take to announce its sources before we give up.</summary>
+        private const int LxReadySeconds = 20;
+        /// <summary>The sidecar itself gives an ask 25 s; this has to outlast that.</summary>
+        private const int LxTimeoutMs = 32000;
 
         private readonly Settings _config;
         private readonly Thread _thread;
@@ -127,6 +131,151 @@ namespace PenguinWall
             return "http://127.0.0.1:" + port + "/" + route
                    + "?token=" + Uri.EscapeDataString(token)
                    + "&u=" + Uri.EscapeDataString(remote);
+        }
+
+        /// <summary>
+        /// source:id[:quality] -> a playable address, resolved by whatever LX script the sidecar
+        /// loaded. Scripts announce themselves a few seconds after start, so a "not yet" answer is
+        /// retried until the deadline; done(url, error) is called exactly once, off the UI thread.
+        /// </summary>
+        public void ResolveLx(string spec, Action<string, string> done)
+        {
+            string[] parts = (spec ?? "").Split(':');
+            if (parts.Length < 2 || parts[0].Length == 0 || parts[1].Length == 0)
+            {
+                Log.Write("core: --music-lx wants source:id[:quality], got " + spec);
+                if (done != null) done(null, "格式应为 源:ID[:音质]，例如 wy:347230:320k");
+                return;
+            }
+
+            string source = parts[0].Trim();
+            string id = parts[1].Trim();
+            string quality = parts.Length > 2 && parts[2].Trim().Length > 0 ? parts[2].Trim() : "320k";
+            Log.Write("core: lx ask " + source + ":" + id + " quality=" + quality);
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string url;
+                string error;
+                AskLx(source, id, quality, out url, out error);
+                if (done != null)
+                {
+                    try { done(url, error); }
+                    catch (Exception ex) { Log.Write("core: lx callback failed: " + ex.Message); }
+                }
+            });
+        }
+
+        private void AskLx(string source, string id, string quality, out string url, out string error)
+        {
+            url = null;
+            error = null;
+            string path = "/v1/lx/url?source=" + Uri.EscapeDataString(source)
+                          + "&id=" + Uri.EscapeDataString(id)
+                          + "&quality=" + Uri.EscapeDataString(quality);
+            DateTime deadline = DateTime.UtcNow.AddSeconds(LxReadySeconds);
+
+            while (!_stopping)
+            {
+                string body;
+                int status = Get(path, LxTimeoutMs, out body);
+                if (status == 0)
+                {
+                    // Node has not opened its port yet (cold start, or a restart between ticks).
+                    if (DateTime.UtcNow < deadline) { Sleep(500); continue; }
+                    error = "边车没有响应（" + _status + "）";
+                    return;
+                }
+
+                Dictionary<string, object> json = Json(body);
+                if (status == 200)
+                {
+                    object result;
+                    if (json != null && json.TryGetValue("result", out result) && result != null)
+                        url = Convert.ToString(result, CultureInfo.InvariantCulture);
+                    if (!string.IsNullOrEmpty(url)) return;
+                    error = "音源脚本没有给出地址";
+                    return;
+                }
+
+                string message = Field(json, "error") ?? body;
+                object flag;
+                bool waiting = json != null && json.TryGetValue("pending", out flag)
+                               && flag is bool && (bool)flag;
+                if (!waiting || DateTime.UtcNow >= deadline)
+                {
+                    error = message;
+                    return;
+                }
+                Sleep(500);   // a script still announcing its sources: ask again
+            }
+            error = "已停止";
+        }
+
+        private Dictionary<string, object> Json(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            try { return _json.Deserialize<Dictionary<string, object>>(text); }
+            catch (Exception) { return null; }
+        }
+
+        private static string Field(Dictionary<string, object> json, string key)
+        {
+            object value;
+            if (json == null || !json.TryGetValue(key, out value) || value == null) return null;
+            return Convert.ToString(value, CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>GET on the sidecar; returns the status code, or 0 when the request never got one.</summary>
+        private int Get(string path, int timeoutMs, out string body)
+        {
+            body = null;
+            int port = _port;
+            string token = _token;
+            if (port <= 0 || string.IsNullOrEmpty(token)) return 0;
+            try
+            {
+                string url = "http://127.0.0.1:" + port + path
+                             + (path.IndexOf('?') >= 0 ? "&" : "?")
+                             + "token=" + Uri.EscapeDataString(token);
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+                request.Method = "GET";
+                request.Proxy = null;
+                request.Timeout = timeoutMs;
+                request.ReadWriteTimeout = timeoutMs;
+                request.KeepAlive = false;
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                {
+                    body = ReadBody(response);
+                    return (int)response.StatusCode;
+                }
+            }
+            catch (WebException ex)
+            {
+                // An error answer still carries the sidecar's own JSON - that text is the message.
+                HttpWebResponse response = ex.Response as HttpWebResponse;
+                if (response == null) return 0;
+                try
+                {
+                    body = ReadBody(response);
+                    return (int)response.StatusCode;
+                }
+                catch (Exception)
+                {
+                    return 0;
+                }
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+
+        private static string ReadBody(HttpWebResponse response)
+        {
+            using (Stream stream = response.GetResponseStream())
+            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                return reader.ReadToEnd();
         }
 
         public void Dispose()

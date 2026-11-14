@@ -17,7 +17,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -78,6 +78,37 @@ export function createApi({ store, token, startedAt, version, proxy, fallback })
           return;
         }
 
+        // ---- LX 音源：直连用户装好的 LX 脚本 ------------------------------------
+        case '/v1/lx/sources':
+          send(res, 200, { ok: true, scripts: lx ? lx.sources() : [] });
+          return;
+
+        case '/v1/lx/url':
+        case '/v1/lx/lyric':
+        case '/v1/lx/pic': {
+          const action = url.pathname === '/v1/lx/url' ? 'musicUrl'
+            : (url.pathname === '/v1/lx/lyric' ? 'lyric' : 'pic');
+          const source = url.searchParams.get('source') || '';
+          const musicInfo = musicInfoOf(url.searchParams);
+          // LX 的约定：musicUrl 带 type（音质），lyric/pic 只带 musicInfo。
+          const info = action === 'musicUrl'
+            ? { type: url.searchParams.get('quality') || '320k', musicInfo }
+            : { musicInfo };
+          if (!lx) { send(res, 503, { ok: false, error: 'lx 音源未启用' }); return; }
+          try {
+            const value = await lx.ask(source, action, info);
+            send(res, 200, { ok: true, result: value === undefined ? null : value });
+          } catch (error) {
+            // pending: the script has not announced this source yet - the kernel may just retry.
+            send(res, error && error.pending ? 404 : 502, {
+              ok: false,
+              pending: !!(error && error.pending),
+              error: String((error && error.message) || error),
+            });
+          }
+          return;
+        }
+
         default:
           send(res, 404, { ok: false, error: 'not found', path: url.pathname });
       }
@@ -108,4 +139,14 @@ function send(res, status, payload) {
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
+}
+
+/** Query params -> the musicInfo object LX hands to a script. Only what the caller sent. */
+function musicInfoOf(params) {
+  const info = {};
+  for (const key of ['id', 'songmid', 'hash', 'name', 'singer', 'album', 'albumName', 'albumId', 'interval']) {
+    const value = params.get(key);
+    if (value !== null && value !== '') info[key] = value;
+  }
+  return info;
 }

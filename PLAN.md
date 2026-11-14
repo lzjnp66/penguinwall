@@ -16,7 +16,7 @@
 | M3 | 页面内视频/图片渲染 | ✅ 2026-11-14 | 三张 DevTools 截图：`E:\tools\media-test\m3-video.png`（mp4 帧 + 歌词同页）、`m3-image.png`（图片 + 歌词）、`m3-inject.png`（第三方网页场景 + 歌词）；日志 `m3-video.log` / `m3-image.log` / `m3-inject.log` 有 `lyric: mode=media-page video|image` 与 `mode=inject-page`、`music: page drift` 稳定 **0 / -1 ms**，且**没有** `video: opened`（不再走 MediaElement）；顺带修掉 WebView2 线程上下文与 2 MB JSON 上限两个真 bug（见 §2 第 6、7 条）。`--lyrics` 是新增开关 |
 | M4 | 边车骨架 | ✅ 2026-11-14 | `E:\tools\media-test\m4\core.log`：`core: node=… spawned pid=…` → `core: listening on 127.0.0.1:4680` → `core: ready {…}`；`/v1/health`、`/v1/now`、`/v1/tracks` 均 200（带 token），无 token 401；`taskkill /F` 掉 node 后 `core: exited (code=1) restarting in 1s`，**3 秒内**新 pid 起来并 ready（要求 10 秒内）；退出时 `core: stopped`、连接文件删除、node 进程不残留；强杀壁纸本体时边车 2.5 秒内自行退出（stdin EOF） |
 | M5 | 代理与音源（代理 + 转码兜底） | ✅ 2026-11-14 | 三个 harness 全绿（`E:\tools\media-test\m5\`）：`proxy-test.mjs` 12/12 —— 上游认 Range 时原样 206、上游不认 Range 时**自己切片仍回 206 且字节一致**、`bytes=0-`、Referer 转发、无 token 401、ogg→WAV 后 Range 206 与缓存；`music-test.mjs` 10/10 —— 真壁纸播远端 mp3 走 `music: via proxy` → `music: opened duration=00:00:30.07`，ogg 先 `music: failed` 再 `music: fallback transcode` → `music: opened duration=00:00:30`，只失败一次；`seek-test.mjs` 5/5 —— 播放中跳到 20 s，位置 1.1 s → 20.0 s 并继续推进 |
-| M5b | LX 脚本沙箱 | 待做 | 依赖：先确定音源形态（LX 脚本 / 直链 / 本地） |
+| M5b | LX 音源沙箱 + `--music-lx` | ✅ 2026-11-14 | 真实星海脚本（LX 的 `user_api.json`）在沙箱里跑起来并报出 6 个源；`E:\tools\media-test\m5b\lx-fixture-test.mjs` **20/20** —— 脚本→`lx.request`→URL→`/proxy` 206 字节一致、lyric 原样透传、`require`/`process`/`fetch`/未声明域名全被挡（日志 `tried a blocked host`）、死循环 25.0 s 被杀且边车与另一支脚本照常工作、同文本脚本去重只起一个进程；`app-lx-test.mjs` **7/7** —— 真壁纸 `--music-lx test:1` → `music: lx test:1 -> http://127.0.0.1:…/file.mp3` → `music: via proxy` → `music: opened duration=00:00:03.05` → `music: tick position=00:00:01.19 playing=True`，退出后无 node 残留。星海本身仍取不到地址：它的后端 `yy.zddyr.top` 在本机被 DNS 拦（见 §2 第 17 条），代码侧已确认不是我们的问题 |
 | M6–M8 | 解析 / 面板 / 托盘 | 待做 | — |
 | M9 | 参数系统 + 示范壁纸 | 待做 | — |
 
@@ -64,6 +64,9 @@
 12. MediaPlayer 走我们的代理：它用 `Range: bytes=0-` 开流，代理回 206；30 秒的小文件拖动进度条时 MF 在**已开的流里**跳（不会重新发请求），位置确实从 1.1 s 跳到 20.0 s 并继续走。验证工具 `E:\tools\dev-probes\probe-mediaplayer.exe <url> [seekMs]`。
 13. ogg 实测：`music: failed`（"安装的编码解码器不支持媒体文件格式"）→ `/fallback` 用 ffmpeg 转 44.1 kHz 16-bit WAV → `music: opened duration=00:00:30`，30 秒 ogg 转码约 0.6 秒，之后吃缓存。`ffmpeg` 不在 PATH 时要在 ini 里写 `ffmpeg_path=`。
 14. 上游不认 Range（回 200 全量）时，代理自己跳过/截断再回 206，实测与本地切片逐字节一致——这是拖进度不卡的前提。
+15. LX Music 的用户音源脚本**不在安装目录**，在 `%APPDATA%\lx-music-desktop\LxDatas\user_api.json`；`script` 字段以 `gz_` 开头 = base64 后接 **zlib deflate（不是 gzip）**，`zlib.inflateSync` 解得 20162 字节 JS（`gunzipSync`/`inflateRawSync` 都会失败，代码里三个都试一遍）。
+16. LX 脚本的 API 面就 4 个入口：`lx.on(EVENT_NAMES.request, ({action,source,info}))`、`lx.send(EVENT_NAMES.inited,{status,sources})`、`lx.request(url,{method,timeout,headers},cb)`（`cb(err,{statusCode,headers,body})`，body 已是 JSON 对象）、可选 `lx.utils.buffer`。**脚本只负责"歌→地址"**：星海只提供 wy/tx/kg/kw/mg/qs 六个源的 `musicUrl`/`lyric`/`pic`，**不做搜索**——搜索是 LX 内核干的，所以 `musicInfo`（id/songmid/hash/name/singer/album/interval）必须由调用方给。
+17. 星海音乐源 v3.2.18 的后端 `yy.zddyr.top` **在本机不可达**：本地 DNS 返回 `::`/`0.0.0.0`，AliDNS 解析到 `154.219.110.116`，按 IP + SNI 直连 10 秒超时（hosts 无条目，怀疑本地 DNS/代理过滤）。所以该源当前对**任何**请求都抛自己的中文错误 `GD接口失败: 获取服务器令牌失败，请检查网络后重试`（它的所有请求都过 `httpFetch` 的服务器令牌门槛）。我们这边把这句话原样带回日志，说明脚本在沙箱里是正常工作的。
 
 ---
 
@@ -137,8 +140,15 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 **文件**：☆`core/proxy.mjs`、`core/fallback.mjs`；★`core/index.mjs`、`core/api.mjs`、`src/Music.cs`、`src/Core.cs`（ffmpeg 路径）、`src/Engine.cs`（接线）。
 **要点**：`/proxy?u=` 直通 Range 与重定向、补 UA/Referer，上游不认 Range 就自己切片并仍回 206/`Content-Range`；`/fallback?u=` 用 ffmpeg 转 16-bit WAV（44.1 kHz 立体声）并按 Range 提供，结果缓存到 `%LOCALAPPDATA%\penguin-wall\cache\audio`；C# 侧远端曲目一律先转成 loopback 代理地址，边车没起来就先等 6 秒再直连；`MediaFailed` 只在**第一次**失败时换兜底地址，避免循环。
 **验收**：`proxy-test.mjs`（Range/206/切片/Referer/token/兜底/Range+缓存）、`music-test.mjs`（真壁纸 → 代理 → 播放；ogg → 转码 → 播放）、`seek-test.mjs`（播放中跳 20 s）。
-**待办**：LX 脚本沙箱拆到 **M5b**——没有真实脚本可验的话，比起交付一个"看起来兼容"的沙箱，不如先定音源形态。
+**待办**：无（LX 脚本沙箱已单独做完，见 M5b）。
 **回滚**：`--no-core` 后远端曲目退回直连（日志 `music: no proxy after 6s`）。
+
+### M5b · LX 音源（1–2 天）
+
+**文件**：☆`core/lx.mjs`（主进程侧：读脚本、起进程、转请求、超时）、☆`core/lx-host.mjs`（一支脚本 = 一个进程 = 一个 `vm` 上下文）；★`core/api.mjs`（`/v1/lx/sources|url|lyric|pic`）、`core/index.mjs`（`--lx-import` / `--lx-folder`）、`src/Core.cs`（`ResolveLx` → `/v1/lx/url`，404 `pending` 时重试到 20 s）、`src/Options.cs` + `src/Engine.cs`（`--music-lx 源:ID[:音质]`）。
+**要点**：直接吃 LX 已经装好的脚本（`%APPDATA%\lx-music-desktop\LxDatas\user_api.json`，`gz_` 解压）＋ 自己 `%LOCALAPPDATA%\penguin-wall\lx\*.js` 任意投放；沙箱里只有 `lx` + console + 定时器 + `URL/TextEncoder/atob` 等，**没有** `require`/`process`/`fetch`/`fs`；脚本的每个请求回到父进程代发，白名单 = 脚本自己写死的域名 + 回环；挂载时同步跑脚本，10 s 超时砍死；单个询问 25 s 无响应就杀进程；同文本脚本去重；子进程随父进程 `disconnect` 退出，边车退出时也主动停。
+**验收**：`E:\tools\media-test\m5b\lx-fixture-test.mjs` 20/20、`app-lx-test.mjs` 7/7（见进度表）；真实星海脚本能加载并报 6 个源。
+**已知限制**：`--music-lx` 只按 ID 取地址，够"能直接用"，但没有搜索/歌单（那是 M7 面板的事）；星海当前因后端 DNS 被拦而拿不到地址（§2 第 17 条），换一支不依赖自家服务器的脚本或修网络即可，代码不用改。
 
 ### M6 · 歌词解析（1–2 天）
 
@@ -195,4 +205,4 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 
 ## 7. 下一步
 
-M0 → M5 已完成：网页/视频/图片壁纸都能挂歌词（时钟 1 ms 级），边车起得来、被杀能自愈、退出不留孤儿，远端曲目能走代理播、ogg 能转码兜底、播放中能拖进度。**下一步要你定音源形态**：M5b（LX 脚本沙箱，需要你给一两支实际在用的脚本）还是先做 M6（歌词解析）＋M7（面板音乐页）。
+M0 → M5b 已完成：网页/视频/图片壁纸都能挂歌词（时钟 1 ms 级），边车起得来、被杀能自愈、退出不留孤儿，远端曲目能走代理播、ogg 能转码兜底、播放中能拖进度，**LX 音源脚本能在沙箱里跑起来并经 `--music-lx` 直接出声**。剩两件事要你定：**①星海要不要修**——它的后端 `yy.zddyr.top` 在本机被 DNS 拦（解析到 `0.0.0.0`，按 IP 直连也超时），修 DNS/代理就能用，或者再给一支不依赖自家服务器的脚本；**②下一步模块**——M6（歌词解析）还是 M7（面板音乐页）。

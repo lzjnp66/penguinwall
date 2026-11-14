@@ -116,10 +116,12 @@ penguin-wall2/
     Core.cs              Node 边车守护：拉起、1 Hz 探活、退避重启、退出清理
   core/                  Node 边车（只用内置模块，不需要 npm install）
     index.mjs            启动、写连接文件、优雅退出
-    api.mjs              /v1/health /v1/now /v1/tracks /proxy /fallback，token 校验 + CORS
+    api.mjs              /v1/health /v1/now /v1/tracks /proxy /fallback /v1/lx/*，token 校验 + CORS
     store.mjs            node:sqlite 建库（track / playlist / lyric / state）
     proxy.mjs            给 MediaPlayer 的流代理：Range/206、UA/Referer、上游不认 Range 自己切片
     fallback.mjs         Media Foundation 解不了的（ogg 等）用 ffmpeg 转 16-bit WAV，带缓存
+    lx.mjs               LX 音源：读 LX 已装好的脚本、一支脚本一个子进程、拷发网络请求、超时
+    lx-host.mjs          沙箱：vm 里只给 lx API + 少量标准对象，没有 require/process/fetch/fs
   ui/
     index.html           面板骨架（标题栏 + 左导航 + 主区 + 右侧详情）
     style.css            深色主题
@@ -147,6 +149,12 @@ penguin-wall2/
 **边车（Node）**：`core/` 是一个独立的 node 进程，由 `src/Core.cs` 拉起。端口由系统分配，写进 `%LOCALAPPDATA%\penguin-wall\core.json`（port/token/pid，token 每轮新生成），除 `/v1/health` 外都要带 `?token=`。内核每秒探活一次，进程没了按 1→2→4→8→16→30 秒退避重启；壁纸被强杀时 node 靠 stdin EOF 自己退出，不留孤儿。找不到 node 时只写一行日志（在 `penguin-wall.ini` 里设 `core_node=<node.exe 路径>` 可指定），壁纸本身照常工作，`--no-core` 或 `core_enabled=0` 可整块关掉。
 
 **音频怎么走**：本地文件直接交给 `MediaPlayer`；远端地址一律先换成 `127.0.0.1` 上的 `/proxy?u=`——那样才有 `Range`/206（拖进度靠它）和补齐的 UA/Referer。`MediaPlayer` 打不开的格式（实测 ogg）会先报一次 `music: failed`，随后 `/fallback?u=` 用 ffmpeg 转成 16-bit WAV 再播，转换结果缓存在 `%LOCALAPPDATA%\penguin-wall\cache\audio`。ffmpeg 不在 PATH 时在 ini 里写 `ffmpeg_path=E:\tools\ffmpeg\bin\ffmpeg.exe`。
+
+**LX 音源**：直接吃 LX Music 已经装好的脚本，不用它那个客户端。脚本来源两个：`%APPDATA%\lx-music-desktop\LxDatas\user_api.json`（LX 自己存的，`gz_` 前缀是 base64 + **zlib deflate**）和 `%LOCALAPPDATA%\penguin-wall\lx\*.js`（想放什么就放什么，也认 `gz_`）。每支脚本跑在**自己的 node 子进程 + 一个 `vm` 上下文**里：只看得见 `lx`（`on`/`send`/`request`/`EVENT_NAMES`/`env`/`utils.buffer`）、console、定时器和 `URL`/`TextEncoder`/`atob` 这一档标准对象，**没有** `require`、`process`、`fetch`、`fs`；它发的每个请求都回到边车代发，白名单就是脚本里自己写死的域名加回环地址，别的域名直接拒（日志 `lx: … tried a blocked host`）。挂载时脚本同步跑、10 秒跑不完就砍；单次询问 25 秒没回应就杀进程重来，不拖累边车；内容完全相同的脚本只起一个进程。
+
+对外路由：`/v1/lx/sources` 看加载了哪些脚本和它们支持的平台，`/v1/lx/url?source=&id=[&quality=]`、`/v1/lx/lyric`、`/v1/lx/pic` 拿地址/歌词/封面；脚本还没报到（比如刚启动）时回 404 + `pending: true`，内核会等到 20 秒。命令行用 `--music-lx wy:347230:320k` 直接出声，音源与 ID 就是 LX 里那份脚本能认的值。
+
+一个实情：本机装的「星海音乐源 v3.2.18」能正常加载（`sources=wy,tx,kg,kw,mg,qs`），但它自己的后端 `yy.zddyr.top` 在这台机器上被 DNS 挡了（解析到 `0.0.0.0`，按 IP 直连也超时），所以它现在对任何请求都回自己的那句「获取服务器令牌失败，请检查网络后重试」——日志里原样带着这句，说明脚本在沙箱里没问题，缺的是网络。修好 DNS/代理，或换一支不依赖自家服务器的脚本，代码不用改。
 
 ---
 
@@ -186,6 +194,7 @@ build.cmd
 | `--eval-file <js>` | 在面板里执行一段 JS，用来测协议 |
 | `--music <文件或URL>` | 用桌面之下的音频播放器播这个歌（网页壁纸永远静音，声音只能从这里出） |
 | `--music-volume N` | 音乐音量 0–100（先开 2–3 试声音） |
+| `--music-lx 源:ID[:音质]` | 让 LX 音源脚本自己去解析这首歌的地址再播，例如 `--music-lx wy:347230:320k`（音质默认 320k） |
 | `--lyrics` | 在壁纸页面上叠歌词层：网页壁纸直接注入，视频/图片包成同页播放 |
 | `--lyric-demo` | 用内置演示页看歌词层本身 |
 | `--lyric-shot <png>` | 8 秒后用 DevTools 协议把歌词页截成 PNG（桌面上看不出来的靠它） |

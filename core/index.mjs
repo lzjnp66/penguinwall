@@ -16,6 +16,7 @@ import { openStore } from './store.mjs';
 import { createApi } from './api.mjs';
 import { createProxy } from './proxy.mjs';
 import { createFallback } from './fallback.mjs';
+import { createLx } from './lx.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -36,7 +37,13 @@ const fallback = createFallback({
   ffmpeg: args.ffmpeg || findFfmpeg(),
   log,
 });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback });
+const lx = createLx({
+  // LX 自己存脚本的地方；也可以把 *.js 直接丢进我们自己的 lx 目录。
+  importFile: args['lx-import'] || defaultLxData(),
+  folder: args['lx-folder'] || path.join(defaultFolder(), 'lx'),
+  log,
+});
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }
@@ -54,6 +61,7 @@ server.listen(Number(args.port) || 0, '127.0.0.1', () => {
   writeConnection({ port, token, pid: process.pid, startedAt, version: VERSION, db: dbFile });
   // One line on stderr, so it lands in the wallpaper's log with the kernel's own lines around it.
   console.log('listening on 127.0.0.1:' + port + ' pid=' + process.pid + ' db=' + dbFile);
+  lx.start();   // 音源脚本要几秒才报 sources，不挡监听
 });
 
 function writeConnection(payload) {
@@ -69,6 +77,7 @@ function writeConnection(payload) {
 
 function shutdown(signal) {
   console.log(signal + ', shutting down');
+  try { lx.stop(); } catch { /* scripts already gone */ }
   try { server.close(); } catch { /* not listening */ }
   try { if (fs.existsSync(connectionFile)) fs.unlinkSync(connectionFile); } catch { /* fine */ }
   store.close();
@@ -98,6 +107,12 @@ process.stdin.on('error', () => shutdown('parent gone'));
 function defaultFolder() {
   const root = process.env.LOCALAPPDATA || process.cwd();
   return path.join(root, 'penguin-wall');
+}
+
+/** Where lx-music-desktop keeps its user API scripts. */
+function defaultLxData() {
+  const root = process.env.APPDATA || process.env.LOCALAPPDATA || process.cwd();
+  return path.join(root, 'lx-music-desktop', 'LxDatas', 'user_api.json');
 }
 
 /** ffmpeg on PATH, unless the kernel passed --ffmpeg (it knows the ini setting). */

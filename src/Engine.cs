@@ -167,6 +167,34 @@ namespace PenguinWall
                 Music.FallbackUrl = delegate(string url) { return core.FallbackUrl(url); };
                 Core.Start();
             }
+
+            // --music-lx: the address itself comes from an LX script, so it can only be asked once
+            // the sidecar is up. The answer arrives on a sidecar thread and is played on ours.
+            if (!string.IsNullOrEmpty(Options.MusicLx))
+            {
+                if (Options.MusicVolume >= 0) Music.SetVolume(Options.MusicVolume);
+                if (Core == null)
+                {
+                    Log.Write("music: --music-lx needs the sidecar (node); it is off, so nothing plays");
+                }
+                else
+                {
+                    string spec = Options.MusicLx;
+                    Core.ResolveLx(spec, delegate(string url, string error)
+                    {
+                        _dispatcher.BeginInvoke((Action)delegate
+                        {
+                            if (error != null)
+                            {
+                                Log.Write("music: lx " + spec + " failed: " + error);
+                                return;
+                            }
+                            Log.Write("music: lx " + spec + " -> " + url);
+                            Music.Open(url, true);
+                        });
+                    });
+                }
+            }
         }
 
         /// <summary>Reattach everything, e.g. after the user pressed "重试挂载".</summary>

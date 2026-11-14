@@ -16,6 +16,8 @@ namespace PenguinWall
         public bool NoCore;
         public string File;
         public string Music;
+        /// <summary>source:id[:quality] - ask a connected LX script (core/lx.mjs) for the track.</summary>
+        public string MusicLx;
         /// <summary>-1 = keep whatever the ini says.</summary>
         public int MusicVolume = -1;
         /// <summary>Show the lyric layer on every screen (M2 demo path).</summary>
@@ -43,6 +45,7 @@ namespace PenguinWall
                 else if (a == "--seconds" && i + 1 < args.Length) o.Seconds = int.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (a == "--file" && i + 1 < args.Length) o.File = args[++i];
                 else if (a == "--music" && i + 1 < args.Length) o.Music = args[++i];
+                else if (a == "--music-lx" && i + 1 < args.Length) o.MusicLx = args[++i];
                 else if (a == "--music-volume" && i + 1 < args.Length) o.MusicVolume = int.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (a == "--lyric-demo") o.LyricDemo = true;
                 else if (a == "--lyrics") o.Lyrics = true;
