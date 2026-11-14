@@ -5,31 +5,72 @@ using System.IO;
 namespace PenguinWall
 {
     /// <summary>
-    /// Glue between the engine and the lyric layer: where the injected script lives, how a plain
-    /// media file becomes a page (so the lyric canvas can sit above it), and a stand-in document
-    /// until the sidecar parses real lyrics.
+    /// Glue between the engine and the lyric layer: which renderer to inject, how a plain media
+    /// file becomes a page (so the lyric canvas can sit above it), and a stand-in document until
+    /// the sidecar has real lyrics.
     /// </summary>
     internal static class Lyrics
     {
+        // One cached copy, keyed by path + timestamp + size: editing the renderer takes effect on
+        // the next page, without restarting the wallpaper.
         private static string _script;
-        private static bool _scriptChecked;
+        private static string _scriptPath;
+        private static DateTime _scriptStamp = DateTime.MinValue;
+        private static long _scriptLength = -1;
 
-        /// <summary>The injected renderer, or null when assets\lyric is missing.</summary>
-        public static string Script()
+        /// <summary>
+        /// The injected renderer: the file named in the ini/command line, or the built-in one.
+        /// Returns null when neither can be read, which simply leaves the page without lyrics.
+        /// </summary>
+        public static string Script(string custom)
         {
-            if (_scriptChecked) return _script;
-            _scriptChecked = true;
-            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "lyric", "lyric-layer.js");
+            if (!string.IsNullOrEmpty(custom))
+            {
+                string script = Read(resolve(custom));
+                if (script != null) return script;
+                Log.Write("lyric: cannot read the custom renderer " + custom + ", using the built-in one");
+            }
+            return Read(BuiltInPath());
+        }
+
+        private static string BuiltInPath()
+        {
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "lyric", "lyric-layer.js");
+        }
+
+        /// <summary>A relative path in the ini means "next to the exe", not "wherever we were started".</summary>
+        private static string resolve(string path)
+        {
+            if (Path.IsPathRooted(path)) return path;
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, path);
+        }
+
+        private static string Read(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
             try
             {
-                if (File.Exists(path)) _script = File.ReadAllText(path);
-                else Log.Write("lyric: missing " + path);
+                FileInfo info = new FileInfo(path);
+                if (!info.Exists) return null;
+
+                bool same = _script != null && _scriptPath == path
+                            && info.LastWriteTimeUtc == _scriptStamp && info.Length == _scriptLength;
+                if (same) return _script;
+
+                string text = File.ReadAllText(path);
+                _script = text;
+                _scriptPath = path;
+                _scriptStamp = info.LastWriteTimeUtc;
+                _scriptLength = info.Length;
+                Log.Write(string.Format("lyric: layer {0} ({1} bytes, {2:HH:mm:ss})",
+                    path, info.Length, info.LastWriteTimeUtc.ToLocalTime()));
+                return text;
             }
             catch (Exception ex)
             {
                 Log.Write("lyric: cannot read " + path + ": " + ex.Message);
+                return null;
             }
-            return _script;
         }
 
         /// <summary>

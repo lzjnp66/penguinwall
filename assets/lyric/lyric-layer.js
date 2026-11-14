@@ -233,6 +233,7 @@
       var p = position();
       window.chrome.webview.postMessage(JSON.stringify({
         type: 'penguin-ack',
+        version: VERSION,
         positionMs: p,
         index: currentIndex(p / 1000),
         offsetMs: doc ? doc.offsetMs : null,

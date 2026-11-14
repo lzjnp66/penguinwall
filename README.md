@@ -112,7 +112,7 @@ penguin-wall2/
     Settings.cs          ini 读写 + 开机自启
     Interop.cs           Win32 / DWM / 完整性级别
     Music.cs             单实例 MediaPlayer：音频与时钟真值（网页那边永远静音）
-    Lyrics.cs            注入式歌词层：读渲染脚本、把视频/图片包成临时页、占位歌词文档
+    Lyrics.cs            选歌词渲染器（内置或自定义，按修改时间重读）、把视频/图片包成临时页、占位歌词文档
     Core.cs              Node 边车守护：拉起、1 Hz 探活、退避重启、退出清理
   core/                  Node 边车（只用内置模块，不需要 npm install）
     index.mjs            启动、写连接文件、优雅退出
@@ -123,6 +123,10 @@ penguin-wall2/
     fallback.mjs         Media Foundation 解不了的（ogg 等）用 ffmpeg 转 16-bit WAV，带缓存
     lx.mjs               LX 音源：读 LX 已装好的脚本、一支脚本一个子进程、拷发网络请求、超时
     lx-host.mjs          沙箱：vm 里只给 lx API + 少量标准对象，没有 require/process/fetch/fs
+  assets/lyric/
+    lyric-layer.js       内置歌词层：居中扫光、上一行/翻译行
+    layer-template.js    自定义渲染器模板：复制一份改，用 --lyric-layer 指过去
+    demo.html            歌词层演示页（--lyric-demo）
   ui/
     index.html           面板骨架（标题栏 + 左导航 + 主区 + 右侧详情）
     style.css            深色主题
@@ -158,6 +162,15 @@ penguin-wall2/
 一个实情：本机装的「星海音乐源 v3.2.18」能正常加载（`sources=wy,tx,kg,kw,mg,qs`），但它自己的后端 `yy.zddyr.top` 在这台机器上被 DNS 挡了（解析到 `0.0.0.0`，按 IP 直连也超时），所以它现在对任何请求都回自己的那句「获取服务器令牌失败，请检查网络后重试」——日志里原样带着这句，说明脚本在沙箱里没问题，缺的是网络。修好 DNS/代理，或换一支不依赖自家服务器的脚本，代码不用改。
 
 **歌词**：`--lyrics` 和 `--music-lx` 一起用就有真歌词——同一支脚本顺手给 `lyric`，边车把 LRC / 增强 LRC / WebVTT / QQ 逐字四种写法解析成一份文档（`schema: lyra.lyric.v1`，每行都带逐字时间轴，逐行的源按字数加标点停顿合成），翻译行按时间对上就往里塞，然后缓存在 sqlite 的 `lyric` 表里（同一个 ID 第二次直接命中，`?refresh=1` 强制重取）。拿到文档的内核按 25 Hz 推时钟、每秒收一次页面回执，页面照着文档自己扫光；重建挂载后文档会自动补发，不会再退回内置那 10 句演示词。
+
+**自定义歌词动画**：歌词层就是一份注入到页面里的 js，换掉它等于换掉整层动画。`assets/lyric/layer-template.js` 是一份带注释的完整模板（左对齐、紫青渐变扫光、翻译在上、行下进度条），复制一份改，然后：
+
+```
+penguin-wall.ini:  lyric_layer=E:\my\layer.js
+或命令行:          penguin-wall.exe --lyrics --lyric-layer E:\my\layer.js ...
+```
+
+**改完不用重启**——渲染器按 (路径, 修改时间, 大小) 缓存，换壁纸、面板点「重试挂载」或下次启动就会读新文件；日志里两行可以对照：`lyric: layer <路径> (<字节>, <修改时间>)` 和页面自己报的 `lyric: page renderer penguin.lyric/1`。契约 `penguin.lyric/1` 只有四条：监听 `penguin-clock`（25 Hz 时钟）和 `penguin-lyric`（整份文档）、每秒回一条 `penguin-ack`（带 `positionMs`/`seen`/`version`）、暴露 `window.penguinLyric.setDoc/setClock/position/hasDoc`、文档按 `lines[].words[]` 画（时间单位是秒）。以后契约升级只换版本号，内核记录但不阻断；自定义文件读不出来会自动回落内置渲染器并记一行日志。
 
 ---
 
@@ -199,6 +212,7 @@ build.cmd
 | `--music-volume N` | 音乐音量 0–100（先开 2–3 试声音） |
 | `--music-lx 源:ID[:音质]` | 让 LX 音源脚本自己去解析这首歌的地址再播，例如 `--music-lx wy:347230:320k`（音质默认 320k） |
 | `--lyrics` | 在壁纸页面上叠歌词层：网页壁纸直接注入，视频/图片包成同页播放 |
+| `--lyric-layer <js>` | 换成自己的歌词渲染器（相对路径以 exe 目录为准，也可以写在 ini 的 `lyric_layer=`） |
 | `--lyric-demo` | 用内置演示页看歌词层本身 |
 | `--lyric-shot <png>` | 8 秒后用 DevTools 协议把歌词页截成 PNG（桌面上看不出来的靠它） |
 | `--no-core` | 不启动 Node 边车 |

@@ -18,6 +18,7 @@
 | M5 | 代理与音源（代理 + 转码兜底） | ✅ 2026-11-14 | 三个 harness 全绿（`E:\tools\media-test\m5\`）：`proxy-test.mjs` 12/12 —— 上游认 Range 时原样 206、上游不认 Range 时**自己切片仍回 206 且字节一致**、`bytes=0-`、Referer 转发、无 token 401、ogg→WAV 后 Range 206 与缓存；`music-test.mjs` 10/10 —— 真壁纸播远端 mp3 走 `music: via proxy` → `music: opened duration=00:00:30.07`，ogg 先 `music: failed` 再 `music: fallback transcode` → `music: opened duration=00:00:30`，只失败一次；`seek-test.mjs` 5/5 —— 播放中跳到 20 s，位置 1.1 s → 20.0 s 并继续推进 |
 | M5b | LX 音源沙箱 + `--music-lx` | ✅ 2026-11-14 | 真实星海脚本（LX 的 `user_api.json`）在沙箱里跑起来并报出 6 个源；`E:\tools\media-test\m5b\lx-fixture-test.mjs` **20/20** —— 脚本→`lx.request`→URL→`/proxy` 206 字节一致、lyric 原样透传、`require`/`process`/`fetch`/未声明域名全被挡（日志 `tried a blocked host`）、死循环 25.0 s 被杀且边车与另一支脚本照常工作、同文本脚本去重只起一个进程；`app-lx-test.mjs` **7/7** —— 真壁纸 `--music-lx test:1` → `music: lx test:1 -> http://127.0.0.1:…/file.mp3` → `music: via proxy` → `music: opened duration=00:00:03.05` → `music: tick position=00:00:01.19 playing=True`，退出后无 node 残留。星海本身仍取不到地址：它的后端 `yy.zddyr.top` 在本机被 DNS 拦（见 §2 第 17 条），代码侧已确认不是我们的问题 |
 | M6 | 歌词解析（LRC/增强 LRC/VTT/YRC） | ✅ 2026-11-14 | `node --test core/test/` **9/9** —— LRC 多时间戳与 `offset`、增强 LRC 逐字、VTT 的 NOTE/标签/实体/行内时间戳、YRC 逐字相对与绝对两种写法的区分、翻译按时间匹配与按行序兜底、空/脏输入不抛；`E:\tools\media-test\m6\app-lyric-test.mjs` **6/6** —— 真壁纸 `--music-lx test:1 --lyrics` 拿到 `lyric: doc 7 lines, 92 words, 7 translated, format=lrc`，注入「池畔小记」场景页后截图（`m6\lyric-shot.png`）里能看到上一行灰字、当前行蓝光扫到一半、翻译行；同一个 ID 第二次请求 `cached: true` |
+| M6b | 自定义歌词渲染器（换文件就换动画，改完不用重启） | ✅ 2026-11-14 | `E:\tools\media-test\m6b\app-layer-test.mjs` **10/10** —— `--lyric-layer` 指到模板就生效（日志 `lyric: layer …layer-custom.js (10735 bytes, 22:08:35)`、页面回报 `lyric: page renderer penguin.lyric/1`），截图 `m6b\layer-shot.png` 是左对齐 + 紫青渐变扫光 + 翻译在上 + 行下进度条，与内置居中扫光明显不同；**运行中改文件**（追加一行注释）后由面板 `retryAttach` 重建页面，日志出现第二条 `lyric: layer …layer-live.js (10792 bytes, 22:10:18)` 且新页面照样报同一契约版本——文件按 mtime/大小重读，不用重启壁纸 |
 | M7–M8 | 面板音乐页 / 托盘 + 媒体键 | 待做 | — |
 | M9 | 参数系统 + 示范壁纸 | 待做 | — |
 
@@ -159,6 +160,14 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 **验收**：`node --test core/test/` 9/9；端到端见进度表（截图 `E:\tools\media-test\m6\lyric-shot.png`）。
 **回滚**：不传 `--music-lx` 时页面仍用内置 demo 文档，M2/M3 行为不变；歌词取不到时推空文档清屏，不回落到 demo 词。
 
+### M6b · 自定义歌词渲染器（0.5–1 天）
+
+**文件**：☆`assets/lyric/layer-template.js`（带注释的完整模板，可直接复制改）；★`src/Lyrics.cs`（按 路径+mtime+大小 缓存重读、相对路径以 exe 目录为准、读不出来回落内置）、`src/Options.cs`（`--lyric-layer`）、`src/Engine.cs`（命令行优先，其次 ini `lyric_layer`）、`src/Sources.cs`（页面回报契约版本）、`assets/lyric/lyric-layer.js`（ack 加 `version`）。
+**契约 `penguin.lyric/1`**：注入的脚本要监听 `penguin-clock`（25 Hz）与 `penguin-lyric`（整份文档），每秒回一条 `penguin-ack`（带 `positionMs`/`seen`/`version`），并暴露 `window.penguinLyric.setDoc/setClock/position/hasDoc`；文档 `schema=lyra.lyric.v1`，`lines[].words[]` 恒非空。
+**更新方式**：文件按 (路径, mtime, 大小) 缓存，改完在**下一次建页面**时生效——换壁纸、面板「重试挂载」或下次启动，不用重启进程；日志两行可对照：`lyric: layer <路径> (<字节>, <时间>)` 与 `lyric: page renderer <版本>`。契约升级只换版本号，内核记录但不阻断（不匹配会先在日志里喊出来）。
+**验收**：`E:\tools\media-test\m6b\app-layer-test.mjs` 10/10（含运行中改文件 → 面板重挂载 → 读新文件）。
+**回滚**：不写 ini/命令行即内置渲染器；自定义文件读不出来时自动回落内置并记一行 `cannot read the custom renderer`。
+
 ### M7 · 面板音乐页（2–3 天）
 
 **文件**：★`ui/index.html`、`ui/app.js`、`ui/style.css`、`src/MainWindow.cs`。
@@ -208,4 +217,4 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 
 ## 7. 下一步
 
-M0 → M5b 已完成：网页/视频/图片壁纸都能挂歌词（时钟 1 ms 级），边车起得来、被杀能自愈、退出不留孤儿，远端曲目能走代理播、ogg 能转码兜底、播放中能拖进度，**LX 音源脚本能在沙箱里跑起来并经 `--music-lx` 直接出声**。剩两件事要你定：**①星海要不要修**——它的后端 `yy.zddyr.top` 在本机被 DNS 拦（解析到 `0.0.0.0`，按 IP 直连也超时），修 DNS/代理就能用，或者再给一支不依赖自家服务器的脚本；**②下一步模块**——M6（歌词解析）还是 M7（面板音乐页）。
+M0 → M6b 已完成：网页/视频/图片壁纸都能挂歌词（时钟 1 ms 级），边车起得来、被杀能自愈、退出不留孤儿，远端曲目能走代理播、ogg 能转码兜底、播放中能拖进度，**LX 音源脚本能在沙箱里跑起来并经 `--music-lx` 直接出声**，**真歌词从音源解析成文档一路画到桌面上**，**歌词动画换成自己的 js 就换一套、改完不用重启**。剩三件事要你定：**①星海要不要修**——它的后端 `yy.zddyr.top` 在本机被 DNS 拦（解析到 `0.0.0.0`，按 IP 直连也超时），修 DNS/代理就能用，或者再给一支不依赖自家服务器的脚本；**②下一步模块**——M7（面板音乐页）还是 M9（参数系统）；**③歌词动画的下一步**——要不要 A（把字号/位置/配色做成 ini 参数）和 C（大模型出演出剧本，架在 `doc.style` 上）。

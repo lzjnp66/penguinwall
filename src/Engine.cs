@@ -479,7 +479,8 @@ namespace PenguinWall
             if (!Options.Lyrics || item == null)
                 return WallpaperSource.Create(item, width, height, Fps, bounds);
 
-            string script = Lyrics.Script();
+            string script = Lyrics.Script(string.IsNullOrEmpty(Options.LyricLayer)
+                ? Config.Get("lyric_layer", null) : Options.LyricLayer);
             if (script == null)
             {
                 Log.Write("lyric: no renderer, " + item.Kind.ToString().ToLowerInvariant()

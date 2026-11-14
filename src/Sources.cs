@@ -318,6 +318,7 @@ namespace PenguinWall
         private double _maxDrift;
         /// <summary>Set once the sidecar has parsed real lyrics; null keeps the demo document.</summary>
         private Dictionary<string, object> _lyricDoc;
+        private bool _rendererLogged;
 
         public WebWallpaper(string path, double width, double height, System.Drawing.Rectangle bounds,
                             string extraScript, bool lyrics, Func<double> clockNow)
@@ -496,6 +497,14 @@ namespace PenguinWall
             try { message = _json.Deserialize<Dictionary<string, object>>(text); }
             catch (Exception) { return; }
             if (message == null || _clockNow == null) return;
+
+            // Which renderer is actually running: the built-in one or a replaced file. A custom
+            // layer that speaks an older contract shows up here before anything else goes wrong.
+            if (!_rendererLogged)
+            {
+                _rendererLogged = true;
+                Log.Write("lyric: page renderer " + Str(message, "version") + " for " + _uri.GetLeftPart(UriPartial.Path));
+            }
 
             // A page that has not received its first clock yet has nothing to compare against.
             object first;
