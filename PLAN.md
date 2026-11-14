@@ -6,6 +6,20 @@
 
 ---
 
+## 进度
+
+| # | 模块 | 状态 | 证据 |
+|---|---|---|---|
+| M0 | 页面探针工具 | ✅ 2026-11-14 | `E:\tools\dev-probes\probe-page.exe URL out.png 秒数`；出图 `E:\tools\media-test\probe-out.png`：视频帧 + 歌词层 + 时间 5.55s 同页；diag `readyState=4 paused=false currentTime=5.46 videoWidth=1280` |
+| M1 | 音频与时钟 | ✅ 2026-11-14 | `E:\tools\media-test\m1-{mp3,flac,m4a,bad,ogg}.log`：`opened duration=00:00:30.07 / 00:00:30 / 00:00:30`，`tick position=` 每约 1.2 s 一行且 `playing=True`；坏路径与 ogg 均 `music: failed`，进程不崩 |
+| M2 | 时钟通道 + 歌词层 | 下一个 | — |
+| M3 | 页面内视频/图片渲染 | 待做 | 库内 mp4×9 / webm×3 已确认可由 chromium 播放 |
+| M4–M8 | 边车 / 代理 / 解析 / 面板 / 托盘 | 待做 | — |
+| M9 | 参数系统 + 示范壁纸 | 待做 | — |
+
+---
+
+
 ## 0. 需求定调（你这次说的两条）
 
 | 需求 | 技术路线 | 结论 |

@@ -13,6 +13,9 @@ namespace PenguinWall
         public bool StartPaused;
         public bool NoWallpaperEngineLibrary;
         public string File;
+        public string Music;
+        /// <summary>-1 = keep whatever the ini says.</summary>
+        public int MusicVolume = -1;
         public string Snapshot;
         public string Shot;
         public string UiShot;
@@ -30,6 +33,8 @@ namespace PenguinWall
                 if (a == "--fps" && i + 1 < args.Length) o.Fps = int.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (a == "--seconds" && i + 1 < args.Length) o.Seconds = int.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (a == "--file" && i + 1 < args.Length) o.File = args[++i];
+                else if (a == "--music" && i + 1 < args.Length) o.Music = args[++i];
+                else if (a == "--music-volume" && i + 1 < args.Length) o.MusicVolume = int.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (a == "--snapshot" && i + 1 < args.Length) o.Snapshot = args[++i];
                 else if (a == "--shot" && i + 1 < args.Length) o.Shot = args[++i];
                 else if (a == "--ui-shot" && i + 1 < args.Length) o.UiShot = args[++i];

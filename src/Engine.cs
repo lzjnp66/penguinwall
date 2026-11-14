@@ -60,6 +60,9 @@ namespace PenguinWall
             _thumbs = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
             _thumbs.Interval = TimeSpan.FromMilliseconds(25);
             _thumbs.Tick += delegate { PumpThumbnails(); };
+
+            // One audio player for the whole app: it is the clock every wallpaper layer follows.
+            Music = new MusicEngine(dispatcher, config);
         }
 
         public event Action Changed;          // library / selection / playlist changed
@@ -68,6 +71,7 @@ namespace PenguinWall
 
         public Settings Config { get; private set; }
         public Options Options { get; private set; }
+        public MusicEngine Music { get; private set; }
         public List<WallpaperItem> Items { get; private set; }
         public List<LibraryFolder> Folders { get; private set; }
         public Playlist Playlist { get { return _playlist; } }
@@ -136,6 +140,12 @@ namespace PenguinWall
             _lastSwitch = DateTime.UtcNow;
             Log.Write("engine: started, wallpaper=" + (CurrentId ?? "<built-in gradient>")
                       + " fps=" + Fps + " playlist=" + (_playlist.Enabled ? "on" : "off"));
+
+            if (!string.IsNullOrEmpty(Options.Music))
+            {
+                if (Options.MusicVolume >= 0) Music.SetVolume(Options.MusicVolume);
+                Music.Open(Options.Music, true);
+            }
         }
 
         /// <summary>Reattach everything, e.g. after the user pressed "重试挂载".</summary>
@@ -312,6 +322,9 @@ namespace PenguinWall
             if (UserPaused == paused) return;
             UserPaused = paused;
             Log.Write(paused ? "engine: paused by user" : "engine: resumed by user");
+            // A deliberate pause stops the music too; a fullscreen game never does.
+            if (paused) Music.Pause();
+            else Music.Play();
             Evaluate();
             RaiseStatus();
         }
@@ -394,10 +407,10 @@ namespace PenguinWall
 
             bool suspend = UserPaused;
             string reason = "user";
+            int state = Native.NotificationState();
 
             if (!suspend)
             {
-                int state = Native.NotificationState();
                 if (state == Native.QUNS_RUNNING_D3D_FULL_SCREEN && PauseOnFullscreen)
                 {
                     suspend = true;
@@ -418,6 +431,11 @@ namespace PenguinWall
                     }
                 }
             }
+
+            // Music ignores a fullscreen game (that is the whole point of a music wallpaper) and
+            // follows the lock screen only.
+            if (Music.PausesOnLock && state == Native.QUNS_NOT_PRESENT) Music.Suspend();
+            else Music.Unsuspend();
 
             if (suspend != _suspended)
             {
@@ -540,6 +558,7 @@ namespace PenguinWall
             _housekeeping.Stop();
             _cursor.Stop();
             _thumbs.Stop();
+            if (Music != null) Music.Dispose();
             CloseSurfaces();
             if (_host != IntPtr.Zero)
             {
