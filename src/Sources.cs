@@ -43,6 +43,16 @@ namespace PenguinWall
         {
         }
 
+        /// <summary>Every declared property of the current wallpaper, with the values in force.</summary>
+        public virtual void SetProperties(Dictionary<string, object> values)
+        {
+        }
+
+        /// <summary>One knob moved: push it into the page without waiting for a rebuild.</summary>
+        public virtual void SetProperty(string key, object value)
+        {
+        }
+
         public virtual void Dispose()
         {
         }
@@ -320,6 +330,10 @@ namespace PenguinWall
         private Dictionary<string, object> _lyricDoc;
         private bool _rendererLogged;
 
+        // Property channel: what the panel drew, as the page wants it ({key: value}).
+        private Dictionary<string, object> _props;
+        private bool _pageReady;
+
         public WebWallpaper(string path, double width, double height, System.Drawing.Rectangle bounds,
                             string extraScript, bool lyrics, Func<double> clockNow)
         {
@@ -391,7 +405,7 @@ namespace PenguinWall
                 // The page tells us when it wants the top layer (a dialog, a fullscreen card):
                 // the wallpaper layer itself is always behind the desktop icons.
                 _view.CoreWebView2.WebMessageReceived += OnPageMessage;
-                if (_lyrics) _view.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
+                _view.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
 
                 _view.CoreWebView2.Navigate(_uri.AbsoluteUri);
                 _ready = true;
@@ -418,11 +432,44 @@ namespace PenguinWall
                 Log.Write("lyric: page failed to load " + _uri + " (" + e.WebErrorStatus + ")");
                 return;
             }
+            _pageReady = true;
+            SendProps();
+            if (!_lyrics) return;
             _lyricReady = true;
             SendDoc();
             PostClock();
             Log.Write("lyric: page ready " + _uri
                       + (_extraScript == null ? " (renderer from the page)" : " (renderer injected)"));
+        }
+
+        // ---------------------------------------------------------------- properties
+
+        /// <summary>Every declared knob and its current value, handed over once the page is up.</summary>
+        public override void SetProperties(Dictionary<string, object> values)
+        {
+            _props = values;
+            SendProps();
+        }
+
+        public override void SetProperty(string key, object value)
+        {
+            if (_props == null) _props = new Dictionary<string, object>();
+            _props[key] = value;
+            if (!_ready) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "penguin-prop";
+            message["key"] = key;
+            message["value"] = value;
+            Post(message);
+        }
+
+        private void SendProps()
+        {
+            if (!_ready || !_pageReady || _props == null) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "penguin-props";
+            message["values"] = _props;
+            Post(message);
         }
 
         /// <summary>Called from the engine's music tick: 25 messages a second, one per surface.</summary>
@@ -467,6 +514,13 @@ namespace PenguinWall
             if (!_lyrics) return;
             if (_lyricReady && _ready) SendDoc();
             else _sentDoc = false;
+        }
+
+        /// <summary>The page's own words, trimmed: the props ack only needs to prove it landed.</summary>
+        private static string Shorten(string text)
+        {
+            string trimmed = text.Trim();
+            return trimmed.Length <= 240 ? trimmed : trimmed.Substring(0, 240) + "...";
         }
 
         private void Post(Dictionary<string, object> payload)
@@ -544,7 +598,8 @@ namespace PenguinWall
         {
             try
             {
-                if (!_lyricReady) { Log.Write("lyric: capture skipped, page not ready"); return; }
+                // 页面拍得到就够了：歌词层只是其中一种用途，属性演示页也要能截图。
+                if (!_pageReady) { Log.Write("props: capture skipped, page not ready"); return; }
                 string json = await _view.CoreWebView2.CallDevToolsProtocolMethodAsync(
                     "Page.captureScreenshot", "{\"format\":\"png\"}");
                 Dictionary<string, object> result = _json.Deserialize<Dictionary<string, object>>(json);
@@ -582,6 +637,11 @@ namespace PenguinWall
             if (text.IndexOf("penguin-ack", StringComparison.Ordinal) >= 0)
             {
                 if (_lyrics) OnAck(text);
+                return;
+            }
+            if (text.IndexOf("penguin-props-ack", StringComparison.Ordinal) >= 0)
+            {
+                Log.Write("props: page applied " + Shorten(text) + " for " + _uri);
                 return;
             }
             if (text.IndexOf("penguin-overlay", StringComparison.Ordinal) < 0) return;
@@ -743,10 +803,65 @@ namespace PenguinWall
     window.__penguinMouse = { x: x, y: y, buttons: buttons || 0 };
   }
 
+  // ---------------------------------------------------------------- properties
+  // wallpaper.json 里声明的旋钮，值由面板推下来：window.penguin.properties 随时可读，
+  // window.penguin.onProperty(fn) 在有值时（包括订阅那一刻已有的值）回调 fn(key, value)。
+  var props = {}, propHandlers = [];
+
+  function announce(key, value) {
+    for (var i = 0; i < propHandlers.length; i++) {
+      try { propHandlers[i](key, value); } catch (e) { }
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('penguin:prop', { detail: { key: key, value: value } }));
+    } catch (e) { }
+  }
+
+  function setProp(key, value, quiet) {
+    props[key] = value;
+    if (!quiet) announce(key, value);
+  }
+
+  var penguin = window.penguin = window.penguin || {};
+  penguin.properties = props;
+  penguin.get = function (key) { return props[key]; };
+  penguin.onProperty = function (fn) {
+    if (typeof fn !== 'function') return fn;
+    propHandlers.push(fn);
+    for (var key in props) {
+      if (!Object.prototype.hasOwnProperty.call(props, key)) continue;
+      try { fn(key, props[key]); } catch (e) { }
+    }
+    return fn;
+  };
+
+  function propsIn(m) {
+    var values = m.values || {}, key;
+    for (key in values) {
+      if (Object.prototype.hasOwnProperty.call(values, key)) setProp(key, values[key], true);
+    }
+    for (key in values) {
+      if (Object.prototype.hasOwnProperty.call(values, key)) announce(key, values[key]);
+    }
+  }
+
+  function propsAck() {
+    try {
+      var snapshot = {}, key;
+      for (key in props) if (Object.prototype.hasOwnProperty.call(props, key)) snapshot[key] = props[key];
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.postMessage(JSON.stringify({ type: 'penguin-props-ack', values: snapshot }));
+      }
+    } catch (e) { }
+  }
+
   var BUTTONS = [{ mask: 1, button: 0 }, { mask: 2, button: 2 }, { mask: 4, button: 1 }];
 
   function handle(m) {
-    if (!m || m.type !== 'penguin-mouse') return;
+    if (!m) return;
+    if (m.type === 'penguin-props') { propsIn(m); propsAck(); return; }
+    if (m.type === 'penguin-prop') { setProp(m.key, m.value); propsAck(); return; }
+    if (m.type !== 'penguin-mouse') return;
     var x = m.x, y = m.y, b = m.buttons || 0;
     if (x !== lastX || y !== lastY) step('move', x, y, b, 0);
     for (var i = 0; i < BUTTONS.length; i++) {

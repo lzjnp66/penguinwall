@@ -34,6 +34,7 @@
     settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
     folders: [],
+    properties: { id: null, items: [], values: {} },
     music: { playing: false, paused: false, open: false, positionMs: 0, durationMs: 0,
              volume: 80, track: null, queue: [], index: -1, core: false }
   };
@@ -456,6 +457,8 @@
       return "<dt>" + esc(row[0]) + "</dt><dd>" + esc(row[1]) + "</dd>";
     }).join("");
 
+    renderProperties(item);
+
     $("pvHint").textContent = item.kind === "web"
       ? "网页壁纸会整页渲染在图标下面，CSS 动画、Canvas、WebGL 都能跑；鼠标位置会实时送进页面，所以跟随鼠标的互动效果是活的（页面拿不到的是键盘输入）。"
       : item.kind === "video"
@@ -463,6 +466,93 @@
         : item.kind === "scene"
           ? "场景类（.pkg）是 Wallpaper Engine 自己的引擎产物，这里跑不了它的着色器和粒子；桌面显示的是作者随包发布的预览图（多数是循环 GIF）。"
           : "图片会加一层很慢的推拉，桌面不会像死图一样钉住。";
+  }
+
+  // ------------------------------------------------------------------ properties
+  // wallpaper.json 里声明的旋钮：拖一下就发出去，页面立即变，值被内核写进 ini。
+
+  var propTimer = null;
+
+  function propsOf(item) {
+    return S.properties && (!S.properties.id || S.properties.id === item.id) ? S.properties : null;
+  }
+
+  function renderProperties(item) {
+    var box = $("pvProps");
+    var set = propsOf(item);
+    var items = (set && set.items) || [];
+    if (!items.length) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = '<h3 class="props-title">参数</h3>' + items.map(function (property) {
+      var value = (set.values || {})[property.key];
+      if (typeof value === "undefined") value = property.default;
+      var label = '<span class="props-label">' + esc(property.label) + "</span>";
+      if (property.type === "toggle") {
+        return '<label class="props-row">' + label +
+          '<input type="checkbox" data-prop="' + esc(property.key) + '"' + (value ? " checked" : "") + "></label>";
+      }
+      if (property.type === "select") {
+        return '<label class="props-row">' + label + '<select data-prop="' + esc(property.key) + '">' +
+          (property.options || []).map(function (option) {
+            return '<option value="' + esc(option) + '"' + (String(option) === String(value) ? " selected" : "") + ">" +
+              esc(option) + "</option>";
+          }).join("") + "</select></label>";
+      }
+      if (property.type === "slider") {
+        return '<label class="props-row">' + label +
+          '<input type="range" data-prop="' + esc(property.key) + '" min="' + property.min + '" max="' + property.max +
+          '" step="' + property.step + '" value="' + value + '">' +
+          '<b class="props-value" data-prop-value="' + esc(property.key) + '">' + value + "</b></label>";
+      }
+      return '<label class="props-row">' + label +
+        '<input type="text" data-prop="' + esc(property.key) + '" value="' + esc(value) + '"></label>';
+    }).join("");
+
+    box.querySelectorAll("[data-prop]").forEach(function (input) {
+      var key = input.dataset.prop;
+      var property = null;
+      for (var i = 0; i < items.length; i++) if (items[i].key === key) property = items[i];
+      if (!property) return;
+
+      var commit = function () {
+        var value;
+        if (property.type === "toggle") value = input.checked;
+        else if (property.type === "slider") value = parseFloat(input.value);
+        else value = input.value;
+        S.properties.values[key] = value;
+        var shown = box.querySelector('[data-prop-value="' + key + '"]');
+        if (shown) shown.textContent = value;
+        log("ui: property " + key + " = " + value);
+        send({ cmd: "setProperty", key: key, value: value });
+      };
+
+      // 拖动时别每帧都发，停下来再发一次（页面本来就跟手）。
+      var debounced = function () {
+        clearTimeout(propTimer);
+        propTimer = setTimeout(commit, 90);
+      };
+      input.oninput = property.type === "slider" || property.type === "text" ? debounced : commit;
+      input.onchange = property.type === "toggle" || property.type === "select" || property.type === "text" ? commit : null;
+    });
+  }
+
+  /** 值被内核接受（或别的入口改的）：只更新数字与滑块，不重画整页。 */
+  function applyPropertyState(message) {
+    if (!S.properties || typeof message.values !== "object" || !message.values) return;
+    S.properties.values = message.values;
+    if (view !== "library") return;
+    var key = message.key;
+    var input = document.querySelector('[data-prop="' + key + '"]');
+    if (input && document.activeElement !== input) {
+      if (input.type === "checkbox") input.checked = !!message.values[key];
+      else input.value = message.values[key];
+    }
+    var shown = document.querySelector('[data-prop-value="' + key + '"]');
+    if (shown) shown.textContent = message.values[key];
   }
 
   // ------------------------------------------------------------------ music view
@@ -770,6 +860,7 @@
     S.status = state.status || S.status;
     S.folders = state.folders || [];
     if (state.music) S.music = state.music;
+    if (state.properties) S.properties = state.properties;
 
     if (!selectedId && S.current) selectedId = S.current;
     if (selectedId && !itemById(selectedId)) selectedId = S.current;
@@ -975,6 +1066,7 @@
       if (message.type === "state") applyState(message);
       else if (message.type === "status") applyStatus(message);
       else if (message.type === "thumb") applyThumb(message);
+      else if (message.type === "propertyState") applyPropertyState(message);
       else if (message.type === "musicState") applyMusicState(message);
       else if (message.type === "musicTick") applyMusicTick(message);
       else if (message.type === "musicSearch") applyMusicSearch(message);

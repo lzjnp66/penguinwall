@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
+using System.Web.Script.Serialization;
 using System.Windows.Threading;
 using WF = System.Windows.Forms;
 
@@ -31,6 +33,9 @@ namespace PenguinWall
         private int _attempts;
         /// <summary>The parsed lyric document, kept so a re-attach does not lose it.</summary>
         private Dictionary<string, object> _lyricDoc;
+        /// <summary>Knobs of the current wallpaper (wallpaper.json) and the values in force.</summary>
+        private WallpaperProperties _properties = new WallpaperProperties();
+        private Dictionary<string, object> _propValues = new Dictionary<string, object>();
 
         public Engine(Dispatcher dispatcher, Settings config, Options options)
         {
@@ -379,10 +384,88 @@ namespace PenguinWall
         private void ApplyAll()
         {
             WallpaperItem item = Current;
+            LoadProperties(item);
             foreach (Surface surface in _surfaces) surface.Load(BuildSource(surface, item));
             // A page that was just created has no document yet: hand it what we already have.
             if (_lyricDoc != null)
                 foreach (Surface surface in _surfaces) surface.SetLyric(_lyricDoc);
+            if (_properties.Any)
+                foreach (Surface surface in _surfaces) surface.SetProperties(_propValues);
+        }
+
+        // ---------------------------------------------------------------- properties
+
+        /// <summary>Declared knobs of the current wallpaper, for the panel to draw.</summary>
+        public WallpaperProperties Properties { get { return _properties; } }
+
+        public Dictionary<string, object> PropertyValues { get { return _propValues; } }
+
+        private void LoadProperties(WallpaperItem item)
+        {
+            _properties = WallpaperProperties.Load(item);
+            _propValues = _properties.Defaults();
+            if (!_properties.Any) return;
+
+            // What the user last left each knob at, kept in the ini as one JSON object per wallpaper.
+            string stored = Config.Get(PropertyKey(item.Id), null);
+            if (!string.IsNullOrEmpty(stored))
+            {
+                try
+                {
+                    JavaScriptSerializer json = new JavaScriptSerializer();
+                    Dictionary<string, object> values = json.Deserialize<Dictionary<string, object>>(stored);
+                    if (values != null)
+                        foreach (KeyValuePair<string, object> pair in values)
+                        {
+                            WallpaperProperty property = _properties.Find(pair.Key);
+                            object value = _properties.Coerce(property, pair.Value);
+                            if (value != null) _propValues[property.Key] = value;
+                        }
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("props: stored values for " + item.Id + " are unreadable: " + ex.Message);
+                }
+            }
+        }
+
+        /// <summary>One knob moved from the panel: apply now, remember for the next start.</summary>
+        public bool SetProperty(string key, object value)
+        {
+            WallpaperProperty property = _properties.Find(key);
+            object coerced = _properties.Coerce(property, value);
+            if (coerced == null)
+            {
+                Log.Write("props: " + (property == null ? "no such property '" + key + "'" : "'" + key + "' refused value " + value));
+                return false;
+            }
+            _propValues[property.Key] = coerced;
+            foreach (Surface surface in _surfaces) surface.SetProperty(property.Key, coerced);
+            SaveProperties();
+            Log.Write("props: " + property.Key + " = " + Convert.ToString(coerced, CultureInfo.InvariantCulture)
+                      + " (surfaces=" + _surfaces.Count + ")");
+            return true;
+        }
+
+        private void SaveProperties()
+        {
+            string id = CurrentId;
+            if (string.IsNullOrEmpty(id) || !_properties.Any) return;
+            JavaScriptSerializer json = new JavaScriptSerializer();
+            Config.Set(PropertyKey(id), json.Serialize(_propValues));
+            Config.Save();
+        }
+
+        /// <summary>Ini keys must be stable and short: FNV-1a over the wallpaper path.</summary>
+        private static string PropertyKey(string id)
+        {
+            uint hash = 2166136261;
+            foreach (char c in id)
+            {
+                hash ^= c;
+                hash *= 16777619;
+            }
+            return "props_" + hash.ToString("x8", CultureInfo.InvariantCulture);
         }
 
         /// <summary>Keeps the parsed document and pushes it to every screen; also survives a rebuild.</summary>

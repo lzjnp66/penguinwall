@@ -23,7 +23,8 @@
 | M7 | 面板音乐页（搜 → 播 → 下一首 → 拖进度） | ✅ 2026-11-15 | 边车 `E:/tools/media-test/m7/search-probe.mjs` **9/9** —— 真搜「海阔天空」回 5 首（id/歌名/歌手/时长都对）、同样的词第二次走缓存、空词与不支持的源各自报错、搜到的 id 直接能被 `/v1/lx/url` 换成真地址、无 token 401；面板 `panel-music-test.mjs` **16/16** —— 脚本驱动真面板：切到音乐页 → 搜出 20 首 → 点第一行 → `music: panel play wy:1357375695 海阔天空 - Beyond (index 0)` → 真地址 → `music: via proxy` → 进度条跟着走 → 拖到一半 `music: panel seek 119811ms` 且下一秒 `tick position=00:02:00.33` → 音量 45 → `music: panel next -> index 1` → 队列保持 20 首 → `lyric: doc 36 lines` 桌面歌词跟着换，截图 `m7\panel-music.png`（now-playing + 两条列表）；`panel-autonext-test.mjs` **9/9** —— **收起面板后** 跳到结尾 → `music: ended` → `music: auto next -> index 1` → 第二首（另一首 id）取址、开播、继续 tick。回归：`core/test` 9/9、m6 6/6、m6b 10/10 |
 | M7b | 搜索选平台（五个平台 + 面板选择器） | ✅ 2026-11-15 | 边车 `E:/tools/media-test/m7/search-probe.mjs` **34/34** —— `/v1/search?platforms=1` 回 `wy,tx,kg,kw,mg` 五个（source+label，顺序稳定）；五个平台各真搜「海阔天空」`limit=5`：都回 5 首（`source`/`id`/`歌名`/`歌手` 齐全，`wy`/`tx`/`kg`/`kw` 时长 > 60000 ms，`mg` 平台不给时长）、`mg` 无视 pageSize 但被我们截到 3 首、同词第二次 `cached:true`、空词/`qs` 各自报错、无 token 401；取址：`wy`/`kg`/`kw` 的搜索 id 都能换成真地址（**酷狗必须把 id 也放进 `hash`**，只给 `id` 是「缺少 songmid 或 hash」），`tx`/`mg` 记为 INFO（脚本后端人机验证 / 取流失败，见 §2 第 25 条）。面板 `panel-platform-test.mjs` **13/13** —— 脚本驱动真面板：音乐页画出 5 个平台按钮（`probe: chips=5 wy,tx,kg,kw,mg 网易云/QQ 音乐/酷狗/酷我/咪咕`）→ 点「酷狗」→ `music: search "海阔天空" via kg` 回 20 首、提示写 `酷狗 · 找到 20 首` → 点第一行 `music: panel play kg:c41e80a…` → 真地址 → `music: via proxy` → 进度条跟走 → 切回网易云时结果清空（`switch cleared results=0 source=wy`），截图 `m7\panel-platforms.png`。回归：m7 音乐页 16/16、自动下一首 9/9、`core/test` 9/9 |
 | M8 | 托盘 + 媒体键 | ✅ 2026-11-15 | `E:/tools/media-test/m8/harness-test.mjs` **7/7**（不依赖壁纸本体：用产品 `src/Hotkeys.cs` 起隐藏窗口，`MediaKey.exe` 注入 → 三个键的 `WM_HOTKEY` 全收到，注销后不再响应）；`hotkey-test.mjs` **17/17** —— `--tray` 启动（面板不在屏幕上）→ 托盘菜单建好、`tray: now 灰色轨迹 - Beyond`、媒体键注册 → 注入播放/暂停 → `music: hotkey pause` 且 `playing=False`、托盘按钮变「播放」→ 再按恢复 → 注入下一首 → `music: hotkey next -> index 1`、换成另一首（`32701152 -> 1357375695`）、托盘标签跟着换 → 上一首回 index 0 → **面板那把开关关掉后** `hotkey: media keys off (setting)`、再按键 4→4「一次都没触发」、歌继续放；`hotkey-off-test.mjs` **8/8** —— `--no-media-keys` 时 `hotkey: media keys off (--no-media-keys)`，注入两个键一次都没进日志、播放未受影响、托盘照常。视觉证据 `m8/settings-media-keys.png`（设置 → 音乐 → 媒体键开关 + 独占提示）。回归：core/test 9/9、m6b 10/10、m7 面板音乐页 16/16 |
-| M9 | 参数系统 + 示范壁纸 | 待做 | — |
+| M9 | 参数系统 + 示范壁纸 | ✅ 2026-11-15 | `E:/tools/media-test/m9/props-test.mjs` **18/18** —— 真壁纸 + 真示范壁纸（`wallpapers\参数演示`）：启动就读 `wallpaper.json`（`props: 参数演示 declares 4 properties (speed,hue,glow,stars)`），页面回执 `props: page applied {"values":{"hue":200,...}}`；面板库页选中它后右侧出现 4 个控件（`probe: props controls=4 speed,hue,glow,stars`）→ 色相滑到 330 → `ui: property hue = 330` → `props: hue = 330 (surfaces=1)` → 页面回执里是 `"hue":330`；星点开关 → `props: stars = False`；值当场写进 ini（`props_c4a2c03f={"speed":1,"hue":330,"glow":0.6,"stars":false}`），**再启动一次**不用碰任何控件页面就是 330（回执直接带 `"hue":330,"stars":false`）；壁纸像素真的变了（桌面页截图 `props-default.png` → `props-changed.png`：均值 R 41→87、B 87→39），面板截图 `m9\props-panel.png`。回归：m7 音乐页 16/16、m7b 平台 13/13、core/test 9/9 |
+| M3b | 透明覆盖层实验（结论：可行） | ✅ 2026-11-15 | `E:/tools/media-test/m3b/run.mjs` **三组实测**：同一窗口里 `MediaElement`（SMPTE 彩条 mp4）在下、覆盖层在上，<br>`none`（对照）→ 彩条 7/7、橙色标记 0 个；<br>`windowed`（普通 `WebView2` + `DefaultBackgroundColor=Transparent`）→ 彩条 **7/7 还在** + 覆盖层自己的橙色块与青色歌词都画出来了；<br>`composition`（`WebView2CompositionControl` 同设置）→ 同样 7/7 + 标记。页面自己出的 PNG 有 **93% 像素 alpha=0**，证明透明是 Chromium 真的合成的，不是巧合。截图 `m3b/shot-screen-{none,windowed,composition}.png`。**结论：WPF 视频上面盖一层透明 WebView2 在这台机器上可行，普通 windowed 控件就够，不需要合成控件** |
 
 ---
 
@@ -87,6 +88,9 @@
     - 编码别写死：响应头 `charset=` 说了算（酷我/咪咕早先测到 GB18030，加了 `encoding=utf8` 后都是 UTF-8），`core/http.mjs` 默认读 `content-type` 的 charset，真要解 GB18030 用 `TextDecoder('gb18030')`。
     - 汽水 `qs` 没有公开搜索，不进列表。
 25. **播放 id 的字段名各平台不同**：星海 `fetchMusicUrl` 取 `musicInfo.hash ?? songmid ?? id`，所以同一个 id 必须**在三个字段里都给**——酷狗只认 `hash`（只给 `id` → `后端失败: 缺少 songmid 或 hash`），QQ 认 `songmid`。实测 `wy`/`kg`/`kw` 的搜索结果都能换出真地址；`tx` 后端回「触发人机验证」、`mg` 后端「取流失败」（脚本自带后端的问题）——**搜得到、放不了**，要能放得换脚本或自己接官方接口。名字/歌手/时长（`name`/`singer`/`album`/`interval`）也一起送，酷我的取链后端按名字匹配。
+
+26. **壁纸参数（M9）**：`wallpaper.json` 与页面同目录，`{"properties":[{key,label,type,min,max,step,default,options}]}`，`type` 取 `slider`/`toggle`/`select`/`text`。内核在 `Engine.ApplyAll` 里读它、把 ini 里存的值盖在默认值上（ini 键 `props_<FNV-1a(id)>` = 一个 JSON 对象），然后 `SetProperties` 发给每个面；网页源在 `NavigationCompleted` 之后才发（页面里的桥这时才在），页面侧 `window.penguin.properties` / `window.penguin.onProperty(fn)` / `penguin:prop` 事件三选一，收到后回一条 `penguin-props-ack` 给内核，日志里就是 `props: page applied {...}`——这是「值真进页面了」的唯一硬证据。单改一个旋钮走 `{cmd:"setProperty"}` → `Engine.SetProperty` → `surface.SetProperty`（只发一条 `penguin-prop`，不重载页面），失败（越界/未知键）会拒绝并回一条 toast。散装 html 的属性文件叫 `<名字>.wallpaper.json`，免得和页面自己要 fetch 的 json 撞名。
+27. **透明 WebView2 盖在 WPF 视频上可行（M3b 实测）**：`WebView2.DefaultBackgroundColor = Color.Transparent` + 页面 `html,body{background:transparent}`，下面的 `MediaElement` 照样透出来（彩条 7/7 全在），上层页面的文字/图形也正常画；`WebView2CompositionControl` 同样可行但没必要。CDP 截页面得到的 PNG 93% 像素 alpha=0。注意：`EnsureCoreWebView2Async` 必须在事件循环起来之后调（构造里调会抛 `EnsureCoreWebView2Async cannot be used before the application's event loop has started running`）；在 UI 线程上 `.GetAwaiter().GetResult()` 等 CDP 回调会死锁。
 
 ---
 
@@ -201,14 +205,21 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 **做法**：热键挂在面板窗口上（它整个会话都在，关闭只是隐藏），`WM_HOTKEY` 从 `WndProc` 进；`MOD_NOREPEAT` 保证按住只算一次；三个键共用一套动作（`ToggleMusic`/`NextTrack`/`PreviousTrack`），托盘、面板、热键三条入口走同一条路径，日志都写 `music: <hotkey|tray|panel> …`。托盘菜单加了音乐一段（曲名/播放暂停/上一首/下一首），打开菜单前刷新；`MusicStateChanged` 让标签跟着歌走。开关写回 ini `media_keys`；`--no-media-keys` 供临时关闭（测试也用它）。
 **验收**：媒体键生效；关掉开关后恢复交给系统。（证据见进度表 M8 行）
 
-### M9 · 参数系统 + 示范壁纸（可延后）
+### M9 · 参数系统 + 示范壁纸（✅ 2026-11-15）
 
-**要点**：`wallpaper.json`（`properties` / `bindings`）→ 面板自动出控件 → `{cmd:"setProperty"}` 即时生效并持久化；两个示范壁纸：全景视差、音频反应粒子（频谱用 `ffmpeg` 离线算 `.ana.json`）。
+**文件**：☆`src/Properties.cs`、`wallpapers/参数演示/`（`wallpaper.json` + `project.json` + `index.html`）、`E:/tools/media-test/m9/`；★`src/Sources.cs`（`WallpaperSource.SetProperties/SetProperty`、桥、`CapturePng` 改看 `_pageReady`）、`src/Surface.cs`、`src/Engine.cs`、`src/MainWindow.cs`、`ui/app.js`、`ui/index.html`、`ui/style.css`。
+**要点**：`wallpaper.json` 里 `properties` 描述旋钮（`slider`/`toggle`/`select`/`text`），内核读它 → 面板右侧「参数」自动出控件 → 拖一下 `{cmd:"setProperty"}` → 页面即时变 + 值进 ini。示范壁纸目录要带 `project.json`（`{"type":"web","file":"index.html"}`），否则库不认这个子文件夹——这是踩过的坑。
+**做法**：值有三处落脚——内核内存（`Engine._propValues`，`ApplyAll` 时按 ini 覆盖默认值再推给每个面）、页面（注入桥暴露 `window.penguin.properties` / `onProperty`，收到后回 `penguin-props-ack`）、ini（`props_<FNV-1a(id)>` 一个 JSON 对象，`Config.Save()`）。面板只在拖动时发（90 ms 防抖），页面本来就跟手，所以不做节流以外的优化；`propertyState` 只回传值，不重画整页。
+**验收**：见进度表 M9 行（18/18）。示范壁纸只有 1 个（极光丝带，Canvas 2D），计划里的「全景视差 / 音频反应粒子」还欠着。
+**注意**：`wallpapers/` 在 `.gitignore` 里（壁纸内容不随仓库分发），所以 `wallpapers/参数演示/` 是本地文件、由 `build.cmd` 拷到部署目录；换机器要从部署目录抄回来。子文件夹要带 `project.json` 才会被库认出来。
 **验收**：拖 slider 桌面立刻变；重启后保留；低端机 30 fps。
 
-### M3b · 透明覆盖层实验（可选，0.5 天）
+### M3b · 透明覆盖层实验（✅ 2026-11-15）
 
-只在"必须 WPF 解码 mkv 且还要歌词"时才做：一个表面里 WPF 视频 + 透明 WebView2，看视频是否透出。做不出来就把这条写进 README「已知限制」。
+**问题**：视频只能由 WPF 解码（mkv/avi/wmv 这类 Media Foundation 能开、Chromium 开不了的容器）时，歌词层还能不能盖上去——即「一个表面里 WPF 视频 + 透明 WebView2」到底行不行。
+**做法**：`E:	ools\media-test\m3b\harness.cs`（不进仓库）：一个 960×540 无边框窗口，`MediaElement` 铺满放 SMPTE 彩条 mp4，上面盖一层页面（透明的 html/body + 橙色标记块 + 青色歌词）；三种模式只改覆盖层：无覆盖、`WebView2`、`WebView2CompositionControl`。等 7 秒后同时抓屏幕、`PrintWindow(PW_RENDERFULLCONTENT)`、以及页面自己的 CDP PNG。
+**验收**：`run.mjs` 用 ffmpeg 解 PNG 数像素——对照组彩条 7/7 且没有橙色块；两种覆盖层都是**彩条 7/7 还在 + 橙色块和歌词都画出来**；页面 PNG 93% 像素 alpha=0。
+**结论**：**可行，而且用普通 `WebView2`（不用合成控件）就够**。所以「mkv 要歌词」不再是死路，真要做就是给 `VideoWallpaper` 加一层透明 `WebView2`（约 1 天）。两个坑记在 §2 第 27 条。
 
 ---
 

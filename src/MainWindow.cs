@@ -350,6 +350,16 @@ namespace PenguinWall
                     _engine.Apply(Str(message, "id"), true);
                     break;
 
+                case "setProperty":
+                {
+                    string key = Str(message, "key");
+                    object value;
+                    if (!message.TryGetValue("value", out value)) value = null;
+                    if (_engine.SetProperty(key, value)) SendPropertyState(key);
+                    else Toast("这个参数不收这个值：" + key, "warn");
+                    break;
+                }
+
                 case "next":
                     _engine.Next();
                     break;
@@ -626,6 +636,31 @@ namespace PenguinWall
                         SendSearchResult(query, tracks, error);
                     });
                 });
+        }
+
+        /// <summary>Every knob the current wallpaper declares (wallpaper.json), plus what it is set to.</summary>
+        private Dictionary<string, object> PropertiesPayload()
+        {
+            WallpaperProperties set = _engine.Properties;
+            List<object> items = new List<object>();
+            foreach (WallpaperProperty property in set.Items) items.Add(property.ToPayload());
+
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["id"] = _engine.CurrentId;
+            payload["items"] = items.ToArray();
+            payload["values"] = _engine.PropertyValues;
+            return payload;
+        }
+
+        /// <summary>One knob moved: the page already has it, the panel only needs the new value.</summary>
+        private void SendPropertyState(string key)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "propertyState";
+            message["key"] = key;
+            message["values"] = _engine.PropertyValues;
+            Send(message);
         }
 
         private void SendSearchResult(string query, List<Dictionary<string, object>> tracks, string error)
@@ -1035,6 +1070,7 @@ namespace PenguinWall
             state["settings"] = settings;
             state["status"] = BuildStatus();
             state["music"] = MusicPayload();
+            state["properties"] = PropertiesPayload();
             return state;
         }
 

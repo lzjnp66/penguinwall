@@ -20,13 +20,33 @@
 
 窗口可以**拖四边/四角缩放**（WebView2 是原生子窗口，四周留了 6px 让边缘可命中），尺寸记在 `penguin-wall.ini` 里，最小 1080×680；启动时会自动收进当前屏幕的可用区域，不会顶到屏幕外。标题栏右上三个按钮是 HTML 画的：最小化、最大化 / 还原、关闭（关闭＝收进托盘，不是退出）。
 
-首次启动会自动建 `wallpapers\`（里面已带三张内置动态壁纸）和 `penguin-wall.ini`（记住当前壁纸和各项设置）。
+首次启动会自动建 `wallpapers\`（里面已带四张内置动态壁纸，其中「参数演示 · 极光」演示参数系统）和 `penguin-wall.ini`（记住当前壁纸和各项设置）。
 
 ---
 
 ## 界面
 
 **库**：壁纸卡片墙，可按 视频 / 网页 / 图片 筛选、按名字搜索。卡片角上标类型，正在用的那张带「正在使用」徽标和描边。点卡片在右侧看详情——视频会**当场播放**、网页会**当场渲染**，下面是「应用到桌面」「打开所在文件夹」。
+
+**参数**：壁纸可以自己声明旋钮。同目录放一份 `wallpaper.json`：
+
+```json
+{ "properties": [
+    { "key": "speed", "label": "流速", "type": "slider", "min": 0, "max": 3, "step": 0.05, "default": 1 },
+    { "key": "hue",   "label": "色相", "type": "slider", "min": 0, "max": 360, "step": 1, "default": 200 },
+    { "key": "glow",  "label": "辉光", "type": "slider", "min": 0, "max": 1, "step": 0.01, "default": 0.6 },
+    { "key": "stars", "label": "星点", "type": "toggle", "default": true } ] }
+```
+
+选中这张壁纸时，右侧详情里就多出一块「参数」，`slider` / `toggle` / `select` / `text` 四种控件自动生成；拖一下桌面**立刻**变（不重载页面），值写进 ini，下次启动还是你调过的样子。页面侧读值有三种方式，用哪个都行：
+
+```js
+window.penguin.properties.hue              // 当前值
+window.penguin.onProperty(function (key, value) { ... });   // 订阅（会先把已有的值回调一遍）
+window.addEventListener('penguin:prop', function (e) { ... });  // 或者听事件
+```
+
+没有 `wallpaper.json` 的壁纸就没有「参数」这一块，什么都不影响。安装目录里带了一张示范壁纸「参数演示 · 极光」（`wallpapers\参数演示\`，四个旋钮都能当场看出变化），抄它最快——壁纸内容本身不进代码仓库（`.gitignore` 里有 `wallpapers/`），所以源码树下要自己建一份。
 
 **播放列表**：勾「启用」后按 `N 分钟` 自动换，可「随机」，可上移下移、立即显示、移出列表；列表为空时「下一张」会在整个库里轮换。
 
@@ -106,9 +126,10 @@ penguin-wall2/
     Engine.cs            每屏一块表面 + 库 + 播放列表 + 暂停策略 + 守夜定时器
     Surface.cs           一块屏幕的渲染窗口（HwndSource），页面要置顶时抬到图标之上
     DesktopHost.cs       找 WorkerW、SetParent、失败原因翻译成人话
-    Sources.cs           图片 / 视频 / 网页 / 场景预览 / 兜底渐变，含注入给网页的鼠标 bridge
+    Sources.cs           图片 / 视频 / 网页 / 场景预览 / 兜底渐变，含注入给网页的鼠标 bridge 与参数通道
     Pointer.cs           全局光标轮询 → 把鼠标位置和按键送进网页壁纸
     Library.cs           扫描目录、解析 project.json、找 Steam 工坊与工程
+    Properties.cs        读 wallpaper.json 的旋钮声明、取值校验与类型转换
     Playlist.cs          轮换顺序、随机、间隔
     Thumbs.cs            预览图 → JPEG data URI
     Settings.cs          ini 读写 + 开机自启
@@ -276,5 +297,7 @@ build.cmd
 - 多屏只支持「所有屏幕同一张壁纸」；没有按显示器分别设置，也没有按电源/电池切换画质。
 - 工坊只读：不会下载/订阅，只扫描本机已经装好的内容。
 - 没有 `preview.jpg` 的**本地视频**只能显示占位图（工坊项目和图片都正常）。选中后右侧仍然实时播放。
-- 没有音频可视化、没有属性面板（WE 的 `general.properties` 忽略）。
+- 没有音频可视化（计划里的「音频反应粒子」示范壁纸还没做）。
+- 参数面板只认**自己那套 `wallpaper.json`**，Wallpaper Engine 项目里的 `general.properties` 仍然忽略。
+- 「WPF 解码的视频 + 歌词」还没接：实验已经证明透明覆盖层可行（见 `PLAN.md` M3b），但视频源还没加那层，所以 mkv/avi/wmv 上暂时没有歌词。
 - 不支持自动更新、没有安装包；升级就是换掉这个文件夹里的 exe 和 ui。

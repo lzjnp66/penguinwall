@@ -181,6 +181,20 @@ namespace PenguinWall
             _content.SetLyric(doc);
         }
 
+        /// <summary>The wallpaper's declared knobs, with the values in force.</summary>
+        public void SetProperties(System.Collections.Generic.Dictionary<string, object> values)
+        {
+            if (_content == null) return;
+            _content.SetProperties(values);
+        }
+
+        /// <summary>One knob moved; the page gets it right away, no reload.</summary>
+        public void SetProperty(string key, object value)
+        {
+            if (_content == null) return;
+            _content.SetProperty(key, value);
+        }
+
         /// <summary>Asks a page for a DevTools screenshot of itself.</summary>
         public void CaptureLyric(string path)
         {
