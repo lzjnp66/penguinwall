@@ -123,6 +123,8 @@ penguin-wall2/
     fallback.mjs         Media Foundation 解不了的（ogg 等）用 ffmpeg 转 16-bit WAV，带缓存
     lx.mjs               LX 音源：读 LX 已装好的脚本、一支脚本一个子进程、拷发网络请求、超时
     lx-host.mjs          沙箱：vm 里只给 lx API + 少量标准对象，没有 require/process/fetch/fs
+    resolve.mjs          DNS：先问系统，答案是 0.0.0.0/:: 才走 DoH（只换地址，SNI 不变），IPv4 优先
+    lyric-api.mjs        音源自己不给词时问平台接口（网易/QQ，无需 key），结果进同一条解析+缓存
   assets/lyric/
     lyric-layer.js       内置歌词层：居中扫光、上一行/翻译行
     layer-template.js    自定义渲染器模板：复制一份改，用 --lyric-layer 指过去
@@ -157,11 +159,13 @@ penguin-wall2/
 
 **LX 音源**：直接吃 LX Music 已经装好的脚本，不用它那个客户端。脚本来源两个：`%APPDATA%\lx-music-desktop\LxDatas\user_api.json`（LX 自己存的，`gz_` 前缀是 base64 + **zlib deflate**）和 `%LOCALAPPDATA%\penguin-wall\lx\*.js`（想放什么就放什么，也认 `gz_`）。每支脚本跑在**自己的 node 子进程 + 一个 `vm` 上下文**里：只看得见 `lx`（`on`/`send`/`request`/`EVENT_NAMES`/`env`/`utils.buffer`）、console、定时器和 `URL`/`TextEncoder`/`atob` 这一档标准对象，**没有** `require`、`process`、`fetch`、`fs`；它发的每个请求都回到边车代发，白名单就是脚本里自己写死的域名加回环地址，别的域名直接拒（日志 `lx: … tried a blocked host`）。挂载时脚本同步跑、10 秒跑不完就砍；单次询问 25 秒没回应就杀进程重来，不拖累边车；内容完全相同的脚本只起一个进程。
 
+**DNS 出口**：本机把 `yy.zddyr.top`（星海后端）解析成 `0.0.0.0`，但那个地址本身是通的——所以 `core/resolve.mjs` 先问系统，只有答案全是黑洞（或没有答案）时才用 DNS-over-HTTPS 再问一次（默认 `dns.alidns.com`，可用 ini 的 `dns_doh=`（或环境变量 `PENGUIN_DOH`）换，直接跑边车时是 `--doh`），**只换地址，TLS 的 hostname 不变**，只污染 DNS 的过滤拦不住。/v1/health 的 `dns` 字段能看 `dohLookups` 次数。顺手把 IPv4 排在前面：这台机器去某些 CDN 的 IPv6 是不通的，代理超时就出在这里。ffmpeg 转码那条路不自己解析域名，直接走回环代理。
+
 对外路由：`/v1/lx/sources` 看加载了哪些脚本和它们支持的平台，`/v1/lx/url?source=&id=[&quality=]`、`/v1/lx/lyric`、`/v1/lx/pic` 拿地址/歌词/封面；脚本还没报到（比如刚启动）时回 404 + `pending: true`，内核会等到 20 秒。命令行用 `--music-lx wy:347230:320k` 直接出声，音源与 ID 就是 LX 里那份脚本能认的值。
 
 一个实情：本机装的「星海音乐源 v3.2.18」能正常加载（`sources=wy,tx,kg,kw,mg,qs`），但它自己的后端 `yy.zddyr.top` 在这台机器上被 DNS 挡了（解析到 `0.0.0.0`，按 IP 直连也超时），所以它现在对任何请求都回自己的那句「获取服务器令牌失败，请检查网络后重试」——日志里原样带着这句，说明脚本在沙箱里没问题，缺的是网络。修好 DNS/代理，或换一支不依赖自家服务器的脚本，代码不用改。
 
-**歌词**：`--lyrics` 和 `--music-lx` 一起用就有真歌词——同一支脚本顺手给 `lyric`，边车把 LRC / 增强 LRC / WebVTT / QQ 逐字四种写法解析成一份文档（`schema: lyra.lyric.v1`，每行都带逐字时间轴，逐行的源按字数加标点停顿合成），翻译行按时间对上就往里塞，然后缓存在 sqlite 的 `lyric` 表里（同一个 ID 第二次直接命中，`?refresh=1` 强制重取）。拿到文档的内核按 25 Hz 推时钟、每秒收一次页面回执，页面照着文档自己扫光；重建挂载后文档会自动补发，不会再退回内置那 10 句演示词。
+**歌词**：`--lyrics` 和 `--music-lx` 一起用就有真歌词——音源脚本能顺手给 `lyric` 就用它的（星海把歌词塞在取流响应里，而它的后端常常不给，这时边车改问平台自己的歌词接口：网易、QQ，都不需要 key，`/v1/lyric` 的 `from` 字段会写 `script` 还是 `platform`），拿到文本后边车把 LRC / 增强 LRC / WebVTT / QQ 逐字四种写法解析成一份文档（`schema: lyra.lyric.v1`，每行都带逐字时间轴，逐行的源按字数加标点停顿合成），翻译行按时间对上就往里塞，然后缓存在 sqlite 的 `lyric` 表里（同一个 ID 第二次直接命中，`?refresh=1` 强制重取）。拿到文档的内核按 25 Hz 推时钟、每秒收一次页面回执，页面照着文档自己扫光；重建挂载后文档会自动补发，不会再退回内置那 10 句演示词。
 
 **自定义歌词动画**：歌词层就是一份注入到页面里的 js，换掉它等于换掉整层动画。`assets/lyric/layer-template.js` 是一份带注释的完整模板（左对齐、紫青渐变扫光、翻译在上、行下进度条），复制一份改，然后：
 

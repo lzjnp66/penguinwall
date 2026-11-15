@@ -19,6 +19,7 @@
 | M5b | LX 音源沙箱 + `--music-lx` | ✅ 2026-11-14 | 真实星海脚本（LX 的 `user_api.json`）在沙箱里跑起来并报出 6 个源；`E:\tools\media-test\m5b\lx-fixture-test.mjs` **20/20** —— 脚本→`lx.request`→URL→`/proxy` 206 字节一致、lyric 原样透传、`require`/`process`/`fetch`/未声明域名全被挡（日志 `tried a blocked host`）、死循环 25.0 s 被杀且边车与另一支脚本照常工作、同文本脚本去重只起一个进程；`app-lx-test.mjs` **7/7** —— 真壁纸 `--music-lx test:1` → `music: lx test:1 -> http://127.0.0.1:…/file.mp3` → `music: via proxy` → `music: opened duration=00:00:03.05` → `music: tick position=00:00:01.19 playing=True`，退出后无 node 残留。星海本身仍取不到地址：它的后端 `yy.zddyr.top` 在本机被 DNS 拦（见 §2 第 17 条），代码侧已确认不是我们的问题 |
 | M6 | 歌词解析（LRC/增强 LRC/VTT/YRC） | ✅ 2026-11-14 | `node --test core/test/` **9/9** —— LRC 多时间戳与 `offset`、增强 LRC 逐字、VTT 的 NOTE/标签/实体/行内时间戳、YRC 逐字相对与绝对两种写法的区分、翻译按时间匹配与按行序兜底、空/脏输入不抛；`E:\tools\media-test\m6\app-lyric-test.mjs` **6/6** —— 真壁纸 `--music-lx test:1 --lyrics` 拿到 `lyric: doc 7 lines, 92 words, 7 translated, format=lrc`，注入「池畔小记」场景页后截图（`m6\lyric-shot.png`）里能看到上一行灰字、当前行蓝光扫到一半、翻译行；同一个 ID 第二次请求 `cached: true` |
 | M6b | 自定义歌词渲染器（换文件就换动画，改完不用重启） | ✅ 2026-11-14 | `E:\tools\media-test\m6b\app-layer-test.mjs` **10/10** —— `--lyric-layer` 指到模板就生效（日志 `lyric: layer …layer-custom.js (10735 bytes, 22:08:35)`、页面回报 `lyric: page renderer penguin.lyric/1`），截图 `m6b\layer-shot.png` 是左对齐 + 紫青渐变扫光 + 翻译在上 + 行下进度条，与内置居中扫光明显不同；**运行中改文件**（追加一行注释）后由面板 `retryAttach` 重建页面，日志出现第二条 `lyric: layer …layer-live.js (10792 bytes, 22:10:18)` 且新页面照样报同一契约版本——文件按 mtime/大小重读，不用重启壁纸 |
+| M5c | 网络出口修复（DoH + 歌词兜底） | ✅ 2026-11-15 | `E:\tools\media-test\m7\doh-test.mjs` **6/6** —— 真星海脚本报出 6 个源、`wy` 拿到真地址（`http://m801.music.126.net/…mp3`）、`/proxy` 回 206 取到 65536 字节 `audio/mpeg`、`/v1/lyric` 出 46 行（`作词 : 黄家驹`）、`dohLookups: 1`（`yy.zddyr.top -> 154.219.110.116`）；`app-lx-real-test.mjs` **6/6** —— 真壁纸 `--music-lx wy:347230:320k --lyrics` 走完 `dns: … (DoH …)` → `music: lx wy:347230:320k -> http://m801…` → `music: via proxy` → `music: tick position=… playing=True` 连续 26 秒 → `lyric: doc 46 lines, 642 words, format=lrc`，页面回执 `page drift=-1ms`、`index` 走到 4；截图 `m7\app-lx-real.png` 是「池畔小记」场景页上的真歌词（上一行灰、当前行扫光）。**结论：星海不用修，只要修 DNS 就能用** |
 | M7–M8 | 面板音乐页 / 托盘 + 媒体键 | 待做 | — |
 | M9 | 参数系统 + 示范壁纸 | 待做 | — |
 
@@ -68,8 +69,11 @@
 14. 上游不认 Range（回 200 全量）时，代理自己跳过/截断再回 206，实测与本地切片逐字节一致——这是拖进度不卡的前提。
 15. LX Music 的用户音源脚本**不在安装目录**，在 `%APPDATA%\lx-music-desktop\LxDatas\user_api.json`；`script` 字段以 `gz_` 开头 = base64 后接 **zlib deflate（不是 gzip）**，`zlib.inflateSync` 解得 20162 字节 JS（`gunzipSync`/`inflateRawSync` 都会失败，代码里三个都试一遍）。
 16. LX 脚本的 API 面就 4 个入口：`lx.on(EVENT_NAMES.request, ({action,source,info}))`、`lx.send(EVENT_NAMES.inited,{status,sources})`、`lx.request(url,{method,timeout,headers},cb)`（`cb(err,{statusCode,headers,body})`，body 已是 JSON 对象）、可选 `lx.utils.buffer`。**脚本只负责"歌→地址"**：星海只提供 wy/tx/kg/kw/mg/qs 六个源的 `musicUrl`/`lyric`/`pic`，**不做搜索**——搜索是 LX 内核干的，所以 `musicInfo`（id/songmid/hash/name/singer/album/interval）必须由调用方给。
-17. 星海音乐源 v3.2.18 的后端 `yy.zddyr.top` **在本机不可达**：本地 DNS 返回 `::`/`0.0.0.0`，AliDNS 解析到 `154.219.110.116`，按 IP + SNI 直连 10 秒超时（hosts 无条目，怀疑本地 DNS/代理过滤）。所以该源当前对**任何**请求都抛自己的中文错误 `GD接口失败: 获取服务器令牌失败，请检查网络后重试`（它的所有请求都过 `httpFetch` 的服务器令牌门槛）。我们这边把这句话原样带回日志，说明脚本在沙箱里是正常工作的。
+17. 星海音乐源 v3.2.18 的后端 `yy.zddyr.top` **在本机只是 DNS 被污染**（本地解析给 `::`/`0.0.0.0`，AliDNS 给 `154.219.110.116`）——**TCP/SNI 本身通**：`curl --resolve yy.zddyr.top:443:154.219.110.116` 回 200、`curl` 计时 62 ms。所以不需要代理，只要把解析修好（见第 19 条）。系统代理是 `ProxyEnable=0`、`HTTPS_PROXY` 空。
 18. `JavaScriptSerializer.Deserialize<Dictionary<string,object>>` 拿到的 JSON 数组**不一定是 `object[]`**（可能是 `ArrayList`）。M6 第一版就靠 `raw is object[]` 数行数，结果边车明明回了 7 行、日志却写 `0 lines`——统计一律走 `AsArray()`（`object[]` / `IList` 都认）。
+19. **DoH 出口**可行：`https://dns.alidns.com/resolve`（`accept: application/dns-json`）能拿到被污染的答案；只管换地址，TLS 仍用真实 hostname（SNI 不变），只污染 DNS 的过滤挡不住。策略是「先问系统、答案是黑洞才问 DoH」，`example.com` 这类照旧走系统（`dohLookups` 计数只增在真需要的域名上）。可用 `--doh` / ini `dns_doh=` / 环境变量 `PENGUIN_DOH` 换端点。
+20. **这台机器上 IPv6 是半残的**：`dns.lookup(..., {all:true})` 常把 `2409:8c44:…` 排在 IPv4 前面，网易 CDN `m801.music.126.net` 走 IPv6 直接 `connect timeout`，同一 URL 用 `curl`（IPv4/Happy Eyeballs）1.03 s 回 200。代理/解析层因此**一律 IPv4 优先**，并且 node 要「全部地址」时把整张列表交回去，让它自己往下一个走。
+21. 星海声明了 `lyric` 动作，但**歌词是塞在取流响应里一起给的**（`extraCache.set(id, {lyric, cover})`，`action === 'lyric'` 只读这份缓存）；它的后端 `data.lrc` 恒为空 → `wy`/`kw` 有地址没词。平台自己的接口可以补：网易 `music.163.com/api/song/lyric?id=&lv=-1&tv=-1`、QQ `c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=&format=json&nobase64=1`（后者返回体是 HTML 转义过的），两个都 200 且不需要 key。
 
 ---
 
@@ -85,6 +89,7 @@
 | M3 | 页面内视频/图片渲染 | 1–2 天 | M2 | 视频/图片壁纸上也有歌词，且不用透明层 |
 | M4 | 边车骨架 + 连接文件 | 1–2 天 | — | Core 起得来、被 kill 能自愈、`/v1/now` 有响应 |
 | M5 | 代理与音源 | 2–3 天 | M4 | 真直链能播、拖进度、ogg 自动转码兜底 |
+| M5c | 网络出口修复 | 0.5 天 | M5b | 被本地 DNS 污染的域名能用；音源不给词时从平台接口补 |
 | M6 | 歌词解析流水线 | 1–2 天 | M4 | LRC/VTT/YRC → `LyricDoc`，有 `node --test` |
 | M7 | 面板音乐页 | 2–3 天 | M4 M5 | 面板里能搜、能播、能拖进度 |
 | M8 | 托盘 + 媒体键 | 0.5–1 天 | M7 | 不用开面板也能控 |
@@ -217,4 +222,8 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 
 ## 7. 下一步
 
-M0 → M6b 已完成：网页/视频/图片壁纸都能挂歌词（时钟 1 ms 级），边车起得来、被杀能自愈、退出不留孤儿，远端曲目能走代理播、ogg 能转码兜底、播放中能拖进度，**LX 音源脚本能在沙箱里跑起来并经 `--music-lx` 直接出声**，**真歌词从音源解析成文档一路画到桌面上**，**歌词动画换成自己的 js 就换一套、改完不用重启**。剩三件事要你定：**①星海要不要修**——它的后端 `yy.zddyr.top` 在本机被 DNS 拦（解析到 `0.0.0.0`，按 IP 直连也超时），修 DNS/代理就能用，或者再给一支不依赖自家服务器的脚本；**②下一步模块**——M7（面板音乐页）还是 M9（参数系统）；**③歌词动画的下一步**——要不要 A（把字号/位置/配色做成 ini 参数）和 C（大模型出演出剧本，架在 `doc.style` 上）。
+M0 → M6b 已完成：网页/视频/图片壁纸都能挂歌词（时钟 1 ms 级），边车起得来、被杀能自愈、退出不留孤儿，远端曲目能走代理播、ogg 能转码兜底、播放中能拖进度，**LX 音源脚本能在沙箱里跑起来并经 `--music-lx` 直接出声**，**真歌词从音源解析成文档一路画到桌面上**，**歌词动画换成自己的 js 就换一套、改完不用重启**。
+
+M5c 接着把「星海到底能不能用」这件事查到底并解决了：`yy.zddyr.top` 只是**本机 DNS 被污染**（TCP/SNI 到真实地址 62 ms 就回 200），所以边车加了一层 DoH 出口——先问系统、答案是 `0.0.0.0`/`::` 才去问 `dns.alidns.com`，TLS 仍带真 hostname，于是**星海原样可用**：真地址、真播放、真歌词，全链路有日志与截图为证。顺带查到两件事：这台机器的 IPv6 半残（CDN 走 IPv6 必超时，已改成 IPv4 优先 + 整张地址表交给 node 自己挑）；星海的 `lyric` 其实是它后端不给的字段，所以歌词改成「脚本没有就问平台接口」（网易/QQ 两个无需 key 的接口）。
+
+剩三件事要你定：**①下一步模块**——M7（面板音乐页，能搜能播能拖进度）还是 M9（参数系统 + 示范壁纸）；**②要不要把歌词兜底再扩到酷我/咪咕**（这两家要各自的接口，目前是「音源没给词」）；**③歌词动画的下一步**——A（把字号/位置/配色做成 ini 参数）和 C（大模型出演出剧本，架在 `doc.style` 上）。

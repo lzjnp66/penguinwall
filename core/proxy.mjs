@@ -18,7 +18,7 @@ const FORWARDED = ['content-type', 'content-length', 'content-range', 'accept-ra
 const maxRedirects = 4;
 const idleTimeoutMs = 20000;
 
-export function createProxy({ log }) {
+export function createProxy({ log, lookup }) {
   /**
    * GET/HEAD /proxy?u=<absolute url>[&ref=<referer>][&ua=<user agent>]
    * Returns whatever the upstream has, with Range semantics fixed up.
@@ -44,7 +44,7 @@ export function createProxy({ log }) {
     let upstream;
     try {
       upstream = await open(upstreamUrl, { method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-                                           range, referer, userAgent });
+                                           range, referer, userAgent, lookup });
     } catch (error) {
       log('proxy: ' + upstreamUrl.host + ' failed: ' + ((error && error.message) || error));
       return fail(res, 502, String((error && error.message) || error));
@@ -104,14 +104,17 @@ export function createProxy({ log }) {
   };
 }
 
-function open(url, { method, range, referer, userAgent, redirects = maxRedirects }) {
+function open(url, { method, range, referer, userAgent, redirects = maxRedirects, lookup }) {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const headers = { 'user-agent': userAgent, 'accept': '*/*', 'accept-encoding': 'identity' };
     if (range) headers.range = range;
     if (referer) headers.referer = referer;
 
-    const request = client.request(url, { method, headers }, (stream) => {
+    const settings = { method, headers };
+    if (lookup) settings.lookup = lookup;   // DoH fallback for hosts the local resolver black-holes
+
+    const request = client.request(url, settings, (stream) => {
       // Follow redirects by hand: the Location may leave the original host.
       if (stream.statusCode >= 300 && stream.statusCode < 400 && stream.headers.location) {
         stream.resume();
@@ -119,7 +122,7 @@ function open(url, { method, range, referer, userAgent, redirects = maxRedirects
         let next;
         try { next = new URL(stream.headers.location, url); }
         catch (error) { reject(error); return; }
-        open(next, { method, range, referer, userAgent, redirects: redirects - 1 }).then(resolve, reject);
+        open(next, { method, range, referer, userAgent, redirects: redirects - 1, lookup }).then(resolve, reject);
         return;
       }
       stream.setTimeout(idleTimeoutMs, () => {

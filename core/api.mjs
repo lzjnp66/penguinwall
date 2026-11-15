@@ -19,7 +19,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -42,6 +42,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
         pid: process.pid,
         uptimeMs: Date.now() - startedAt,
         db: store.file,
+        dns: resolver ? resolver.stats() : null,
       });
       return;
     }
@@ -143,19 +144,29 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
 
           // Scripts answer with { lyric, tlyric, rlyric, lxlyric } - or, rarely, a bare string.
           // lxlyric is the one carrying word timings when the source has them.
-          const text = typeof raw === 'string' ? raw : (raw && (raw.lxlyric || raw.lyric)) || '';
+          let text = typeof raw === 'string' ? raw : (raw && (raw.lxlyric || raw.lyric)) || '';
+          let tlyric = (raw && typeof raw === 'object' && raw.tlyric) || '';
+          let from = 'script';
+
+          // 星海 把歌词塞在取流响应里一起给，而它的后端不给 - 有地址、没有词，所以我们再问一次平台。
+          if (!text && lyricApi) {
+            const found = await lyricApi.fetchLyric(source, musicInfo);
+            if (found && found.lyric) { text = found.lyric; tlyric = found.tlyric || tlyric; from = 'platform'; }
+          }
+
           if (!text) { send(res, 200, { ok: true, doc: null, reason: '音源没给歌词' }); return; }
 
           const doc = parseLyric(text, {
             providerId: 'lx:' + source,
             format: url.searchParams.get('format') || undefined,
           });
-          if (raw && typeof raw === 'object' && raw.tlyric) mergeTranslation(doc, raw.tlyric);
+          if (tlyric) mergeTranslation(doc, tlyric);
           if (doc.lines.length) store.putLyric(key, doc);
           send(res, 200, {
             ok: true,
             doc,
             cached: false,
+            from,
             translated: doc.lines.filter((line) => line.translation).length,
           });
           return;

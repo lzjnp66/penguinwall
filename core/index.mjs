@@ -17,6 +17,8 @@ import { createApi } from './api.mjs';
 import { createProxy } from './proxy.mjs';
 import { createFallback } from './fallback.mjs';
 import { createLx } from './lx.mjs';
+import { createResolver } from './resolve.mjs';
+import { createLyricApi } from './lyric-api.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -31,19 +33,27 @@ if (!connectionFile) fail('no --file given');
 
 const log = (message) => console.error(message);
 const store = openStore(dbFile);
-const proxy = createProxy({ log });
+// The local resolver black-holes some hosts (the 星海 source's own backend among them); the
+// resolver asks again over DNS-over-HTTPS instead of believing 0.0.0.0.
+const resolver = createResolver({ doh: args.doh, log });
+const proxy = createProxy({ log, lookup: resolver.lookup });
 const fallback = createFallback({
   cacheDir: path.join(defaultFolder(), 'cache', 'audio'),
   ffmpeg: args.ffmpeg || findFfmpeg(),
+  // ffmpeg gets the loopback proxy URL: it never sees a hostname we had to fix.
+  loopback: () => (server.address() ? 'http://127.0.0.1:' + server.address().port
+    + '/proxy?token=' + encodeURIComponent(token) + '&' : null),
   log,
 });
 const lx = createLx({
   // LX 自己存脚本的地方；也可以把 *.js 直接丢进我们自己的 lx 目录。
   importFile: args['lx-import'] || defaultLxData(),
   folder: args['lx-folder'] || path.join(defaultFolder(), 'lx'),
+  lookup: resolver.lookup,
   log,
 });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx });
+const lyricApi = createLyricApi({ lookup: resolver.lookup, log });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }

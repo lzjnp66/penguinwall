@@ -21,7 +21,7 @@ const MaxBody = 8 * 1024 * 1024;
 const InitTimeoutMs = 12000;
 const AskTimeoutMs = 25000;
 
-export function createLx({ folder, importFile, log }) {
+export function createLx({ folder, importFile, log, lookup }) {
   const scripts = [];        // { name, version, sources, child, allowed, restarts }
   // Copies of the unpacked scripts live under <folder>\.cache: readdirSync skips subfolders, so
   // they never get loaded twice, and the kernel never sees a .js it did not put there itself.
@@ -203,7 +203,7 @@ export function createLx({ folder, importFile, log }) {
       return reply({ err: 'host not allowed: ' + url.host });
     }
 
-    request(url, message.options || {}, 3).then(
+    request(url, message.options || {}, 3, lookup).then(
       (result) => reply({ statusCode: result.statusCode, headers: result.headers, body: result.body }),
       (error) => reply({ err: String((error && error.message) || error) }));
   }
@@ -303,20 +303,22 @@ function hostsIn(text) {
   return hosts;
 }
 
-function request(url, options, redirects) {
+function request(url, options, redirects, lookup) {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const headers = Object.assign({}, options.headers || {});
     const method = (options.method || 'GET').toUpperCase();
     const body = options.body === undefined ? null : options.body;
 
-    const req = client.request(url, { method, headers: Object.assign({ 'accept-encoding': 'identity' }, headers) }, (res) => {
+    const settings = { method, headers: Object.assign({ 'accept-encoding': 'identity' }, headers) };
+    if (lookup) settings.lookup = lookup;   // DoH fallback for hosts the local resolver black-holes
+    const req = client.request(url, settings, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
         res.resume();
         let next;
         try { next = new URL(res.headers.location, url); }
         catch { reject(new Error('bad redirect')); return; }
-        request(next, options, redirects - 1).then(resolve, reject);
+        request(next, options, redirects - 1, lookup).then(resolve, reject);
         return;
       }
 

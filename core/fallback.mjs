@@ -17,7 +17,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
          + '(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
 const TranscodeTimeoutMs = 240000;
 
-export function createFallback({ cacheDir, ffmpeg, log }) {
+export function createFallback({ cacheDir, ffmpeg, log, loopback }) {
   const inflight = new Map();
 
   /**
@@ -38,7 +38,7 @@ export function createFallback({ cacheDir, ffmpeg, log }) {
     if (!fs.existsSync(output)) {
       let work = inflight.get(output);
       if (!work) {
-        work = transcode({ source, referer, output, ffmpeg, log });
+        work = transcode({ source, referer, output, ffmpeg, log, loopback });
         inflight.set(output, work);
         work.finally(() => inflight.delete(output));
       }
@@ -53,17 +53,28 @@ export function createFallback({ cacheDir, ffmpeg, log }) {
   };
 }
 
-function transcode({ source, referer, output, ffmpeg, log }) {
+function transcode({ source, referer, output, ffmpeg, log, loopback }) {
   return new Promise((resolve, reject) => {
     const temporary = output + '.' + process.pid + '.part';
     const args = ['-y', '-hide_banner', '-v', 'error'];
     if (referer) args.push('-headers', 'Referer: ' + referer + '\r\n');
     args.push('-user_agent', UA);
-    args.push('-i', source);
+
+    // ffmpeg brings its own resolver, so a host our DNS layer had to fix would fail right here.
+    // Hand it the loopback proxy instead: ffmpeg only talks to 127.0.0.1, and we fetch upstream
+    // exactly the way the player does (Range, UA, DoH when the local resolver black-holes).
+    const base = loopback ? loopback() : null;
+    const remote = /^https?:\/\//i.test(source);
+    if (base && remote) {
+      args.push('-i', base + 'u=' + encodeURIComponent(source)
+                   + (referer ? '&ref=' + encodeURIComponent(referer) : ''));
+    } else {
+      args.push('-i', source);
+    }
     // 44.1 kHz stereo is what every sound card plays; the WAV is temporary by nature.
     args.push('-vn', '-ac', '2', '-ar', '44100', '-c:a', 'pcm_s16le', '-f', 'wav', temporary);
 
-    log('fallback: transcode ' + source);
+    log('fallback: transcode ' + source + (base && remote ? ' (via loopback proxy)' : ''));
     const child = spawn(ffmpeg, args, { windowsHide: true });
     let stderr = '';
     const timer = setTimeout(() => {

@@ -39,6 +39,7 @@ namespace PenguinWall
         private Process _process;
         private string _node;
         private string _ffmpeg;
+        private string _doh;
         private string _script;
         private string _token;
         private string _lastProbeError = "";
@@ -105,9 +106,11 @@ namespace PenguinWall
                 return;
             }
             _ffmpeg = FindTool(_config.Get("ffmpeg_path", null), "ffmpeg.exe");
+            // Optional DNS-over-HTTPS endpoint: the local resolver black-holes some music hosts.
+            _doh = _config.Get("dns_doh", null);
             _status = "starting";
             Log.Write("core: node=" + _node + " script=" + _script + " db=" + DatabaseFile
-                      + " ffmpeg=" + (_ffmpeg ?? "not found"));
+                      + " ffmpeg=" + (_ffmpeg ?? "not found") + " doh=" + (_doh ?? "default"));
             _thread.Start();
         }
 
@@ -351,7 +354,8 @@ namespace PenguinWall
                              + " --port 0 --token " + token
                              + " --file " + Quote(ConnectionFile)
                              + " --db " + Quote(DatabaseFile)
-                             + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg));
+                             + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg))
+                             + (_doh == null ? "" : " --doh " + Quote(_doh));
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardInput = true;   // kept open: EOF is how node learns we died
