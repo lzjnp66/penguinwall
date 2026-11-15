@@ -19,6 +19,7 @@ import { createFallback } from './fallback.mjs';
 import { createLx } from './lx.mjs';
 import { createResolver } from './resolve.mjs';
 import { createLyricApi } from './lyric-api.mjs';
+import { createSearch } from './search.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -53,7 +54,8 @@ const lx = createLx({
   log,
 });
 const lyricApi = createLyricApi({ lookup: resolver.lookup, log });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi });
+const search = createSearch({ lookup: resolver.lookup, log });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, search });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }

@@ -36,6 +36,8 @@ namespace PenguinWall
         public string Snapshot;
         public string Shot;
         public string UiShot;
+        /// <summary>Seconds before the panel screenshot is taken (the default is 5).</summary>
+        public double UiShotAt = 5;
         public string EvalFile;
         public string DesktopShot;
         public int Seconds;
@@ -60,6 +62,7 @@ namespace PenguinWall
                 else if (a == "--snapshot" && i + 1 < args.Length) o.Snapshot = args[++i];
                 else if (a == "--shot" && i + 1 < args.Length) o.Shot = args[++i];
                 else if (a == "--ui-shot" && i + 1 < args.Length) o.UiShot = args[++i];
+                else if (a == "--ui-shot-at" && i + 1 < args.Length) o.UiShotAt = double.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (a == "--eval-file" && i + 1 < args.Length) o.EvalFile = args[++i];
                 else if (a == "--desktop-shot" && i + 1 < args.Length) o.DesktopShot = args[++i];
                 else if (a == "--log" && i + 1 < args.Length) o.LogPath = args[++i];

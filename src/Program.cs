@@ -101,7 +101,7 @@ namespace PenguinWall
 
                 if (!string.IsNullOrEmpty(options.UiShot))
                 {
-                    After(application.Dispatcher, 5.0, delegate
+                    After(application.Dispatcher, options.UiShotAt > 0 ? options.UiShotAt : 5.0, delegate
                     {
                         window.CapturePage(options.UiShot);
                         After(application.Dispatcher, 1.2, delegate { application.Shutdown(); });

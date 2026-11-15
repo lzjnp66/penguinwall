@@ -33,7 +33,9 @@
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
     settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
-    folders: []
+    folders: [],
+    music: { playing: false, paused: false, open: false, positionMs: 0, durationMs: 0,
+             volume: 80, track: null, queue: [], index: -1, core: false }
   };
 
   var view = "library";
@@ -125,6 +127,7 @@
   var VIEW_META = {
     library: ["库", "把壁纸贴到桌面图标层下面"],
     playlist: ["播放列表", "按顺序自动轮换，到点自己换一张"],
+    music: ["音乐", "搜到就放，队列自己往下走"],
     settings: ["设置", "渲染、暂停规则和壁纸来源"]
   };
 
@@ -450,11 +453,247 @@
           : "图片会加一层很慢的推拉，桌面不会像死图一样钉住。";
   }
 
+  // ------------------------------------------------------------------ music view
+
+  var musicQuery = "";
+  var musicResults = [];
+  var musicSearching = false;
+  var musicNote = "";
+  var musicDragging = false;
+  var volumeTimer = null;
+
+  function timeText(ms) {
+    if (!ms || ms < 0) return "0:00";
+    var total = Math.floor(ms / 1000);
+    var minutes = Math.floor(total / 60);
+    var seconds = total % 60;
+    return minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
+  }
+
+  function trackKey(track) {
+    return track ? (track.source || "") + ":" + (track.id || "") : "";
+  }
+
+  function musicDuration() {
+    var music = S.music;
+    if (music.durationMs > 0) return music.durationMs;
+    if (music.track && music.track.durationMs) return music.track.durationMs;
+    return 0;
+  }
+
+  function currentIs(track) {
+    return !!S.music.track && trackKey(S.music.track) === trackKey(track);
+  }
+
+  function musicRow(track, index, list) {
+    var active = currentIs(track);
+    var marker = active && S.music.playing ? "▶" : String(index + 1);
+    return '<div class="mrow' + (active ? " on" : "") + '" data-music-play="' + index +
+      '" data-music-list="' + list + '">' +
+      '<span class="idx">' + marker + "</span>" +
+      '<div class="txt"><div class="t">' + esc(track.name || track.id) + "</div>" +
+      '<div class="s">' + esc(track.singer || "未知歌手") +
+        (track.album ? " · " + esc(track.album) : "") + "</div></div>" +
+      '<span class="dur">' + (track.durationMs ? timeText(track.durationMs) : "—") + "</span>" +
+      "</div>";
+  }
+
+  function toggleIcon() {
+    return S.music.playing
+      ? '<svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>'
+      : '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
+  }
+
+  function renderMusic() {
+    var music = S.music;
+    var track = music.track;
+    var duration = musicDuration();
+
+    var html = '<div class="music">';
+
+    html += '<div class="mq">' +
+      '<label class="search wide"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>' +
+      '<input id="mQuery" type="search" placeholder="搜歌名或歌手，回车搜索…" autocomplete="off" value="' + esc(musicQuery) + '"></label>' +
+      '<button class="btn primary" id="mSearchBtn"' + (musicSearching ? " disabled" : "") + ">" +
+      (musicSearching ? "搜索中…" : "搜索") + "</button>" +
+      '<span class="mq-note">' + esc(musicNote || (music.core ? "音源：星海 · 网易云" : "边车没在跑：搜索与播放都要 node")) + "</span>" +
+      "</div>";
+
+    html += '<div class="now">' +
+      '<div class="art' + (track ? "" : " empty") + '">' + (track ? "♪" : "") + "</div>" +
+      '<div class="now-main">' +
+        '<div class="now-title">' + esc(track ? (track.name || track.id) : "还没在放") + "</div>" +
+        '<div class="now-sub">' + esc(track
+          ? (track.singer || "未知歌手") + (track.album ? " · " + track.album : "")
+          : "搜一首歌，点一下就放；队列会自己往下走") + "</div>" +
+        '<div class="bar" id="mBar"><div class="bar-fill" id="mFill"></div><div class="bar-knob" id="mKnob"></div></div>' +
+        '<div class="times"><span id="mNow">0:00</span><span id="mDur">' + timeText(duration) + "</span></div>" +
+      "</div>" +
+      '<div class="transport">' +
+        '<button class="btn ghost icon" data-music="prev" title="上一首"><svg viewBox="0 0 24 24"><path d="M19 5l-9 7 9 7z"/><path d="M5 5v14"/></svg></button>' +
+        '<button class="btn primary round" data-music="toggle" id="mToggle" title="播放 / 暂停">' + toggleIcon() + "</button>" +
+        '<button class="btn ghost icon" data-music="next" title="下一首"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7z"/><path d="M19 5v14"/></svg></button>' +
+        '<label class="vol" title="音量"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4H4z"/><path d="M16 9.5a4 4 0 010 5"/></svg>' +
+        '<input type="range" id="mVol" min="0" max="100" value="' + (music.volume || 0) + '"></label>' +
+      "</div>" +
+      "</div>";
+
+    html += '<div class="mcols">' +
+      '<section class="mcol"><h3>搜索结果' +
+        (musicResults.length ? '<span class="n">' + musicResults.length + "</span>" : "") + "</h3>" +
+        '<div class="mlist" id="mResults">' +
+          (musicResults.length
+            ? musicResults.map(function (row, i) { return musicRow(row, i, "results"); }).join("")
+            : '<div class="mempty">还没有结果。搜「海阔天空」试试。</div>') +
+        "</div></section>" +
+      '<section class="mcol"><h3>队列' +
+        (music.queue.length ? '<span class="n">' + music.queue.length + "</span>" : "") + "</h3>" +
+        '<div class="mlist" id="mQueue">' +
+          (music.queue.length
+            ? music.queue.map(function (row, i) { return musicRow(row, i, "queue"); }).join("")
+            : '<div class="mempty">放一首歌，搜索结果就变成队列。</div>') +
+        "</div></section>" +
+      "</div>";
+
+    html += "</div>";
+    $("content").innerHTML = html;
+
+    var input = $("mQuery");
+    if (input) {
+      input.oninput = function () { musicQuery = input.value; };
+      input.onkeydown = function (event) { if (event.key === "Enter") doSearch(); };
+      input.focus();
+    }
+    var go = $("mSearchBtn");
+    if (go) go.onclick = doSearch;
+    var volume = $("mVol");
+    if (volume) {
+      volume.oninput = function () {
+        S.music.volume = parseInt(volume.value, 10);
+        clearTimeout(volumeTimer);
+        volumeTimer = setTimeout(function () {
+          send({ cmd: "music", action: "volume", value: S.music.volume });
+        }, 120);
+      };
+    }
+    bindBar();
+    updateProgress();
+  }
+
+  function doSearch() {
+    var text = (musicQuery || "").trim();
+    if (!text || musicSearching) return;
+    musicSearching = true;
+    musicNote = "搜索中…";
+    renderMusic();
+    log("ui: music search " + text);
+    send({ cmd: "music", action: "search", query: text, source: "wy", limit: 20 });
+  }
+
+  function bindBar() {
+    var bar = $("mBar");
+    if (!bar) return;
+    function ratioAt(event) {
+      var rect = bar.getBoundingClientRect();
+      var ratio = (event.clientX - rect.left) / Math.max(1, rect.width);
+      return Math.min(1, Math.max(0, ratio));
+    }
+    bar.onpointerdown = function (event) {
+      if (!S.music.track) return;
+      musicDragging = true;
+      try { if (bar.setPointerCapture) bar.setPointerCapture(event.pointerId); } catch (e) { }
+      paintBar(ratioAt(event));
+    };
+    bar.onpointermove = function (event) {
+      if (musicDragging) paintBar(ratioAt(event));
+    };
+    bar.onpointerup = function (event) {
+      if (!musicDragging) return;
+      musicDragging = false;
+      var ms = Math.round(ratioAt(event) * musicDuration());
+      S.music.positionMs = ms;
+      send({ cmd: "music", action: "seek", positionMs: ms });
+      updateProgress();
+    };
+  }
+
+  function paintBar(ratio) {
+    var fill = $("mFill");
+    var knob = $("mKnob");
+    if (fill) fill.style.width = Math.round(ratio * 100) + "%";
+    if (knob) knob.style.left = Math.round(ratio * 100) + "%";
+    var now = $("mNow");
+    if (now) now.textContent = timeText(Math.round(ratio * musicDuration()));
+  }
+
+  /** Only the bits that move: called on every 1 Hz tick, never re-renders the page. */
+  function updateProgress() {
+    if (view !== "music") return;
+    var fill = $("mFill");
+    if (!fill) return;   // some other view is on screen
+    var duration = musicDuration();
+    var position = S.music.positionMs || 0;
+    var ratio = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
+
+    if (!musicDragging) {
+      fill.style.width = Math.round(ratio * 100) + "%";
+      var knob = $("mKnob");
+      if (knob) knob.style.left = Math.round(ratio * 100) + "%";
+      var now = $("mNow");
+      if (now) now.textContent = timeText(position);
+    }
+    var dur = $("mDur");
+    if (dur) dur.textContent = timeText(duration);
+    var toggle = $("mToggle");
+    if (toggle) toggle.innerHTML = toggleIcon();
+  }
+
+  function applyMusicState(message) {
+    var previous = trackKey(S.music.track);
+    S.music = {
+      playing: !!message.playing,
+      paused: !!message.paused,
+      open: !!message.open,
+      positionMs: message.positionMs || 0,
+      durationMs: message.durationMs || 0,
+      volume: typeof message.volume === "number" ? message.volume : S.music.volume,
+      track: message.track || null,
+      queue: message.queue || [],
+      index: typeof message.index === "number" ? message.index : -1,
+      core: !!message.core
+    };
+    if (trackKey(S.music.track) !== previous) {
+      musicDragging = false;
+      log("ui: music track " + trackKey(S.music.track) + " " + (S.music.track ? S.music.track.name : ""));
+    }
+    if (view === "music") renderMusic();
+    else updateProgress();
+  }
+
+  function applyMusicTick(tick) {
+    S.music.positionMs = tick.positionMs || 0;
+    if (tick.durationMs) S.music.durationMs = tick.durationMs;
+    S.music.playing = !!tick.playing;
+    updateProgress();
+  }
+
+  function applyMusicSearch(message) {
+    musicSearching = false;
+    musicResults = message.tracks || [];
+    musicNote = message.error
+      ? "搜索失败：" + message.error
+      : (musicResults.length ? "找到 " + musicResults.length + " 首" : "没有找到这首歌");
+    log("ui: music search -> " + musicResults.length + " track(s)"
+      + (message.error ? " error=" + message.error : ""));
+    if (view === "music") renderMusic();
+  }
+
   // ------------------------------------------------------------------ render
 
   function renderContent() {
     if (view === "library") renderLibrary();
     else if (view === "playlist") renderPlaylist();
+    else if (view === "music") renderMusic();
     else renderSettings();
   }
 
@@ -477,6 +716,7 @@
     S.settings = state.settings || S.settings;
     S.status = state.status || S.status;
     S.folders = state.folders || [];
+    if (state.music) S.music = state.music;
 
     if (!selectedId && S.current) selectedId = S.current;
     if (selectedId && !itemById(selectedId)) selectedId = S.current;
@@ -534,7 +774,7 @@
   // ------------------------------------------------------------------ events
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply]");
     if (!target) return;
 
     if (target.dataset.view) {
@@ -562,6 +802,21 @@
           || cmd === "retryAttach" || cmd === "quit") {
         send({ cmd: cmd });
       }
+      return;
+    }
+
+    if (target.dataset.music) {
+      var action = target.dataset.music;
+      if (action === "toggle" || action === "next" || action === "prev") {
+        send({ cmd: "music", action: action });
+      }
+      return;
+    }
+
+    if (target.dataset.musicPlay) {
+      var list = target.dataset.musicList === "queue" ? S.music.queue : musicResults;
+      if (!list || !list.length) return;
+      send({ cmd: "music", action: "play", queue: list, index: parseInt(target.dataset.musicPlay, 10) });
       return;
     }
 
@@ -658,6 +913,9 @@
       if (message.type === "state") applyState(message);
       else if (message.type === "status") applyStatus(message);
       else if (message.type === "thumb") applyThumb(message);
+      else if (message.type === "musicState") applyMusicState(message);
+      else if (message.type === "musicTick") applyMusicTick(message);
+      else if (message.type === "musicSearch") applyMusicSearch(message);
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });

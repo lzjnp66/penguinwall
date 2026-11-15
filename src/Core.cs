@@ -210,6 +210,62 @@ namespace PenguinWall
         }
 
         /// <summary>
+        /// Song search. LX scripts only answer "this id -> an address", so the sidecar asks the
+        /// platform itself (core/search.mjs) and hands back the flat track list the panel draws.
+        /// Same threading rules as ResolveLx: the callback runs off the UI thread.
+        /// </summary>
+        public void Search(string source, string query, int limit, Action<List<Dictionary<string, object>>, string> done)
+        {
+            if (string.IsNullOrEmpty(query))
+            {
+                if (done != null) done(null, "先输入要搜的歌名或歌手");
+                return;
+            }
+            if (string.IsNullOrEmpty(source)) source = "wy";
+            if (limit <= 0) limit = 20;
+
+            string path = "/v1/search?source=" + Uri.EscapeDataString(source)
+                          + "&q=" + Uri.EscapeDataString(query)
+                          + "&limit=" + limit.ToString(CultureInfo.InvariantCulture);
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string error;
+                Dictionary<string, object> json = RequestWithPending(path, out error);
+                List<Dictionary<string, object>> tracks = null;
+                if (json != null)
+                {
+                    object raw;
+                    if (json.TryGetValue("tracks", out raw))
+                        tracks = ArrayOfObjects(raw);
+                    if (tracks == null) error = Field(json, "error") ?? "搜索失败";
+                }
+                if (done != null)
+                {
+                    try { done(tracks, error); }
+                    catch (Exception ex) { Log.Write("core: search callback failed: " + ex.Message); }
+                }
+            });
+        }
+
+        /// <summary>
+        /// JSON arrays may arrive as ArrayList instead of object[] (see Engine.AsArray) - and the
+        /// difference silently turns a result list into nothing.
+        /// </summary>
+        private static List<Dictionary<string, object>> ArrayOfObjects(object value)
+        {
+            System.Collections.IList list = value as System.Collections.IList;
+            if (list == null) return null;
+            List<Dictionary<string, object>> items = new List<Dictionary<string, object>>();
+            foreach (object entry in list)
+            {
+                Dictionary<string, object> row = entry as Dictionary<string, object>;
+                if (row != null) items.Add(row);
+            }
+            return items;
+        }
+
+        /// <summary>
         /// A GET that understands the sidecar's "not yet" answer: a 404 with pending=true means a
         /// script has not announced its sources, so ask again until the deadline.
         /// </summary>

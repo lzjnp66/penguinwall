@@ -27,6 +27,13 @@ namespace PenguinWall
         private bool _reallyClosing;
         private System.Windows.Threading.DispatcherTimer _boundsTimer;
 
+        // The music page's own state. The queue lives here (not in the page) so a track keeps
+        // starting the next one after the panel is closed; the page only draws what it is told.
+        private List<Dictionary<string, object>> _queue = new List<Dictionary<string, object>>();
+        private int _queueIndex = -1;
+        private Dictionary<string, object> _now;
+        private System.Windows.Threading.DispatcherTimer _musicTimer;
+
         /// <summary>Width of the invisible grip left around the WebView2 for edge resizing.</summary>
         private const int Grip = 6;
 
@@ -92,6 +99,27 @@ namespace PenguinWall
             _engine.Changed += OnEngineChanged;
             _engine.StatusChanged += OnStatusChanged;
             _engine.ThumbReady += OnThumbReady;
+
+            // A finished track advances the queue even when nobody is looking at the panel.
+            _engine.Music.Ended += delegate { AdvanceQueue(1, true); };
+
+            // What the panel already knows before the user clicks anything: a track started from
+            // the command line (--music / --music-lx) is a one-item queue.
+            SeedQueueFromOptions();
+        }
+
+        private void SeedQueueFromOptions()
+        {
+            Dictionary<string, object> track = null;
+            if (!string.IsNullOrEmpty(_options.MusicLx))
+                track = Track(_options.LxSource, _options.LxId, null, null, null, 0);
+            else if (!string.IsNullOrEmpty(_options.Music))
+                track = Track("file", _options.Music, Path.GetFileNameWithoutExtension(_options.Music), null, null, 0);
+
+            if (track == null) return;
+            _queue = new List<Dictionary<string, object>> { track };
+            _queueIndex = 0;
+            _now = track;
         }
 
         private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
@@ -306,6 +334,8 @@ namespace PenguinWall
                     _uiReady = true;
                     SendState();
                     SendStatus();
+                    SendMusicState();
+                    StartMusicTimer();
                     _engine.EnsureThumbnails();
                     LogPanelGeometry();
                     break;
@@ -350,6 +380,10 @@ namespace PenguinWall
                     Playlist(message);
                     break;
 
+                case "music":
+                    MusicCommand(message);
+                    break;
+
                 case "addFolder":
                     AddFolder();
                     break;
@@ -391,6 +425,7 @@ namespace PenguinWall
 
                 case "close":
                     Hide();
+                    Log.Write("ui: panel hidden to tray; music and wallpaper keep running");
                     Toast("窗口已收进托盘，壁纸继续在桌面上运行。要完全退出请右键托盘图标。", "info");
                     break;
             }
@@ -494,6 +529,293 @@ namespace PenguinWall
                 Int(message, "interval"),
                 ids);
             SendState();
+        }
+
+        // ---------------------------------------------------------------- music page
+
+        /// <summary>
+        /// Everything the music page sends. Search and play both go through the sidecar: the LX
+        /// script turns the id into an address, and the platform search finds that id in the first
+        /// place (LX scripts never do).
+        /// </summary>
+        private void MusicCommand(Dictionary<string, object> message)
+        {
+            string action = Str(message, "action") ?? "";
+            MusicEngine music = _engine.Music;
+
+            switch (action)
+            {
+                case "search":
+                    SearchMusic(message);
+                    return;
+
+                case "play":
+                    PlayFromPanel(message);
+                    return;
+
+                case "next":
+                    AdvanceQueue(1, false);
+                    return;
+
+                case "prev":
+                    AdvanceQueue(-1, false);
+                    return;
+
+                case "toggle":
+                    music.Toggle();
+                    Log.Write("music: panel " + (music.Playing ? "resume" : "pause"));
+                    SendMusicState();
+                    return;
+
+                case "seek":
+                    double target = Num(message, "positionMs");
+                    music.Seek(target);
+                    Log.Write("music: panel seek " + ((int)Math.Round(target)) + "ms");
+                    SendMusicState();
+                    return;
+
+                case "volume":
+                    int volume = Math.Max(0, Math.Min(100, Int(message, "value")));
+                    music.SetVolume(volume);
+                    _engine.Config.Set("music_volume", volume);
+                    _engine.Config.Save();
+                    SendMusicState();
+                    return;
+
+                default:
+                    Log.Write("ui: unknown music action '" + action + "'");
+                    return;
+            }
+        }
+
+        private void SearchMusic(Dictionary<string, object> message)
+        {
+            string query = Str(message, "query") ?? "";
+            string source = Str(message, "source") ?? "wy";
+            int limit = Int(message, "limit");
+            if (limit <= 0) limit = 20;
+
+            CoreSidecar core = _engine.Core;
+            if (core == null)
+            {
+                Log.Write("music: search needs the sidecar (node); it is off");
+                SendSearchResult(query, null, "边车没在跑：搜索要用 node");
+                return;
+            }
+
+            Log.Write("music: search \"" + query + "\" via " + source);
+            core.Search(source, query, limit,
+                delegate(List<Dictionary<string, object>> tracks, string error)
+                {
+                    Dispatcher.BeginInvoke((Action)delegate
+                    {
+                        Log.Write("music: search \"" + query + "\" -> "
+                                  + (tracks == null ? "failed: " + error : tracks.Count + " track(s)"));
+                        SendSearchResult(query, tracks, error);
+                    });
+                });
+        }
+
+        private void SendSearchResult(string query, List<Dictionary<string, object>> tracks, string error)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "musicSearch";
+            message["query"] = query;
+            message["tracks"] = tracks == null ? new object[0] : tracks.ToArray();
+            message["error"] = error;
+            Send(message);
+        }
+
+        /// <summary>panel "play": the page sends the whole result list as the queue, and an index.</summary>
+        private void PlayFromPanel(Dictionary<string, object> message)
+        {
+            List<Dictionary<string, object>> queue = TracksOf(message, "queue");
+            int index = Int(message, "index");
+
+            if (queue == null || queue.Count == 0)
+            {
+                // No list (a single click without a search result): one track is the queue.
+                string source = Str(message, "source");
+                string id = Str(message, "id");
+                if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id)) return;
+                queue = new List<Dictionary<string, object>> { Track(source, id, Str(message, "name"),
+                    Str(message, "singer"), Str(message, "album"), Num(message, "durationMs")) };
+                index = 0;
+            }
+
+            _queue = queue;
+            if (index < 0 || index >= _queue.Count) index = 0;
+            PlayAt(index);
+        }
+
+        private void PlayAt(int index)
+        {
+            if (index < 0 || index >= _queue.Count) return;
+            _queueIndex = index;
+            Dictionary<string, object> track = _queue[index];
+            _now = track;
+
+            string source = Str(track, "source") ?? "";
+            string id = Str(track, "id") ?? "";
+            string name = Str(track, "name") ?? id;
+            string singer = Str(track, "singer") ?? "";
+
+            if (source == "file")
+            {
+                Log.Write("music: panel play file " + id);
+                _engine.Music.Open(id, true);
+                SendMusicState();
+                return;
+            }
+
+            CoreSidecar core = _engine.Core;
+            if (core == null)
+            {
+                Log.Write("music: panel play " + source + ":" + id + " needs the sidecar (node); it is off");
+                Toast("播放要靠边车：请确认 node 可用", "warn");
+                return;
+            }
+
+            Log.Write("music: panel play " + source + ":" + id + " " + name
+                      + (singer.Length > 0 ? " - " + singer : "") + " (index " + index + ")");
+
+            core.ResolveLx(source, id, "320k", delegate(string url, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (error != null)
+                    {
+                        Log.Write("music: panel play " + source + ":" + id + " failed: " + error);
+                        Toast("取不到地址：" + error, "warn");
+                        return;
+                    }
+                    Log.Write("music: lx " + source + ":" + id + " -> " + url);
+                    _engine.Music.Open(url, true);
+                    SendMusicState();
+
+                    // The desktop's lyric layer follows whatever the panel plays (--lyrics only).
+                    if (_options.Lyrics)
+                        core.ResolveLyric(source, id, delegate(Dictionary<string, object> doc, string lyricError)
+                        {
+                            Dispatcher.BeginInvoke((Action)delegate
+                            {
+                                if (doc == null)
+                                {
+                                    Log.Write("lyric: no doc for " + source + ":" + id + ": " + lyricError);
+                                    _engine.ApplyLyricDoc(Engine.EmptyLyric());
+                                    return;
+                                }
+                                _engine.ApplyLyricDoc(doc);
+                            });
+                        });
+                });
+            });
+        }
+
+        private void AdvanceQueue(int delta, bool automatic)
+        {
+            if (_queue.Count == 0)
+            {
+                if (automatic) Log.Write("music: ended, the queue is empty");
+                else Toast("队列里还没有歌", "info");
+                SendMusicState();
+                return;
+            }
+
+            int next = _queueIndex + delta;
+            if (next < 0 || next >= _queue.Count)
+            {
+                if (automatic)
+                {
+                    Log.Write("music: queue finished at index " + _queueIndex);
+                    SendMusicState();
+                    return;
+                }
+                next = (next + _queue.Count) % _queue.Count;   // wrap for a manual next/prev
+            }
+
+            Log.Write("music: " + (automatic ? "auto" : "panel") + " "
+                      + (delta > 0 ? "next" : "prev") + " -> index " + next);
+            PlayAt(next);
+        }
+
+        /// <summary>Reads an array of track objects (the page's JSON arrays may be ArrayLists).</summary>
+        private static List<Dictionary<string, object>> TracksOf(Dictionary<string, object> message, string key)
+        {
+            object raw;
+            if (!message.TryGetValue(key, out raw) || raw == null) return null;
+            System.Collections.IList list = raw as System.Collections.IList;
+            if (list == null) return null;
+            List<Dictionary<string, object>> tracks = new List<Dictionary<string, object>>();
+            foreach (object entry in list)
+            {
+                Dictionary<string, object> row = entry as Dictionary<string, object>;
+                if (row != null) tracks.Add(row);
+            }
+            return tracks;
+        }
+
+        private static Dictionary<string, object> Track(string source, string id, string name,
+                                                        string singer, string album, double durationMs)
+        {
+            Dictionary<string, object> track = new Dictionary<string, object>();
+            track["source"] = source ?? "";
+            track["id"] = id ?? "";
+            track["name"] = name ?? (id ?? "");
+            track["singer"] = singer ?? "";
+            track["album"] = album ?? "";
+            track["durationMs"] = durationMs;
+            return track;
+        }
+
+        /// <summary>What the music page draws: now-playing, queue, transport state.</summary>
+        private Dictionary<string, object> MusicPayload()
+        {
+            MusicEngine music = _engine.Music;
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["playing"] = music.Playing;
+            payload["paused"] = music.IsPausedByUser;
+            payload["open"] = music.IsOpen;
+            payload["positionMs"] = music.PositionMs;
+            payload["durationMs"] = music.DurationMs;
+            payload["volume"] = music.VolumePercent;
+            payload["track"] = _now;
+            payload["queue"] = _queue.ToArray();
+            payload["index"] = _queueIndex;
+            payload["core"] = _engine.Core != null;
+            return payload;
+        }
+
+        private void SendMusicState()
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> payload = MusicPayload();
+            payload["type"] = "musicState";
+            Send(payload);
+        }
+
+        /// <summary>1 Hz while the page is up: position and play state only, never a full redraw.</summary>
+        private void SendMusicTick()
+        {
+            if (!_uiReady) return;
+            MusicEngine music = _engine.Music;
+            Dictionary<string, object> tick = new Dictionary<string, object>();
+            tick["type"] = "musicTick";
+            tick["positionMs"] = music.PositionMs;
+            tick["durationMs"] = music.DurationMs;
+            tick["playing"] = music.Playing;
+            Send(tick);
+        }
+
+        private void StartMusicTimer()
+        {
+            if (_musicTimer != null) return;
+            _musicTimer = new System.Windows.Threading.DispatcherTimer(
+                System.Windows.Threading.DispatcherPriority.Background, Dispatcher);
+            _musicTimer.Interval = TimeSpan.FromSeconds(1);
+            _musicTimer.Tick += delegate { SendMusicTick(); };
+            _musicTimer.Start();
         }
 
         private void AddFolder()
@@ -648,6 +970,7 @@ namespace PenguinWall
             state["playlist"] = playlist;
             state["settings"] = settings;
             state["status"] = BuildStatus();
+            state["music"] = MusicPayload();
             return state;
         }
 
@@ -676,6 +999,17 @@ namespace PenguinWall
             if (value is bool) return (bool)value;
             string text = Convert.ToString(value, CultureInfo.InvariantCulture);
             return text == "1" || text.Equals("true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static double Num(Dictionary<string, object> message, string key)
+        {
+            object value;
+            if (!message.TryGetValue(key, out value) || value == null) return 0;
+            if (value is double) return (double)value;
+            if (value is int) return (int)value;
+            double parsed;
+            return double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) ? parsed : 0;
         }
 
         private static int Int(Dictionary<string, object> message, string key)

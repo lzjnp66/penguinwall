@@ -386,7 +386,8 @@ namespace PenguinWall
         }
 
         /// <summary>Keeps the parsed document and pushes it to every screen; also survives a rebuild.</summary>
-        private void ApplyLyricDoc(Dictionary<string, object> doc)
+        /// <summary>Hands a parsed lyric document to every page (the panel's play uses this).</summary>
+        public void ApplyLyricDoc(Dictionary<string, object> doc)
         {
             _lyricDoc = doc;
             int lines = 0;
@@ -426,7 +427,8 @@ namespace PenguinWall
         }
 
         /// <summary>An empty document: the page clears the layer instead of showing the demo text.</summary>
-        private static Dictionary<string, object> EmptyLyric()
+        /// <summary>An empty document, so the page clears instead of keeping the last song's words.</summary>
+        public static Dictionary<string, object> EmptyLyric()
         {
             Dictionary<string, object> doc = new Dictionary<string, object>();
             doc["schema"] = "lyra.lyric.v1";

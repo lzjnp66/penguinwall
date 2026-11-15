@@ -19,7 +19,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, search }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -108,6 +108,20 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
               pending: !!(error && error.pending),
               error: String((error && error.message) || error),
             });
+          }
+          return;
+        }
+
+        // ---- 搜索：音源脚本不做搜索，这一层直接问平台（返回的 id 就是 --music-lx 用的） ----
+        case '/v1/search': {
+          if (!search) { send(res, 503, { ok: false, error: '搜索未启用' }); return; }
+          const source = url.searchParams.get('source') || 'wy';
+          const query = url.searchParams.get('q') || '';
+          try {
+            const found = await search.search(source, query, url.searchParams.get('limit'));
+            send(res, 200, { ok: true, source, q: query, tracks: found.tracks, cached: found.cached });
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
           }
           return;
         }

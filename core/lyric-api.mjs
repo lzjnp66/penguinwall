@@ -10,11 +10,7 @@
  * "音源没给歌词" as before.
  */
 
-import https from 'node:https';
-
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-         + '(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
-const TimeoutMs = 10000;
+import { getJson } from './http.mjs';
 
 export function createLyricApi({ lookup, log }) {
   return { fetchLyric };
@@ -57,29 +53,9 @@ export function createLyricApi({ lookup, log }) {
     });
   }
 
-  /** One JSON GET - the caller's `lookup` keeps it working where the local DNS is a filter. */
+  /** The platform's answer as JSON - `lookup` keeps it working where local DNS is a filter. */
   function ask(target, referer) {
-    return new Promise((resolve, reject) => {
-      const options = {
-        headers: { 'user-agent': UA, 'referer': referer, 'accept': 'application/json, */*',
-                   'accept-encoding': 'identity' },
-        timeout: TimeoutMs,
-      };
-      if (lookup) options.lookup = lookup;
-
-      const request = https.get(target, options, (res) => {
-        const chunks = [];
-        res.on('data', (chunk) => chunks.push(chunk));
-        res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8');
-          if (res.statusCode !== 200) { reject(new Error('HTTP ' + res.statusCode)); return; }
-          try { resolve(JSON.parse(text)); }
-          catch { reject(new Error('not JSON')); }
-        });
-      });
-      request.on('timeout', () => request.destroy(new Error('timeout')));
-      request.on('error', reject);
-    });
+    return getJson(target, { referer, lookup });
   }
 }
 
