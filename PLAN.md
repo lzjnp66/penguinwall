@@ -21,7 +21,7 @@
 | M6b | 自定义歌词渲染器（换文件就换动画，改完不用重启） | ✅ 2026-11-14 | `E:\tools\media-test\m6b\app-layer-test.mjs` **10/10** —— `--lyric-layer` 指到模板就生效（日志 `lyric: layer …layer-custom.js (10735 bytes, 22:08:35)`、页面回报 `lyric: page renderer penguin.lyric/1`），截图 `m6b\layer-shot.png` 是左对齐 + 紫青渐变扫光 + 翻译在上 + 行下进度条，与内置居中扫光明显不同；**运行中改文件**（追加一行注释）后由面板 `retryAttach` 重建页面，日志出现第二条 `lyric: layer …layer-live.js (10792 bytes, 22:10:18)` 且新页面照样报同一契约版本——文件按 mtime/大小重读，不用重启壁纸 |
 | M5c | 网络出口修复（DoH + 歌词兜底） | ✅ 2026-11-15 | `E:\tools\media-test\m7\doh-test.mjs` **6/6** —— 真星海脚本报出 6 个源、`wy` 拿到真地址（`http://m801.music.126.net/…mp3`）、`/proxy` 回 206 取到 65536 字节 `audio/mpeg`、`/v1/lyric` 出 46 行（`作词 : 黄家驹`）、`dohLookups: 1`（`yy.zddyr.top -> 154.219.110.116`）；`app-lx-real-test.mjs` **6/6** —— 真壁纸 `--music-lx wy:347230:320k --lyrics` 走完 `dns: … (DoH …)` → `music: lx wy:347230:320k -> http://m801…` → `music: via proxy` → `music: tick position=… playing=True` 连续 26 秒 → `lyric: doc 46 lines, 642 words, format=lrc`，页面回执 `page drift=-1ms`、`index` 走到 4；截图 `m7\app-lx-real.png` 是「池畔小记」场景页上的真歌词（上一行灰、当前行扫光）。**结论：星海不用修，只要修 DNS 就能用** |
 | M7 | 面板音乐页（搜 → 播 → 下一首 → 拖进度） | ✅ 2026-11-15 | 边车 `E:/tools/media-test/m7/search-probe.mjs` **9/9** —— 真搜「海阔天空」回 5 首（id/歌名/歌手/时长都对）、同样的词第二次走缓存、空词与不支持的源各自报错、搜到的 id 直接能被 `/v1/lx/url` 换成真地址、无 token 401；面板 `panel-music-test.mjs` **16/16** —— 脚本驱动真面板：切到音乐页 → 搜出 20 首 → 点第一行 → `music: panel play wy:1357375695 海阔天空 - Beyond (index 0)` → 真地址 → `music: via proxy` → 进度条跟着走 → 拖到一半 `music: panel seek 119811ms` 且下一秒 `tick position=00:02:00.33` → 音量 45 → `music: panel next -> index 1` → 队列保持 20 首 → `lyric: doc 36 lines` 桌面歌词跟着换，截图 `m7\panel-music.png`（now-playing + 两条列表）；`panel-autonext-test.mjs` **9/9** —— **收起面板后** 跳到结尾 → `music: ended` → `music: auto next -> index 1` → 第二首（另一首 id）取址、开播、继续 tick。回归：`core/test` 9/9、m6 6/6、m6b 10/10 |
-| M8 | 托盘 + 媒体键 | 待做 | — |
+| M8 | 托盘 + 媒体键 | ✅ 2026-11-15 | `E:/tools/media-test/m8/harness-test.mjs` **7/7**（不依赖壁纸本体：用产品 `src/Hotkeys.cs` 起隐藏窗口，`MediaKey.exe` 注入 → 三个键的 `WM_HOTKEY` 全收到，注销后不再响应）；`hotkey-test.mjs` **17/17** —— `--tray` 启动（面板不在屏幕上）→ 托盘菜单建好、`tray: now 灰色轨迹 - Beyond`、媒体键注册 → 注入播放/暂停 → `music: hotkey pause` 且 `playing=False`、托盘按钮变「播放」→ 再按恢复 → 注入下一首 → `music: hotkey next -> index 1`、换成另一首（`32701152 -> 1357375695`）、托盘标签跟着换 → 上一首回 index 0 → **面板那把开关关掉后** `hotkey: media keys off (setting)`、再按键 4→4「一次都没触发」、歌继续放；`hotkey-off-test.mjs` **8/8** —— `--no-media-keys` 时 `hotkey: media keys off (--no-media-keys)`，注入两个键一次都没进日志、播放未受影响、托盘照常。视觉证据 `m8/settings-media-keys.png`（设置 → 音乐 → 媒体键开关 + 独占提示）。回归：core/test 9/9、m6b 10/10、m7 面板音乐页 16/16 |
 | M9 | 参数系统 + 示范壁纸 | 待做 | — |
 
 ---
@@ -75,7 +75,8 @@
 19. **DoH 出口**可行：`https://dns.alidns.com/resolve`（`accept: application/dns-json`）能拿到被污染的答案；只管换地址，TLS 仍用真实 hostname（SNI 不变），只污染 DNS 的过滤挡不住。策略是「先问系统、答案是黑洞才问 DoH」，`example.com` 这类照旧走系统（`dohLookups` 计数只增在真需要的域名上）。可用 `--doh` / ini `dns_doh=` / 环境变量 `PENGUIN_DOH` 换端点。
 20. **这台机器上 IPv6 是半残的**：`dns.lookup(..., {all:true})` 常把 `2409:8c44:…` 排在 IPv4 前面，网易 CDN `m801.music.126.net` 走 IPv6 直接 `connect timeout`，同一 URL 用 `curl`（IPv4/Happy Eyeballs）1.03 s 回 200。代理/解析层因此**一律 IPv4 优先**，并且 node 要「全部地址」时把整张列表交回去，让它自己往下一个走。
 21. **搜索不是音源脚本的事**：网易的 `music.163.com/api/search/get/web?s=&type=1&limit=&offset=` 不要 key、不要 cookie，返回的 `result.songs[].id` 正是星海 `wy` 能取址的 id，`duration` 是毫秒；实测把搜到的 id 直接丢给 `/v1/lx/url` 就出真地址。
-22. 星海声明了 `lyric` 动作，但**歌词是塞在取流响应里一起给的**（`extraCache.set(id, {lyric, cover})`，`action === 'lyric'` 只读这份缓存）；它的后端 `data.lrc` 恒为空 → `wy`/`kw` 有地址没词。平台自己的接口可以补：网易 `music.163.com/api/song/lyric?id=&lv=-1&tv=-1`、QQ `c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=&format=json&nobase64=1`（后者返回体是 HTML 转义过的），两个都 200 且不需要 key。
+22. `RegisterHotKey(hwnd, id, MOD_NOREPEAT, VK_MEDIA_*)` 在隐藏窗口上照样生效；注入的按键（`keybd_event`）也会触发 `WM_HOTKEY`，所以媒体键这件事可以自动化验证。注销要逐个 `UnregisterHotKey`，否则键一直归我们。
+23. 星海声明了 `lyric` 动作，但**歌词是塞在取流响应里一起给的**（`extraCache.set(id, {lyric, cover})`，`action === 'lyric'` 只读这份缓存）；它的后端 `data.lrc` 恒为空 → `wy`/`kw` 有地址没词。平台自己的接口可以补：网易 `music.163.com/api/song/lyric?id=&lv=-1&tv=-1`、QQ `c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=&format=json&nobase64=1`（后者返回体是 HTML 转义过的），两个都 200 且不需要 key。
 
 ---
 
@@ -182,11 +183,12 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 **做法**：搜索这一层必须自己补——音源脚本只认 id（见 §2 第 21 条），所以边车多一个 `/v1/search`（网易，无需 key，缓存 5 分钟），面板拿到的 id 与 `--music-lx wy:<id>` 完全一致。**队列放在内核**（`MainWindow._queue`）而不是页面里：一首放完由 `Music.Ended` 推进，所以面板收起来照样开下一首；页面只负责画。面板播放同时会去要一次歌词文档，桌面歌词跟着换（只在 `--lyrics` 时）。`musicTick` 每秒只带位置/时长/播放态，进度条直接改宽度，不重渲染整页；拖进度是 `pointerdown/move/up` 算比例再发 `seek`。
 **验收**：面板里搜→播→下一首→拖进度；关掉面板桌面继续放。（证据见进度表 M7 行）
 
-### M8 · 托盘 + 媒体键（0.5–1 天）
+### M8 · 托盘 + 媒体键（0.5–1 天）· ✅ 2026-11-15
 
-**文件**：★`src/TrayIcon.cs`、☆`src/Hotkeys.cs`。
+**文件**：`src/Hotkeys.cs`（新）、`src/TrayIcon.cs`、`src/MainWindow.cs`、`src/Options.cs`、`ui/app.js`。
 **要点**：`RegisterHotKey` 绑 `VK_MEDIA_*`，设置里可关（会抢别的播放器，要提示）。
-**验收**：媒体键生效；关掉开关后恢复交给系统。
+**做法**：热键挂在面板窗口上（它整个会话都在，关闭只是隐藏），`WM_HOTKEY` 从 `WndProc` 进；`MOD_NOREPEAT` 保证按住只算一次；三个键共用一套动作（`ToggleMusic`/`NextTrack`/`PreviousTrack`），托盘、面板、热键三条入口走同一条路径，日志都写 `music: <hotkey|tray|panel> …`。托盘菜单加了音乐一段（曲名/播放暂停/上一首/下一首），打开菜单前刷新；`MusicStateChanged` 让标签跟着歌走。开关写回 ini `media_keys`；`--no-media-keys` 供临时关闭（测试也用它）。
+**验收**：媒体键生效；关掉开关后恢复交给系统。（证据见进度表 M8 行）
 
 ### M9 · 参数系统 + 示范壁纸（可延后）
 
@@ -231,4 +233,6 @@ M5c 接着把「星海到底能不能用」这件事查到底并解决了：`yy.
 
 M7 把音乐搬进了面板：搜索（边车补的 `/v1/search`，id 与 `--music-lx` 一致）→ 点一行就放（LX 取址 → 代理 → MediaPlayer）→ 拖进度 → 音量 → 队列自动往下走；队列放在内核里，所以**面板收起来一首放完仍会开下一首**，面板上的歌词也跟着换。截图 `E:/tools/media-test/m7/panel-music.png`，日志 `panel-music.log` / `panel-autonext.log`。
 
-剩三件事要你定：**①下一步模块**——M8（托盘 + 媒体键：不用开面板也能控歌）还是 M9（参数系统 + 示范壁纸）；**②要不要把歌词兜底与搜索再扩到酷我/咪咕**（要各自的接口，目前只有网易云）；**③歌词动画的下一步**——A（把字号/位置/配色做成 ini 参数）和 C（大模型出演出剧本，架在 `doc.style` 上）。
+M8 把「不用开面板也能控」补上了：托盘菜单有了音乐一段（曲名/播放暂停/上一首/下一首），键盘上的媒体键默认由壁纸接管（独占，设置里可关，关掉立刻还给系统）。证据：`E:/tools/media-test/m8/hotkey.log`、`hotkey-off.log`、`settings-media-keys.png`。
+
+剩三件事要你定：**①下一步模块**——M9（参数系统 + 示范壁纸）还是 M3b（透明覆盖层实验）；**②要不要把歌词兜底与搜索再扩到酷我/咪咕**（要各自的接口，目前只有网易云）；**③歌词动画的下一步**——A（把字号/位置/配色做成 ini 参数）和 C（大模型出演出剧本，架在 `doc.style` 上）。

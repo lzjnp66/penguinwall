@@ -31,7 +31,7 @@
     current: null,
     paused: false,
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
-    settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false },
+    settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
     folders: [],
     music: { playing: false, paused: false, open: false, positionMs: 0, durationMs: 0,
@@ -336,6 +336,16 @@
       "</div></div></div>" +
       "</div>";
 
+    html += '<div class="section"><h3>音乐</h3>' +
+      '<div class="row"><div class="info"><b>媒体键控制音乐</b><span>键盘上的播放/暂停、上一首、下一首直接控制这里正在放的歌，面板关着也有效。' +
+        '这几个键是独占的：打开时网易云、Spotify 之类就拿不到它们了，冲突的话关掉这一项。</span></div>' +
+      '<div class="ctl">' + switchHtml("setMediaKeys", s.mediaKeys) + "</div></div>" +
+      '<div class="row"><div class="info"><b>正在播放</b><span>' +
+        (S.music.track ? esc(S.music.track.name + (S.music.track.singer ? " - " + S.music.track.singer : "")) : "还没有在放") +
+        " · 队列 " + S.music.queue.length + " 首</span></div>" +
+      '<div class="ctl"><button class="btn" data-view="music">去音乐页</button></div></div>' +
+      "</div>";
+
     html += '<div class="section"><h3>系统</h3>' +
       '<div class="row"><div class="info"><b>开机自动启动</b><span>登录 Windows 后自动把壁纸挂上，只留托盘图标，不弹面板。</span></div>' +
       '<div class="ctl">' + switchHtml("setAutostart", s.autostart) + "</div></div>" +
@@ -365,6 +375,8 @@
     if (maximized) maximized.onchange = function () { send({ cmd: "setting", key: "pauseMaximized", value: maximized.checked }); };
     var autostart = $("setAutostart");
     if (autostart) autostart.onchange = function () { send({ cmd: "setting", key: "autostart", value: autostart.checked }); };
+    var mediaKeys = $("setMediaKeys");
+    if (mediaKeys) mediaKeys.onchange = function () { send({ cmd: "setting", key: "mediaKeys", value: mediaKeys.checked }); };
   }
 
   // ------------------------------------------------------------------ side panel
@@ -667,7 +679,10 @@
       log("ui: music track " + trackKey(S.music.track) + " " + (S.music.track ? S.music.track.name : ""));
     }
     if (view === "music") renderMusic();
-    else updateProgress();
+    else {
+      updateProgress();
+      if (view === "settings") renderContent();   // the music section shows what is playing
+    }
   }
 
   function applyMusicTick(tick) {

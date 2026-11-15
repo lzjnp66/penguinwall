@@ -33,6 +33,8 @@ namespace PenguinWall
         private int _queueIndex = -1;
         private Dictionary<string, object> _now;
         private System.Windows.Threading.DispatcherTimer _musicTimer;
+        private Hotkeys _hotkeys;
+        private System.Windows.Interop.HwndSource _hotkeySource;
 
         /// <summary>Width of the invisible grip left around the WebView2 for edge resizing.</summary>
         private const int Grip = 6;
@@ -503,6 +505,14 @@ namespace PenguinWall
                     Settings.SetAutostart(Bool(message, "value"));
                     Toast(Bool(message, "value") ? "已设为开机自启" : "已取消开机自启", "info");
                     break;
+
+                case "mediaKeys":
+                    bool keys = Bool(message, "value");
+                    _engine.Config.Set("media_keys", keys);
+                    _engine.Config.Save();
+                    if (_hotkeys != null) _hotkeys.SetEnabled(keys);
+                    Toast(keys ? "媒体键现在由企鹅壁纸接" : "媒体键已还给系统和别的播放器", "info");
+                    break;
             }
             SendState();
             SendStatus();
@@ -562,9 +572,7 @@ namespace PenguinWall
                     return;
 
                 case "toggle":
-                    music.Toggle();
-                    Log.Write("music: panel " + (music.Playing ? "resume" : "pause"));
-                    SendMusicState();
+                    ToggleMusic("panel");
                     return;
 
                 case "seek":
@@ -715,6 +723,11 @@ namespace PenguinWall
 
         private void AdvanceQueue(int delta, bool automatic)
         {
+            AdvanceQueue(delta, automatic, "panel");
+        }
+
+        private void AdvanceQueue(int delta, bool automatic, string origin)
+        {
             if (_queue.Count == 0)
             {
                 if (automatic) Log.Write("music: ended, the queue is empty");
@@ -735,7 +748,7 @@ namespace PenguinWall
                 next = (next + _queue.Count) % _queue.Count;   // wrap for a manual next/prev
             }
 
-            Log.Write("music: " + (automatic ? "auto" : "panel") + " "
+            Log.Write("music: " + (automatic ? "auto" : origin) + " "
                       + (delta > 0 ? "next" : "prev") + " -> index " + next);
             PlayAt(next);
         }
@@ -789,6 +802,9 @@ namespace PenguinWall
 
         private void SendMusicState()
         {
+            Action changed = MusicStateChanged;
+            if (changed != null) changed();
+
             if (!_uiReady) return;
             Dictionary<string, object> payload = MusicPayload();
             payload["type"] = "musicState";
@@ -960,6 +976,9 @@ namespace PenguinWall
             settings["pauseFullscreen"] = _engine.PauseOnFullscreen;
             settings["pauseMaximized"] = _engine.PauseOnMaximized;
             settings["autostart"] = Settings.AutostartEnabled();
+            settings["mediaKeys"] = _hotkeys != null
+                ? _hotkeys.Enabled
+                : (!_options.NoMediaKeys && _engine.Config.GetBool("media_keys", true));
 
             Dictionary<string, object> state = new Dictionary<string, object>();
             state["type"] = "state";
@@ -1029,7 +1048,73 @@ namespace PenguinWall
             int dark = 1;
             Native.DwmSetWindowAttribute(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, 4);
             Native.DwmSetWindowAttribute(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, ref dark, 4);
+
+            // Media keys need a window to post WM_HOTKEY to. The panel window lives for the whole
+            // session (closing it only hides), so it is the right home for them.
+            string origin = _options.NoMediaKeys ? "--no-media-keys"
+                : (_engine.Config.GetBool("media_keys", true) ? null : "media_keys=0 in the ini");
+            bool enabled = !_options.NoMediaKeys && _engine.Config.GetBool("media_keys", true);
+            _hotkeys = new Hotkeys(enabled, origin);
+
+            _hotkeySource = System.Windows.Interop.HwndSource.FromHwnd(handle) as System.Windows.Interop.HwndSource;
+            if (_hotkeySource != null) _hotkeySource.AddHook(WindowProc);
+            _hotkeys.Attach(handle);
         }
+
+        private IntPtr WindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (message != Hotkeys.WM_HOTKEY) return IntPtr.Zero;
+
+            int id = wParam.ToInt32();
+            Log.Write("hotkey: " + Hotkeys.NameOf(id));
+            switch (id)
+            {
+                case Hotkeys.IdPlayPause: ToggleMusic("hotkey"); break;
+                case Hotkeys.IdNext: NextTrack("hotkey"); break;
+                case Hotkeys.IdPrevious: PreviousTrack("hotkey"); break;
+            }
+            handled = true;
+            return IntPtr.Zero;
+        }
+
+        // ---------------------------------------------------------------- called by the tray too
+
+        /// <summary>Play/pause from anywhere (panel, tray, a media key).</summary>
+        public void ToggleMusic(string origin)
+        {
+            MusicEngine music = _engine.Music;
+            music.Toggle();
+            Log.Write("music: " + origin + " " + (music.Playing ? "resume" : "pause"));
+            SendMusicState();
+        }
+
+        public void NextTrack(string origin)
+        {
+            AdvanceQueue(1, false, origin);
+        }
+
+        public void PreviousTrack(string origin)
+        {
+            AdvanceQueue(-1, false, origin);
+        }
+
+        /// <summary>"歌名 - 歌手", or null when nothing is queued.</summary>
+        public string MusicTitle
+        {
+            get
+            {
+                if (_now == null) return null;
+                string name = Str(_now, "name");
+                string singer = Str(_now, "singer");
+                if (string.IsNullOrEmpty(name)) return singer;
+                return string.IsNullOrEmpty(singer) ? name : name + " - " + singer;
+            }
+        }
+
+        public bool MusicPlaying { get { return _engine.Music.Playing; } }
+
+        /// <summary>Raised whenever the music page's state changes, whatever the panel is showing.</summary>
+        public event Action MusicStateChanged;
 
         /// <summary>Grabs the panel as it is on screen - the WebView2 surface is invisible to WPF rendering.</summary>
         public bool CaptureWindow(string path)

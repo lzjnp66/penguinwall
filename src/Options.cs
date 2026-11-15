@@ -14,6 +14,8 @@ namespace PenguinWall
         public bool NoWallpaperEngineLibrary;
         /// <summary>Do not start the Node sidecar (music sources, proxy, lyrics).</summary>
         public bool NoCore;
+        /// <summary>Leave the media keys to Windows (no global RegisterHotKey grab).</summary>
+        public bool NoMediaKeys;
         public string File;
         public string Music;
         /// <summary>source:id[:quality] - ask a connected LX script (core/lx.mjs) for the track.</summary>
@@ -73,6 +75,7 @@ namespace PenguinWall
                 else if (a == "--window") o.Preview = true;
                 else if (a == "--no-we-library") o.NoWallpaperEngineLibrary = true;
                 else if (a == "--no-core") o.NoCore = true;
+                else if (a == "--no-media-keys") o.NoMediaKeys = true;
             }
             if (o.Fps < 12) o.Fps = 12;
             if (o.Fps > 144) o.Fps = 144;

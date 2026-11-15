@@ -7,10 +7,17 @@ namespace PenguinWall
     internal sealed class TrayIcon : IDisposable
     {
         private readonly WF.NotifyIcon _icon;
+        private readonly MainWindow _window;
+        private readonly WF.ToolStripMenuItem _toggle = new WF.ToolStripMenuItem("播放 / 暂停");
+        private readonly WF.ToolStripMenuItem _previous = new WF.ToolStripMenuItem("上一首");
+        private readonly WF.ToolStripMenuItem _next = new WF.ToolStripMenuItem("下一首");
+        private readonly WF.ToolStripMenuItem _now = new WF.ToolStripMenuItem("还没有在放");
+        private readonly WF.ToolStripMenuItem _pause;
 
         public TrayIcon(Engine engine, MainWindow window, Action quit)
         {
             _icon = new WF.NotifyIcon();
+            _window = window;
             _icon.Icon = Icons.App;
             _icon.Text = "企鹅壁纸";
 
@@ -19,13 +26,26 @@ namespace PenguinWall
             panel.Click += delegate { window.Raise(); };
             menu.Items.Add(panel);
 
-            WF.ToolStripMenuItem pause = new WF.ToolStripMenuItem("暂停渲染");
-            pause.Click += delegate
-            {
-                engine.SetPaused(!engine.UserPaused);
-                pause.Text = engine.UserPaused ? "继续渲染" : "暂停渲染";
-            };
-            menu.Items.Add(pause);
+            menu.Items.Add(new WF.ToolStripSeparator());
+
+            // Music first: it is what most people touch the tray for.
+            _now.Enabled = false;
+            menu.Items.Add(_now);
+
+            _toggle.Click += delegate { window.ToggleMusic("tray"); };
+            menu.Items.Add(_toggle);
+
+            _previous.Click += delegate { window.PreviousTrack("tray"); };
+            menu.Items.Add(_previous);
+
+            _next.Click += delegate { window.NextTrack("tray"); };
+            menu.Items.Add(_next);
+
+            menu.Items.Add(new WF.ToolStripSeparator());
+
+            _pause = new WF.ToolStripMenuItem("暂停渲染");
+            _pause.Click += delegate { engine.SetPaused(!engine.UserPaused); };
+            menu.Items.Add(_pause);
 
             WF.ToolStripMenuItem next = new WF.ToolStripMenuItem("下一张");
             next.Click += delegate { engine.Next(); };
@@ -43,14 +63,48 @@ namespace PenguinWall
 
             _icon.ContextMenuStrip = menu;
             _icon.DoubleClick += delegate { window.Raise(); };
+            _icon.MouseClick += delegate(object sender, WF.MouseEventArgs args)
+            {
+                if (args.Button == WF.MouseButtons.Left) window.Raise();
+            };
             _icon.Visible = true;
 
+            // While a menu is open Windows stops posting paint, so every label is refreshed just
+            // before it is shown - that is the one moment it has to be right.
+            menu.Opening += delegate { Refresh(); };
+
+            window.MusicStateChanged += Refresh;
             engine.StatusChanged += delegate
             {
                 string state = engine.Attached ? engine.RenderState : "未挂载";
                 string text = "企鹅壁纸 · " + state;
                 _icon.Text = text.Length > 63 ? text.Substring(0, 63) : text;
+                _pause.Text = engine.UserPaused ? "继续渲染" : "暂停渲染";
             };
+            Refresh();
+
+            Log.Write("tray: menu ready (打开控制面板 / 音乐 4 项 / 渲染 2 项 / 文件夹 / 退出)");
+        }
+
+        /// <summary>Labels follow the player: now playing, play-or-pause, and the queue arrows.</summary>
+        private void Refresh()
+        {
+            string title = _window.MusicTitle;
+            string label = title == null ? "还没有在放" : title;
+            if (label.Length > 48) label = label.Substring(0, 47) + "…";
+            if (_now.Text != label)
+            {
+                _now.Text = label;
+                Log.Write("tray: now " + label);
+            }
+            string toggleText = _window.MusicPlaying ? "暂停" : "播放";
+            if (_toggle.Text != toggleText)
+            {
+                _toggle.Text = toggleText;
+                Log.Write("tray: button " + toggleText);
+            }
+            _previous.Enabled = title != null;
+            _next.Enabled = title != null;
         }
 
         public void Dispose()
