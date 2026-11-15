@@ -141,6 +141,9 @@
     $("viewSub").textContent = meta[1];
     var searchBox = document.querySelector(".search");
     if (searchBox) searchBox.style.display = view === "library" ? "" : "none";
+    // 音乐页要三列列表，右边那块壁纸预览让位（歌单/队列/我的喜欢 比预览有用）。
+    var app = $("app");
+    if (app) app.classList.toggle("no-side", view === "music");
 
     var icon = $("pauseIcon");
     icon.innerHTML = S.paused ? '<path d="M8 5l11 7-11 7z"/>' : '<path d="M9 5v14M15 5v14"/>';
@@ -410,7 +413,9 @@
   function llmAi() {
     var ai = (S.settings.lyric && S.settings.lyric.ai) || {};
     if (!llmDraft) {
+      // auto: 这四个值是内核里存着的，用户还没动过。音乐页那个按钮只发命令，别把 hint 冲掉。
       llmDraft = {
+        auto: true,
         base: ai.base || "",
         model: ai.model || "",
         key: "",
@@ -526,10 +531,13 @@
         "</select></div></div>" +
       '<div class="row"><div class="info"><b>自己的动画</b><span>' +
         '「选择文件」用一个现成的渲染器；「用模板做一份」把带注释的模板复制到程序自己的 lyric 文件夹并设为当前，' +
-        '改完存盘页面会自己重读。</span></div>' +
+        '改完存盘页面会自己重读。不想写代码就按「AI 写一版」——下面那份配置会让模型照这首歌现写一份，写完自动换上。' +
+        '</span></div>' +
       '<div class="ctl">' +
         '<button class="btn" data-cmd="lyricPick">选择文件…</button>' +
         '<button class="btn ghost"' + (lyric.template ? ' data-cmd="lyricTemplate"' : " disabled") + ">用模板做一份</button>" +
+        '<button class="btn ghost" data-cmd="lyricAi"' + (llmAi().busy ? " disabled" : "") +
+          ' title="用下面那份配置，让大模型照这首歌写一版动画并换上">AI 写一版</button>' +
         (lyric.folder ? '<button class="btn ghost icon" data-open="' + esc(lyric.folder) + '" title="打开放渲染器的文件夹">' +
           '<svg viewBox="0 0 24 24"><path d="M3 7.5h6l2 2.5h10v9.5H3z"/></svg></button>' : "") +
       "</div></div>" +
@@ -581,7 +589,10 @@
     for (var a = 0; a < aiInputs.length; a++) {
       aiInputs[a].addEventListener("input", function (event) {
         var field = event.target.dataset.llm;
-        if (llmDraft && LLM_FIELDS.indexOf(field) >= 0) llmDraft[field] = event.target.value;
+        if (llmDraft && LLM_FIELDS.indexOf(field) >= 0) {
+          llmDraft[field] = event.target.value;
+          llmDraft.auto = false;      // 用户动过了：生成时把这些值一起发过去
+        }
       });
       aiInputs[a].addEventListener("change", sendLlmConfig);
     }
@@ -781,6 +792,21 @@
   var musicPlatforms = [];     // [{source,label}] as the sidecar lists them; empty until it answers
   var platformsAsked = false;
 
+  // 歌单 / 我的喜欢（都存在边车的 sqlite 里，页面只管显示）
+  var playlistUrl = "";        // 链接输入框的草稿：状态推送会重渲染整页，值得留在这儿
+  var playlistNote = "";       // 「正在解析…」/ 失败原因
+  var playlistBusy = false;
+  var openPlaylist = null;     // 现在摊开在左栏的歌单 {id,name,tracks,count}
+  var savedPlaylists = [];     // [{id,name,source,count}]
+  var favorites = [];          // 播放形状的曲子（source + id），直接能当队列
+  var listsAsked = false;
+
+  function askLists() {
+    listsAsked = true;
+    send({ cmd: "music", action: "playlists" });
+    send({ cmd: "music", action: "favorites" });
+  }
+
   function platformLabel(source) {
     for (var i = 0; i < musicPlatforms.length; i++)
       if (musicPlatforms[i].source === source) return musicPlatforms[i].label;
@@ -815,15 +841,37 @@
     return !!S.music.track && trackKey(S.music.track) === trackKey(track);
   }
 
+  /** 页面上的四个列表：点一行就要把整份列表当队列送回去，所以按名字取。 */
+  function listOf(name) {
+    if (name === "queue") return S.music.queue || [];
+    if (name === "playlist") return (openPlaylist && openPlaylist.tracks) || [];
+    if (name === "favs") return favorites;
+    return musicResults;
+  }
+
+  function isFavorite(track) {
+    var key = trackKey(track);
+    for (var i = 0; i < favorites.length; i++) if (trackKey(favorites[i]) === key) return true;
+    return false;
+  }
+
+  function heartIcon() {
+    return '<svg viewBox="0 0 24 24"><path d="M12 20.2s-7.2-4.5-7.2-9.3a4.1 4.1 0 017.2-2.6 4.1 4.1 0 017.2 2.6c0 4.8-7.2 9.3-7.2 9.3z"/></svg>';
+  }
+
   function musicRow(track, index, list) {
     var active = currentIs(track);
     var marker = active && S.music.playing ? "▶" : String(index + 1);
+    var fav = isFavorite(track);
     return '<div class="mrow' + (active ? " on" : "") + '" data-music-play="' + index +
       '" data-music-list="' + list + '">' +
       '<span class="idx">' + marker + "</span>" +
       '<div class="txt"><div class="t">' + esc(track.name || track.id) + "</div>" +
       '<div class="s">' + esc(track.singer || "未知歌手") +
         (track.album ? " · " + esc(track.album) : "") + "</div></div>" +
+      '<button class="fav' + (fav ? " on" : "") + '" data-fav-index="' + index +
+        '" data-fav-list="' + list + '" title="' + (fav ? "从「我的喜欢」里去掉" : "加进「我的喜欢」") + '">' +
+        heartIcon() + "</button>" +
       '<span class="dur">' + (track.durationMs ? timeText(track.durationMs) : "—") + "</span>" +
       "</div>";
   }
@@ -838,6 +886,14 @@
     var music = S.music;
     var track = music.track;
     var duration = musicDuration();
+
+    // 这一页有两个输入框，而状态推送会重画整页：先记住焦点和光标，插完 HTML 再放回去。
+    var focused = document.activeElement;
+    var focusId = focused && focused.id;
+    var caret = 0;
+    if (focusId === "mQuery" || focusId === "mPlUrl") {
+      try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; }
+    }
 
     var html = '<div class="music">';
 
@@ -878,22 +934,73 @@
       "</div>" +
       "</div>";
 
-    // 桌面歌词的总开关就放在正在播放下面：放歌的时候最关心它。
+    // 桌面歌词的开关 + AI 写动画：放歌的时候最关心的两件事，放在同一行。
+    // AI 那个按钮走的就是设置页那套流程（已存配置 + 这首歌的歌词 + 现在这份渲染器）。
+    var ai = llmAi();
     html += '<div class="lyric-bar">' +
-      '<span class="lb-title">桌面歌词</span>' +
-      '<span class="lb-hint">' + (S.settings.lyrics
-        ? "放歌时歌词会叠在壁纸底部，跟着时间走"
-        : "已关闭：壁纸页面上不画歌词") + "</span>" +
-      switchHtml("setLyricsDesktop", S.settings.lyrics) +
+      '<div class="lb-group">' +
+        '<span class="lb-title">桌面歌词</span>' +
+        '<span class="lb-hint">' + (S.settings.lyrics
+          ? "放歌时歌词会叠在壁纸底部，跟着时间走"
+          : "已关闭：壁纸页面上不画歌词") + "</span>" +
+        switchHtml("setLyricsDesktop", S.settings.lyrics) +
+      "</div>" +
+      '<span class="lb-sep"></span>' +
+      '<div class="lb-group">' +
+        '<span class="lb-title">AI 歌词动画</span>' +
+        '<span class="lb-hint">' + esc(ai.busy
+          ? "正在生成…（一般 20–90 秒）"
+          : (ai.status || (ai.keySet
+              ? "用设置里那份配置和额外要求，给这首歌现写一版，写完自动换上"
+              : "还没填 API Key：去设置 → AI 写动画里填一次"))) + "</span>" +
+        '<button class="btn tiny" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
+          (ai.busy ? "生成中…" : "AI 写动画") + "</button>" +
+      "</div>" +
       "</div>";
 
+    // 歌单：链接（网易云 / QQ / 酷狗）或 LX 导出的 .lxmc 文件，解析出来的歌单进左栏，也存起来。
+    html += '<div class="pl-bar">' +
+      '<label class="pl-input"><svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1.3 1.3"/>' +
+        '<path d="M14 11a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1.3-1.3"/></svg>' +
+        '<input id="mPlUrl" type="text" spellcheck="false" autocomplete="off" value="' + esc(playlistUrl) +
+          '" placeholder="粘歌单链接：网易云 / QQ 音乐 / 酷狗（酷我请用 .lxmc 导入）"></label>' +
+      '<button class="btn" id="mPlGo"' + (playlistBusy ? " disabled" : "") + ">" +
+        (playlistBusy ? "解析中…" : "解析歌单") + "</button>" +
+      '<button class="btn ghost" id="mPlImport">导入 .lxmc…</button>' +
+      '<span class="pl-note">' + esc(playlistNote) + "</span>" +
+      "</div>";
+
+    if (savedPlaylists.length) {
+      html += '<div class="pl-chips">' +
+        '<span class="lead">我的歌单</span>' +
+        savedPlaylists.map(function (row) {
+          var on = openPlaylist && openPlaylist.id === row.id;
+          return '<span class="pl-chip' + (on ? " on" : "") + '">' +
+            '<button class="pl-name" data-sp-open="' + esc(row.id) + '" title="' + esc(row.name) + '">' +
+              esc(row.name) + '<em class="n">' + (row.count || 0) + "</em></button>" +
+            '<button class="pl-del" data-sp-del="' + esc(row.id) + '" title="从列表里去掉（不动文件）">×</button>' +
+            "</span>";
+        }).join("") +
+        "</div>";
+    }
+
+    // 左栏：一个歌单摊开时显示歌单，否则显示搜索结果。
+    var resultRows = openPlaylist ? (openPlaylist.tracks || []) : musicResults;
+    var resultList = openPlaylist ? "playlist" : "results";
+    var resultTitle = openPlaylist ? (openPlaylist.name || "歌单") : "搜索结果";
+    var resultEmpty = openPlaylist
+      ? "这个歌单里没有歌"
+      : "还没有结果。搜「海阔天空」试试，或者把歌单链接粘到上面。";
+
     html += '<div class="mcols">' +
-      '<section class="mcol"><h3>搜索结果' +
-        (musicResults.length ? '<span class="n">' + musicResults.length + "</span>" : "") + "</h3>" +
+      '<section class="mcol"><h3>' + esc(resultTitle) +
+        (resultRows.length ? '<span class="n">' + resultRows.length + "</span>" : "") +
+        (openPlaylist ? '<button class="mcol-x" data-pl-close="1" title="收起这个歌单">收起</button>' : "") +
+        "</h3>" +
         '<div class="mlist" id="mResults">' +
-          (musicResults.length
-            ? musicResults.map(function (row, i) { return musicRow(row, i, "results"); }).join("")
-            : '<div class="mempty">还没有结果。搜「海阔天空」试试。</div>') +
+          (resultRows.length
+            ? resultRows.map(function (row, i) { return musicRow(row, i, resultList); }).join("")
+            : '<div class="mempty">' + esc(resultEmpty) + "</div>") +
         "</div></section>" +
       '<section class="mcol"><h3>队列' +
         (music.queue.length ? '<span class="n">' + music.queue.length + "</span>" : "") + "</h3>" +
@@ -901,6 +1008,13 @@
           (music.queue.length
             ? music.queue.map(function (row, i) { return musicRow(row, i, "queue"); }).join("")
             : '<div class="mempty">放一首歌，搜索结果就变成队列。</div>') +
+        "</div></section>" +
+      '<section class="mcol"><h3>我的喜欢' +
+        (favorites.length ? '<span class="n">' + favorites.length + "</span>" : "") + "</h3>" +
+        '<div class="mlist" id="mFavs">' +
+          (favorites.length
+            ? favorites.map(function (row, i) { return musicRow(row, i, "favs"); }).join("")
+            : '<div class="mempty">点行尾那颗心，歌就存这儿；存在边车的 sqlite 里，下次启动还在。</div>') +
         "</div></section>" +
       "</div>";
 
@@ -911,6 +1025,34 @@
     if (input) {
       input.oninput = function () { musicQuery = input.value; };
       input.onkeydown = function (event) { if (event.key === "Enter") doSearch(); };
+    }
+
+    var plInput = $("mPlUrl");
+    if (plInput) {
+      plInput.oninput = function () { playlistUrl = plInput.value; };
+      plInput.onkeydown = function (event) { if (event.key === "Enter") resolvePlaylist(); };
+    }
+    var plGo = $("mPlGo");
+    if (plGo) plGo.onclick = resolvePlaylist;
+    var plImport = $("mPlImport");
+    if (plImport) {
+      plImport.onclick = function () {
+        // 选文件在面板里（对话框开在 C# 那边）：这儿只把「去导入」发过去。
+        playlistNote = "选一个 .lxmc 文件…";
+        renderMusic();
+        send({ cmd: "music", action: "playlistImport" });
+        log("ui: playlist import");
+      };
+    }
+
+    // 整页刚被重画过：把焦点和光标放回用户刚才待着的那个输入框。
+    if (focusId === "mPlUrl" && plInput) {
+      plInput.focus();
+      try { plInput.setSelectionRange(caret, caret); } catch (error) { }
+    } else if (focusId === "mQuery" && input) {
+      input.focus();
+      try { input.setSelectionRange(caret, caret); } catch (error) { }
+    } else if (input) {
       input.focus();
     }
     var go = $("mSearchBtn");
@@ -940,9 +1082,20 @@
     if (!text || musicSearching) return;
     musicSearching = true;
     musicNote = "搜索中…";
+    openPlaylist = null;          // 搜了就看搜索结果，歌单还留在「我的歌单」里
     renderMusic();
     log("ui: music search " + text + " via " + musicSource);
     send({ cmd: "music", action: "search", query: text, source: musicSource, limit: 20 });
+  }
+
+  function resolvePlaylist() {
+    var link = (playlistUrl || "").trim();
+    if (!link || playlistBusy) return;
+    playlistBusy = true;
+    playlistNote = "正在解析…（平台接口有点慢，最多等一会儿）";
+    renderMusic();
+    log("ui: playlist resolve " + link);
+    send({ cmd: "music", action: "playlistUrl", url: link });
   }
 
   function bindBar() {
@@ -1022,6 +1175,8 @@
       log("ui: music track " + trackKey(S.music.track) + " " + (S.music.track ? S.music.track.name : ""));
     }
     if (S.music.core && !musicPlatforms.length && !platformsAsked) askPlatforms();
+    if (!S.music.core) listsAsked = false;        // 边车还没起来：下一次状态推送再问一遍歌单
+    if (S.music.core && !listsAsked) askLists();
     if (view === "music") renderMusic();
     else {
       updateProgress();
@@ -1057,6 +1212,37 @@
     var known = list.some(function (platform) { return platform.source === musicSource; });
     if (!known) musicSource = list[0].source;
     log("ui: platforms " + list.map(function (platform) { return platform.source; }).join(","));
+    if (view === "music") renderMusic();
+  }
+
+  /** 歌单解析/导入回来了：成功就摊在左栏，失败只留一行原因。 */
+  function applyMusicPlaylist(message) {
+    playlistBusy = false;
+    if (message.error) {
+      playlistNote = message.error;
+      log("ui: playlist failed: " + message.error);
+      toast(message.error, "warn");
+    } else if (message.playlist) {
+      openPlaylist = message.playlist;
+      var count = (openPlaylist.tracks || []).length;
+      playlistNote = "「" + (openPlaylist.name || "歌单") + "」" + count + " 首，点一行就从这首往下放";
+      playlistUrl = "";
+      log("ui: playlist " + openPlaylist.id + " -> " + count + " track(s)");
+    }
+    if (view === "music") renderMusic();
+  }
+
+  function applyMusicPlaylists(message) {
+    savedPlaylists = message.playlists || [];
+    if (openPlaylist && !savedPlaylists.some(function (row) { return row.id === openPlaylist.id; }))
+      openPlaylist = null;        // 被删掉的那个正好摊开着
+    log("ui: saved playlists " + savedPlaylists.length);
+    if (view === "music") renderMusic();
+  }
+
+  function applyMusicFavorites(message) {
+    favorites = message.tracks || [];
+    log("ui: favorites " + favorites.length);
     if (view === "music") renderMusic();
   }
 
@@ -1155,13 +1341,14 @@
   // ------------------------------------------------------------------ events
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-fav-index],[data-sp-open],[data-sp-del],[data-pl-close]");
     if (!target) return;
 
     if (target.dataset.view) {
       view = target.dataset.view;
       renderAll();
       if (view === "music" && !musicPlatforms.length) askPlatforms();
+      if (view === "music") askLists();
       if (view === "settings") send({ cmd: "lx", action: "list" });
       return;
     }
@@ -1191,18 +1378,21 @@
       var cmd = target.dataset.cmd;
       if (cmd === "lyricAi") {
         // 一起把四格的值发过去：按下去这一刻页面上的值就是用户想要的值。
+        // 草稿还是「从内核读来的」那份（auto）时，hint 就不发了，留给 ini 里原来那句。
         var llm = llmDraft || {};
         var track = S.music.track || {};
-        send({
+        var message = {
           cmd: "lyricAi",
           base: llm.base || "",
           model: llm.model || "",
           key: llm.key || "",
-          hint: llm.hint || "",
           songName: track.name || "",
           songSinger: track.singer || ""
-        });
-        log("ui: lyricAi model=" + (llm.model || "?") + " song=" + (track.name || "-"));
+        };
+        if (!llm.auto) message.hint = llm.hint || "";
+        send(message);
+        log("ui: lyricAi model=" + (llm.model || "?") + " song=" + (track.name || "-")
+          + (llm.auto ? " (stored config)" : ""));
         return;
       }
       if (cmd === "addFolder" || cmd === "rescan" || cmd === "openLog" || cmd === "openWallpapers"
@@ -1239,8 +1429,45 @@
       return;
     }
 
+    if (target.dataset.favIndex !== undefined) {
+      var favTrack = listOf(target.dataset.favList)[parseInt(target.dataset.favIndex, 10)];
+      if (!favTrack) return;
+      var drop = isFavorite(favTrack);
+      send({
+        cmd: "music", action: "favoriteToggle",
+        source: favTrack.source || "", id: favTrack.id || "",
+        name: favTrack.name || "", singer: favTrack.singer || "",
+        album: favTrack.album || "", durationMs: favTrack.durationMs || 0,
+        remove: drop
+      });
+      log("ui: favorite " + (drop ? "remove " : "add ") + trackKey(favTrack));
+      return;
+    }
+
+    if (target.dataset.spOpen) {
+      openPlaylist = null;
+      playlistNote = "正在打开…";
+      renderMusic();
+      send({ cmd: "music", action: "playlistOpen", id: target.dataset.spOpen });
+      log("ui: playlist open " + target.dataset.spOpen);
+      return;
+    }
+
+    if (target.dataset.spDel) {
+      send({ cmd: "music", action: "playlistRemove", id: target.dataset.spDel });
+      log("ui: playlist remove " + target.dataset.spDel);
+      return;
+    }
+
+    if (target.dataset.plClose) {
+      openPlaylist = null;
+      playlistNote = "";
+      renderMusic();
+      return;
+    }
+
     if (target.dataset.musicPlay) {
-      var list = target.dataset.musicList === "queue" ? S.music.queue : musicResults;
+      var list = listOf(target.dataset.musicList);
       if (!list || !list.length) return;
       send({ cmd: "music", action: "play", queue: list, index: parseInt(target.dataset.musicPlay, 10) });
       return;
@@ -1352,6 +1579,9 @@
       else if (message.type === "musicTick") applyMusicTick(message);
       else if (message.type === "musicSearch") applyMusicSearch(message);
       else if (message.type === "musicPlatforms") applyMusicPlatforms(message);
+      else if (message.type === "musicPlaylist") applyMusicPlaylist(message);
+      else if (message.type === "musicPlaylists") applyMusicPlaylists(message);
+      else if (message.type === "musicFavorites") applyMusicFavorites(message);
       else if (message.type === "lxState") applyLxState(message);
       else if (message.type === "toast") toast(message.text, message.level);
     });

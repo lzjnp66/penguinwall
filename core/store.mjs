@@ -48,6 +48,28 @@ create table if not exists lyric (
   fetched_at integer not null
 );
 
+-- 导入/解析出来的歌单（链接解析的、.lxmc 文件导入的），整份歌单存成一段 JSON
+create table if not exists saved_playlist (
+  id         text primary key,             -- 'tx:7687969803' / 'lx:love:1794…'
+  name       text not null default '',
+  source     text not null default '',
+  source_id  text not null default '',
+  tracks     text not null,                -- json: [{source,id,name,singer,album,durationMs}]
+  added_at   integer not null
+);
+
+-- 我的喜欢：一首歌一行，key 是 source:id
+create table if not exists favorite (
+  id          text primary key,
+  source      text not null default '',
+  source_id   text not null default '',
+  name        text not null default '',
+  singer      text not null default '',
+  album       text not null default '',
+  duration_ms integer not null default 0,
+  added_at    integer not null
+);
+
 -- free-form json values: playback state, ui preferences the panel shares with the desktop
 create table if not exists state (key text primary key, value text not null);
 `;
@@ -101,7 +123,68 @@ export function openStore(file) {
     close() {
       try { db.close(); } catch { /* already closed */ }
     },
+
+    // ---------------------------------------------------------------- 歌单 / 喜欢
+
+    /** 存过的歌单，新的在前（面板上那排 chips 就是它）。 */
+    savedPlaylists() {
+      return db.prepare('select id, name, source, source_id as sourceId, added_at as addedAt '
+                      + 'from saved_playlist order by added_at desc').all()
+        .map((row) => ({ ...row, count: countTracksCell(db, row.id) }));
+    },
+
+    savedPlaylist(id) {
+      const row = db.prepare('select * from saved_playlist where id = ?').get(String(id || ''));
+      if (!row) return null;
+      let tracks = [];
+      try { tracks = JSON.parse(row.tracks); } catch { tracks = []; }
+      return { id: row.id, name: row.name, source: row.source, sourceId: row.source_id,
+        addedAt: row.added_at, tracks, count: tracks.length };
+    },
+
+    putPlaylist(row) {
+      db.prepare('insert into saved_playlist(id, name, source, source_id, tracks, added_at) '
+               + 'values(?, ?, ?, ?, ?, ?) on conflict(id) do update set name = excluded.name, '
+               + 'source = excluded.source, source_id = excluded.source_id, '
+               + 'tracks = excluded.tracks, added_at = excluded.added_at')
+        .run(String(row.id), String(row.name || ''), String(row.source || ''),
+          String(row.sourceId || ''), JSON.stringify(row.tracks || []), row.addedAt || Date.now());
+    },
+
+    removePlaylist(id) {
+      const info = db.prepare('delete from saved_playlist where id = ?').run(String(id || ''));
+      return Number(info.changes) > 0;
+    },
+
+    // `id` returns the platform id, not the table key: the panel plays straight from this list,
+    // and every play path wants source + platform id (the key is source:id, rebuilt on the way in).
+    favorites() {
+      return db.prepare('select source, source_id as id, source_id as sourceId, name, singer, album, '
+                      + 'duration_ms as durationMs, added_at as addedAt from favorite '
+                      + 'order by added_at desc').all();
+    },
+
+    putFavorite(track) {
+      db.prepare('insert into favorite(id, source, source_id, name, singer, album, duration_ms, added_at) '
+               + 'values(?, ?, ?, ?, ?, ?, ?, ?) on conflict(id) do update set name = excluded.name, '
+               + 'singer = excluded.singer, album = excluded.album, duration_ms = excluded.duration_ms')
+        .run(String(track.id), String(track.source || ''), String(track.sourceId || ''),
+          String(track.name || ''), String(track.singer || ''), String(track.album || ''),
+          Number(track.durationMs) || 0, Date.now());
+    },
+
+    removeFavorite(id) {
+      const info = db.prepare('delete from favorite where id = ?').run(String(id || ''));
+      return Number(info.changes) > 0;
+    },
   };
+}
+
+/** 歌单里有多少首：整份 JSON 读出来数，比多存一列不容易对不上。 */
+function countTracksCell(db, id) {
+  const row = db.prepare('select tracks from saved_playlist where id = ?').get(id);
+  if (!row) return 0;
+  try { return JSON.parse(row.tracks).length; } catch { return 0; }
 }
 
 function stampSchema(db) {

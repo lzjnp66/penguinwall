@@ -528,6 +528,10 @@ select {
 .vol svg { width: 16px; height: 16px; }
 .vol input[type="range"] { width: 84px; accent-color: var(--accent); }
 
+/* 音乐页：右边那块壁纸预览不要了，内容区吃满整行 */
+.app.no-side { grid-template-columns: 88px minmax(0, 1fr); }
+.app.no-side .side { display: none; }
+
 /* 桌面歌词开关：正在播放下面的一条，放歌时最关心它 */
 .lyric-bar {
   display: flex; align-items: center; gap: 10px;
@@ -536,12 +540,58 @@ select {
   background: var(--panel);
   font-size: 12.5px; color: var(--muted);
 }
-.lyric-bar .lb-title { font-size: 13.5px; font-weight: 500; color: var(--text); }
+.lyric-bar .lb-group { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 0; }
+.lyric-bar .lb-sep { width: 1px; align-self: stretch; background: var(--line); flex: 0 0 auto; }
+.lyric-bar .lb-title { font-size: 13.5px; font-weight: 500; color: var(--text); white-space: nowrap; }
 .lyric-bar .lb-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lyric-bar .switch { margin-left: auto; }
+.lyric-bar .btn.tiny { flex: 0 0 auto; }
 
-/* results + queue */
-.mcols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+/* 歌单：链接一行 + 已存歌单的 chips */
+.pl-bar {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 12px;
+}
+.pl-input {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
+  height: 36px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--muted);
+}
+.pl-input:focus-within { border-color: var(--line-strong); }
+.pl-input svg { width: 15px; height: 15px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.pl-input input {
+  flex: 1 1 auto; min-width: 0;
+  background: transparent; border: 0; outline: 0;
+  color: var(--text); font-size: 12.5px; font-family: inherit;
+}
+.pl-bar .btn { flex: 0 0 auto; white-space: nowrap; }
+.pl-note { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pl-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.pl-chips .lead { font-size: 11.5px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); }
+.pl-chip {
+  display: inline-flex; align-items: center;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--panel); overflow: hidden;
+}
+.pl-chip.on { border-color: var(--accent); }
+.pl-chip .pl-name {
+  background: transparent; border: 0; cursor: pointer;
+  padding: 5px 4px 5px 12px; max-width: 220px;
+  color: #cfd8e5; font-size: 12.5px; font-family: inherit;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pl-chip .pl-name .n { margin-left: 6px; font-size: 10.5px; color: var(--muted); }
+.pl-chip .pl-del {
+  background: transparent; border: 0; cursor: pointer;
+  padding: 5px 10px 5px 4px; color: var(--muted); font-size: 13px; line-height: 1;
+}
+.pl-chip .pl-del:hover { color: var(--danger); }
+.pl-chip.on .pl-name { color: var(--accent); }
+
+/* results + queue + favorites */
+.mcols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .mcol { min-width: 0; display: flex; flex-direction: column; }
 .mcol h3 {
   margin: 0 0 8px; font-size: 11.5px; font-weight: 600;
@@ -554,7 +604,7 @@ select {
   border-radius: var(--radius);
   background: var(--panel);
   overflow: hidden auto;
-  max-height: calc(100vh - 420px);
+  max-height: calc(100vh - 520px);
   min-height: 120px;
 }
 .mrow {
@@ -572,6 +622,25 @@ select {
 .mrow .t { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mrow .s { margin-top: 2px; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mrow .dur { flex: 0 0 auto; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* 行尾那颗心：空心是没存，实心在「我的喜欢」里 */
+.mrow .fav {
+  flex: 0 0 auto; width: 24px; height: 24px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; cursor: pointer;
+  color: var(--muted); opacity: 0.5;
+}
+.mrow:hover .fav, .mrow .fav.on { opacity: 1; }
+.mrow .fav:hover, .mrow .fav.on { color: var(--danger); }
+.mrow .fav svg { width: 15px; height: 15px; }
+.mrow .fav svg path { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.mrow .fav.on svg path { fill: currentColor; }
+.mcol-x {
+  margin-left: auto; padding: 0 2px;
+  background: transparent; border: 0; cursor: pointer;
+  color: var(--muted); font-size: 11px; font-family: inherit;
+  letter-spacing: 0; text-transform: none;
+}
+.mcol-x:hover { color: var(--text); }
 .mempty { padding: 18px 14px; font-size: 12.5px; color: var(--muted); }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }

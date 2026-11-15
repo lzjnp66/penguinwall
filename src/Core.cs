@@ -552,6 +552,49 @@ namespace PenguinWall
         }
 
         /// <summary>
+        /// A plain JSON GET on a pool thread: used by the playlist and favorites routes, which have
+        /// no "pending" state - one answer, success or error.
+        /// </summary>
+        public void GetJson(string path, Action<Dictionary<string, object>, string> done)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string body;
+                int status = Get(path, LxTimeoutMs, out body);
+                Dictionary<string, object> json = Json(body);
+                string error = null;
+                if (status != 200) error = Field(json, "error") ?? (status == 0 ? "边车没有响应（" + _status + "）" : "边车返回 " + status);
+                else if (json == null) error = "边车回来的不是 JSON";
+                if (done != null)
+                {
+                    try { done(error == null ? json : null, error); }
+                    catch (Exception ex) { Log.Write("core: json callback failed: " + ex.Message); }
+                }
+            });
+        }
+
+        /// <summary>The same, for the routes that take a body (import, remove, favorites).</summary>
+        public void PostJson(string path, Dictionary<string, object> request, int timeoutMs,
+                             Action<Dictionary<string, object>, string> done)
+        {
+            string payload = _json.Serialize(request ?? new Dictionary<string, object>());
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string body;
+                int status = Post(path, payload, timeoutMs, out body);
+                Dictionary<string, object> json = Json(body);
+                string error = null;
+                if (status != 200) error = Field(json, "error") ?? (status == 0 ? "边车没有响应（" + _status + "）" : "边车返回 " + status);
+                else if (json == null) error = "边车回来的不是 JSON";
+                if (done != null)
+                {
+                    try { done(error == null ? json : null, error); }
+                    catch (Exception ex) { Log.Write("core: post callback failed: " + ex.Message); }
+                }
+            });
+        }
+
+        /// <summary>
         /// A GET that understands the sidecar's "not yet" answer: a 404 with pending=true means a
         /// script has not announced its sources, so ask again until the deadline.
         /// </summary>

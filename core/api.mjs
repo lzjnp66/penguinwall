@@ -19,7 +19,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, search, llm }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, search, llm, playlists }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -207,6 +207,71 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             console.error('llm: failed: ' + ((error && error.message) || error));
             send(res, 502, { ok: false, error: String((error && error.message) || error) });
           }
+          return;
+        }
+
+        // ---- 歌单：链接 / .lxmc / 存过的 / 我的喜欢 ------------------------------
+        case '/v1/playlist/resolve': {
+          if (!playlists) { send(res, 503, { ok: false, error: '歌单未启用' }); return; }
+          const link = url.searchParams.get('url') || '';
+          try {
+            const playlist = await playlists.resolveLink(link);
+            send(res, 200, { ok: true, playlist });
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
+        case '/v1/playlist/import': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!playlists) { send(res, 503, { ok: false, error: '歌单未启用' }); return; }
+          const body = await readJson(req, 32 * 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          try {
+            const playlist = playlists.importFile(body.name, body.data);
+            send(res, 200, { ok: true, playlist });
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
+        case '/v1/playlists': {
+          if (!playlists) { send(res, 503, { ok: false, error: '歌单未启用' }); return; }
+          if (req.method === 'POST') {
+            const body = await readJson(req, 1024 * 1024);
+            if (!body) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+            if (body.action === 'remove') {
+              const removed = playlists.remove(String(body.id || ''));
+              send(res, 200, { ok: true, removed, playlists: playlists.saved() });
+              return;
+            }
+            send(res, 400, { ok: false, error: '不认识的 action' });
+            return;
+          }
+          if (url.searchParams.get('id')) {
+            const one = playlists.tracks(url.searchParams.get('id'));
+            if (!one) { send(res, 404, { ok: false, error: '这个歌单不在了' }); return; }
+            send(res, 200, { ok: true, playlist: one });
+            return;
+          }
+          send(res, 200, { ok: true, playlists: playlists.saved() });
+          return;
+        }
+
+        case '/v1/favorites': {
+          if (req.method === 'POST') {
+            const body = await readJson(req, 2 * 1024 * 1024);
+            if (!body || !body.track) { send(res, 400, { ok: false, error: '要给一首歌' }); return; }
+            const track = body.track;
+            const id = String(track.source || '') + ':' + String(track.id || '');
+            if (body.action === 'remove') store.removeFavorite(id);
+            else store.putFavorite({ ...track, id, sourceId: track.id });
+            send(res, 200, { ok: true, favorites: store.favorites() });
+            return;
+          }
+          send(res, 200, { ok: true, favorites: store.favorites() });
           return;
         }
 

@@ -620,6 +620,34 @@ namespace PenguinWall
                     LoadMusicPlatforms();
                     return;
 
+                case "playlistUrl":
+                    ResolvePlaylist(Str(message, "url"));
+                    return;
+
+                case "playlistImport":
+                    ImportPlaylist(Str(message, "path"));
+                    return;
+
+                case "playlists":
+                    LoadSavedPlaylists();
+                    return;
+
+                case "playlistOpen":
+                    OpenSavedPlaylist(Str(message, "id"));
+                    return;
+
+                case "playlistRemove":
+                    RemoveSavedPlaylist(Str(message, "id"));
+                    return;
+
+                case "favorites":
+                    LoadFavorites();
+                    return;
+
+                case "favoriteToggle":
+                    ToggleFavorite(message);
+                    return;
+
                 case "next":
                     AdvanceQueue(1, false);
                     return;
@@ -758,6 +786,288 @@ namespace PenguinWall
             Send(message);
         }
 
+        // ---------------------------------------------------------------- 歌单 / 我的喜欢
+
+        /// <summary>解析/导入一个歌单要等平台，60 秒够用。</summary>
+        private const int PlaylistTimeoutMs = 60000;
+
+        private void ResolvePlaylist(string link)
+        {
+            if (string.IsNullOrEmpty(link))
+            {
+                SendPlaylist(null, "把歌单链接粘进来");
+                return;
+            }
+            CoreSidecar core = _engine.Core;
+            if (core == null)
+            {
+                SendPlaylist(null, "边车没在跑：解析歌单要用 node");
+                return;
+            }
+
+            Log.Write("playlist: resolve " + link);
+            core.GetJson("/v1/playlist/resolve?url=" + Uri.EscapeDataString(link),
+                delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    Dictionary<string, object> playlist = PlaylistOf(json);
+                    if (playlist == null)
+                    {
+                        Log.Write("playlist: resolve failed: " + error);
+                        SendPlaylist(null, error ?? "没解析出歌单");
+                        return;
+                    }
+                    Log.Write("playlist: \"" + (Str(playlist, "name") ?? "?") + "\" -> "
+                              + TrackCount(playlist) + " track(s)");
+                    SendPlaylist(playlist, null);
+                    LoadSavedPlaylists();
+                });
+            });
+        }
+
+        /// <summary>导入 .lxmc / .json：文件在这儿读，边车只负责解（gzip 要在 node 里解）。</summary>
+        private void ImportPlaylist(string path)
+        {
+            CoreSidecar core = _engine.Core;
+            if (core == null)
+            {
+                SendPlaylist(null, "边车没在跑：解析歌单要用 node");
+                return;
+            }
+
+            string picked = path;
+            if (string.IsNullOrEmpty(picked))
+            {
+                using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
+                {
+                    dialog.Title = "导入歌单（LX 导出的 .lxmc，或同样的 JSON）";
+                    dialog.Filter = "LX 歌单 (*.lxmc)|*.lxmc|JSON (*.json)|*.json|所有文件 (*.*)|*.*";
+                    try
+                    {
+                        string music = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
+                        if (Directory.Exists(music)) dialog.InitialDirectory = music;
+                    }
+                    catch (Exception) { }
+                    if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                    picked = dialog.FileName;
+                }
+            }
+
+            if (!File.Exists(picked))
+            {
+                SendPlaylist(null, "这个文件不在了：" + picked);
+                return;
+            }
+
+            byte[] bytes;
+            try { bytes = File.ReadAllBytes(picked); }
+            catch (Exception ex)
+            {
+                SendPlaylist(null, "读不了这个文件：" + ex.Message);
+                return;
+            }
+
+            Dictionary<string, object> body = new Dictionary<string, object>();
+            body["name"] = Path.GetFileName(picked);
+            body["data"] = Convert.ToBase64String(bytes);
+            Log.Write("playlist: import " + picked + " (" + bytes.Length + " bytes)");
+
+            core.PostJson("/v1/playlist/import", body, PlaylistTimeoutMs,
+                delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    Dictionary<string, object> playlist = PlaylistOf(json);
+                    if (playlist == null)
+                    {
+                        Log.Write("playlist: import failed: " + error);
+                        SendPlaylist(null, error ?? "这个文件里没有能认出来的歌");
+                        return;
+                    }
+                    Log.Write("playlist: imported \"" + (Str(playlist, "name") ?? "?") + "\" -> "
+                              + TrackCount(playlist) + " track(s)");
+                    SendPlaylist(playlist, null);
+                    LoadSavedPlaylists();
+                });
+            });
+        }
+
+        private void OpenSavedPlaylist(string id)
+        {
+            if (string.IsNullOrEmpty(id) || _engine.Core == null) return;
+            _engine.Core.GetJson("/v1/playlists?id=" + Uri.EscapeDataString(id),
+                delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    Dictionary<string, object> playlist = PlaylistOf(json);
+                    if (playlist == null)
+                    {
+                        Log.Write("playlist: open " + id + " failed: " + error);
+                        SendPlaylist(null, error ?? "这个歌单不在了");
+                        return;
+                    }
+                    Log.Write("playlist: open \"" + (Str(playlist, "name") ?? "?") + "\" -> "
+                              + TrackCount(playlist) + " track(s)");
+                    SendPlaylist(playlist, null);
+                });
+            });
+        }
+
+        private void RemoveSavedPlaylist(string id)
+        {
+            if (string.IsNullOrEmpty(id) || _engine.Core == null) return;
+            Dictionary<string, object> body = new Dictionary<string, object>();
+            body["action"] = "remove";
+            body["id"] = id;
+            _engine.Core.PostJson("/v1/playlists", body, 15000,
+                delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (error != null)
+                    {
+                        Log.Write("playlist: remove " + id + " failed: " + error);
+                        Toast("移不掉这个歌单：" + error, "warn");
+                        return;
+                    }
+                    Log.Write("playlist: removed " + id);
+                    SendPlaylists(ItemsOf(json, "playlists"));
+                });
+            });
+        }
+
+        private void LoadSavedPlaylists()
+        {
+            CoreSidecar core = _engine.Core;
+            if (core == null)
+            {
+                SendPlaylists(null);
+                return;
+            }
+            core.GetJson("/v1/playlists", delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (error != null) Log.Write("playlist: list failed: " + error);
+                    else Log.Write("playlist: saved " + ItemsOf(json, "playlists").Length);
+                    SendPlaylists(ItemsOf(json, "playlists"));
+                });
+            });
+        }
+
+        private void LoadFavorites()
+        {
+            CoreSidecar core = _engine.Core;
+            if (core == null)
+            {
+                SendFavorites(null);
+                return;
+            }
+            core.GetJson("/v1/favorites", delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (error != null) Log.Write("favorites: list failed: " + error);
+                    else Log.Write("favorites: " + ItemsOf(json, "favorites").Length);
+                    SendFavorites(ItemsOf(json, "favorites"));
+                });
+            });
+        }
+
+        /// <summary>行上的那颗心：有就删，没有就加。回来的永远是整份列表。</summary>
+        private void ToggleFavorite(Dictionary<string, object> message)
+        {
+            string source = Str(message, "source") ?? "";
+            string id = Str(message, "id") ?? "";
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id)) return;
+
+            Dictionary<string, object> track = Track(source, id, Str(message, "name"),
+                Str(message, "singer"), Str(message, "album"), Num(message, "durationMs"));
+            bool remove = Bool(message, "remove");
+
+            CoreSidecar core = _engine.Core;
+            if (core == null)
+            {
+                Toast("「我的喜欢」要边车（node）才能存", "warn");
+                return;
+            }
+
+            Dictionary<string, object> body = new Dictionary<string, object>();
+            body["action"] = remove ? "remove" : "add";
+            body["track"] = track;
+            core.PostJson("/v1/favorites", body, 15000, delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (error != null)
+                    {
+                        Log.Write("favorites: toggle " + source + ":" + id + " failed: " + error);
+                        Toast("存不了：" + error, "warn");
+                        return;
+                    }
+                    Log.Write("favorites: " + (remove ? "removed " : "added ") + source + ":" + id);
+                    SendFavorites(ItemsOf(json, "favorites"));
+                });
+            });
+        }
+
+        private static Dictionary<string, object> PlaylistOf(Dictionary<string, object> json)
+        {
+            object raw;
+            if (json == null || !json.TryGetValue("playlist", out raw) || raw == null) return null;
+            return raw as Dictionary<string, object>;
+        }
+
+        private static int TrackCount(Dictionary<string, object> playlist)
+        {
+            object raw;
+            if (playlist == null || !playlist.TryGetValue("tracks", out raw) || raw == null) return 0;
+            System.Collections.IList list = raw as System.Collections.IList;
+            return list == null ? 0 : list.Count;
+        }
+
+        /// <summary>JSON arrays may be ArrayLists here too: always go through IList.</summary>
+        private static object[] ItemsOf(Dictionary<string, object> json, string key)
+        {
+            object raw;
+            if (json == null || !json.TryGetValue(key, out raw) || raw == null) return new object[0];
+            System.Collections.IList list = raw as System.Collections.IList;
+            if (list == null) return new object[0];
+            object[] copy = new object[list.Count];
+            list.CopyTo(copy, 0);
+            return copy;
+        }
+
+        private void SendPlaylist(Dictionary<string, object> playlist, string error)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "musicPlaylist";
+            message["playlist"] = playlist;
+            message["error"] = error;
+            Send(message);
+        }
+
+        private void SendPlaylists(object[] rows)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "musicPlaylists";
+            message["playlists"] = rows ?? new object[0];
+            Send(message);
+        }
+
+        private void SendFavorites(object[] rows)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "musicFavorites";
+            message["tracks"] = rows ?? new object[0];
+            Send(message);
+        }
+
         /// <summary>panel "play": the page sends the whole result list as the queue, and an index.</summary>
         private void PlayFromPanel(Dictionary<string, object> message)
         {
@@ -784,7 +1094,15 @@ namespace PenguinWall
         {
             if (index < 0 || index >= _queue.Count) return;
             _queueIndex = index;
-            Dictionary<string, object> track = _queue[index];
+            PlayTrack(_queue[index], index, 0);
+        }
+
+        /// <summary>
+        /// 放一首歌。`attempt` 是「换源」已经试过几个平台：0 表示还没试（正常播放），
+        /// 大于 0 表示这次放的是换来的那一份。
+        /// </summary>
+        private void PlayTrack(Dictionary<string, object> track, int index, int attempt)
+        {
             _now = track;
 
             string source = Str(track, "source") ?? "";
@@ -818,6 +1136,7 @@ namespace PenguinWall
                     if (error != null)
                     {
                         Log.Write("music: panel play " + source + ":" + id + " failed: " + error);
+                        if (TrySwitchSource(track, index, source, error, attempt)) return;
                         Toast("取不到地址：" + error, "warn");
                         return;
                     }
@@ -829,6 +1148,73 @@ namespace PenguinWall
                     if (_engine.LyricsEnabled) ResolveLyrics(source, id);
                 });
             }, track);
+        }
+
+        /// <summary>
+        /// 这个源取不到地址时，按「歌名 + 歌手」在别的平台找一份来放 —— 用户看到的就是
+        /// 「换源播放」。LX 的星海后端对 QQ 被上游人机验证挡住的时候，它自己也是这么干的
+        /// （见 PLAN.md 的 M14 一节），所以我们照做。一个平台只试一次，最多两轮。
+        /// </summary>
+        private bool TrySwitchSource(Dictionary<string, object> track, int index, string failedSource,
+                                     string failed, int attempt)
+        {
+            if (!_engine.Config.GetBool("auto_switch_source", true)) return false;
+            if (attempt >= 2) return false;
+
+            string name = Str(track, "name") ?? "";
+            string singer = Str(track, "singer") ?? "";
+            if (name.Length == 0) return false;
+            CoreSidecar core = _engine.Core;
+            if (core == null) return false;
+
+            string[] order = new string[] { "wy", "kw", "kg", "tx" };
+            string candidate = null;
+            int tried = 0;
+            for (int i = 0; i < order.Length; i++)
+            {
+                if (order[i] == failedSource) continue;
+                if (tried++ < attempt) continue;
+                candidate = order[i];
+                break;
+            }
+            if (candidate == null) return false;
+
+            string query = (name + " " + singer).Trim();
+            Log.Write("music: switch source " + failedSource + " -> try " + candidate + " for \"" + query + "\"");
+            core.Search(candidate, query, 5, delegate(List<Dictionary<string, object>> hits, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (hits != null && hits.Count > 0)
+                    {
+                        Dictionary<string, object> hit = hits[0];
+                        Dictionary<string, object> merged = new Dictionary<string, object>();
+                        // 名字、歌手还用原来那首的，地址换成找到的这一份。
+                        merged["source"] = Str(hit, "source") ?? candidate;
+                        merged["id"] = Str(hit, "id") ?? "";
+                        merged["songmid"] = Str(hit, "id") ?? "";
+                        merged["hash"] = Str(hit, "id") ?? "";
+                        merged["name"] = name;
+                        merged["singer"] = singer.Length > 0 ? singer : (Str(hit, "singer") ?? "");
+                        merged["album"] = Str(hit, "album") ?? "";
+                        merged["durationMs"] = Num(hit, "durationMs");
+                        merged["switchFrom"] = failedSource;
+                        Log.Write("music: switch source " + failedSource + " -> " + merged["source"] + ":"
+                                  + merged["id"] + " (\"" + Str(hit, "name") + "\")");
+                        Toast("换了个源：" + failedSource + " 取不到，改用 " + merged["source"], "info");
+                        PlayTrack(merged, index, attempt + 1);
+                        return;
+                    }
+                    if (attempt + 1 >= 2)
+                    {
+                        Toast("取不到地址：" + failed, "warn");
+                        return;
+                    }
+                    if (!TrySwitchSource(track, index, failedSource, failed, attempt + 1))
+                        Toast("取不到地址：" + failed, "warn");
+                });
+            });
+            return true;
         }
 
         /// <summary>
@@ -1212,7 +1598,8 @@ namespace PenguinWall
             if (baseUrl.Length > 0) _engine.Config.Set("llm_base", baseUrl);
             if (model.Length > 0) _engine.Config.Set("llm_model", model);
             if (key.Length > 0) _engine.Config.Set("llm_key", key);
-            _engine.Config.Set("llm_hint", hint);
+            // 音乐页那个按钮只发 {cmd:"lyricAi"}：没有 hint 键就保留 ini 里原来那句。
+            if (message.ContainsKey("hint")) _engine.Config.Set("llm_hint", hint);
             _engine.Config.Save();
 
             SendState();
@@ -1268,6 +1655,12 @@ namespace PenguinWall
                 return;
             }
 
+            // 音乐页那个按钮不带歌名：用正在放的这首补上，模型才知道写给谁。
+            if (string.IsNullOrEmpty(songName) && _now != null)
+            {
+                songName = Str(_now, "name");
+                songSinger = Str(_now, "singer");
+            }
             Dictionary<string, object> song = new Dictionary<string, object>();
             song["name"] = songName;
             song["singer"] = songSinger;
