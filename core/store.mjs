@@ -156,6 +156,13 @@ export function openStore(file) {
       return Number(info.changes) > 0;
     },
 
+    /** 改名只动 name：id 是「从哪来的」那个键（tx:xxx、lx:文件:时间），改了就找不回原来的歌单了。 */
+    renamePlaylist(id, name) {
+      const info = db.prepare('update saved_playlist set name = ? where id = ?')
+        .run(String(name || ''), String(id || ''));
+      return Number(info.changes) > 0;
+    },
+
     // `id` returns the platform id, not the table key: the panel plays straight from this list,
     // and every play path wants source + platform id (the key is source:id, rebuilt on the way in).
     favorites() {

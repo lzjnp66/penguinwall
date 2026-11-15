@@ -32,6 +32,12 @@ namespace PenguinWall
         private List<Dictionary<string, object>> _queue = new List<Dictionary<string, object>>();
         private int _queueIndex = -1;
         private Dictionary<string, object> _now;
+
+        /// <summary>面板「正在播放」页那份歌词（桌面歌词关掉时也照样给它，页面上总得有字）。</summary>
+        private Dictionary<string, object> _panelLyric;
+
+        /// <summary>现在顺序播放的是哪一份列表（搜索结果 / 某张歌单 / 我的喜欢 / 某个榜单）。</summary>
+        private string _queueLabel = "";
         private System.Windows.Threading.DispatcherTimer _musicTimer;
         private Hotkeys _hotkeys;
         private System.Windows.Interop.HwndSource _hotkeySource;
@@ -343,6 +349,7 @@ namespace PenguinWall
                     SendState();
                     SendStatus();
                     SendMusicState();
+                    SendLyricDoc();
                     StartMusicTimer();
                     _engine.EnsureThumbnails();
                     LogPanelGeometry();
@@ -640,8 +647,20 @@ namespace PenguinWall
                     RemoveSavedPlaylist(Str(message, "id"));
                     return;
 
+                case "playlistRename":
+                    RenameSavedPlaylist(Str(message, "id"), Str(message, "name"));
+                    return;
+
                 case "favorites":
                     LoadFavorites();
+                    return;
+
+                case "charts":
+                    LoadCharts();
+                    return;
+
+                case "chart":
+                    PlayChart(Str(message, "source"), Str(message, "id"), Str(message, "name"));
                     return;
 
                 case "favoriteToggle":
@@ -938,6 +957,45 @@ namespace PenguinWall
             });
         }
 
+        /// <summary>只改名字：歌单 id 是「从哪来的」那个键，换了名字照样能重开、能放。</summary>
+        private void RenameSavedPlaylist(string id, string name)
+        {
+            string trimmed = (name ?? "").Trim();
+            if (string.IsNullOrEmpty(id)) return;
+            if (trimmed.Length == 0)
+            {
+                Toast("歌单名不能是空的", "warn");
+                return;
+            }
+            CoreSidecar core = _engine.Core;
+            if (core == null)
+            {
+                Toast("改名要边车（node）才能存", "warn");
+                return;
+            }
+
+            Dictionary<string, object> body = new Dictionary<string, object>();
+            body["action"] = "rename";
+            body["id"] = id;
+            body["name"] = trimmed;
+            core.PostJson("/v1/playlists", body, 15000,
+                delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (error != null)
+                    {
+                        Log.Write("playlist: rename " + id + " failed: " + error);
+                        Toast("改不了名：" + error, "warn");
+                        return;
+                    }
+                    Log.Write("playlist: renamed " + id + " -> \"" + trimmed + "\"");
+                    Toast("已改名为「" + trimmed + "」", "info");
+                    SendPlaylists(ItemsOf(json, "playlists"));
+                });
+            });
+        }
+
         private void LoadSavedPlaylists()
         {
             CoreSidecar core = _engine.Core;
@@ -1040,6 +1098,19 @@ namespace PenguinWall
             return copy;
         }
 
+        /// <summary>
+        /// 面板「正在播放」页要歌词：整份文档发过去，页面按 musicTick 的位置自己挑当前行。
+        /// 和桌面那层是同一个 LyraDoc，所以两边的高亮永远对得上。
+        /// </summary>
+        private void SendLyricDoc()
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "lyricDoc";
+            message["doc"] = _panelLyric ?? _engine.LyricDoc ?? Engine.EmptyLyric();
+            Send(message);
+        }
+
         private void SendPlaylist(Dictionary<string, object> playlist, string error)
         {
             if (!_uiReady) return;
@@ -1068,6 +1139,95 @@ namespace PenguinWall
             Send(message);
         }
 
+        /// <summary>面板上那排「排行榜」按钮要的列表（哪个平台、哪个榜、叫什么）。</summary>
+        private void LoadCharts()
+        {
+            CoreSidecar core = _engine.Core;
+            if (core == null) { SendCharts(null); return; }
+            core.GetJson("/v1/charts", delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (error != null) Log.Write("chart: list failed: " + error);
+                    SendCharts(ItemsOf(json, "charts"));
+                });
+            });
+        }
+
+        /// <summary>
+        /// 点一个榜单：整份曲子直接换掉当前队列，从第一首开始放。
+        /// 队列换成它自己，所以「下一首」永远在这个榜里走，不会串到上一次的搜索或歌单。
+        /// </summary>
+        private void PlayChart(string source, string id, string name)
+        {
+            CoreSidecar core = _engine.Core;
+            if (core == null)
+            {
+                Toast("排行榜要边车（node）才能取", "warn");
+                SendChartFailed("边车没在跑");
+                return;
+            }
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id)) return;
+
+            string route = "/v1/chart?source=" + Uri.EscapeDataString(source)
+                           + "&id=" + Uri.EscapeDataString(id);
+            Log.Write("chart: load " + source + ":" + id + (name != null ? " (" + name + ")" : ""));
+            core.GetJson(route, delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    object rawChart;
+                    Dictionary<string, object> chart = json != null
+                        && json.TryGetValue("chart", out rawChart) ? rawChart as Dictionary<string, object> : null;
+                    List<Dictionary<string, object>> tracks = TracksOf(chart, "tracks");
+                    if (error != null || chart == null || tracks == null || tracks.Count == 0)
+                    {
+                        string reason = error ?? "空榜单";
+                        Log.Write("chart: load failed: " + reason);
+                        Toast("这个榜单没拿到歌：" + reason, "warn");
+                        SendChartFailed(reason);
+                        return;
+                    }
+
+                    string title = Str(chart, "name") ?? (name ?? "排行榜");
+                    Log.Write("chart: \"" + title + "\" -> " + tracks.Count + " track(s)");
+                    _queue = tracks;
+                    _queueLabel = title;
+                    _queueIndex = 0;
+                    SendChart(chart);
+                    PlayAt(0);
+                });
+            });
+        }
+
+        private void SendCharts(object[] rows)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "musicCharts";
+            message["charts"] = rows ?? new object[0];
+            Send(message);
+        }
+
+        private void SendChart(Dictionary<string, object> chart)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "musicChart";
+            message["chart"] = chart;
+            Send(message);
+        }
+
+        /// <summary>取榜单失败：页面把「正在取…」换成原因，别一直卡在按钮上。</summary>
+        private void SendChartFailed(string error)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "musicChart";
+            message["error"] = error ?? "取不到";
+            Send(message);
+        }
+
         /// <summary>panel "play": the page sends the whole result list as the queue, and an index.</summary>
         private void PlayFromPanel(Dictionary<string, object> message)
         {
@@ -1087,6 +1247,8 @@ namespace PenguinWall
 
             _queue = queue;
             if (index < 0 || index >= _queue.Count) index = 0;
+            _queueLabel = Str(message, "label") ?? "";
+            if (_queueLabel.Length == 0) _queueLabel = "搜索结果";
             PlayAt(index);
         }
 
@@ -1104,6 +1266,8 @@ namespace PenguinWall
         private void PlayTrack(Dictionary<string, object> track, int index, int attempt)
         {
             _now = track;
+            _panelLyric = Engine.EmptyLyric();      // 上一首的词先撤掉，面板别停在旧歌上
+            SendLyricDoc();
 
             string source = Str(track, "source") ?? "";
             string id = Str(track, "id") ?? "";
@@ -1127,7 +1291,8 @@ namespace PenguinWall
             }
 
             Log.Write("music: panel play " + source + ":" + id + " " + name
-                      + (singer.Length > 0 ? " - " + singer : "") + " (index " + index + ")");
+                      + (singer.Length > 0 ? " - " + singer : "") + " (index " + index
+                      + " in \"" + _queueLabel + "\")");
 
             core.ResolveLx(source, id, "320k", delegate(string url, string error)
             {
@@ -1145,7 +1310,8 @@ namespace PenguinWall
                     SendMusicState();
 
                     // The desktop's lyric layer follows whatever the panel plays.
-                    if (_engine.LyricsEnabled) ResolveLyrics(source, id);
+                    // 桌面歌词关着也照取：面板的「正在播放」页要显示，桌面那层由 ResolveLyrics 里决定推不推。
+                    ResolveLyrics(source, id);
                 });
             }, track);
         }
@@ -1185,9 +1351,13 @@ namespace PenguinWall
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
-                    if (hits != null && hits.Count > 0)
+                    Dictionary<string, object> hit = SameSong(hits, name);
+                    if (hit == null && hits != null && hits.Count > 0)
+                        Log.Write("music: switch source " + failedSource + " -> " + candidate
+                                  + " skipped: 没有同一首歌（第一个是 \"" + (Str(hits[0], "name") ?? "?")
+                                  + "\", 要的是 \"" + name + "\"）");
+                    if (hit != null)
                     {
-                        Dictionary<string, object> hit = hits[0];
                         Dictionary<string, object> merged = new Dictionary<string, object>();
                         // 名字、歌手还用原来那首的，地址换成找到的这一份。
                         merged["source"] = Str(hit, "source") ?? candidate;
@@ -1218,6 +1388,39 @@ namespace PenguinWall
         }
 
         /// <summary>
+        /// 换源要的是「同一首歌」，不是「搜到的第一首」：名字归一化后必须完全一样（去掉空格、
+        /// 标点、括号里的尾巴），歌手只要有一个对得上就行。都不对就宁可不放，也不偷偷换一首。
+        /// </summary>
+        private static Dictionary<string, object> SameSong(List<Dictionary<string, object>> hits, string name)
+        {
+            if (hits == null) return null;
+            string wanted = TitleKey(name);
+            if (wanted.Length == 0) return null;
+            for (int i = 0; i < hits.Count; i++)
+            {
+                if (TitleKey(Str(hits[i], "name") ?? "") != wanted) continue;
+                return hits[i];
+            }
+            return null;
+        }
+
+        /// <summary>"（Live版）"、feat.、「」、空格、大小写都不算差别。</summary>
+        private static string TitleKey(string title)
+        {
+            if (string.IsNullOrEmpty(title)) return "";
+            System.Text.StringBuilder text = new System.Text.StringBuilder(title.Length);
+            int depth = 0;
+            foreach (char c in title.ToLowerInvariant())
+            {
+                if (c == '(' || c == '（' || c == '[' || c == '【') { depth++; continue; }
+                if (c == ')' || c == '）' || c == ']' || c == '】') { if (depth > 0) depth--; continue; }
+                if (depth > 0) continue;
+                if (char.IsLetterOrDigit(c)) text.Append(c);
+            }
+            return text.ToString();
+        }
+
+        /// <summary>
         /// source + id -> the parsed lyric document -> every surface. Called when a track starts and
         /// again when the user turns the desktop lyrics back on while something is already playing.
         /// </summary>
@@ -1233,10 +1436,14 @@ namespace PenguinWall
                     if (doc == null)
                     {
                         Log.Write("lyric: no doc for " + source + ":" + id + ": " + error);
-                        _engine.ApplyLyricDoc(Engine.EmptyLyric());
+                        _panelLyric = Engine.EmptyLyric();
+                        if (_engine.LyricsEnabled) _engine.ApplyLyricDoc(_panelLyric);
+                        SendLyricDoc();
                         return;
                     }
-                    _engine.ApplyLyricDoc(doc);
+                    _panelLyric = doc;
+                    if (_engine.LyricsEnabled) _engine.ApplyLyricDoc(doc);
+                    SendLyricDoc();
                 });
             });
         }
@@ -1322,6 +1529,7 @@ namespace PenguinWall
             payload["volume"] = music.VolumePercent;
             payload["track"] = _now;
             payload["queue"] = _queue.ToArray();
+            payload["queueLabel"] = _queueLabel ?? "";
             payload["index"] = _queueIndex;
             payload["core"] = _engine.Core != null;
             return payload;

@@ -161,8 +161,10 @@ penguin-wall2/
     Core.cs              Node 边车守护：拉起、1 Hz 探活、退避重启、退出清理
   core/                  Node 边车（只用内置模块，不需要 npm install）
     index.mjs            启动、写连接文件、优雅退出
-    api.mjs              /v1/health /v1/now /v1/tracks /proxy /fallback /v1/lx/* /v1/lyric /v1/llm/animation，token 校验 + CORS
+    api.mjs              /v1/health /v1/now /v1/tracks /proxy /fallback /v1/lx/* /v1/lyric /v1/llm/animation
+                         /v1/charts /v1/chart /v1/playlists /v1/favorites，token 校验 + CORS
     store.mjs            node:sqlite 建库（track / playlist / lyric / state）
+    charts.mjs           三个平台的排行榜（网易云 4 份、QQ 3 份、酷狗 3 份），榜单 id 写死，名字优先用接口的
     lyric.mjs            LRC / 增强 LRC / WebVTT / QQ 逐字 → 统一的 LyricDoc（逐行源自动合成逐字）
     proxy.mjs            给 MediaPlayer 的流代理：Range/206、UA/Referer、上游不认 Range 自己切片
     fallback.mjs         Media Foundation 解不了的（ogg 等）用 ffmpeg 转 16-bit WAV，带缓存
@@ -178,7 +180,7 @@ penguin-wall2/
   ui/
     index.html           面板骨架（标题栏 + 左导航 + 主区 + 右侧详情）
     style.css            深色主题
-    app.js               四个页面（库 / 播放列表 / 音乐 / 设置）的渲染与交互，和后端全部走 JSON 消息
+    app.js               五个页面（库 / 播放列表 / 音乐 / 正在播放 / 设置）的渲染与交互，和后端全部走 JSON 消息
   wallpapers/            三张内置壁纸（index.html + project.json + preview.png）
 ```
 
@@ -188,7 +190,9 @@ penguin-wall2/
 前端 → 后端  {cmd:ready} {cmd:apply,id} {cmd:next} {cmd:prev} {cmd:pause,value}
              {cmd:settings...} {cmd:playlist,enabled,shuffle,interval,ids[]}
              {cmd:rescan} {cmd:retryAttach} {cmd:addFolder} {cmd:openFolder,path}
-             {cmd:music,action,...} 搜索 / 播放 / 暂停 / 上一首 / 下一首 / 拖进度 / 音量 / 平台列表
+             {cmd:music,action,...} 搜索 / 播放 / 暂停 / 上一首 / 下一首 / 拖进度 / 音量 / 平台列表 /
+                                     歌单（resolve·import·open·remove·rename）/ 我的喜欢 / 排行榜（charts·chart）
+                                     play 带 queue + index + label：那份列表就是顺序播放的队列
              {cmd:llmConfig,base,model,key,hint} 存「AI 写动画」那四格（key 空 = 不改）
              {cmd:lyricAi,base,model,key,hint,songName,songSinger} 存完就发给大模型
              {cmd:drag} {cmd:minimize} {cmd:maximize} {cmd:close} {cmd:quit}
@@ -199,6 +203,12 @@ penguin-wall2/
              {type:musicTick,...}  每秒一次，只有位置与播放状态，页面按它挪进度条
              {type:musicSearch,...} 搜索结果（同名时可带 error）
              {type:musicPlatforms,...} 能搜哪几个平台（`[{source,label}]`，页面画出那排按钮）
+             {type:musicPlaylist,...} 解析/导入好的歌单（`{playlist:{id,name,tracks,count}}`，同名可带 error）
+             {type:musicPlaylists,...} 我的歌单 chips（rename 之后也推这一条）
+             {type:musicFavorites,...} 我的喜欢
+             {type:musicCharts,...} 排行榜目录（`[{source,id,name}]`）
+             {type:musicChart,...} 取到的一份榜单（`{chart:{id,name,source,tracks,count}}`，失败带 error）
+             {type:lyricDoc,doc} 这首歌的 LyraDoc（和桌面那层同一份，面板的歌词页照它高亮）
              {type:toast,text,level}
 ```
 
@@ -225,11 +235,13 @@ penguin-wall2/
 
 **DNS 出口**：本机把 `yy.zddyr.top`（星海后端）解析成 `0.0.0.0`，但那个地址本身是通的——所以 `core/resolve.mjs` 先问系统，只有答案全是黑洞（或没有答案）时才用 DNS-over-HTTPS 再问一次（默认 `dns.alidns.com`，可用 ini 的 `dns_doh=`（或环境变量 `PENGUIN_DOH`）换，直接跑边车时是 `--doh`），**只换地址，TLS 的 hostname 不变**，只污染 DNS 的过滤拦不住。/v1/health 的 `dns` 字段能看 `dohLookups` 次数。顺手把 IPv4 排在前面：这台机器去某些 CDN 的 IPv6 是不通的，代理超时就出在这里。ffmpeg 转码那条路不自己解析域名，直接走回环代理。
 
-对外路由：`/v1/search?source=&q=&limit=` 搜歌（音源脚本不做搜索，这一层直接问平台，回的是能直接喂 `--music-lx` 的 id；`source` 默认 `wy`，可选 `wy` 网易云 / `tx` QQ 音乐 / `kg` 酷狗 / `kw` 酷我 / `mg` 咪咕），`/v1/search?platforms=1` 只要平台列表（`[{source,label}]`，面板的选择器就靠它），`/v1/lx/sources` 看加载了哪些脚本和它们支持的平台，`/v1/lx/url?source=&id=[&quality=]`、`/v1/lx/lyric`、`/v1/lx/pic` 拿地址/歌词/封面；脚本还没报到（比如刚启动）时回 404 + `pending: true`，内核会等到 20 秒。`POST /v1/llm/animation` 是大模型那一步：收 `{base,key,model,lyrics,reference,hint,…}`，回 `{script,warnings,usage,ms}`，key 只在这次回环请求里出现，不落日志。`GET /v1/playlist/resolve?url=` 把歌单链接解析成曲子列表，`POST /v1/playlist/import` 收 `{name,data}`（base64 的 `.lxmc`/`.json`）解 gzip，两者都会先把结果存进 sqlite 再回 `{playlist:{id,name,source,tracks,count}}`；`GET|POST /v1/playlists`（`?id=` 取单个歌单、`{action:'remove',id}` 删）与 `GET|POST /v1/favorites`（`{action:'add'|'remove',track}`，主键是 `source:id`）管「我的歌单」与「我的喜欢」，回来的曲子已经是能直接播的形状（`source` + 平台 id）。命令行用 `--music-lx wy:347230:320k` 直接出声，音源与 ID 就是 LX 里那份脚本能认的值。取址时同一个 id 会在 `id`/`songmid`/`hash` 三个字段里各给一份——脚本按 `hash ?? songmid ?? id` 取值，酷狗只认 `hash`。
+对外路由：`/v1/search?source=&q=&limit=` 搜歌（音源脚本不做搜索，这一层直接问平台，回的是能直接喂 `--music-lx` 的 id；`source` 默认 `wy`，可选 `wy` 网易云 / `tx` QQ 音乐 / `kg` 酷狗 / `kw` 酷我 / `mg` 咪咕），`/v1/search?platforms=1` 只要平台列表（`[{source,label}]`，面板的选择器就靠它），`/v1/lx/sources` 看加载了哪些脚本和它们支持的平台，`/v1/lx/url?source=&id=[&quality=]`、`/v1/lx/lyric`、`/v1/lx/pic` 拿地址/歌词/封面；脚本还没报到（比如刚启动）时回 404 + `pending: true`，内核会等到 20 秒。`POST /v1/llm/animation` 是大模型那一步：收 `{base,key,model,lyrics,reference,hint,…}`，回 `{script,warnings,usage,ms}`，key 只在这次回环请求里出现，不落日志。`GET /v1/charts` 列出十份榜单（`[{source,id,name}]`：网易云 4、QQ 3、酷狗 3），`GET /v1/chart?source=&id=[&limit=]` 把一份榜单取成曲子列表（网易云的榜单本身就是歌单，走同一套解析；QQ 走 v8 toplist；酷狗走 mobilecdn 的 `rank/song` 分页，名字从 `rank/list` 找），认不出的平台回 400 + 一句人话。`GET /v1/playlist/resolve?url=` 把歌单链接解析成曲子列表，`POST /v1/playlist/import` 收 `{name,data}`（base64 的 `.lxmc`/`.json`）解 gzip，两者都会先把结果存进 sqlite 再回 `{playlist:{id,name,source,tracks,count}}`；`GET|POST /v1/playlists`（`?id=` 取单个歌单、`{action:'remove',id}` 删、`{action:'rename',id,name}` 只改名，空名 400、没这个 id 404）与 `GET|POST /v1/favorites`（`{action:'add'|'remove',track}`，主键是 `source:id`）管「我的歌单」与「我的喜欢」，回来的曲子已经是能直接播的形状（`source` + 平台 id）。命令行用 `--music-lx wy:347230:320k` 直接出声，音源与 ID 就是 LX 里那份脚本能认的值。取址时同一个 id 会在 `id`/`songmid`/`hash` 三个字段里各给一份——脚本按 `hash ?? songmid ?? id` 取值，酷狗只认 `hash`。
 
 一个实情：本机装的「星海音乐源 v3.2.18」能正常加载（`sources=wy,tx,kg,kw,mg,qs`），但它自己的后端 `yy.zddyr.top` 在这台机器上被 DNS 挡了（解析到 `0.0.0.0`，按 IP 直连也超时），所以它现在对任何请求都回自己的那句「获取服务器令牌失败，请检查网络后重试」——日志里原样带着这句，说明脚本在沙箱里没问题，缺的是网络。修好 DNS/代理，或换一支不依赖自家服务器的脚本，代码不用改。
 
-**面板音乐页**（左栏「音乐」）：最上一排是**平台选择器**（网易云 / QQ 音乐 / 酷狗 / 酷我 / 咪咕，列表由边车的 `/v1/search?platforms=1` 给，不写死在页面里），然后是搜索框 + 正在放的一首 + 一条「桌面歌词 / AI 歌词动画」横条 + 一行歌单（粘链接 / 导入 `.lxmc`）+ 已存歌单 chips + **三列**（搜索结果或摊开的那个歌单 / 队列 / 我的喜欢）。进入这一页，右边的壁纸预览整块收起来（`ui/app.js` 给 `.app` 加 `no-side`），内容区吃满整行——歌单、队列、收藏三份列表比预览有用。**歌单**：粘一个网易云 / QQ 音乐 / 酷狗的歌单链接按「解析歌单」，或者在 LX 里把歌单导出成 `.lxmc` 再按「导入 .lxmc…」；解析出来的歌单进左栏，同时存进 `data\core.db`（`saved_playlist` 表），所以那排 chips 下次启动还在——点名字再打开、点 × 从列表里移掉（不动文件）。酷我的歌单改版后要浏览器 cookie，这里直接提示「导出 .lxmc 再导入」，不假装能取。**我的喜欢**：每行尾巴一颗心，存的是 `source` + 平台 id（`favorite` 表），点一下就按这份列表放，加了心的行空心变实心。搜索走边车的 `/v1/search`（这五个平台都不需要 key、cookie 或签名），点一行就放——id 交给已装的 LX 脚本换成地址，地址再走 `/proxy` 交给 `MediaPlayer`，所以拖进度、转码兜底、桌面歌词全都照旧生效。**能搜到什么和能放下什么是两件事**：五个平台都能搜出结果，但星海自带的取流后端目前只对网易云、酷狗、酷我有效（QQ 回「触发人机验证」、咪咕「取流失败」，那是脚本后端的问题，面板会把原话提示出来）；取不到地址时面板会**自动换源**——拿「歌名 + 歌手」去别的平台搜一份来放（候选顺序 `wy,kw,kg,tx`，跳过刚失败的那个源，最多两次），日志是 `music: switch source tx -> kw:…`。这是面板自己的兜底，不是 LX 在换源，`auto_switch_source=0` 可以关掉。队列由内核保存（不是页面），因此**收起面板后一首放完会自动开下一首**；页面每秒只收一条 `musicTick` 挪进度条，不整页重渲染。`--music` / `--music-lx` 起的播放也算一条单曲队列，所以面板一打开就能看到它在放什么。
+**面板音乐页**（左栏「音乐」）：最上一排是**平台选择器**（网易云 / QQ 音乐 / 酷狗 / 酷我 / 咪咕，列表由边车的 `/v1/search?platforms=1` 给，不写死在页面里），然后是一排**排行榜**（当前平台的那几份：网易云热歌/新歌/飙升/原创、QQ 巅峰榜·热歌/流行指数/飙升、酷狗 TOP500/飙升/新歌；点一个就把它整份换成队列并从第一首放起，边车路由 `/v1/charts`、`/v1/chart`，都是免 key 的公开接口）+ 搜索框 + 正在放的一首 + 一条「桌面歌词 / AI 歌词动画」横条 + 一行歌单（粘链接 / 导入 `.lxmc`）+ 已存歌单 chips + **三列**（搜索结果或摊开的那个歌单 / 顺序播放 / 我的喜欢）。进入这一页，右边的壁纸预览整块收起来（`ui/app.js` 给 `.app` 加 `no-side`），内容区吃满整行——歌单、队列、收藏三份列表比预览有用。**歌单**：粘一个网易云 / QQ 音乐 / 酷狗的歌单链接按「解析歌单」，或者在 LX 里把歌单导出成 `.lxmc` 再按「导入 .lxmc…」；解析出来的歌单进左栏，同时存进 `data\core.db`（`saved_playlist` 表），所以那排 chips 下次启动还在——点名字再打开、点 ✎ 就地改名（回车或 ✓ 保存、Esc 放弃，只改名字不动 id，歌一首不少）、点 × 从列表里移掉（不动文件）。酷我的歌单改版后要浏览器 cookie，这里直接提示「导出 .lxmc 再导入」，不假装能取。**我的喜欢**：每行尾巴一颗心，存的是 `source` + 平台 id（`favorite` 表），点一下就按这份列表放，加了心的行空心变实心。搜索走边车的 `/v1/search`（这五个平台都不需要 key、cookie 或签名），点一行就放——id 交给已装的 LX 脚本换成地址，地址再走 `/proxy` 交给 `MediaPlayer`，所以拖进度、转码兜底、桌面歌词全都照旧生效。**能搜到什么和能放下什么是两件事**：五个平台都能搜出结果，但星海自带的取流后端目前只对网易云、酷狗、酷我有效（QQ 回「触发人机验证」、咪咕「取流失败」，那是脚本后端的问题，面板会把原话提示出来）；取不到地址时面板会**自动换源**——拿歌名去别的平台搜，但**只认同名的那一首**（名字归一化：去空格标点、去掉括号里的「Live 版」之类，归一化后必须完全一样），搜不到就不放、提示「取不到地址」（候选顺序 `wy,kw,kg,tx`，跳过刚失败的那个源，最多两次）。日志是 `music: switch source tx -> kw:…`，没换成功是 `music: switch source tx -> kw skipped: 没有同一首歌（…）`。这条守卫是为了**不偷偷换歌**：顺序播放时一首歌失败，绝不能变成另一首。这是面板自己的兜底，不是 LX 在换源，`auto_switch_source=0` 可以关掉。**顺序播放只有一份列表**：第三列标题就写着它现在放的是谁（`来自 网易云热歌榜` / `来自 我的喜欢` / `来自 搜索结果`），点任何一行都是「把这一整列当队列」送给内核，内核记住 `queueLabel` 跟着推回来；自动下一首只在这份列表里走，播歌单的时候不会串到别人的歌。队列由内核保存（不是页面），因此**收起面板后一首放完会自动开下一首**；页面每秒只收一条 `musicTick` 挪进度条，不整页重渲染。`--music` / `--music-lx` 起的播放也算一条单曲队列，所以面板一打开就能看到它在放什么。
+
+**正在播放页**（点正在放的那首歌的封面 / 标题，或音乐页 transport 上的「歌词 ›」）：左边大封面，右边标题 / 歌手 / 专辑 / 来源标签 /「按「X」播放 · 第几首 / 共几首」/ 可拖的进度条 / 上一首·暂停·下一首·音量·心·AI 写动画·「‹ 歌单与队列」，下面整份歌词按播放位置高亮并自动居中（和桌面那层同一个算法：`t = 位置 + offset`，取最后一个 `start <= t` 的行），**点一句就跳到那句**。这份歌词文档由内核推给页面（`{type:lyricDoc,doc}`，就是桌面那层那份 LyraDoc），所以**桌面歌词关掉时面板也有词**。自己用滚轮翻到别处时不会被拽回去，底部给一颗「回到正在唱的那句」；换歌自动恢复跟随。这一页同样把右栏预览收起来（`no-side`），左栏高亮的还是「音乐」。
 
 **歌词**：歌词层**默认就开着**——放歌（面板点一首，或命令行 `--music-lx`）桌面底部就有歌词，不用加参数；`--no-lyrics` 或音乐页那条「桌面歌词」开关可以关掉。音源脚本能顺手给 `lyric` 就用它的（星海把歌词塞在取流响应里，而它的后端常常不给，这时边车改问平台自己的歌词接口：网易、QQ，都不需要 key，`/v1/lyric` 的 `from` 字段会写 `script` 还是 `platform`），拿到文本后边车把 LRC / 增强 LRC / WebVTT / QQ 逐字四种写法解析成一份文档（`schema: lyra.lyric.v1`，每行都带逐字时间轴，逐行的源按字数加标点停顿合成），翻译行按时间对上就往里塞，然后缓存在 sqlite 的 `lyric` 表里（同一个 ID 第二次直接命中，`?refresh=1` 强制重取）。拿到文档的内核按 25 Hz 推时钟、每秒收一次页面回执，页面照着文档自己扫光；重建挂载后文档会自动补发，不会再退回内置那 10 句演示词。
 
@@ -308,6 +320,7 @@ build.cmd
 | 面板上换音源 / 换歌词动画 | `E:/tools/media-test/m10/run.mjs` **37/37**：装真脚本（v3.2.19）→ `lx: 星海音乐源 ready, sources=wy,tx,kg,kw,mg,qs` → 面板 `● 运行中`；停用/启用只改文件名、移除只挪进 `lx\removed`；歌词渲染器在 内置 → 自定义 → 内置 → 模板 之间切换，页面回执依次 `penguin.lyric/1 → /1+my → /1 → /1+my`；音乐页「桌面歌词」开关关掉 → `lyric: desktop lyrics off (panel)`、打开 → 重新注入并回执 renderer，ini 落 `lyrics=1`；`lx`/`lyric`/`data` 全在程序文件夹里，`%LOCALAPPDATA%\penguin-wall` 不再出现。截图 `m10/settings-sources.png`、`m10/music-lyric.png` |
 | 放一首歌桌面就有歌词 | `E:/tools/media-test/m11/lyrics-on.mjs` **10/10**：真网络真脚本 `--music-lx wy:347230:320k`（**不加 `--lyrics`**）→ `lyric: asking wy:347230` → `lyric: doc 46 lines, 642 words, format=lrc` → 页面回执 `penguin.lyric/1`，`--lyric-shot` 抓到的画面上真的有两行歌词（`m11/default-on.png`）；加 `--no-lyrics` 同一首歌照放，日志里一条 `lyric:` 都没有 |
 | 让大模型写一版歌词动画 | `E:/tools/media-test/m14/llm-animation.mjs` **26/26**（假 OpenAI 接口，真程序真边车）：面板填四格 → `llm: asking fake-model at http://127.0.0.1:…/v1 ref=layer-template.js lyrics=46 lines` → 接口收到 `POST /v1/chat/completions` + `Bearer` + `stream:false` + `max_tokens=8000`，提示词里真有歌词文档、参考渲染器全文和「满屏大字」→ `llm: applied E:\penguin-wall2\lyric\ai-lyric-…js (8397 bytes)` → `lyric: renderer -> …` → `lyric: layer …ai-lyric-…js`，面板状态 `已换上 ai-lyric-…js（8.2 KB，0.0 s）`，存下来的文件就是模型答案（围栏已去）、**日志里没有 key**；再启动一次 ini 仍指向它、桌面回执 `page drift=0ms`（`m14/ai-layer.png`）；接口回 401 时只留一行 `llm: failed: 模型接口拒绝了这个 Key（HTTP 401）`、一个文件都不写。面板截图 `m14/ai-block.png`；单测 `node --test core/test/` **17/17** |
+| 正在播放页（歌词）+ 排行榜 + 歌单改名 | `E:/tools/media-test/m16/player.mjs` **22/22 + 30/30 + 2 张截图**：边车侧真网络——`/v1/charts` 十份（网易云 4 / QQ 3 / 酷狗 3）、网易云热歌榜 `网易云热歌榜 200 track(s)`（`wy:chart:3778678`，id 全是数字）、QQ 巅峰榜·热歌 `100 track(s)`（名字来自 `topinfo.ListName`，`songmid` + 时长 + 歌手都在）、酷狗 TOP500 分页翻过 100 首（id 是 32 位大写 hash）、酷我榜单回「现在有网易云、QQ 音乐、酷狗」、没 id 回 400；改名：`.lxmc` 导入后 `{action:rename}` → 名字前后空格去掉、列表和 sqlite 都变了、同 id 的 26 首歌一首没少、空名 400「歌单名不能是空的」、假 id 404「这个歌单不在了」。真面板——音乐页出现 4 个榜单 chip → 点「网易云热歌榜」→ `chart: load wy:3778678` → `chart: "网易云热歌榜" -> 200 track(s)` → `music: panel play wy:1973665667 海屿你 - 马也_Crabbit (index 0 in "网易云热歌榜")`，页面自动跳到 `正在播放`：`lines=80 on=1`（整份词都在、当前行高亮）、标签 `网易云 / 按「网易云热歌榜」播放 · 1 / 200`、大封面 + 进度条（`progress=yes`）+ 心 + AI 按钮 + 返回都在，左栏仍高亮「音乐」、右栏预览 `display:none`；点第 9 句 → `music: panel seek 27270ms` 且高亮换到那句；自己滚一下歌词 → 自动跟随暂停并冒出「回到正在唱的那句”，点它 `back=false on=yes` 恢复；点心 → `favorites: added`、播放页那颗心立刻实心；回音乐页点「我的喜欢」里那一行 → `music: panel play wy:… (index 0 in "我的喜欢")`、页面标签变成 `按「我的喜欢」播放 · 1 / 1`；歌单 chips 上 ✎ → 就地输入框（旧名字在里面）→ Enter → `playlist: renamed lx:love:… -> "测试改名"`、chip 上就是新名字、输入框消失。截图 `m16/player.png`、`m16/rename.png`。单测 `node --test core/test/` **27/27**（新增 4 项：榜单目录十份不重、名字表查得到/查不到回空串、没 id 与不认识的平台都不发请求、`renamePlaylist` 只改名字不动 id 与歌）。回归：m11 10/10、m12 搜索框正常、m13 9/9、m14 26/26、m15 27/27 + 18/18、m7 音乐页 16/16、m7 自动下一首 9/9 |
 | 歌单与我的喜欢（音乐页） | `E:/tools/media-test/m15/playlists.mjs` **27/27 + 18/18**：边车侧真网络——QQ 手机分享链接 → `薛之谦 158 track(s)`、网易云 → `华语经典100首 99 track(s)`、酷狗 → `周杰伦出道26周年 194 track(s)`、酷我回「导出 .lxmc 再导入」、垃圾链接 / 空框各一句人话；附件那份 `.lxmc` → `list__name_love` **26** 首（25 tx + 1 kw）；存库带 count、按 id 打开、未知 id 404、删歌单生效；我的喜欢加/重复加/删都按预期。真面板——切音乐页 `no-side=true sideWidth=0 sideDisplay=none cols=3`，点心 → `favorites: added wy:1357375695`、粘 QQ 链接 → `playlist: "薛之谦" -> 158 track(s)`、导入 `.lxmc` → `playlist: imported "list__name_love" -> 26 track(s)` 且页面 `rows=26 title=list__name_love chips=2`；音乐页 AI 按钮在、没有 key 时不联网、ini 里 `llm_hint` 没被冲掉。截图 `m15/music-playlists.png` |
 | 失败有话说 | `SetParent` 返回 5 时按进程完整性级别给出「程序在低完整性目录里」这类可执行建议，并每 5 秒自动重试 |
 

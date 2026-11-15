@@ -9,6 +9,7 @@
  */
 
 import { parseLyric, mergeTranslation } from './lyric.mjs';
+import { chartList, loadChart } from './charts.mjs';
 
 const IDLE = {
   state: 'idle',        // idle | loading | playing | paused
@@ -237,6 +238,25 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        case '/v1/charts': {
+          send(res, 200, { ok: true, charts: chartList() });
+          return;
+        }
+
+        case '/v1/chart': {
+          const source = url.searchParams.get('source') || 'wy';
+          const id = url.searchParams.get('id') || '';
+          const limit = Math.min(Number(url.searchParams.get('limit')) || 200, 500);
+          try {
+            const chart = await loadChart({ source, id, lookup: resolver ? resolver.lookup : null, limit });
+            if (!chart) { send(res, 400, { ok: false, error: '要指定一个榜单' }); return; }
+            send(res, 200, { ok: true, chart });
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
         case '/v1/playlists': {
           if (!playlists) { send(res, 503, { ok: false, error: '歌单未启用' }); return; }
           if (req.method === 'POST') {
@@ -245,6 +265,14 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             if (body.action === 'remove') {
               const removed = playlists.remove(String(body.id || ''));
               send(res, 200, { ok: true, removed, playlists: playlists.saved() });
+              return;
+            }
+            if (body.action === 'rename') {
+              const name = String(body.name || '').trim().slice(0, 80);
+              if (!name) { send(res, 400, { ok: false, error: '歌单名不能是空的' }); return; }
+              const renamed = playlists.rename(String(body.id || ''), name);
+              if (!renamed) { send(res, 404, { ok: false, error: '这个歌单不在了' }); return; }
+              send(res, 200, { ok: true, renamed, name, playlists: playlists.saved() });
               return;
             }
             send(res, 400, { ok: false, error: '不认识的 action' });

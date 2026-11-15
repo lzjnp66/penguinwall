@@ -39,7 +39,7 @@
     properties: { id: null, items: [], values: {} },
     lx: { folder: "", parked: "", scripts: [], core: false },
     music: { playing: false, paused: false, open: false, positionMs: 0, durationMs: 0,
-             volume: 80, track: null, queue: [], index: -1, core: false }
+             volume: 80, track: null, queue: [], index: -1, core: false, queueLabel: "" }
   };
 
   var view = "library";
@@ -132,18 +132,19 @@
     library: ["库", "把壁纸贴到桌面图标层下面"],
     playlist: ["播放列表", "按顺序自动轮换，到点自己换一张"],
     music: ["音乐", "搜到就放，队列自己往下走"],
+    player: ["正在播放", "歌词跟着这首歌走，进度、来源都在这儿"],
     settings: ["设置", "渲染、暂停规则和壁纸来源"]
   };
 
   function renderHeader() {
-    var meta = VIEW_META[view];
+    var meta = VIEW_META[view] || VIEW_META.library;
     $("viewTitle").textContent = meta[0];
     $("viewSub").textContent = meta[1];
     var searchBox = document.querySelector(".search");
     if (searchBox) searchBox.style.display = view === "library" ? "" : "none";
-    // 音乐页要三列列表，右边那块壁纸预览让位（歌单/队列/我的喜欢 比预览有用）。
+    // 音乐页要三列列表、正在播放页要整块放歌词：这两种视图都不需要右栏的壁纸预览。
     var app = $("app");
-    if (app) app.classList.toggle("no-side", view === "music");
+    if (app) app.classList.toggle("no-side", view === "music" || view === "player");
 
     var icon = $("pauseIcon");
     icon.innerHTML = S.paused ? '<path d="M8 5l11 7-11 7z"/>' : '<path d="M9 5v14M15 5v14"/>';
@@ -152,8 +153,10 @@
   }
 
   function renderRail() {
+    // 正在播放页是音乐页里的一格：左栏高亮的还是「音乐」。
+    var navView = view === "player" ? "music" : view;
     document.querySelectorAll(".nav").forEach(function (button) {
-      button.classList.toggle("active", button.dataset.view === view);
+      button.classList.toggle("active", button.dataset.view === navView);
     });
 
     var dot = $("statusDot");
@@ -801,10 +804,27 @@
   var favorites = [];          // 播放形状的曲子（source + id），直接能当队列
   var listsAsked = false;
 
+  // 排行榜：点一下就整份换掉当前队列
+  var charts = [];             // [{source,id,name}]
+  var chartsAsked = false;
+  var chartBusy = null;        // 正在取的那份榜单 id（按钮变亮）
+  var chartNote = "";          // 「正在取…」/ 失败原因
+
+  // 正在播放页：歌词文档由内核推过来（和桌面那层同一个 LyraDoc），这里按位置挑当前行
+  var lyricDoc = null;
+  var lyricShown = -2;         // 现在高亮的是第几行（-2 = 还没画过）
+  var lyricFollow = true;      // 自动跟着唱：用户自己滚了一下就暂停，换歌再恢复
+  var lyricTrackKey = "";      // 上一次「跟着唱」是为哪首歌开的
+
+  // 歌单改名：点 ✎ 之后这一行变成输入框
+  var renamingId = null;
+  var renamingText = "";
+
   function askLists() {
     listsAsked = true;
     send({ cmd: "music", action: "playlists" });
     send({ cmd: "music", action: "favorites" });
+    if (!chartsAsked) { chartsAsked = true; send({ cmd: "music", action: "charts" }); }
   }
 
   function platformLabel(source) {
@@ -882,6 +902,160 @@
       : '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>';
   }
 
+  // ------------------------------------------------------------------ 正在播放页
+
+  function lyricsOf() {
+    return (lyricDoc && lyricDoc.lines) || [];
+  }
+
+  /** 当前行：最后一个 start 不晚于播放位置的行（和桌面那层同一个算法，秒为单位）。 */
+  function activeLyricIndex(lines, positionMs) {
+    var offset = (lyricDoc && Number(lyricDoc.offsetMs)) || 0;
+    var t = (positionMs || 0) / 1000 + offset / 1000;
+    for (var i = lines.length - 1; i >= 0; i--) if (t >= (Number(lines[i].start) || 0)) return i;
+    return -1;
+  }
+
+  function lyricListHtml(lines, index) {
+    return lines.map(function (line, i) {
+      var text = line.text || "";
+      var translation = line.translation || "";
+      return '<div class="lline' + (i === index ? " on" : "") + '" data-line="' + i +
+          '" title="点一下跳到这一句">' +
+        '<div class="lt">' + esc(text || "♪") + "</div>" +
+        (translation ? '<div class="lx">' + esc(translation) + "</div>" : "") +
+        "</div>";
+    }).join("");
+  }
+
+  function heroTags(track) {
+    var music = S.music;
+    var position = (music.queue && music.queue.length)
+      ? (music.index + 1) + " / " + music.queue.length : "";
+    var tags = "";
+    if (track) tags += '<span class="tagf">' + esc(platformLabel(track.source)) + "</span>";
+    if (music.queueLabel) {
+      tags += '<span class="tagf">按「' + esc(music.queueLabel) + "」播放" +
+        (position ? " · " + position : "") + "</span>";
+    }
+    if (track && isFavorite(track)) tags += '<span class="tagf on">已在「我的喜欢」</span>';
+    return tags;
+  }
+
+  function renderPlayer() {
+    var music = S.music;
+    var track = music.track;
+    var duration = musicDuration();
+    var lines = lyricsOf();
+    var key = trackKey(track);
+    if (key !== lyricTrackKey) { lyricTrackKey = key; lyricFollow = true; }   // 换歌：重新开始跟着唱
+    var index = activeLyricIndex(lines, music.positionMs);
+    lyricShown = index;
+    var ai = llmAi();
+
+    var html = '<div class="player">';
+    html += '<div class="hero">' +
+      '<div class="art xl' + (track ? "" : " empty") + '">' + (track ? "♪" : "") + "</div>" +
+      '<div class="hero-main">' +
+        '<div class="hero-title">' + esc(track ? (track.name || track.id) : "还没在放") + "</div>" +
+        '<div class="hero-sub">' + esc(track
+          ? (track.singer || "未知歌手") + (track.album ? " · " + track.album : "")
+          : "回歌单点一首，或者搜一首") + "</div>" +
+        '<div class="hero-tags">' + heroTags(track) + "</div>" +
+        '<div class="bar" id="mBar"><div class="bar-fill" id="mFill"></div><div class="bar-knob" id="mKnob"></div></div>' +
+        '<div class="times"><span id="mNow">0:00</span><span id="mDur">' + timeText(duration) + "</span></div>" +
+        '<div class="transport">' +
+          '<button class="btn ghost icon" data-music="prev" title="上一首"><svg viewBox="0 0 24 24"><path d="M19 5l-9 7 9 7z"/><path d="M5 5v14"/></svg></button>' +
+          '<button class="btn primary round" data-music="toggle" id="mToggle" title="播放 / 暂停">' + toggleIcon() + "</button>" +
+          '<button class="btn ghost icon" data-music="next" title="下一首"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7z"/><path d="M19 5v14"/></svg></button>' +
+          '<label class="vol" title="音量"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4H4z"/><path d="M16 9.5a4 4 0 010 5"/></svg>' +
+          '<input type="range" id="mVol" min="0" max="100" value="' + (music.volume || 0) + '"></label>' +
+          '<button class="fav big' + (track && isFavorite(track) ? " on" : "") + '" data-fav-now="1" title="' +
+            (track && isFavorite(track) ? "从「我的喜欢」里去掉" : "加进「我的喜欢」") + '">' + heartIcon() + "</button>" +
+          '<button class="btn ghost tiny" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") +
+            ' title="' + esc(ai.status || "用设置里那份配置，给这首歌现写一版动画") + '">' +
+            (ai.busy ? "生成中…" : "AI 写动画") + "</button>" +
+          '<button class="btn ghost tiny" data-view="music">‹ 歌单与队列</button>' +
+        "</div>" +
+      "</div>" +
+      "</div>";
+
+    html += '<div class="lyrics" id="mLyrics">' +
+      (lines.length ? lyricListHtml(lines, index)
+        : '<div class="lyrics-empty">' + (track
+            ? "这首歌还没有歌词（或者还在路上）" : "还没在放歌") + "</div>") +
+      (lines.length && !lyricFollow
+        ? '<button class="lyrics-back" data-lyric-follow="1">回到正在唱的那句</button>' : "") +
+      "</div>";
+
+    html += "</div>";
+    $("content").innerHTML = html;
+    var box = $("mLyrics");
+    if (box) {
+      // 自己用滚轮/拖滚动条看了一眼别处的词：先别把它拽回来（点击歌词或换歌会恢复）。
+      box.onwheel = function () {
+        if (lyricFollow) { lyricFollow = false; showFollowBack(); }
+      };
+    }
+    bindBar();
+    updateProgress();
+    updateLyrics(true);
+  }
+
+  /** 用户手动滚过歌词之后，右下角给一个「回到正在唱的那句」。 */
+  function showFollowBack() {
+    var box = $("mLyrics");
+    if (!box) return;
+    if (box.querySelector(".lyrics-back")) return;
+    if (!box.querySelector(".lline")) return;
+    var button = document.createElement("button");
+    button.className = "lyrics-back";
+    button.dataset.lyricFollow = "1";
+    button.textContent = "回到正在唱的那句";
+    box.appendChild(button);
+  }
+
+  /** 播放位置变了就换高亮行，并把那一行滚到中间（用户自己滚过就不动他的位置）。 */
+  function updateLyrics(force) {
+    if (view !== "player") return;
+    var box = $("mLyrics");
+    if (!box) return;
+    var lines = lyricsOf();
+    if (!lines.length) return;
+    var index = activeLyricIndex(lines, S.music.positionMs);
+    if (!force && index === lyricShown) return;
+    lyricShown = index;
+    var nodes = box.querySelectorAll(".lline");
+    for (var i = 0; i < nodes.length; i++) nodes[i].classList.toggle("on", i === index);
+    if (!lyricFollow) return;
+    var node = nodes[index];
+    if (node) {
+      var top = node.offsetTop - box.clientHeight / 2 + node.offsetHeight / 2;
+      box.scrollTop = Math.max(0, top);
+    }
+  }
+
+  /** 点了歌就去看它：先把页面上的「正在放」改成点的那一首，再等内核的 musicState 校正。 */
+  function openPlayer(list, index) {
+    if (list && list.length && index >= 0 && index < list.length) {
+      S.music.track = list[index];
+      S.music.queue = list;
+      S.music.index = index;
+      S.music.positionMs = 0;
+      S.music.durationMs = list[index].durationMs || 0;
+    }
+    view = "player";
+    renderAll();
+  }
+
+  function seekMs(ms) {
+    if (!isFinite(ms) || ms < 0) return;
+    S.music.positionMs = ms;
+    send({ cmd: "music", action: "seek", positionMs: Math.round(ms) });
+    updateProgress();
+    updateLyrics();
+  }
+
   function renderMusic() {
     var music = S.music;
     var track = music.track;
@@ -891,7 +1065,7 @@
     var focused = document.activeElement;
     var focusId = focused && focused.id;
     var caret = 0;
-    if (focusId === "mQuery" || focusId === "mPlUrl") {
+    if (focusId === "mQuery" || focusId === "mPlUrl" || focusId === "mPlRename") {
       try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; }
     }
 
@@ -905,6 +1079,19 @@
       }).join("") + "</div>";
     }
 
+    // 排行榜：点一个就用它整份换掉当前队列（顺序播放跟着这个榜走，不跟别处）。
+    var mine = charts.filter(function (chart) { return chart.source === musicSource; });
+    if (mine.length) {
+      html += '<div class="charts"><span class="lead">排行榜</span>' +
+        mine.map(function (chart) {
+          return '<button class="chipf' + (chartBusy === chart.id ? " active" : "") +
+            '" data-chart="' + esc(chart.id) + '" data-chart-source="' + esc(chart.source) +
+            '" title="用「' + esc(chart.name) + '」换掉当前队列">' + esc(chart.name) + "</button>";
+        }).join("") +
+        (chartNote ? '<span class="mq-note">' + esc(chartNote) + "</span>" : "") +
+        "</div>";
+    }
+
     html += '<div class="mq">' +
       '<label class="search wide"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>' +
       '<input id="mQuery" type="search" placeholder="搜歌名或歌手，回车搜索…" autocomplete="off" value="' + esc(musicQuery) + '"></label>' +
@@ -916,12 +1103,17 @@
       "</div>";
 
     html += '<div class="now">' +
-      '<div class="art' + (track ? "" : " empty") + '">' + (track ? "♪" : "") + "</div>" +
+      '<button class="art' + (track ? "" : " empty") + '" data-view="player" title="打开正在播放（歌词）">' +
+        (track ? "♪" : "") + "</button>" +
       '<div class="now-main">' +
-        '<div class="now-title">' + esc(track ? (track.name || track.id) : "还没在放") + "</div>" +
+        '<div class="now-title" data-view="player" title="打开正在播放（歌词）">' +
+          esc(track ? (track.name || track.id) : "还没在放") + "</div>" +
         '<div class="now-sub">' + esc(track
           ? (track.singer || "未知歌手") + (track.album ? " · " + track.album : "")
           : "搜一首歌，点一下就放；队列会自己往下走") + "</div>" +
+        (music.queueLabel ? '<div class="now-tags"><span class="tagf">按「' + esc(music.queueLabel) +
+          "」播放 · " + ((music.index + 1) || 1) + " / " + ((music.queue && music.queue.length) || 1) +
+          "</span></div>" : "") +
         '<div class="bar" id="mBar"><div class="bar-fill" id="mFill"></div><div class="bar-knob" id="mKnob"></div></div>' +
         '<div class="times"><span id="mNow">0:00</span><span id="mDur">' + timeText(duration) + "</span></div>" +
       "</div>" +
@@ -931,6 +1123,7 @@
         '<button class="btn ghost icon" data-music="next" title="下一首"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7z"/><path d="M19 5v14"/></svg></button>' +
         '<label class="vol" title="音量"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4H4z"/><path d="M16 9.5a4 4 0 010 5"/></svg>' +
         '<input type="range" id="mVol" min="0" max="100" value="' + (music.volume || 0) + '"></label>' +
+        '<button class="btn ghost tiny" data-view="player" title="看歌词">歌词 ›</button>' +
       "</div>" +
       "</div>";
 
@@ -975,9 +1168,19 @@
         '<span class="lead">我的歌单</span>' +
         savedPlaylists.map(function (row) {
           var on = openPlaylist && openPlaylist.id === row.id;
+          if (renamingId === row.id) {
+            // 改名：就地变成输入框，回车（或 ✓）确认，Esc 放弃。
+            return '<span class="pl-chip renaming">' +
+              '<input class="pl-rename" id="mPlRename" type="text" maxlength="80" spellcheck="false"' +
+                ' value="' + esc(renamingText) + '" placeholder="歌单名字">' +
+              '<button class="pl-del ok" data-sp-rename-ok="1" title="确定">✓</button>' +
+              '<button class="pl-del" data-sp-rename-cancel="1" title="算了">×</button>' +
+              "</span>";
+          }
           return '<span class="pl-chip' + (on ? " on" : "") + '">' +
             '<button class="pl-name" data-sp-open="' + esc(row.id) + '" title="' + esc(row.name) + '">' +
               esc(row.name) + '<em class="n">' + (row.count || 0) + "</em></button>" +
+            '<button class="pl-del" data-sp-edit="' + esc(row.id) + '" title="改名">✎</button>' +
             '<button class="pl-del" data-sp-del="' + esc(row.id) + '" title="从列表里去掉（不动文件）">×</button>' +
             "</span>";
         }).join("") +
@@ -993,7 +1196,7 @@
       : "还没有结果。搜「海阔天空」试试，或者把歌单链接粘到上面。";
 
     html += '<div class="mcols">' +
-      '<section class="mcol"><h3>' + esc(resultTitle) +
+      '<section class="mcol"><h3><span class="mcol-t">' + esc(resultTitle) + "</span>" +
         (resultRows.length ? '<span class="n">' + resultRows.length + "</span>" : "") +
         (openPlaylist ? '<button class="mcol-x" data-pl-close="1" title="收起这个歌单">收起</button>' : "") +
         "</h3>" +
@@ -1002,12 +1205,14 @@
             ? resultRows.map(function (row, i) { return musicRow(row, i, resultList); }).join("")
             : '<div class="mempty">' + esc(resultEmpty) + "</div>") +
         "</div></section>" +
-      '<section class="mcol"><h3>队列' +
-        (music.queue.length ? '<span class="n">' + music.queue.length + "</span>" : "") + "</h3>" +
+      '<section class="mcol"><h3>顺序播放' +
+        (music.queue.length ? '<span class="n">' + music.queue.length + "</span>" : "") +
+        (music.queueLabel ? '<span class="from">来自 ' + esc(music.queueLabel) + "</span>" : "") +
+        "</h3>" +
         '<div class="mlist" id="mQueue">' +
           (music.queue.length
             ? music.queue.map(function (row, i) { return musicRow(row, i, "queue"); }).join("")
-            : '<div class="mempty">放一首歌，搜索结果就变成队列。</div>') +
+            : '<div class="mempty">放一首歌（或点一个排行榜），这份列表就变成顺序播放的队列。</div>') +
         "</div></section>" +
       '<section class="mcol"><h3>我的喜欢' +
         (favorites.length ? '<span class="n">' + favorites.length + "</span>" : "") + "</h3>" +
@@ -1045,8 +1250,25 @@
       };
     }
 
+    // 改名输入框：回车保存、Esc 放弃。Esc 要把事件拦住，不然外面那个「回首页」也会跟着跑。
+    var renameBox = $("mPlRename");
+    if (renameBox) {
+      renameBox.oninput = function () { renamingText = renameBox.value; };
+      renameBox.onkeydown = function (event) {
+        if (event.key === "Enter") { event.preventDefault(); confirmRename(); }
+        else if (event.key === "Escape") { event.stopPropagation(); renamingId = null; renderMusic(); }
+      };
+    }
+
     // 整页刚被重画过：把焦点和光标放回用户刚才待着的那个输入框。
-    if (focusId === "mPlUrl" && plInput) {
+    if (focusId === "mPlRename" && renameBox) {
+      renameBox.focus();
+      try { renameBox.setSelectionRange(caret, caret); } catch (error) { }
+    } else if (renameBox) {
+      // 刚点开改名：光标进去、名字全选，直接打新名字就行。
+      renameBox.focus();
+      try { renameBox.select(); } catch (error) { }
+    } else if (focusId === "mPlUrl" && plInput) {
       plInput.focus();
       try { plInput.setSelectionRange(caret, caret); } catch (error) { }
     } else if (focusId === "mQuery" && input) {
@@ -1098,6 +1320,42 @@
     send({ cmd: "music", action: "playlistUrl", url: link });
   }
 
+  /** 排行榜：整份换队列这件事由内核做，页面只等 musicChart 回来再去播放页。 */
+  function resolveChart(source, id, name) {
+    if (!id) return;
+    chartBusy = id;
+    chartNote = "正在取「" + (name || id) + "」…";
+    renderMusic();
+    log("ui: chart " + source + ":" + id + " " + (name || ""));
+    send({ cmd: "music", action: "chart", source: source, id: id, name: name || "" });
+  }
+
+  /** 歌单改名：只改名字，id 不动（歌单里的歌、正在放的那份都还是它）。 */
+  function confirmRename() {
+    var id = renamingId;
+    if (!id) return;
+    var name = (renamingText || "").trim();
+    if (!name) { toast("歌单名不能是空的", "warn"); return; }
+    savedPlaylists = savedPlaylists.map(function (row) {
+      if (row.id !== id) return row;
+      return { id: row.id, name: name, source: row.source, count: row.count };
+    });
+    if (openPlaylist && openPlaylist.id === id) openPlaylist.name = name;
+    renamingId = null;
+    renamingText = "";
+    renderMusic();
+    send({ cmd: "music", action: "playlistRename", id: id, name: name });
+    log("ui: playlist rename " + id + " -> " + name);
+  }
+
+  /** 点一行时告诉内核「这份列表叫什么」：队列标题和「按 X 播放」都靠它。 */
+  function listLabel(listName) {
+    if (listName === "queue") return S.music.queueLabel || "队列";
+    if (listName === "favs") return "我的喜欢";
+    if (listName === "playlist") return (openPlaylist && openPlaylist.name) || "歌单";
+    return "搜索结果";
+  }
+
   function bindBar() {
     var bar = $("mBar");
     if (!bar) return;
@@ -1136,7 +1394,7 @@
 
   /** Only the bits that move: called on every 1 Hz tick, never re-renders the page. */
   function updateProgress() {
-    if (view !== "music") return;
+    if (view !== "music" && view !== "player") return;
     var fill = $("mFill");
     if (!fill) return;   // some other view is on screen
     var duration = musicDuration();
@@ -1158,6 +1416,7 @@
 
   function applyMusicState(message) {
     var previous = trackKey(S.music.track);
+    var previousIndex = S.music.index;
     S.music = {
       playing: !!message.playing,
       paused: !!message.paused,
@@ -1168,17 +1427,22 @@
       track: message.track || null,
       queue: message.queue || [],
       index: typeof message.index === "number" ? message.index : -1,
-      core: !!message.core
+      core: !!message.core,
+      queueLabel: message.queueLabel || ""
     };
     if (trackKey(S.music.track) !== previous) {
       musicDragging = false;
       log("ui: music track " + trackKey(S.music.track) + " " + (S.music.track ? S.music.track.name : ""));
     }
     if (S.music.core && !musicPlatforms.length && !platformsAsked) askPlatforms();
-    if (!S.music.core) listsAsked = false;        // 边车还没起来：下一次状态推送再问一遍歌单
+    if (!S.music.core) { listsAsked = false; chartsAsked = false; }   // 边车还没起来：下一次状态推送再问一遍
     if (S.music.core && !listsAsked) askLists();
     if (view === "music") renderMusic();
-    else {
+    else if (view === "player") {
+      // 换歌或换了序号要整块重画（封面、标题、「第几首」、心），其余只挪进度条。
+      if (trackKey(S.music.track) !== previous || S.music.index !== previousIndex) renderPlayer();
+      else { updateProgress(); updateLyrics(); }
+    } else {
       updateProgress();
       if (view === "settings") renderContent();   // the music section shows what is playing
     }
@@ -1189,6 +1453,7 @@
     if (tick.durationMs) S.music.durationMs = tick.durationMs;
     S.music.playing = !!tick.playing;
     updateProgress();
+    updateLyrics();
   }
 
   function applyMusicSearch(message) {
@@ -1244,6 +1509,50 @@
     favorites = message.tracks || [];
     log("ui: favorites " + favorites.length);
     if (view === "music") renderMusic();
+    else if (view === "player") paintPlayerHeart();
+  }
+
+  /** 播放页那颗心：收藏状态一变就地改，不整页重画（不然歌词会滚回去）。 */
+  function paintPlayerHeart() {
+    var heart = document.querySelector("[data-fav-now]");
+    if (!heart) return;
+    var on = !!S.music.track && isFavorite(S.music.track);
+    heart.classList.toggle("on", on);
+    heart.title = on ? "从「我的喜欢」里去掉" : "加进「我的喜欢」";
+  }
+
+  function applyMusicCharts(message) {
+    charts = message.charts || [];
+    // 空的只说明边车还没起来：下次进音乐页再问一遍，不然这一排按钮永远不出现。
+    chartsAsked = charts.length > 0;
+    log("ui: charts " + charts.length);
+    if (view === "music") renderMusic();
+  }
+
+  /** 榜单到手：内核已经把队列换成这份榜单并从第一首放起来了，页面直接去播放页。 */
+  function applyMusicChart(message) {
+    chartBusy = null;
+    var chart = message.chart || {};
+    if (message.error) {
+      // 取失败：内核那边已经弹过提示了，这儿只把「正在取…」换成原因。
+      chartNote = "没拿到歌：" + message.error;
+      log("ui: chart failed: " + message.error);
+      if (view === "music") renderMusic();
+      return;
+    }
+    chartNote = "";
+    log("ui: chart \"" + (chart.name || "") + "\" -> " + ((chart.tracks || []).length) + " track(s)");
+    view = "player";
+    renderAll();
+  }
+
+  /** 歌词文档（和桌面那层同一份 LyraDoc）：播放页拿着它按位置高亮。 */
+  function applyLyricDoc(message) {
+    lyricDoc = message.doc || null;
+    lyricShown = -2;
+    var count = (lyricDoc && lyricDoc.lines && lyricDoc.lines.length) || 0;
+    log("ui: lyric doc " + count + " line(s)");
+    if (view === "player") renderPlayer();
   }
 
   // ------------------------------------------------------------------ render
@@ -1252,6 +1561,7 @@
     if (view === "library") renderLibrary();
     else if (view === "playlist") renderPlaylist();
     else if (view === "music") renderMusic();
+    else if (view === "player") renderPlayer();
     else renderSettings();
   }
 
@@ -1341,8 +1651,13 @@
   // ------------------------------------------------------------------ events
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-fav-index],[data-sp-open],[data-sp-del],[data-pl-close]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow]");
     if (!target) return;
+
+    if (target.dataset.chart) {
+      resolveChart(target.dataset.chartSource, target.dataset.chart, target.textContent);
+      return;
+    }
 
     if (target.dataset.view) {
       view = target.dataset.view;
@@ -1350,6 +1665,61 @@
       if (view === "music" && !musicPlatforms.length) askPlatforms();
       if (view === "music") askLists();
       if (view === "settings") send({ cmd: "lx", action: "list" });
+      return;
+    }
+
+    // 手动滚过歌词之后点「回到正在唱的那句」：重新跟着唱。
+    if (target.dataset.lyricFollow) {
+      lyricFollow = true;
+      if (target.classList.contains("lyrics-back")) target.remove();
+      updateLyrics(true);
+      log("ui: lyric follow resumed");
+      return;
+    }
+
+    // 点歌词里的一句：直接跳到那句的时间点。
+    if (target.dataset.line !== undefined) {
+      var lines = lyricsOf();
+      var line = lines[parseInt(target.dataset.line, 10)];
+      if (!line) return;
+      seekMs((Number(line.start) || 0) * 1000);
+      lyricFollow = true;                       // 手点了就说明又想跟着唱了
+      var backTo = document.querySelector(".lyrics-back");
+      if (backTo) backTo.remove();
+      log("ui: seek to line " + target.dataset.line + " @" + Math.round((Number(line.start) || 0) * 1000) + "ms");
+      return;
+    }
+
+    // 正在播放页那颗心：收藏的是「现在放的这一首」。
+    if (target.dataset.favNow) {
+      var nowTrack = S.music.track;
+      if (!nowTrack) return;
+      var dropNow = isFavorite(nowTrack);
+      send({
+        cmd: "music", action: "favoriteToggle",
+        source: nowTrack.source || "", id: nowTrack.id || "",
+        name: nowTrack.name || "", singer: nowTrack.singer || "",
+        album: nowTrack.album || "", durationMs: nowTrack.durationMs || 0,
+        remove: dropNow
+      });
+      log("ui: favorite " + (dropNow ? "remove " : "add ") + trackKey(nowTrack));
+      return;
+    }
+
+    // 歌单改名：✎ 变输入框，✓ / × 收工。
+    if (target.dataset.spEdit) {
+      renamingId = target.dataset.spEdit;
+      renamingText = "";
+      for (var p = 0; p < savedPlaylists.length; p++)
+        if (savedPlaylists[p].id === renamingId) renamingText = savedPlaylists[p].name || "";
+      renderMusic();
+      return;
+    }
+    if (target.dataset.spRenameOk) { confirmRename(); return; }
+    if (target.dataset.spRenameCancel) {
+      renamingId = null;
+      renamingText = "";
+      renderMusic();
       return;
     }
 
@@ -1467,9 +1837,14 @@
     }
 
     if (target.dataset.musicPlay) {
-      var list = listOf(target.dataset.musicList);
-      if (!list || !list.length) return;
-      send({ cmd: "music", action: "play", queue: list, index: parseInt(target.dataset.musicPlay, 10) });
+      var playList = listOf(target.dataset.musicList);
+      if (!playList || !playList.length) return;
+      var at = parseInt(target.dataset.musicPlay, 10);
+      var label = listLabel(target.dataset.musicList);
+      // 这份列表整份送给内核当队列，顺带告诉它「来自哪儿」：顺序播放只在这份里走。
+      send({ cmd: "music", action: "play", queue: playList, index: at, label: label });
+      log("ui: music play " + label + " #" + (at + 1) + " / " + playList.length);
+      openPlayer(playList, at);
       return;
     }
 
@@ -1582,6 +1957,9 @@
       else if (message.type === "musicPlaylist") applyMusicPlaylist(message);
       else if (message.type === "musicPlaylists") applyMusicPlaylists(message);
       else if (message.type === "musicFavorites") applyMusicFavorites(message);
+      else if (message.type === "musicCharts") applyMusicCharts(message);
+      else if (message.type === "musicChart") applyMusicChart(message);
+      else if (message.type === "lyricDoc") applyLyricDoc(message);
       else if (message.type === "lxState") applyLxState(message);
       else if (message.type === "toast") toast(message.text, message.level);
     });

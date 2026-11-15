@@ -30,6 +30,7 @@
 | M12 | 两份教程（壁纸制作 / 歌词动画）+ 可跑示例 | ✅ 2026-11-15 | `docs/wallpaper-guide.md`、`docs/lyric-renderer-guide.md`（都由 `build.cmd` 拷到程序目录 `docs\`）；示例 `docs/samples/minimal-wallpaper/`（四个旋钮全用上）与 `docs/samples/lyric-layer-minimal.js`（逐字弹跳的最小渲染器）、`docs/samples/lyric-sandbox.html`（假内核沙盒，`?layer=&speed=`）。验证：`E:/tools/media-test/m13/docs-samples.mjs` **9/9** —— 示例壁纸在真程序里 `props: tutorial-sample declares 4 properties (hue,speed,stars,mood)`、`--prop hue=320 --prop stars=false` 到页面（`props: page applied {"hue":320,…}`）、`--lyric-shot` 出图；示例渲染器 `lyric: layer …lyric-layer-minimal.js (8398 bytes)` → `lyric: doc 46 lines` → `page renderer penguin.lyric/1` → 桌面截图 `m13/sample-layer.png` 上逐字扫光；沙盒用无头 Edge 跑通（渲染器 `penguin.lyric/1`、回执 3 条、画面有字）。顺手修了音乐页搜索框：输入框原来固定 150px，原生清除按钮停在框中间（`ui/style.css` `.search.wide input { flex: 1 1 auto }`），`m12/searchbox-shot.mjs` 截图确认 |
 | M13 | 大模型写一版歌词动画（面板四格 + 生成并应用） | ✅ 2026-11-15 | 边车 `node --test core/test/` **17/17**（新增 8 项：地址归一化八种写法、去围栏、语法错、四个合同标记、超长歌词截断、真回环请求的 URL/`Bearer`/`model`/`max_tokens`、401 与语法错的可读报错、缺 key/缺模型在联网前就拒绝）；真程序 `E:/tools/media-test/m14/llm-animation.mjs` **26/26** —— 假 OpenAI 接口（回一份带 js 围栏的渲染器）：面板填四格 → `llm: asking fake-model at http://127.0.0.1:…/v1 ref=layer-template.js lyrics=46 lines` → 接口收到 `POST /v1/chat/completions` + `Bearer sk-test` + `model` + `stream:false` + `max_tokens=8000`，user message 里真有歌词文档（60 KB）、参考渲染器全文与「满屏大字」→ `llm: applied E:\penguin-wall2\lyric\ai-lyric-20261115-182718.js (7676 chars, 8397 bytes, 34ms)` → `lyric: renderer -> …ai-lyric-…js` → `lyric: layer …ai-lyric-…js (8397 bytes)` → 面板状态 `已换上 ai-lyric-…js（8.2 KB，0.0 s）`，保存的文件与模型答案逐字节一致（围栏已去掉），**日志里没有 key**；再启动一次 ini 仍指向它，桌面回执 `page drift=0ms`、截图 `m14/ai-layer.png` 真有字；错误路径（接口回 401）→ `llm: failed: 模型接口拒绝了这个 Key（HTTP 401）：invalid api key`、一条文件都没写、面板显示 `没成功：…`。面板截图 `m14/ai-block.png`。回归：core/test 17/17、m13 教程示例 9/9 |
 | M14 | 音乐页：歌单与我的喜欢（+ QQ 换源的实情） | ✅ 2026-11-15 | 边车 `node --test core/test/` **23/23**（新增 6 项：链接解析、酷我明确报错、.lxmc gzip 解码、纯 JSON/裸数组、base64 套 gzip + 垃圾文件、存库带 count）；边车 `E:/tools/media-test/m15/playlists.mjs` **27/27**（真网络）—— QQ 手机上那个歌单链接 → `薛之谦 158 track(s)`（`tx:001Fk1hB2OWZYH`，`songmid`/时长都在）、网易云 → `华语经典100首 99 track(s)`（`/api/playlist/track/all` 已下线，改用 `trackIds` + 分批 `song/detail` 才拿得全）、酷狗 → `周杰伦出道26周年 194 track(s)`（id 就是脚本要的大写 hash）、酷我链接回「导出 .lxmc 再导入」、垃圾链接与空框各一句人话；`.lxmc` 导入附件那份 → `list__name_love` **26** 首（25 tx + 1 kw，`tx_` 前缀已拆掉）；存库 4 份带 count、按 id 打开、未知 id 404、删歌单生效；我的喜欢：加一首 → 1（`source` + 平台 id，直接能当队列）、重复加仍 1、重连还在、删掉回 0。真面板 `m15/playlists.mjs`（同一文件 B 段）**18/18** —— 切音乐页 → `no-side=true sideWidth=0 sideDisplay=none cols=3`（右侧预览真的不占位了）、三块列头（歌单/队列/我的喜欢）+ AI 按钮都在；搜「海阔天空」20 首 → 点第一行 → `music: panel play wy:1357375695 海阔天空 - Beyond (index 0)`；点心 → `favorites: added wy:1357375695`、页面 `favs=1 filled=1`；粘 QQ 链接 → `playlist: "薛之谦" -> 158 track(s)`；导入 .lxmc → `playlist: imported "list__name_love" -> 26 track(s)`、页面 `rows=26 title=list__name_love`、chips=2；点 chip 再打开 → `playlist: open "list__name_love" -> 26 track(s)`；音乐页 AI 按钮可点且**没有 key 时不联网**、ini 里那句 `llm_hint` 没被冲掉。截图 `m15/music-playlists.png`。回归：core/test 23/23、m11 10/10、m13 9/9、m14 26/26、m7 音乐页 16/16、m7 自动下一首 9/9、m12 搜索框正常 |
+| M15 | 正在播放页（歌词）+ 排行榜换队列 + 歌单改名 + 换源只认同一首歌 | ✅ 2026-11-15 | 边车：`core/charts.mjs` 十份榜单（网易云 4 / QQ 3 / 酷狗 3，全部免 key），`/v1/charts`、`/v1/chart`，`POST /v1/playlists {action:rename}`。单测 `node --test core/test/` **27/27**（新增 4 项：榜单目录、名字表、不发请求的两条错误路径、renamePlaylist 只改名）。边车 `E:/tools/media-test/m16/player.mjs` **22/22**（真网络）：热歌榜 200 首、QQ 热歌 100 首（`topinfo.ListName`）、酷狗 TOP500 分页、酷我回人话、改名前后 26 首歌一首没少、空名 400、假 id 404。真面板同文件 **30/30**：点榜单 → `chart: "网易云热歌榜" -> 200 track(s)` → `music: panel play … (index 0 in "网易云热歌榜")`，页面跳「正在播放」`lines=80 on=1`、标签 `按「网易云热歌榜」播放 · 1 / 200`，点第 9 句 `music: panel seek 27270ms`，滚了一下歌词后 `back=true`（不拽回去）→ 点「回到正在唱的那句」`back=false on=yes`；点心 `favorites: added` 且页面那颗心就地变实心（`paintPlayerHeart`，不整页重画）；点「我的喜欢」那一行 → `(index 0 in "我的喜欢")`；✎ → 就地输入框 → Enter → `playlist: renamed … -> "测试改名"`。换源守卫：`SameSong` 只认同名（归一化去掉括号/标点/空格），搜不到就不放，日志 `music: switch source … skipped: 没有同一首歌（…）`；`PlayFromPanel` 收 `label` 并推回 `queueLabel`，队列标题显示「来自 X」。截图 `m16/player.png`、`m16/rename.png`。回归：m7 16/16 & 9/9、m11 10/10、m12 正常、m13 9/9、m14 26/26、m15 27/27 + 18/18 |
 
 ---
 
@@ -251,6 +252,32 @@ E:\penguin-wall2\penguin-wall.exe --tray --no-dialog --music E:\tools\media-test
 **做法**：链接解析在边车（网易云 `api/v6/playlist/detail` + `song/detail` 补全、QQ `fcg_ucc_getcdinfo_byids_cp.fcg`、酷狗 `mobilecdn` 两段式），认 `wy:/tx:/kg:` 短写、手机分享的 `i2.y.qq.com/…playlist.html?id=`、`/ryqq/playlist/`、`kugou.com/yy/special/single/`、`m.kugou.com/plist/list/`；酷我要浏览器 cookie，直接告诉用户去 LX 导出 `.lxmc`。`.lxmc` 就是 gzip 过的 JSON（也认没压缩的 `.json` 和裸数组），文件在面板里读、base64 交给边车解 gzip，`tx_`/`kw_` 前缀拆成 `source` + 平台 id。解析/导入的结果一律先存 sqlite 再回页面，所以「我的歌单」chips 下次启动还在；每行尾巴一颗心，存的是 `source` + 平台 id（不是表的主键），点一下就能当队列放。音乐页进入时先问两条列表，边车还没起来就先空着，等 `musicState.core` 变真再问一遍（`listsAsked` 在 core 关掉时复位）。
 **验收**：见进度表 M14 行（m15 27/27 + 18/18 + core/test 23/23）。
 **注意**：这台机器上 QQ 歌单能列出 158 首，但**取址仍然被上游挡**（脚本后端回 403 人机验证），所以点 QQ 那行会走「换源播放」兜底（ini `auto_switch_source` 默认开，最多换两次，候选顺序 `wy,kw,kg,tx`，日志 `music: switch source tx -> kw:…`）。`SaveLlmConfig` 只在消息真的带 `hint` 键时才写 ini，否则保留原来那句——音乐页那个 AI 按钮只发命令，靠的就是这条。
+
+### M15 · 正在播放页 + 排行榜 + 歌单改名（✅ 2026-11-15）
+
+要做的事（用户的原话分两条）：点歌曲要跳到一个「播放页面」看歌词；歌单要能改名；再加各大平台排行榜按钮，点一下直接换掉队列；
+顺序播放的语义要分清——放歌单 / 我的喜欢时不能串到别处的歌，换源也不能偷偷换成别的歌。
+
+**怎么做**
+
+- **正在播放页**：`ui/app.js` 新增 `player` 视图（`VIEW_META.player`、左栏仍高亮「音乐」、`no-side` 复用）。
+  内核把这首歌的 LyraDoc 直接推页面（`{type:lyricDoc,doc}`，就是桌面那层那份），面板自己按 `t = 位置 + offset`
+  找当前行、自动滚到中间；点一句是 `music.seek`。桌面歌词关掉时面板照样有词（不再受 `lyrics=1` 影响）。
+- **滚动**：整页不再跟着滚——`.player` 是定高一屏，只有 `.lyrics` 自己滚（原来歌词盒子不是滚动容器、又带
+  `overscroll-behavior: contain`，滚轮事件链不到 `.content`，等于滚不动）；用户手动滚过就停止自动居中，
+  底部浮出「回到正在唱的那句」，换歌自动恢复。
+- **排行榜**：`core/charts.mjs` 写死十份榜单 id（这些 id 十年没变过，比多打一次「榜单列表」可靠），网易云的榜单
+  本身就是歌单（复用 `loadNetease`），QQ 走 v8 toplist（`songlist[].data`），酷狗走 mobilecdn `rank/song` 分页 +
+  `rank/list` 找名字。点一个 chip → `{cmd:music,action:chart}` → 内核 `_queue = tracks; _queueLabel = name;`
+  → `PlayAt(0)` → `musicChart` 让页面跳播放页。
+- **顺序播放的语义**：点任何一行都是「把这一整列当队列」，页面多送一个 `label`（`我的喜欢` / 歌单名 / `搜索结果`），
+  内核存进 `_queueLabel` 并在 `musicState` 里推回来；第三列标题写着「来自 X」，auto-next 只在这份列表里走。
+- **换源守卫**：`SameSong()` + `TitleKey()`——归一化（小写、去掉括号/【】内容、去掉标点空格）后必须完全一样，
+  搜不到就不放并弹「取不到地址」（不再「第一个结果就放」）。
+- **歌单改名**：chips 上的 ✎ 就地变输入框（回车 / ✓ 保存、Esc 放弃），`POST /v1/playlists {action:rename}`
+  只 update `name`，id 和歌一首不动（所以六万首的歌单照样按原 id 重开）。
+
+**验收**：见进度表 M15 行（m16 22/22 + 30/30 + core/test 27/27）。
 
 ### M3b · 透明覆盖层实验（✅ 2026-11-15）
 

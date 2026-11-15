@@ -599,6 +599,8 @@ select {
   display: flex; align-items: center; gap: 8px;
 }
 .mcol h3 .n { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); letter-spacing: 0; text-transform: none; color: #b9c4d4; }
+/* 歌单名要按用户起的原样显示：整块 h3 是 uppercase 的 */
+.mcol h3 .mcol-t { text-transform: none; letter-spacing: 0; font-size: 12px; color: #cfd8e5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mlist {
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -642,6 +644,112 @@ select {
 }
 .mcol-x:hover { color: var(--text); }
 .mempty { padding: 18px 14px; font-size: 12.5px; color: var(--muted); }
+
+/* 封面和标题点得动：一下就打开「正在播放」 */
+.now .art { cursor: pointer; font-family: inherit; padding: 0; }
+.now .art:hover { border-color: var(--line-strong); }
+.now-title { cursor: pointer; }
+.now-title:hover { color: var(--accent); }
+
+/* 小圆角标签：平台、「按「X」播放 · n / N」、「已在我的喜欢」 */
+.tagf {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 9px; border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 11px; color: var(--muted);
+  letter-spacing: 0; text-transform: none; white-space: nowrap;
+}
+.tagf.on { color: var(--accent); border-color: rgba(69, 224, 192, 0.45); background: var(--accent-soft); }
+.now-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+
+/* 排行榜：和「我的歌单」同一种 chips，点一个就换掉队列 */
+.charts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.charts .lead { font-size: 11.5px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); }
+.charts .mq-note { margin-left: 4px; }
+
+/* 队列标题下面那句「来自 X」：顺序播放到底在放谁 */
+.mcol h3 .from {
+  min-width: 0; font-size: 10.5px; font-weight: 400;
+  letter-spacing: 0; text-transform: none; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 歌单改名：chip 就地变成输入框 */
+.pl-chip.renaming { padding-left: 4px; }
+.pl-chip .pl-rename {
+  width: 150px; padding: 5px 2px 5px 10px;
+  background: transparent; border: 0; outline: 0;
+  color: var(--text); font-size: 12.5px; font-family: inherit;
+}
+.pl-chip .pl-del.ok:hover { color: var(--accent); }
+
+/* ------------------------------------------------------------------ 正在播放（歌词） */
+
+/* 播放页自己一屏：封面 + 歌词，只有歌词那块滚（整页跟着滚会让滚轮失灵——歌词盒子
+   不是滚动容器，事件又链不到 .content） */
+.player { display: flex; flex-direction: column; gap: 16px; height: 100%; min-height: 0; }
+
+.hero { display: flex; align-items: center; gap: 22px; flex: 0 0 auto; }
+.hero .art.xl {
+  width: 120px; height: 120px; flex: 0 0 auto;
+  border-radius: 18px;
+  display: grid; place-items: center;
+  font-size: 46px; color: rgba(255, 255, 255, 0.35);
+  background: linear-gradient(135deg, rgba(69, 224, 192, 0.28), rgba(90, 162, 255, 0.18));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.hero .art.xl.empty { background: rgba(255, 255, 255, 0.03); }
+.hero-main { flex: 1 1 auto; min-width: 0; }
+.hero-title { font-size: 22px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hero-sub { margin-top: 5px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hero-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.hero .transport { margin-top: 12px; flex-wrap: wrap; }
+
+/* 心：正在播放页那颗大一点的 */
+.transport .fav.big {
+  width: 34px; height: 34px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; cursor: pointer;
+  color: var(--muted);
+}
+.transport .fav.big svg { width: 22px; height: 22px; }
+.transport .fav.big svg path { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.transport .fav.big:hover, .transport .fav.big.on { color: var(--danger); }
+.transport .fav.big.on svg path { fill: currentColor; }
+
+/* 整份歌词：按播放位置高亮当前行，自己滚到中间（position 必须留着，居中靠 offsetTop） */
+.lyrics {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 56px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.lline { padding: 9px 18px; border-radius: 10px; text-align: center; cursor: pointer; color: var(--muted); }
+.lline .lt { font-size: 14px; line-height: 1.5; }
+.lline .lx { margin-top: 3px; font-size: 11.5px; color: rgba(135, 146, 165, 0.75); }
+.lline:hover { background: rgba(255, 255, 255, 0.035); color: #cfd8e5; }
+.lline.on { color: var(--text); }
+.lline.on .lt { font-size: 17px; font-weight: 600; color: var(--accent); }
+.lline.on .lx { color: rgba(69, 224, 192, 0.75); }
+.lyrics-empty { padding: 40px 18px; text-align: center; font-size: 13px; color: var(--muted); }
+
+/* 用户自己滚过歌词之后浮在底部的「回到正在唱的那句」（sticky 跟着可视区走） */
+.lyrics-back {
+  position: sticky; bottom: 10px;
+  display: block; width: fit-content;
+  margin: 10px auto -4px;
+  padding: 6px 14px; border-radius: 999px;
+  border: 1px solid rgba(69, 224, 192, 0.45);
+  background: rgba(15, 18, 24, 0.94);
+  color: var(--accent);
+  font-size: 12px; font-family: inherit; cursor: pointer;
+}
+.lyrics-back:hover { background: var(--accent-soft); }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }

@@ -25,6 +25,7 @@ export function createPlaylists({ store, lookup, log }) {
     saved: () => store.savedPlaylists(),
     tracks: (id) => store.savedPlaylist(id),
     remove: (id) => store.removePlaylist(id),
+    rename: (id, name) => store.renamePlaylist(id, name),
   };
 
   /** 解析出来的东西一律存一份，返回给调用方的也是存下来的那份。 */
@@ -95,7 +96,8 @@ async function resolveLink(link, lookup) {
 
 // ---------------------------------------------------------------- 平台
 
-async function loadNetease(id, lookup) {
+/** 网易云的榜单就是一张歌单，charts.mjs 也走这里。 */
+export async function loadNetease(id, lookup) {
   const body = await getJson('https://music.163.com/api/v6/playlist/detail?id=' + encodeURIComponent(id)
     + '&n=1000&s=0', { referer: 'https://music.163.com/', lookup });
   const playlist = body && body.playlist;
