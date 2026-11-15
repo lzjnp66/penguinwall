@@ -18,6 +18,11 @@
 3. 关掉面板 ≠ 退出：壁纸继续跑，图标在托盘里，双击托盘图标可以叫回面板。
 4. 把图片 / 视频 / HTML 丢进 `E:\penguin-wall2\wallpapers\`，或在设置里「添加文件夹」，再点「重新扫描」。
 
+想自己做壁纸或者自己写歌词动画，看这两份教程（`docs\` 也由 `build.cmd` 一起拷到程序目录）：
+
+- [`docs/wallpaper-guide.md`](docs/wallpaper-guide.md) —— 壁纸制作教程：最小网页壁纸、`project.json` / `wallpaper.json` 字段、参数系统、鼠标、弹窗压过桌面图标、调试手段与常见毛病。
+- [`docs/lyric-renderer-guide.md`](docs/lyric-renderer-guide.md) —— 歌词动画教程：`penguin.lyric/1` 契约、文档结构、时钟怎么用、能画到什么程度（以及「拿不到音频波形」这件事）、`docs\samples\lyric-sandbox.html` 离线调动画。
+
 窗口可以**拖四边/四角缩放**（WebView2 是原生子窗口，四周留了 6px 让边缘可命中），尺寸记在 `penguin-wall.ini` 里，最小 1080×680；启动时会自动收进当前屏幕的可用区域，不会顶到屏幕外。标题栏右上三个按钮是 HTML 画的：最小化、最大化 / 还原、关闭（关闭＝收进托盘，不是退出）。
 
 首次启动会自动建 `wallpapers\`（里面已带四张内置动态壁纸，其中「参数演示 · 极光」演示参数系统）和 `penguin-wall.ini`（记住当前壁纸和各项设置）。

@@ -1,0 +1,294 @@
+# 壁纸制作教程（网页 / 图片 / 视频 / WE 工程）
+
+这份文档写给「想给企鹅壁纸做一张壁纸」的人：从最小的一张网页壁纸，到声明可调参数、响应鼠标、把东西画到桌面图标上面。工程里已经有三张示范壁纸（`wallpapers\参数演示`、`全景视差`、`音频反应粒子`），可以对着抄。
+
+---
+
+## 1. 五分钟：一张最小的网页壁纸
+
+在程序自己的壁纸文件夹里建一个子文件夹：
+
+```
+E:\penguin-wall2\wallpapers\我的壁纸\
+├─ project.json      ← 告诉库「这是个网页壁纸」
+├─ index.html        ← 页面本身
+└─ preview.png       ← 可选，库里的封面（没有的话程序会自己截一张）
+```
+
+`project.json`：
+
+```json
+{
+  "type": "web",
+  "file": "index.html",
+  "title": "我的壁纸",
+  "preview": "preview.png"
+}
+```
+
+`index.html` 里就是一个普通网页，唯一要记住的两条：**body 不要有滚动条**，**用 `100%` 而不是固定像素**（屏幕尺寸由外面决定）。
+
+```html
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;height:100%;background:#0b0d12;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%}</style></head>
+<body><canvas id="c"></canvas>
+<script>
+const ctx = document.getElementById('c').getContext('2d');
+function size() { c.width = innerWidth * devicePixelRatio; c.height = innerHeight * devicePixelRatio;
+                  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0); }
+size(); addEventListener('resize', size);
+(function draw(){ requestAnimationFrame(draw);
+  ctx.fillStyle = '#0b0d12'; ctx.fillRect(0, 0, innerWidth, innerHeight);
+  ctx.fillStyle = '#45e0c0'; ctx.beginPath();
+  ctx.arc(innerWidth/2, innerHeight/2, 120 + 40*Math.sin(performance.now()/700), 0, 6.3); ctx.fill();
+})();
+</script></body></html>
+```
+
+然后打开面板左栏「库」，点一下「重新扫描」（或者重启程序），新的壁纸就出现在库里，点它就用上了。
+
+> 只写了 `index.html` 却没写 `project.json` 的话，这个子文件夹**不会**被扫出来——库只认带清单的文件夹（这是最容易踩的一脚）。想偷懒，也可以把 `.html` 直接丢在 `wallpapers\` 根下，散装文件同样会被扫到。
+
+---
+
+## 2. 壁纸从哪里来
+
+程序扫三个来源，合成一个库：
+
+| 来源 | 位置 | 说明 |
+|---|---|---|
+| 本地 | `E:\penguin-wall2\wallpapers\` | 默认目录，`说明.txt` 也在里面 |
+| 你加的文件夹 | 面板「设置 → 壁纸库 → 添加文件夹」 | 写进 ini 的 `folders=`（分号分隔），可以指向任何目录 |
+| WE 库 | `steamapps\workshop\content\431960`、`projects\myprojects` | 自动找，读它的 `project.json` / 封面 |
+
+每个来源里，下面的东西会被认成壁纸：
+
+1. **带 `project.json` 的子文件夹**（一个工程）；
+2. **散装媒体文件**直接放在这个目录里（`rain.mp4`、`wall.png`、`demo.html`…）；
+3. 如果你「添加文件夹」指的那个目录**本身**就是一个工程（根上有 `project.json`），它也算一张。
+
+支持的扩展名：
+
+| 类型 | 扩展名 | 走哪条路 |
+|---|---|---|
+| 图片 | `.jpg .jpeg .png .bmp .webp .tif .tiff` | WPF 静态画（有桌面歌词时会被包进一个页面，见 3.2） |
+| 视频 | `.mp4 .m4v .webm` | 有桌面歌词时用页面里的 `<video>`；没有时用 WPF `MediaElement` |
+| 视频（其他容器） | `.mkv .avi .mov .wmv` | 只能 WPF `MediaElement`，取决于系统解码器，这种**没有桌面歌词** |
+| 网页 | `.html .htm` | WebView2 |
+
+`project.json` 的字段（就用到这几个）：
+
+| 字段 | 作用 |
+|---|---|
+| `type` | `web` / `video` / `image`；写 `scene` 表示这是 WE 场景工程（不支持，只会拿它的 `preview.gif` 当静态图） |
+| `file` | 主文件，相对工程目录。不写就取目录里第一个能认的媒体文件 |
+| `title` | 库里显示的名字，不写就用文件夹名 |
+| `preview` | 封面图，不写就找 `preview.jpg/png`、`thumb.jpg`、`thumbnail.png`，还找不到就程序自己截 |
+
+---
+
+## 3. 页面跑在什么环境里（全是实测，不是猜）
+
+### 3.1 视口与尺寸
+
+页面铺满一整块屏幕，**视口单位 = 屏幕的 DIP**：1920×1080 的显示器在 125% 缩放下，`innerWidth/innerHeight` 是 1536×864。日志里能看到这一行：
+
+```
+pointer: forwarding mouse to 1920x1080 surface (1536x864 dip)
+```
+
+所以别写死像素，`100%` + 按 `innerWidth/innerHeight` 算。改分辨率、改缩放、换显示器都会重建表面（页面重新加载）。
+
+### 3.2 网页壁纸和「有歌词的图片/视频」是同一种东西
+
+开着桌面歌词时，图片/视频会被包进一个最小的页面（`<video>` / `<img>` 铺满），歌词层才有地方画；关掉歌词，它们才走 WPF 直接画。日志里区分得很清楚：
+
+```
+lyric: mode=inject-page  E:\penguin-wall2\wallpapers\雨窗城市\index.html   ← 网页壁纸，直接把歌词层注进去
+lyric: mode=media-page   video E:\...\Gargantua.mp4                       ← 视频包成页面
+```
+
+对你的网页没有任何影响：注入的是独立的一段 JS，不改你的 DOM。
+
+### 3.3 WebView2 的启动开关
+
+程序给 WebView2 加了这几个参数，做壁纸时可以直接依赖：
+
+```
+--mute-audio                       页面永远静音（声音由程序自己的播放器出）
+--allow-file-access-from-files     页面可以 fetch 同目录的文件（json / txt / 图片路径）
+--autoplay-policy=no-user-gesture-required   视频、音频自动播
+--disable-background-timer-throttling 等三个  页面在后台也不降频
+```
+
+实测：`--allow-file-access-from-files` 下 `fetch('data.json')` 成功；普通浏览器直接双击打开同一个页面会 `Failed to fetch`。所以参数、配置放同目录 JSON 里是可以的，但**自己用浏览器测的时候要带上同样的开关**（Edge：`msedge --allow-file-access-from-files index.html`）。
+
+另外这些是被关掉的：右键菜单、DevTools（`F12`）、缩放（`Ctrl+滚轮`）、浏览器快捷键。页面里没有「刷新」这一说——改文件之后让程序重新建一次表面：
+
+- 面板里换到别的壁纸再换回来；
+- 面板「设置 → 桌面挂载 → 重试挂载」；
+- 或者重启程序。
+
+### 3.4 帧率
+
+「设置 → 渲染 → 帧率上限」**只管 WPF 那条路**（图片、视频、降级渐变）。网页里的 `requestAnimationFrame` 由 Chromium 自己按显示器刷新率跑，不受 24/30/60 那个数字限制。想省电自己限帧：
+
+```js
+let last = 0;
+function draw(t) {
+  requestAnimationFrame(draw);
+  if (t - last < 33) return;      // ≈30 fps
+  last = t;
+  // …
+}
+```
+
+---
+
+## 4. 鼠标
+
+真实光标的位置由内核持续转发进页面，页面里收到的是**一套真实顺序的合成事件**：先 `pointerover/enter`、`pointermove`、`pointerdown`、`pointerup`，再对应的 `mouseover/move/down/up`，最后**一次** `click`（用 PointerEvent 派发，和 Chromium 自己的 `click` 一致）。按下和抬起不在同一个元素上就不算点击。
+
+所以你写常规的 `pointerdown` / `click` 监听就行。三个细节：
+
+- `setPointerCapture` / `releasePointerCapture` 被包了一层 try/catch，页面里调用不会因为合成 id 抛异常。
+- 想轮询而不是监听事件：`window.wallpaperMouse.position()` → `{ x, y, buttons }`（CSS 像素；`buttons` 是 Win32 位掩码：1 左、2 右、4 中）。
+- **页面拿不到键盘输入**：按键不会转发。
+
+### 弹窗要压在桌面图标上面
+
+壁纸窗口在桌面图标那一层下面，页面里弹个 `<dialog>` 会被图标盖住。桥会替你处理：它盯着 DOM，发现页面把「该在上面」的东西亮出来就通知内核，内核把整个表面临时抬到图标之上（这时合成光标停掉，真鼠标直接到页面，按钮能点），页面收起来后再放回去。
+
+判定条件是这三条之一（实测能用）：
+
+| 条件 | 细节 |
+|---|---|
+| `document.fullscreenElement` | 页面进了全屏 |
+| `dialog[open]`、`[aria-modal=true]`、`[role=dialog]`、`[role=alertdialog]` | 且有面积、可见 |
+| `position:fixed` 且 `z-index >= 500` 且面积 ≥ 视口 18% 的普通元素 | 自己搭的模态卡片 |
+
+日志：`web: page wants the top layer for …` / `web: page left the top layer for …`。
+
+---
+
+## 5. 可调参数（面板右边那一列旋钮）
+
+### 5.1 声明
+
+壁纸目录里放一份 `wallpaper.json`（散装 `.html` 的话，名字要写成 `demo.wallpaper.json` 放在它旁边，避免和页面自己要读的 json 撞名）：
+
+```json
+{
+  "properties": [
+    { "key": "hue",   "label": "色相",   "type": "slider", "min": 0, "max": 360, "step": 1, "default": 190 },
+    { "key": "speed", "label": "流速",   "type": "slider", "min": 0, "max": 3, "step": 0.05, "default": 1 },
+    { "key": "stars", "label": "星点",   "type": "toggle", "default": true },
+    { "key": "mood",  "label": "氛围",   "type": "select", "options": ["冷静", "温暖", "霓虹"], "default": "冷静" },
+    { "key": "words", "label": "标题",   "type": "text",   "default": "晚安" }
+  ]
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `key`（或 `id`） | 必填，页面里就按这个名字取值；同一个 key 写两次只有第一个生效 |
+| `label` | 面板上显示的中文名，不写就等于 key |
+| `type` | `slider`（`range`/`number` 同义）、`toggle`（`bool`/`checkbox`）、`select`（`choice`）、`text`，其他都按 `text` |
+| `min` / `max` / `step` | 只对 slider 有意义，默认 0 / 1 / 0.01；`max < min` 会被掰回来 |
+| `default` | 默认值，字符串写法，按类型转 |
+| `options` | 只对 select 有意义 |
+
+### 5.2 页面里怎么读
+
+```js
+window.penguin.get('hue')            // 当前值（还没收到时是 undefined）
+window.penguin.properties            // 全部值的对象，随时可读
+window.penguin.onProperty((key, value) => { … })   // 订阅；订阅时会先把已有的值回调一遍
+addEventListener('penguin:prop', e => e.detail)    // 同样的事，CustomEvent 版本
+```
+
+页面先渲染、参数后到（内核在页面加载完成后才推），所以**默认值要自己写一份**，别指望一开始就有值：
+
+```js
+const value = { hue: 190, speed: 1, stars: true, mood: '冷静', words: '晚安' };
+window.penguin && window.penguin.onProperty((k, v) => { value[k] = v; });
+```
+
+值的类型：slider → `number`（已按 `min..max` 夹过），toggle → `boolean`，select / text → `string`（不在 `options` 里的 select 值会被丢掉，保持旧值）。
+
+完整例子见 `docs/samples/minimal-wallpaper/`（四个旋钮全用上了，拖一下就变色/变速/开关星点）。
+
+### 5.3 值存在哪、怎么调
+
+- 面板上的改动立刻生效，并写进 `E:\penguin-wall2\penguin-wall.ini`：`props_<FNV-1a(id)>=<json>`，下次启动就是这个样子。
+- 调试时想临时盖掉：`penguin-wall.exe --prop hue=25 --prop stars=false`（只影响这一次运行，不写 ini）。
+- 页面收到参数后会自己回一条回执，日志里是 `props: page applied {"values":{…}}`——**测试时靠它确认「值真到了页面」，而不是只看面板**。
+
+---
+
+## 6. 性能清单
+
+- 按 `devicePixelRatio` 设 canvas 尺寸，然后用 `ctx.setTransform(dpr,0,0,dpr,0,0)`；之后所有坐标都写 CSS 像素。
+- 一帧里别创建对象数组（`map`/闭包）——粒子、文本缓存提前建好。
+- 大量静态内容先画进 `OffscreenCanvas` / 另一个 canvas，每帧只 `drawImage`。
+- 文字用 `fillText` 时注意 `shadowBlur` 很贵，能不用就不用（内置歌词层只在扫光那一小段开）。
+- WebGL：`getContext('webgl2')` 拿不到就退 Canvas2D（本机 WebView2 是支持的，示范壁纸「全景视差」就是单个 fragment shader）。
+- 满屏渐变 / 径向渐变每帧新建也会掉帧；能复用就复用，或者用一张预渲染的贴图。
+- 屏幕越大越贵：1920×1080 在 125% 缩放下已经是 2400×1350 的后备缓冲。
+
+卡不卡自己量：`performance.now()` 记每帧间隔，超过 33 ms 的帧算一次掉帧，写进标题或日志都行。
+
+---
+
+## 7. 调试手段
+
+| 手段 | 用途 |
+|---|---|
+| `E:\penguin-wall2\penguin-wall.log` | 程序日志，追加写。看 `library:`、`web:`、`props:`、`lyric:` 这几类行 |
+| 面板「重试挂载」 | 不重启程序，重建所有表面（改完 html 最快的一招） |
+| `penguin-wall.exe --file <index.html>` | 只放这一张，别的都不管 |
+| `--lyric-shot <png>` | **用 DevTools 协议截这一页**（名字是历史遗留，任何网页壁纸都能截）。网页壁纸截图只认它 |
+| `--snapshot <png>` | 截桌面渲染面，只对 WPF 面（图片/视频）有效，网页壁纸抓不到 |
+| `--desktop-shot <png>` | 截整屏，会被别的窗口挡住，一般不用 |
+| `--prop k=v` | 临时改参数，比拖面板快 |
+| 浏览器 + `--allow-file-access-from-files` | 先在没有程序的浏览器里把页面调通（没有 `window.penguin` 时记得留默认值） |
+
+小技巧：`--eval-file` 可以在**面板**里执行一段 JS，配合 `chrome.webview.postMessage({cmd:"log",text:"…"})` 把驱动脚本的每一步写进日志——M9 的参数测试就是这么做的。壁纸页面自己的 `console.log` 看不到（DevTools 是关的），要留证据就写进标题、画到画布上，或者用页面自己上报的方式。
+
+---
+
+## 8. 常见毛病
+
+| 现象 | 原因 / 解法 |
+|---|---|
+| 库里看不到我的壁纸 | 子文件夹没带 `project.json`；或者还没「重新扫描」；或者文件扩展名不在支持列表里 |
+| 页面一片白/黑 | 用相对路径引了别的文件但目录不对；或者脚本报错（页面上没有 DevTools，先在浏览器里跑一遍） |
+| 点击没反应 | 监听的是 `click` 但元素在 `pointerdown` 时已经被换掉；或者你用了 `pointer-events:none`；或者按下和抬起不在同一元素上（拖动不算点击） |
+| 弹窗/卡片被桌面图标盖住 | 用 `<dialog>`（或 `role="dialog"`；或者 `position:fixed` + `z-index ≥ 500` + 面积 ≥ 视口 18%），桥会自动把它抬到图标上面 |
+| 声音不响 | 网页壁纸永远静音（`--mute-audio`），音乐走程序自己的播放器（`--music` / 面板音乐页） |
+| 改了文件没生效 | WebView2 会缓存 `file://` 文档，必须重建表面：换壁纸、重试挂载或重启 |
+| 想 `fetch` 同目录 json 失败 | 你的测试环境没带 `--allow-file-access-from-files`；程序里是带的 |
+| 拖参数没反应 | 先看日志有没有 `props: page applied`。没有 = 页面没拿到；有 = 拿到了但你没接住（`onProperty` 在 `load` 之前订阅才不漏） |
+
+---
+
+## 9. 参考实现
+
+| 壁纸 | 位置 | 能抄什么 |
+|---|---|---|
+| 参数演示 · 极光 | `wallpapers\参数演示\` | `wallpaper.json` 四种类型齐全，页面侧 `penguin.onProperty` 的写法 |
+| 全景视差 | `wallpapers\全景视差\` | WebGL 单 shader 画山脊/水面/月色 + 鼠标视差 + 参数（深度/流速/色相/层数） |
+| 音频反应粒子 | `wallpapers\音频反应粒子\` | 预计算 FFT 频谱做「音频反应」（页面拿不到真实音频，见下一节）、粒子性能取舍 |
+
+> `wallpapers/` 不进 git 仓库（素材不随源码分发），所以换机器时要么把壁纸文件夹一起拷走，要么从部署目录抄回来。
+
+---
+
+## 10. 页面拿不到什么（先知道，省得白写）
+
+- **真实音频**：页面永远静音，也没有频谱/波形接口。「音频反应」只能靠预计算数据（示范壁纸的做法）或从时间推。
+- **键盘输入**：不转发。
+- **多显示器**：一块屏幕一个表面，页面不知道自己在第几块屏。本机单屏，多屏未验证。
+- **窗口/进程能力**：纯网页环境，没有 Node、没有 `require`、不能读写任意文件（`file://` 只能读同目录并 fetch）。

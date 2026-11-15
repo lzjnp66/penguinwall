@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>歌词层沙盒 · 企鹅壁纸</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05070d; overflow: hidden;
+               font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
+  #bg { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud {
+    position: fixed; left: 16px; top: 14px; padding: 10px 14px; border-radius: 10px;
+    background: rgba(10, 14, 22, 0.74); border: 1px solid rgba(255, 255, 255, 0.09);
+    font-size: 12px; line-height: 1.75; color: #93a4bc; pointer-events: none;
+    max-width: 56ch;
+  }
+  #hud b { color: #e9eef7; font-weight: 500; }
+  #hud code { color: #8fe6ff; }
+  #hud .warn { color: #f0b96b; }
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<div id="hud"><b>歌词层沙盒</b> 正在加载…</div>
+<script>
+/* 假内核：在没有企鹅壁纸的情况下调歌词动画。
+ *
+ * 打开方式（查号写在你自己的页面上）：
+ *   lyric-sandbox.html                                    ← 用内置渲染器
+ *   lyric-sandbox.html?layer=../../my-layer.js            ← 用你的渲染器（相对本文件）
+ *   lyric-sandbox.html?layer=...&speed=0.5                ← 时间放慢看细节
+ *
+ * 它做的事和内核一样：装上 `chrome.webview` 的桩 → 每 40 ms 推一条 penguin-clock（25 Hz）
+ * → 页面加载完推一条 penguin-lyric（一份假歌词）→ 收回页面的 penguin-ack。
+ * 所以「在沙盒里能画出来」基本就等于「挂到桌面上能画出来」。
+ */
+(function () {
+  var query = new URLSearchParams(location.search);
+  var layer = query.get('layer') || '../../assets/lyric/lyric-layer.js';
+  var speed = Number(query.get('speed') || 1) || 1;
+
+  var hud = document.getElementById('hud');
+  var listeners = [];
+  var acks = [];
+  var started = performance.now();
+  var positionMs = 0;
+
+  // ---- chrome.webview 桩：两条消息进来，回执出去 -----------------------------
+  window.chrome = window.chrome || {};
+  window.chrome.webview = {
+    addEventListener: function (type, fn) { if (type === 'message') listeners.push(fn); },
+    postMessage: function (text) {
+      var message;
+      try { message = JSON.parse(text); } catch (e) { return; }
+      if (message && message.type === 'penguin-ack') {
+        acks.push(message);
+        if (acks.length > 200) acks.shift();
+      }
+    }
+  };
+
+  function deliver(message) {
+    for (var i = 0; i < listeners.length; i++) {
+      try { listeners[i]({ data: message }); } catch (e) { }
+    }
+  }
+
+  // ---- 假歌词：四行，带翻译和逐字时间 ---------------------------------------
+  function words(text, start, end) {
+    var chars = text.split('');
+    var step = (end - start) / Math.max(1, chars.length);
+    return chars.map(function (ch, i) {
+      return { text: ch, start: start + i * step, end: start + (i + 1) * step };
+    });
+  }
+
+  var lines = [
+    { text: '夜色在窗上慢慢流', start: 0, end: 3.4, translation: 'sandbox line 1' },
+    { text: '键盘敲出一段节奏', start: 3.4, end: 6.8 },
+    { text: '把今天放在这里', start: 6.8, end: 10.2, translation: 'sandbox line 3' },
+    { text: '然后安静地等下一首', start: 10.2, end: 13.6 },
+  ].map(function (line) {
+    return { text: line.text, start: line.start, end: line.end,
+             words: words(line.text, line.start, line.end), translation: line.translation || '' };
+  });
+
+  var doc = { schema: 'lyra.lyric.v1', offsetMs: 0, lines: lines,
+              source: { providerId: 'sandbox', format: 'demo', wordByWord: false } };
+
+  // ---- 时钟：25 Hz，和内核一样的形状 ---------------------------------------
+  setInterval(function () {
+    positionMs += 40 * speed;
+    if (positionMs > 16000) positionMs = 0;        // 循环，方便一遍遍看
+    deliver({ type: 'penguin-clock', positionMs: positionMs, playing: true, durationMs: 16000 });
+  }, 40);
+
+  // ---- 装上渲染器 -----------------------------------------------------------
+  window.addEventListener('load', function () {
+    setTimeout(function () { deliver({ type: 'penguin-lyric', doc: doc }); }, 120);
+
+    var script = document.createElement('script');
+    script.src = layer;
+    script.onerror = function () {
+      hud.innerHTML = '<b class="warn">载不到渲染器</b><br><code>' + layer + '</code><br>' +
+        '检查 ?layer= 的路径（相对本文件），或者直接用默认的 ../../assets/lyric/lyric-layer.js';
+    };
+    script.onload = function () { hud.dataset.layer = layer; };
+    document.body.appendChild(script);
+
+    setInterval(function () {
+      var api = window.penguinLyric;
+      var last = acks[acks.length - 1];
+      hud.innerHTML = '<b>歌词层沙盒</b>　倍速 ' + speed + '<br>' +
+        '渲染器：<code>' + (api ? api.version : '还没装上') + '</code>' +
+        (api && api.hasDoc && api.hasDoc() ? '' : ' <span class="warn">（没拿到文档）</span>') + '<br>' +
+        '文件：<code>' + layer + '</code><br>' +
+        '时钟：' + Math.round(positionMs) + ' ms　行号 ' + (last ? last.index : '—') + '<br>' +
+        '回执：' + acks.length + ' 条' + (last ? '，最近 positionMs=' + Math.round(last.positionMs) : '') +
+        '　<span style="opacity:.6">（内核就靠它量漂移）</span>';
+    }, 400);
+  });
+
+  // ---- 背景：让歌词有东西可叠 ----------------------------------------------
+  (function background() {
+    var canvas = document.getElementById('bg');
+    var ctx = canvas.getContext('2d');
+    var dpr = 1;
+    function size() {
+      dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(innerWidth * dpr);
+      canvas.height = Math.round(innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    size();
+    addEventListener('resize', size);
+
+    var blobs = [
+      { x: 0.24, y: 0.32, r: 0.44, hue: 196 },
+      { x: 0.72, y: 0.64, r: 0.38, hue: 268 },
+      { x: 0.54, y: 0.2, r: 0.3, hue: 174 }
+    ];
+    (function draw() {
+      requestAnimationFrame(draw);
+      var t = performance.now() / 1000;
+      ctx.fillStyle = '#05070d';
+      ctx.fillRect(0, 0, innerWidth, innerHeight);
+      for (var i = 0; i < blobs.length; i++) {
+        var b = blobs[i];
+        var cx = (b.x + Math.sin(t * 0.13 + i) * 0.05) * innerWidth;
+        var cy = (b.y + Math.cos(t * 0.17 + i) * 0.04) * innerHeight;
+        var r = b.r * Math.max(innerWidth, innerHeight);
+        var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+        g.addColorStop(0, 'hsla(' + b.hue + ', 80%, 58%, 0.22)');
+        g.addColorStop(1, 'hsla(' + b.hue + ', 80%, 50%, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, innerWidth, innerHeight);
+      }
+    })();
+  })();
+})();
+</script>
+</body>
+</html>

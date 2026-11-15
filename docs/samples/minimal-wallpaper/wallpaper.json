@@ -1,0 +1,8 @@
+{
+  "properties": [
+    { "key": "hue", "label": "色相", "type": "slider", "min": 0, "max": 360, "step": 1, "default": 190 },
+    { "key": "speed", "label": "光斑流速", "type": "slider", "min": 0, "max": 3, "step": 0.05, "default": 1 },
+    { "key": "stars", "label": "星点", "type": "toggle", "default": true },
+    { "key": "mood", "label": "氛围", "type": "select", "options": ["冷静", "温暖", "霓虹"], "default": "冷静" }
+  ]
+}

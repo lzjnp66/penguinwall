@@ -43,6 +43,9 @@ if exist "%ROOT%ui" (
 
 if exist "%ROOT%README.md" copy /y "%ROOT%README.md" "%ROOT%bin\README.md" >nul
 
+rem Tutorials + samples: they ship next to the program so users can open them without the repo.
+if exist "%ROOT%docs" xcopy /y /q /e "%ROOT%docs\*" "%ROOT%bin\docs\" >nul
+
 if exist "%ROOT%wallpapers" (
   if not exist "%ROOT%bin\wallpapers" mkdir "%ROOT%bin\wallpapers"
   xcopy /y /q /e "%ROOT%wallpapers\*" "%ROOT%bin\wallpapers\" >nul
@@ -77,4 +80,5 @@ if exist "%ROOT%bin\runtimes" xcopy /y /q /e "%ROOT%bin\runtimes\*" "%DEPLOY%\ru
 if exist "%ROOT%bin\wallpapers" xcopy /y /q /e "%ROOT%bin\wallpapers\*" "%DEPLOY%\wallpapers\" >nul
 if exist "%ROOT%bin\assets" xcopy /y /q /e "%ROOT%bin\assets\*" "%DEPLOY%\assets\" >nul
 if exist "%ROOT%bin\core" xcopy /y /q /e "%ROOT%bin\core\*" "%DEPLOY%\core\" >nul
+if exist "%ROOT%bin\docs" xcopy /y /q /e "%ROOT%bin\docs\*" "%DEPLOY%\docs\" >nul
 echo DEPLOYED -^> %DEPLOY%\penguin-wall.exe   (run this one, not the copy in bin\)

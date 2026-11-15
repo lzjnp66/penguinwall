@@ -460,6 +460,8 @@ select {
 .mq { display: flex; align-items: center; gap: 10px; }
 .mq-src { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .search.wide { flex: 0 1 380px; }
+/* 输入框要自己撑满整条：固定 150px 时原生清除按钮会停在框中间，右边留一大片空的 */
+.search.wide input { flex: 1 1 auto; width: auto; min-width: 0; }
 .mq .btn { flex: 0 0 auto; white-space: nowrap; }
 .mq-note {
   flex: 0 1 auto; min-width: 0; margin-left: auto;

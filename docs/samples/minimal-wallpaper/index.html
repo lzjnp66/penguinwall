@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>极简光斑</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05070d; overflow: hidden; }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+/* 教程示例：一只满屏 canvas + 四个可调参数。
+ *
+ * 参数读法有三种，随便用：
+ *   window.penguin.get('hue')              // 当前值，没有桥时是这里的默认值
+ *   window.penguin.onProperty(fn)          // 一有值就回调（含订阅那一刻已有的值）
+ *   addEventListener('penguin:prop', ...)  // CustomEvent，detail = { key, value }
+ * 面板拖一下 → 内核推给你 → 页面立刻重画。
+ */
+(function () {
+  var value = { hue: 190, speed: 1, stars: true, mood: '冷静' };
+  var penguin = window.penguin;
+  var hasBridge = !!(penguin && penguin.onProperty);
+
+  if (hasBridge) {
+    penguin.onProperty(function (key, next) { value[key] = next; });
+  }
+  addEventListener('penguin:prop', function (event) {
+    if (event.detail) value[event.detail.key] = event.detail.value;
+  });
+
+  var canvas = document.getElementById('stage');
+  var ctx = canvas.getContext('2d');
+  var dpr = 1;
+  var blobs = [];
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(innerWidth * dpr);
+    canvas.height = Math.round(innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    blobs = [];
+    for (var i = 0; i < 4; i++) {
+      blobs.push({ x: 0.2 + 0.2 * i, y: 0.3 + 0.12 * i, r: 0.3 + 0.05 * i, offset: i * 1.7 });
+    }
+    if (!hasBridge && window.console) console.log('no bridge: using defaults');
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  var started = performance.now();
+
+  function draw() {
+    requestAnimationFrame(draw);
+    var w = innerWidth, h = innerHeight;
+    var t = (performance.now() - started) / 1000;
+
+    ctx.fillStyle = '#05070d';
+    ctx.fillRect(0, 0, w, h);
+
+    // 氛围只是换配色，色相还是听滑块的
+    var base = Number(value.hue);
+    var warm = value.mood === '温暖', neon = value.mood === '霓虹';
+
+    for (var i = 0; i < blobs.length; i++) {
+      var blob = blobs[i];
+      var drift = t * Number(value.speed) * 0.35 + blob.offset;
+      var cx = (blob.x + Math.sin(drift) * 0.06) * w;
+      var cy = (blob.y + Math.cos(drift * 0.8) * 0.05) * h;
+      var radius = blob.r * Math.max(w, h);
+      var hue = (base + i * 24) % 360;
+      if (warm) hue = (base + 300 + i * 10) % 360;
+      var gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+      gradient.addColorStop(0, 'hsla(' + hue + ',85%,' + (neon ? '66%' : '58%') + ',' + (neon ? 0.42 : 0.28) + ')');
+      gradient.addColorStop(1, 'hsla(' + hue + ',85%,50%,0)');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    if (value.stars) {
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      for (var s = 0; s < 120; s++) {
+        // 固定的伪随机点位：按下标算，不用每帧存数组
+        var sx = ((s * 7919) % 1000) / 1000 * w;
+        var sy = ((s * 104729) % 1000) / 1000 * h;
+        var twinkle = 0.35 + 0.65 * Math.abs(Math.sin(t * 0.9 + s));
+        ctx.globalAlpha = twinkle * 0.8;
+        ctx.fillRect(sx, sy, 2, 2);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
