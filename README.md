@@ -78,6 +78,10 @@ window.addEventListener('penguin:prop', function (e) { ... });  // 或者听事�
 
 **桌面歌词开关**：在**音乐页**（正在播放下面）那条「桌面歌词」上。默认就是开的——放一首歌，歌词自己叠到壁纸底部；关掉之后壁纸页面上不再注入歌词层（ini `lyrics=0`），下次启动还是关着。命令行 `--lyrics` / `--no-lyrics` 是这一次运行的强制开关。
 
+**让大模型写一版动画**：`设置 → 歌词 → AI 写动画`。填一次**接口地址 / 模型 / API Key**（任何 OpenAI 兼容的 `/chat/completions` 都行，`https://api.deepseek.com/v1`、`https://api.openai.com/v1`、本地 ollama 的 `http://127.0.0.1:11434/v1` 都是这个形状），想加风格就写一句「额外要求」，然后按「生成并应用」。发过去的是**这首歌的歌词文档**（最多 120 行）+ **现在生效的那份渲染器全文**（没有自定义过就是 `assets\lyric\layer-template.js`）+ 歌名与那句话，没有别的。
+回来的东西先去掉 ```js 围栏、用 `vm` 编译一次（语法错就整单失败，不会把坏脚本存下来），再查 `penguinLyric` / `penguin-clock` / `penguin-ack` / `penguin-lyric` 四个合同标记（缺了只提示，照样给你看），然后存成 `lyric\ai-lyric-YYYYMMDD-HHMMSS.js` 并**立刻换上**——跟「选择文件…」走的是同一条路（写 ini `lyric_layer=` + 重建表面），所以不满意可以直接再点一次，旧文件都留着，随时能在「歌词渲染器」里选回去。
+Key 明文写在 `penguin-wall.ini` 的 `llm_key=`，**不进日志、不回传给面板**（面板只知道「有没有」，输入框留空就是不改）。其它可调项也在 ini：`llm_base`、`llm_model`、`llm_hint`、`llm_tokens`（默认 8000）、`llm_temperature100`（默认 80 = 0.8）、`llm_timeout`（秒，默认 180）。请求由边车发出去（node 的 fetch），面板是 `file://` 页面，不碰 CORS、也不该拿着 key。
+
 托盘菜单：**音乐**（当前曲名 / 播放·暂停 / 上一首 / 下一首）/ 暂停·继续渲染 / 下一张 / 打开壁纸文件夹 / 退出。左键或双击图标叫回面板；菜单每次打开前都会按正在放的东西刷新一遍标签。
 
 **媒体键**：默认由企鹅壁纸接管键盘上的播放/暂停、上一首、下一首（`RegisterHotKey`，面板关着也有效，正好配托盘）。这是**独占**的——接管期间网易云、Spotify 之类拿不到这几个键，所以「设置 → 音乐 → 媒体键控制音乐」可以关掉，关掉即刻把键还给系统（写回 ini 的 `media_keys=0`）；`--no-media-keys` 是同一件事的临时开关。
@@ -157,7 +161,7 @@ penguin-wall2/
     Core.cs              Node 边车守护：拉起、1 Hz 探活、退避重启、退出清理
   core/                  Node 边车（只用内置模块，不需要 npm install）
     index.mjs            启动、写连接文件、优雅退出
-    api.mjs              /v1/health /v1/now /v1/tracks /proxy /fallback /v1/lx/* /v1/lyric，token 校验 + CORS
+    api.mjs              /v1/health /v1/now /v1/tracks /proxy /fallback /v1/lx/* /v1/lyric /v1/llm/animation，token 校验 + CORS
     store.mjs            node:sqlite 建库（track / playlist / lyric / state）
     lyric.mjs            LRC / 增强 LRC / WebVTT / QQ 逐字 → 统一的 LyricDoc（逐行源自动合成逐字）
     proxy.mjs            给 MediaPlayer 的流代理：Range/206、UA/Referer、上游不认 Range 自己切片
@@ -166,6 +170,7 @@ penguin-wall2/
     lx-host.mjs          沙箱：vm 里只给 lx API + 少量标准对象，没有 require/process/fetch/fs
     resolve.mjs          DNS：先问系统，答案是 0.0.0.0/:: 才走 DoH（只换地址，SNI 不变），IPv4 优先
     lyric-api.mjs        音源自己不给词时问平台接口（网易/QQ，无需 key），结果进同一条解析+缓存
+    llm.mjs              大模型那一步：拼提示词（歌词 + 参考渲染器）、OpenAI 兼容 fetch、去围栏、语法检查
   assets/lyric/
     lyric-layer.js       内置歌词层：居中扫光、上一行/翻译行
     layer-template.js    自定义渲染器模板：复制一份改，用 --lyric-layer 指过去
@@ -184,6 +189,8 @@ penguin-wall2/
              {cmd:settings...} {cmd:playlist,enabled,shuffle,interval,ids[]}
              {cmd:rescan} {cmd:retryAttach} {cmd:addFolder} {cmd:openFolder,path}
              {cmd:music,action,...} 搜索 / 播放 / 暂停 / 上一首 / 下一首 / 拖进度 / 音量 / 平台列表
+             {cmd:llmConfig,base,model,key,hint} 存「AI 写动画」那四格（key 空 = 不改）
+             {cmd:lyricAi,base,model,key,hint,songName,songSinger} 存完就发给大模型
              {cmd:drag} {cmd:minimize} {cmd:maximize} {cmd:close} {cmd:quit}
 后端 → 前端  {type:state,...}  全量状态（库 / 当前 / 播放列表 / 设置 / 状态 / 音乐）
              {type:status,...} 渲染状态（每 1 秒内的变化才推）
@@ -218,7 +225,7 @@ penguin-wall2/
 
 **DNS 出口**：本机把 `yy.zddyr.top`（星海后端）解析成 `0.0.0.0`，但那个地址本身是通的——所以 `core/resolve.mjs` 先问系统，只有答案全是黑洞（或没有答案）时才用 DNS-over-HTTPS 再问一次（默认 `dns.alidns.com`，可用 ini 的 `dns_doh=`（或环境变量 `PENGUIN_DOH`）换，直接跑边车时是 `--doh`），**只换地址，TLS 的 hostname 不变**，只污染 DNS 的过滤拦不住。/v1/health 的 `dns` 字段能看 `dohLookups` 次数。顺手把 IPv4 排在前面：这台机器去某些 CDN 的 IPv6 是不通的，代理超时就出在这里。ffmpeg 转码那条路不自己解析域名，直接走回环代理。
 
-对外路由：`/v1/search?source=&q=&limit=` 搜歌（音源脚本不做搜索，这一层直接问平台，回的是能直接喂 `--music-lx` 的 id；`source` 默认 `wy`，可选 `wy` 网易云 / `tx` QQ 音乐 / `kg` 酷狗 / `kw` 酷我 / `mg` 咪咕），`/v1/search?platforms=1` 只要平台列表（`[{source,label}]`，面板的选择器就靠它），`/v1/lx/sources` 看加载了哪些脚本和它们支持的平台，`/v1/lx/url?source=&id=[&quality=]`、`/v1/lx/lyric`、`/v1/lx/pic` 拿地址/歌词/封面；脚本还没报到（比如刚启动）时回 404 + `pending: true`，内核会等到 20 秒。命令行用 `--music-lx wy:347230:320k` 直接出声，音源与 ID 就是 LX 里那份脚本能认的值。取址时同一个 id 会在 `id`/`songmid`/`hash` 三个字段里各给一份——脚本按 `hash ?? songmid ?? id` 取值，酷狗只认 `hash`。
+对外路由：`/v1/search?source=&q=&limit=` 搜歌（音源脚本不做搜索，这一层直接问平台，回的是能直接喂 `--music-lx` 的 id；`source` 默认 `wy`，可选 `wy` 网易云 / `tx` QQ 音乐 / `kg` 酷狗 / `kw` 酷我 / `mg` 咪咕），`/v1/search?platforms=1` 只要平台列表（`[{source,label}]`，面板的选择器就靠它），`/v1/lx/sources` 看加载了哪些脚本和它们支持的平台，`/v1/lx/url?source=&id=[&quality=]`、`/v1/lx/lyric`、`/v1/lx/pic` 拿地址/歌词/封面；脚本还没报到（比如刚启动）时回 404 + `pending: true`，内核会等到 20 秒。`POST /v1/llm/animation` 是大模型那一步：收 `{base,key,model,lyrics,reference,hint,…}`，回 `{script,warnings,usage,ms}`，key 只在这次回环请求里出现，不落日志。命令行用 `--music-lx wy:347230:320k` 直接出声，音源与 ID 就是 LX 里那份脚本能认的值。取址时同一个 id 会在 `id`/`songmid`/`hash` 三个字段里各给一份——脚本按 `hash ?? songmid ?? id` 取值，酷狗只认 `hash`。
 
 一个实情：本机装的「星海音乐源 v3.2.18」能正常加载（`sources=wy,tx,kg,kw,mg,qs`），但它自己的后端 `yy.zddyr.top` 在这台机器上被 DNS 挡了（解析到 `0.0.0.0`，按 IP 直连也超时），所以它现在对任何请求都回自己的那句「获取服务器令牌失败，请检查网络后重试」——日志里原样带着这句，说明脚本在沙箱里没问题，缺的是网络。修好 DNS/代理，或换一支不依赖自家服务器的脚本，代码不用改。
 
@@ -300,6 +307,7 @@ build.cmd
 | 播放列表到点换图 | 间隔 30 秒跑 42 秒：`20:11:33 playlist: rotating to gargantua...` → `engine: apply ...Gargantua_BGM.mp4` |
 | 面板上换音源 / 换歌词动画 | `E:/tools/media-test/m10/run.mjs` **37/37**：装真脚本（v3.2.19）→ `lx: 星海音乐源 ready, sources=wy,tx,kg,kw,mg,qs` → 面板 `● 运行中`；停用/启用只改文件名、移除只挪进 `lx\removed`；歌词渲染器在 内置 → 自定义 → 内置 → 模板 之间切换，页面回执依次 `penguin.lyric/1 → /1+my → /1 → /1+my`；音乐页「桌面歌词」开关关掉 → `lyric: desktop lyrics off (panel)`、打开 → 重新注入并回执 renderer，ini 落 `lyrics=1`；`lx`/`lyric`/`data` 全在程序文件夹里，`%LOCALAPPDATA%\penguin-wall` 不再出现。截图 `m10/settings-sources.png`、`m10/music-lyric.png` |
 | 放一首歌桌面就有歌词 | `E:/tools/media-test/m11/lyrics-on.mjs` **10/10**：真网络真脚本 `--music-lx wy:347230:320k`（**不加 `--lyrics`**）→ `lyric: asking wy:347230` → `lyric: doc 46 lines, 642 words, format=lrc` → 页面回执 `penguin.lyric/1`，`--lyric-shot` 抓到的画面上真的有两行歌词（`m11/default-on.png`）；加 `--no-lyrics` 同一首歌照放，日志里一条 `lyric:` 都没有 |
+| 让大模型写一版歌词动画 | `E:/tools/media-test/m14/llm-animation.mjs` **26/26**（假 OpenAI 接口，真程序真边车）：面板填四格 → `llm: asking fake-model at http://127.0.0.1:…/v1 ref=layer-template.js lyrics=46 lines` → 接口收到 `POST /v1/chat/completions` + `Bearer` + `stream:false` + `max_tokens=8000`，提示词里真有歌词文档、参考渲染器全文和「满屏大字」→ `llm: applied E:\penguin-wall2\lyric\ai-lyric-…js (8397 bytes)` → `lyric: renderer -> …` → `lyric: layer …ai-lyric-…js`，面板状态 `已换上 ai-lyric-…js（8.2 KB，0.0 s）`，存下来的文件就是模型答案（围栏已去）、**日志里没有 key**；再启动一次 ini 仍指向它、桌面回执 `page drift=0ms`（`m14/ai-layer.png`）；接口回 401 时只留一行 `llm: failed: 模型接口拒绝了这个 Key（HTTP 401）`、一个文件都不写。面板截图 `m14/ai-block.png`；单测 `node --test core/test/` **17/17** |
 | 失败有话说 | `SetParent` 返回 5 时按进程完整性级别给出「程序在低完整性目录里」这类可执行建议，并每 5 秒自动重试 |
 
 **没验证的**：托盘菜单用鼠标逐项点击（M8 只验到「菜单建起来、标签跟着换、动作走的是同一条命令」，点击本身是 WinForms 的事）、开机自启重启后的实际表现、多显示器（本机单屏）、4K 屏下的长时间稳定性、WE `scene` 类型（不支持）。

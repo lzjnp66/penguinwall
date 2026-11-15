@@ -36,6 +36,12 @@ namespace PenguinWall
         private Hotkeys _hotkeys;
         private System.Windows.Interop.HwndSource _hotkeySource;
 
+        // 「AI 写动画」：一次只跑一单，状态就一行字，推回页面。
+        private bool _llmBusy;
+        private string _llmStatus = "";
+        private const string LlmBaseDefault = "https://api.deepseek.com/v1";
+        private const string LlmModelDefault = "deepseek-chat";
+
         /// <summary>Width of the invisible grip left around the WebView2 for edge resizing.</summary>
         private const int Grip = 6;
 
@@ -410,6 +416,14 @@ namespace PenguinWall
 
                 case "lyricTemplate":
                     NewLyricLayerFromTemplate();
+                    break;
+
+                case "llmConfig":
+                    SaveLlmConfig(message, false);
+                    break;
+
+                case "lyricAi":
+                    SaveLlmConfig(message, true);
                     break;
 
                 case "openFolder":
@@ -1162,7 +1176,214 @@ namespace PenguinWall
             lyric["builtIn"] = Lyrics.BuiltInPath();
             lyric["template"] = File.Exists(Lyrics.TemplatePath());
             lyric["folder"] = LyricFolder();
+            lyric["ai"] = LlmPayload();
             return lyric;
+        }
+
+        // ---------------------------------------------------------------- AI 写动画
+
+        /// <summary>
+        /// 面板要的四行配置 + 一行状态。key 只报「有没有」，永远不回明码：页面是一个
+        /// file:// 的网页，没有理由让它拿着 key。
+        /// </summary>
+        private Dictionary<string, object> LlmPayload()
+        {
+            string key = _engine.Config.Get("llm_key", "") ?? "";
+            Dictionary<string, object> ai = new Dictionary<string, object>();
+            ai["base"] = _engine.Config.Get("llm_base", LlmBaseDefault);
+            ai["model"] = _engine.Config.Get("llm_model", LlmModelDefault);
+            ai["keySet"] = key.Length > 0;
+            ai["hint"] = _engine.Config.Get("llm_hint", "");
+            ai["busy"] = _llmBusy;
+            ai["status"] = _llmStatus;
+            ai["lastFile"] = _engine.Config.Get("llm_last", "");
+            ai["folder"] = LyricFolder();
+            return ai;
+        }
+
+        /// <summary>四格设置先落盘（空 key 表示"不改"），再看这次是不是顺手要生成。</summary>
+        private void SaveLlmConfig(Dictionary<string, object> message, bool generate)
+        {
+            string baseUrl = (Str(message, "base") ?? "").Trim();
+            string model = (Str(message, "model") ?? "").Trim();
+            string key = (Str(message, "key") ?? "").Trim();
+            string hint = (Str(message, "hint") ?? "").Trim();
+
+            if (baseUrl.Length > 0) _engine.Config.Set("llm_base", baseUrl);
+            if (model.Length > 0) _engine.Config.Set("llm_model", model);
+            if (key.Length > 0) _engine.Config.Set("llm_key", key);
+            _engine.Config.Set("llm_hint", hint);
+            _engine.Config.Save();
+
+            SendState();
+            if (generate) GenerateLyricAnimation(Str(message, "songName"), Str(message, "songSinger"));
+        }
+
+        /// <summary>
+        /// 把「这首歌的歌词 + 现在这份渲染器 + 一句话要求」交给边车，让模型写一版新的。
+        /// 回来的脚本另存成带时间戳的文件（不覆盖旧的），然后照常 SetLyricLayer 换上。
+        /// </summary>
+        private void GenerateLyricAnimation(string songName, string songSinger)
+        {
+            if (_llmBusy)
+            {
+                Toast("上一版还在写，等它回来", "info");
+                return;
+            }
+
+            string key = _engine.Config.Get("llm_key", "") ?? "";
+            string baseUrl = _engine.Config.Get("llm_base", LlmBaseDefault) ?? LlmBaseDefault;
+            string model = _engine.Config.Get("llm_model", LlmModelDefault) ?? LlmModelDefault;
+            if (key.Length == 0)
+            {
+                Toast("先填 API Key（存在 ini 里，不进日志，也不回页面）", "warn");
+                return;
+            }
+            if (_engine.Core == null || !_engine.Core.Ready)
+            {
+                Toast("边车没在跑（要 node.exe）：模型调用是边车发出去的", "warn");
+                return;
+            }
+
+            Dictionary<string, object> doc = _engine.LyricDoc;
+            int lines = LineCount(doc);
+            if (lines == 0)
+            {
+                Toast("还没有歌词：先在音乐页放一首歌，再来让它写动画", "warn");
+                return;
+            }
+
+            // 参考脚本：现在生效的那份（模型可以照着改）；没有自己的就用带注释的模板。
+            string layer = _engine.Config.Get("lyric_layer", "") ?? "";
+            string referencePath = Lyrics.Resolve(layer);
+            if (string.IsNullOrEmpty(referencePath) || !File.Exists(referencePath))
+                referencePath = File.Exists(Lyrics.TemplatePath()) ? Lyrics.TemplatePath() : Lyrics.BuiltInPath();
+
+            string reference = "";
+            try { reference = File.ReadAllText(referencePath); }
+            catch (Exception ex) { Log.Write("llm: cannot read " + referencePath + ": " + ex.Message); }
+            if (reference.Length == 0)
+            {
+                Toast("读不到参考渲染器：" + referencePath, "warn");
+                return;
+            }
+
+            Dictionary<string, object> song = new Dictionary<string, object>();
+            song["name"] = songName;
+            song["singer"] = songSinger;
+
+            Dictionary<string, object> request = new Dictionary<string, object>();
+            request["base"] = baseUrl;
+            request["key"] = key;
+            request["model"] = model;
+            request["hint"] = _engine.Config.Get("llm_hint", "");
+            request["song"] = song;
+            request["lyrics"] = doc;
+            request["reference"] = reference;
+            request["referenceName"] = Path.GetFileName(referencePath);
+            request["maxTokens"] = _engine.Config.GetInt("llm_tokens", 8000);
+            request["temperature"] = _engine.Config.GetInt("llm_temperature100", 80) / 100.0;
+            request["timeoutMs"] = _engine.Config.GetInt("llm_timeout", 180) * 1000;
+
+            _llmBusy = true;
+            _llmStatus = "正在生成…（" + model + "，一般 20–90 秒）";
+            Log.Write("llm: asking " + model + " at " + baseUrl + " ref=" + Path.GetFileName(referencePath)
+                      + " lyrics=" + lines + " lines");
+            SendState();
+            Toast("已发给 " + model + "，写回来会自动保存并换上", "info");
+
+            _engine.Core.GenerateAnimation(request, delegate(Dictionary<string, object> result, string error)
+            {
+                // The sidecar answers on a pool thread; the panel lives on the UI thread.
+                Dispatcher.BeginInvoke(new Action(delegate { OnAnimationResult(result, error, model); }));
+            });
+        }
+
+        /// <summary>边车回来了：成功就存文件、换渲染器、把状态推回页面；失败就只留一行原因。</summary>
+        private void OnAnimationResult(Dictionary<string, object> result, string error, string model)
+        {
+            _llmBusy = false;
+
+            if (error != null)
+            {
+                _llmStatus = "没成功：" + error;
+                Log.Write("llm: failed: " + error);
+                Toast(_llmStatus, "warn");
+                SendState();
+                return;
+            }
+
+            string script = Str(result, "script");
+            if (string.IsNullOrEmpty(script))
+            {
+                _llmStatus = "没成功：边车没有给出脚本";
+                Log.Write("llm: empty script");
+                Toast(_llmStatus, "warn");
+                SendState();
+                return;
+            }
+
+            List<string> warnings = BuildWarnings(result);
+            int ms = Int(result, "ms");
+
+            string folder = LyricFolder();
+            string file = Path.Combine(folder, "ai-lyric-"
+                + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".js");
+            try
+            {
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(file, script, new System.Text.UTF8Encoding(false));
+            }
+            catch (Exception ex)
+            {
+                _llmStatus = "写不了 " + file + "：" + ex.Message;
+                Log.Write("llm: cannot write " + file + ": " + ex.Message);
+                Toast(_llmStatus, "warn");
+                SendState();
+                return;
+            }
+
+            long bytes = new FileInfo(file).Length;
+            _engine.Config.Set("llm_last", file);
+            _engine.Config.Save();
+            _engine.SetLyricLayer(file);      // 写 ini lyric_layer= + 立刻重建表面，页面马上换脚本
+
+            _llmStatus = "已换上 " + Path.GetFileName(file) + "（"
+                         + (bytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture) + " KB，"
+                         + (ms / 1000.0).ToString("F1", CultureInfo.InvariantCulture) + " s）";
+            Log.Write("llm: applied " + file + " (" + script.Length + " chars, " + bytes + " bytes, "
+                      + ms + "ms, model=" + model + ")");
+            if (warnings.Count > 0) Log.Write("llm: warnings " + string.Join("; ", warnings.ToArray()));
+
+            Toast(warnings.Count > 0 ? _llmStatus + "；" + warnings[0] : _llmStatus,
+                warnings.Count > 0 ? "warn" : "info");
+            if (!string.IsNullOrEmpty(_options.LyricLayer))
+                Toast("注意：这次是命令行 --lyric-layer 指定的渲染器，面板换上的要下次启动才生效", "warn");
+            SendState();
+        }
+
+        private static int LineCount(Dictionary<string, object> doc)
+        {
+            object raw;
+            if (doc == null || !doc.TryGetValue("lines", out raw) || raw == null) return 0;
+            System.Collections.IList list = raw as System.Collections.IList;
+            return list == null ? 0 : list.Count;
+        }
+
+        private static List<string> BuildWarnings(Dictionary<string, object> result)
+        {
+            List<string> warnings = new List<string>();
+            object raw;
+            if (result == null || !result.TryGetValue("warnings", out raw) || raw == null) return warnings;
+            if (raw is string) { warnings.Add((string)raw); return warnings; }
+            System.Collections.IEnumerable sequence = raw as System.Collections.IEnumerable;
+            if (sequence == null) return warnings;
+            foreach (object entry in sequence)
+            {
+                string text = Convert.ToString(entry, CultureInfo.InvariantCulture);
+                if (!string.IsNullOrEmpty(text)) warnings.Add(text);
+            }
+            return warnings;
         }
 
         /// <summary>Chooses the renderer file; a given `path` skips the dialog (tests).</summary>

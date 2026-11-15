@@ -29,6 +29,8 @@ namespace PenguinWall
         private const int LxReadySeconds = 20;
         /// <summary>The sidecar itself gives an ask 25 s; this has to outlast that.</summary>
         private const int LxTimeoutMs = 32000;
+        /// <summary>Writing a script takes a model a while; the sidecar cuts itself off at 180 s.</summary>
+        private const int AnimationTimeoutMs = 240000;
 
         private readonly Settings _config;
         private readonly Thread _thread;
@@ -513,6 +515,43 @@ namespace PenguinWall
         }
 
         /// <summary>
+        /// 让边车去问一次大模型：歌词 + 参考渲染器进，一版新脚本出。走边车而不是面板，
+        /// 是因为模型接口不给 CORS 的多，key 也不该落在页面里。回调在池线程上。
+        /// </summary>
+        public void GenerateAnimation(Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
+        {
+            string payload = _json.Serialize(request);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string error = null;
+                Dictionary<string, object> result = null;
+                string body;
+                // Longer than the sidecar's own 180 s, so a model that answers late still arrives.
+                int status = Post("/v1/llm/animation", payload, AnimationTimeoutMs, out body);
+                if (status == 200)
+                {
+                    result = Json(body);
+                    if (result == null) error = "边车回来的不是 JSON";
+                }
+                else if (status == 0)
+                {
+                    error = "边车没有响应（" + _status + "）";
+                }
+                else
+                {
+                    Dictionary<string, object> json = Json(body);
+                    error = Field(json, "error") ?? ("边车返回 " + status);
+                }
+
+                if (done != null)
+                {
+                    try { done(result, error); }
+                    catch (Exception ex) { Log.Write("core: animation callback failed: " + ex.Message); }
+                }
+            });
+        }
+
+        /// <summary>
         /// A GET that understands the sidecar's "not yet" answer: a 404 with pending=true means a
         /// script has not announced its sources, so ask again until the deadline.
         /// </summary>
@@ -592,6 +631,57 @@ namespace PenguinWall
             catch (WebException ex)
             {
                 // An error answer still carries the sidecar's own JSON - that text is the message.
+                HttpWebResponse response = ex.Response as HttpWebResponse;
+                if (response == null) return 0;
+                try
+                {
+                    body = ReadBody(response);
+                    return (int)response.StatusCode;
+                }
+                catch (Exception)
+                {
+                    return 0;
+                }
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+
+        /// <summary>POST JSON to the sidecar; same contract as Get (status, or 0 for "no answer").</summary>
+        private int Post(string path, string json, int timeoutMs, out string body)
+        {
+            body = null;
+            int port = _port;
+            string token = _token;
+            if (port <= 0 || string.IsNullOrEmpty(token)) return 0;
+            try
+            {
+                string url = "http://127.0.0.1:" + port + path
+                             + (path.IndexOf('?') >= 0 ? "&" : "?")
+                             + "token=" + Uri.EscapeDataString(token);
+                byte[] bytes = Encoding.UTF8.GetBytes(json ?? "{}");
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+                request.Method = "POST";
+                request.Proxy = null;
+                request.Timeout = timeoutMs;
+                request.ReadWriteTimeout = timeoutMs;
+                request.KeepAlive = false;
+                request.ContentType = "application/json; charset=utf-8";
+                request.ContentLength = bytes.Length;
+                using (Stream stream = request.GetRequestStream())
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                }
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                {
+                    body = ReadBody(response);
+                    return (int)response.StatusCode;
+                }
+            }
+            catch (WebException ex)
+            {
                 HttpWebResponse response = ex.Response as HttpWebResponse;
                 if (response == null) return 0;
                 try

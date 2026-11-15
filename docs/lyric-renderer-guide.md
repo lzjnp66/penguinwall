@@ -252,6 +252,34 @@ lyric: page renderer penguin.lyric/1+my for file:///E:/penguin-wall2/wallpapers/
 
 ---
 
+## 6b. 让大模型先写一版（不想自己写就从这里起步）
+
+面板 `设置 → 歌词 → AI 写动画`，四格 + 一个「生成并应用」：
+
+| 格子 | 填什么 |
+|---|---|
+| 接口 | 任何 OpenAI 兼容的 `/chat/completions`：`https://api.deepseek.com/v1`、`https://api.openai.com/v1`、本地 ollama 的 `http://127.0.0.1:11434/v1`。不带 `/v1`、带 `/v1`、直接写到 `/chat/completions` 都认 |
+| 模型 | 那个接口要求的名字，默认 `deepseek-chat` |
+| API Key | 只存进 `penguin-wall.ini` 的 `llm_key=`，**不进日志、不回传给页面**；留空表示「不改」 |
+| 额外要求 | 一句话，例：`满屏大字 + 霓虹扫光，安静的段落静止`。空着就交给模型自由发挥 |
+
+按下去之后发生的事：先把**这首歌的歌词文档**（最多 120 行）、**现在生效的那份渲染器全文**（没自定义过就是 `assets\lyric\layer-template.js`）、歌名和那句话一起发给边车 → 边车 `POST <接口>/v1/chat/completions`（非流式，`max_tokens` 8000，180 秒超时）→ 回来的内容去掉 ```js 围栏 → `vm` 编译一次（语法错就整单失败）→ 查 `penguinLyric`/`penguin-clock`/`penguin-ack`/`penguin-lyric` 四个合同标记（缺了只是 warning）→ 存成 `lyric\ai-lyric-YYYYMMDD-HHMMSS.js` → 写上 `lyric_layer=` 并立刻重建表面。
+
+想让它更像你想要的样子：**先把自己的渲染器选成当前**，模型就是「照着这份改」；不满意再点一次，每次都是新文件，旧的一个不删，随时能在「歌词渲染器」里选回去。日志对照：
+
+```
+llm: asking deepseek-chat at https://api.deepseek.com/v1 ref=layer-template.js lyrics=46 lines
+llm: applied E:\penguin-wall2\lyric\ai-lyric-20261115-183012.js (9321 chars, 10112 bytes, 28140ms, model=deepseek-chat)
+lyric: layer E:\penguin-wall2\lyric\ai-lyric-20261115-183012.js (10112 bytes, 18:30:12)
+lyric: page renderer penguin.lyric/1 for file:///…
+```
+
+失败了就一行 `llm: failed: …`（Key 不对是 `模型接口拒绝了这个 Key（HTTP 401）`，脚本有问题只会是 `语法错误`，不会留下坏文件）。ini 里另有 `llm_tokens`（默认 8000）、`llm_temperature100`（默认 80 = 0.8）、`llm_timeout`（秒，默认 180）。
+
+> 模型给的是**起点**不是终点：它写的通常是「能跑、够看」，还没到你自己抠一个通宵的水平。上手路径建议是：先用它生成一版 → 从 `docs/samples/lyric-sandbox.html?layer=../../lyric/ai-lyric-….js` 打开看 → 再按第 5 节那几段配方改自己想要的细节。
+
+---
+
 ## 7. 离线开发：不用挂在桌面上调
 
 `docs/samples/lyric-sandbox.html` 是假内核：它装上 `chrome.webview` 的桩，每 40 ms 推一条时钟，加载完推一份假歌词（四行、带翻译），并把页面的回执数显示在左上角。用 Edge 直接打开：

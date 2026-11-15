@@ -32,7 +32,8 @@
     paused: false,
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
     settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true,
-                lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false } },
+                lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false,
+                         ai: { base: "", model: "", keySet: false, hint: "", busy: false, status: "" } } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
     folders: [],
     properties: { id: null, items: [], values: {} },
@@ -400,9 +401,74 @@
       "</div></div>";
   }
 
+  // ---- AI 写动画 -----------------------------------------------------------
+  // 一行要求 + 现在这份渲染器 + 当前歌词 -> 模型写一版新的。四格的改动先存草稿，
+  // 因为状态推送会重渲染整页，而草稿同时是「生成」时发出去的那份值。
+  var llmDraft = null;
+  var LLM_FIELDS = ["base", "model", "key", "hint"];
+
+  function llmAi() {
+    var ai = (S.settings.lyric && S.settings.lyric.ai) || {};
+    if (!llmDraft) {
+      llmDraft = {
+        base: ai.base || "",
+        model: ai.model || "",
+        key: "",
+        hint: ai.hint || ""
+      };
+    }
+    return ai;
+  }
+
+  function llmFieldHtml(field, label, placeholder, type) {
+    var value = llmDraft[field] || "";
+    return '<label class="llm-field"><em>' + label + "</em>" +
+      '<input type="' + (type || "text") + '" data-llm="' + field + '"' +
+        ' value="' + esc(value) + '" placeholder="' + esc(placeholder) + '"' +
+        ' spellcheck="false" autocomplete="off"></label>';
+  }
+
+  function lyricAiBlock() {
+    var ai = llmAi();
+    return '<div class="row"><div class="info"><b>AI 写动画</b><span>' +
+        "把这首歌的歌词和现在这份渲染器一起发给大模型（任何 OpenAI 兼容接口），它写回来的脚本存成 " +
+        "lyric\\ai-lyric-时间.js 并立刻换上；不满意就再点一次，旧文件都留着。" +
+        "Key 只存在 penguin-wall.ini 里，不进日志，也不会回到这个页面。</span>" +
+      '<div class="llm-fields">' +
+        llmFieldHtml("base", "接口", "https://api.deepseek.com/v1") +
+        llmFieldHtml("model", "模型", "deepseek-chat") +
+        llmFieldHtml("key", "API Key", ai.keySet ? "已保存，留空不改" : "sk-…", "password") +
+        llmFieldHtml("hint", "额外要求", "例：满屏大字 + 霓虹扫光，安静的段落静止") +
+      "</div>" +
+      (ai.status ? '<span class="warn-line">' + esc(ai.status) + "</span>" : "") +
+      "</div>" +
+      '<div class="ctl col">' +
+        '<button class="btn primary" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
+          (ai.busy ? "正在生成…" : "生成并应用") + "</button>" +
+      "</div></div>";
+  }
+
+  /** 四格的值发给内核存盘（key 空着就是"不改"）。 */
+  function sendLlmConfig() {
+    var draft = llmDraft || {};
+    send({
+      cmd: "llmConfig",
+      base: draft.base || "",
+      model: draft.model || "",
+      key: draft.key || "",
+      hint: draft.hint || ""
+    });
+    log("ui: llm config (key " + ((draft.key || "").length ? "given" : "unchanged") + ")");
+  }
+
   function renderSettings() {
     var s = S.settings;
     var lyric = s.lyric || { custom: false, template: false, commandLine: null, builtIn: "", folder: "" };
+    // 这一页现在有输入框了，而状态推送会重渲染整页：先记住焦点和光标，插完 HTML 再放回去。
+    var focused = document.activeElement;
+    var focusField = focused && focused.dataset ? focused.dataset.llm : null;
+    var caret = 0;
+    if (focusField) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
     var html = "";
 
     html += '<div class="section"><h3>渲染</h3>' +
@@ -467,6 +533,7 @@
         (lyric.folder ? '<button class="btn ghost icon" data-open="' + esc(lyric.folder) + '" title="打开放渲染器的文件夹">' +
           '<svg viewBox="0 0 24 24"><path d="M3 7.5h6l2 2.5h10v9.5H3z"/></svg></button>' : "") +
       "</div></div>" +
+      lyricAiBlock() +
       "</div>";
 
     html += '<div class="section"><h3>系统</h3>' +
@@ -508,6 +575,23 @@
       };
     }
     lxPoll();
+
+    // AI 写动画的四格：输入时只动草稿（重渲染会按草稿还原），离开这一格才存盘。
+    var aiInputs = document.querySelectorAll("[data-llm]");
+    for (var a = 0; a < aiInputs.length; a++) {
+      aiInputs[a].addEventListener("input", function (event) {
+        var field = event.target.dataset.llm;
+        if (llmDraft && LLM_FIELDS.indexOf(field) >= 0) llmDraft[field] = event.target.value;
+      });
+      aiInputs[a].addEventListener("change", sendLlmConfig);
+    }
+    if (focusField) {
+      var again = document.querySelector('[data-llm="' + focusField + '"]');
+      if (again && document.activeElement !== again) {
+        again.focus();
+        try { again.setSelectionRange(caret, caret); } catch (error) { }
+      }
+    }
   }
 
   // ------------------------------------------------------------------ side panel
@@ -1105,6 +1189,22 @@
 
     if (target.dataset.cmd) {
       var cmd = target.dataset.cmd;
+      if (cmd === "lyricAi") {
+        // 一起把四格的值发过去：按下去这一刻页面上的值就是用户想要的值。
+        var llm = llmDraft || {};
+        var track = S.music.track || {};
+        send({
+          cmd: "lyricAi",
+          base: llm.base || "",
+          model: llm.model || "",
+          key: llm.key || "",
+          hint: llm.hint || "",
+          songName: track.name || "",
+          songSinger: track.singer || ""
+        });
+        log("ui: lyricAi model=" + (llm.model || "?") + " song=" + (track.name || "-"));
+        return;
+      }
       if (cmd === "addFolder" || cmd === "rescan" || cmd === "openLog" || cmd === "openWallpapers"
           || cmd === "retryAttach" || cmd === "quit"
           || cmd === "lyricPick" || cmd === "lyricTemplate") {

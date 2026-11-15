@@ -19,7 +19,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, search }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, search, llm }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -192,6 +192,24 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        // ---- 大模型：当前歌词 + 现在这份渲染器 -> 一版新脚本 --------------------
+        // 非流式、单次：面板按下去，等它写完一整份。key 只在这次回环请求里出现，不落日志。
+        case '/v1/llm/animation': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!llm) { send(res, 503, { ok: false, error: '大模型接口未启用' }); return; }
+          const request = await readJson(req, 16 * 1024 * 1024);
+          if (!request) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          const started = Date.now();
+          try {
+            const result = await llm.generate(request);
+            send(res, 200, { ok: true, ...result, ms: Date.now() - started });
+          } catch (error) {
+            console.error('llm: failed: ' + ((error && error.message) || error));
+            send(res, 502, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
         default:
           send(res, 404, { ok: false, error: 'not found', path: url.pathname });
       }
@@ -222,6 +240,28 @@ function send(res, status, payload) {
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
+}
+
+/** Request body -> object. Null when it is not JSON or it is larger than `limit` bytes. */
+function readJson(req, limit) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    const finish = (value) => { if (!done) { done = true; resolve(value); } };
+
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) { finish(null); req.destroy(); return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch (error) { finish(null); }
+    });
+    req.on('error', () => finish(null));
+    req.on('close', () => finish(null));
+  });
 }
 
 /** Query params -> the musicInfo object LX hands to a script. Only what the caller sent. */

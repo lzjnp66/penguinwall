@@ -20,6 +20,7 @@ import { createLx } from './lx.mjs';
 import { createResolver } from './resolve.mjs';
 import { createLyricApi } from './lyric-api.mjs';
 import { createSearch } from './search.mjs';
+import { createLlm } from './llm.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -55,7 +56,9 @@ const lx = createLx({
 });
 const lyricApi = createLyricApi({ lookup: resolver.lookup, log });
 const search = createSearch({ lookup: resolver.lookup, log });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, search });
+// 大模型只干一件事：歌词 + 参考渲染器 -> 一版新脚本。key 由内核放在请求体里传过来。
+const llm = createLlm({ log });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, search, llm });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }

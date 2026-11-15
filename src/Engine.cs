@@ -495,8 +495,7 @@ namespace PenguinWall
 
         /// <summary>Keeps the parsed document and pushes it to every screen; also survives a rebuild.</summary>
         /// <summary>Hands a parsed lyric document to every page (the panel's play uses this).</summary>
-        public void ApplyLyricDoc(Dictionary<string, object> doc)
-        {
+        public void ApplyLyricDoc(Dictionary<string, object> doc)        {
             _lyricDoc = doc;
             int lines = 0;
             int words = 0;
@@ -532,6 +531,12 @@ namespace PenguinWall
             Log.Write("lyric: doc " + lines + " lines, " + words + " words, " + translated
                       + " translated, format=" + format);
             foreach (Surface surface in _surfaces) surface.SetLyric(doc);
+        }
+
+        /// <summary>The document the pages are drawing right now (null until the first song).</summary>
+        public Dictionary<string, object> LyricDoc
+        {
+            get { return _lyricDoc; }
         }
 
         /// <summary>An empty document: the page clears the layer instead of showing the demo text.</summary>
