@@ -44,6 +44,9 @@ namespace PenguinWall
         public string DesktopShot;
         public int Seconds;
         public string LogPath;
+        /// <summary>`--prop key=value`（可重复）：启动时盖掉壁纸的参数，只影响这一次运行。</summary>
+        public readonly System.Collections.Generic.Dictionary<string, string> Props =
+            new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         public static Options Parse(string[] args)
         {
@@ -74,6 +77,12 @@ namespace PenguinWall
                 else if (a == "--no-dialog") o.NoDialog = true;
                 else if (a == "--window") o.Preview = true;
                 else if (a == "--no-we-library") o.NoWallpaperEngineLibrary = true;
+                else if (a == "--prop" && i + 1 < args.Length)
+                {
+                    string pair = args[++i];
+                    int eq = pair.IndexOf('=');
+                    if (eq > 0) o.Props[pair.Substring(0, eq).Trim()] = pair.Substring(eq + 1).Trim();
+                }
                 else if (a == "--no-core") o.NoCore = true;
                 else if (a == "--no-media-keys") o.NoMediaKeys = true;
             }

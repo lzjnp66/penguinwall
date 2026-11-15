@@ -36,6 +36,7 @@ namespace PenguinWall
 
         private volatile bool _stopping;
         private volatile string _status = "off";
+        private volatile bool _restartWanted;
         private Process _process;
         private string _node;
         private string _ffmpeg;
@@ -86,6 +87,51 @@ namespace PenguinWall
         public static string DatabaseFile
         {
             get { return Path.Combine(Folder(), "core.db"); }
+        }
+
+        /// <summary>Where our own LX source scripts live: one *.js per script (see LxScripts).</summary>
+        public static string LxFolder
+        {
+            get { return Path.Combine(Folder(), "lx"); }
+        }
+
+        /// <summary>
+        /// Kill node and let the supervisor start a fresh one. Needed after the LX scripts change:
+        /// the sidecar reads them once at startup, and the ini switches (lx_import) are read at spawn.
+        /// </summary>
+        public void Restart()
+        {
+            _restartWanted = true;
+            Log.Write("core: restart requested");
+        }
+
+        /// <summary>What the sidecar loaded: [{name, version, alive, sources:{平台:动作}}]. Same threading rules as ResolveLx.</summary>
+        public void LxSources(Action<List<Dictionary<string, object>>, string> done)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string error = null;
+                string body;
+                List<Dictionary<string, object>> scripts = null;
+                int status = Get("/v1/lx/sources", 5000, out body);
+                if (status == 200)
+                {
+                    Dictionary<string, object> json = Json(body);
+                    object raw;
+                    if (json != null && json.TryGetValue("scripts", out raw))
+                        scripts = ArrayOfObjects(raw);
+                    if (scripts == null) error = "边车没有给出音源脚本列表";
+                }
+                else
+                {
+                    error = status == 0 ? "边车还没响应（" + _status + "）" : "边车返回 " + status;
+                }
+                if (done != null)
+                {
+                    try { done(scripts, error); }
+                    catch (Exception ex) { Log.Write("core: lx sources callback failed: " + ex.Message); }
+                }
+            });
         }
 
         public void Start()
@@ -449,7 +495,8 @@ namespace PenguinWall
             {
                 try
                 {
-                    if (_process == null) Spawn();
+                    if (_restartWanted) { _restartWanted = false; RestartNow(); }
+                    else if (_process == null) Spawn();
                     else Poll();
                 }
                 catch (Exception ex)
@@ -466,12 +513,16 @@ namespace PenguinWall
             string token = Guid.NewGuid().ToString("N");
             try { if (File.Exists(ConnectionFile)) File.Delete(ConnectionFile); } catch (Exception) { }
 
+            // 读在当前这一刻：面板里切换「只用自己装的脚本」之后一重启就生效，不必重启壁纸。
+            bool own = !_config.GetBool("lx_import", true);
+
             ProcessStartInfo info = new ProcessStartInfo(_node);
             info.Arguments = Quote(_script)
                              + " --port 0 --token " + token
                              + " --file " + Quote(ConnectionFile)
                              + " --db " + Quote(DatabaseFile)
                              + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg))
+                             + (own ? " --lx-own" : "")
                              + (_doh == null ? "" : " --doh " + Quote(_doh));
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
@@ -504,7 +555,29 @@ namespace PenguinWall
             _healthy = false;
             _spawnedAt = DateTime.UtcNow;
             _status = "spawned";
-            Log.Write("core: spawned pid=" + _pid);
+            Log.Write("core: spawned pid=" + _pid + (own ? " (own lx scripts only)" : ""));
+        }
+
+        /// <summary>
+        /// A restart the user asked for: no backoff (it was not a crash) and a fresh pid right away.
+        /// Runs on the supervisor thread, like every other process operation here.
+        /// </summary>
+        private void RestartNow()
+        {
+            Process process = _process;
+            _process = null;
+            _port = 0;
+            _pid = 0;
+            _healthy = false;
+            _status = "restarting";
+            if (process != null)
+            {
+                Kill(process);
+                try { process.Dispose(); } catch (Exception) { }
+            }
+            try { if (File.Exists(ConnectionFile)) File.Delete(ConnectionFile); } catch (Exception) { }
+            Log.Write("core: restarting for the new source scripts");
+            if (!_stopping) Spawn();
         }
 
         private void Poll()

@@ -427,11 +427,28 @@ namespace PenguinWall
                     Log.Write("props: stored values for " + item.Id + " are unreadable: " + ex.Message);
                 }
             }
+
+            // --prop key=value: only for this run. Applied last so it wins over the ini.
+            if (Options.Props.Count > 0)
+                foreach (KeyValuePair<string, string> pair in Options.Props)
+                {
+                    WallpaperProperty property = _properties.Find(pair.Key);
+                    object value = _properties.Coerce(property, pair.Value);
+                    if (value == null)
+                    {
+                        Log.Write("props: --prop " + pair.Key + "=" + pair.Value + " refused");
+                        continue;
+                    }
+                    _propValues[property.Key] = value;
+                    Log.Write("props: --prop " + property.Key + " = "
+                              + Convert.ToString(value, CultureInfo.InvariantCulture) + " (this run only)");
+                }
         }
 
         /// <summary>One knob moved from the panel: apply now, remember for the next start.</summary>
         public bool SetProperty(string key, object value)
         {
+            // 面板走的这条路一定记住；--prop 是启动时的临时覆盖，见 LoadProperties。
             WallpaperProperty property = _properties.Find(key);
             object coerced = _properties.Coerce(property, value);
             if (coerced == null)
@@ -642,6 +659,22 @@ namespace PenguinWall
             Config.Save();
             Evaluate();
             Changed();
+        }
+
+        /// <summary>
+        /// Which renderer the lyric layer uses: "" means the built-in one, anything else a script
+        /// file (relative = next to the exe). Every surface is rebuilt, so the page gets the new
+        /// renderer injected right away instead of on the next wallpaper change.
+        /// </summary>
+        public void SetLyricLayer(string path)
+        {
+            string value = (path ?? "").Trim();
+            Config.Set("lyric_layer", value);
+            Config.Save();
+            Log.Write("lyric: renderer -> " + (value.Length == 0 ? "built-in" : value));
+            ApplyAll();
+            Changed();
+            RaiseStatus();
         }
 
         public void SavePlaylist(bool enabled, bool shuffle, int intervalSeconds, List<string> ids)

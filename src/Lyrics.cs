@@ -33,9 +33,23 @@ namespace PenguinWall
             return Read(BuiltInPath());
         }
 
-        private static string BuiltInPath()
+        /// <summary>The renderer that ships with the app: what "内置" means in the panel.</summary>
+        public static string BuiltInPath()
         {
             return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "lyric", "lyric-layer.js");
+        }
+
+        /// <summary>A commented, ready-to-edit copy of the renderer the panel offers as a starting point.</summary>
+        public static string TemplatePath()
+        {
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "lyric", "layer-template.js");
+        }
+
+        /// <summary>`lyric_layer` may be relative (next to the exe): the panel shows the same path it will use.</summary>
+        public static string Resolve(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            return resolve(path);
         }
 
         /// <summary>A relative path in the ini means "next to the exe", not "wherever we were started".</summary>

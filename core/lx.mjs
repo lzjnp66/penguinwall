@@ -36,9 +36,10 @@ export function createLx({ folder, importFile, log, lookup }) {
     if (started) return;
     started = true;
 
+    log('lx: folder=' + looseFolder + (importFile ? ' import=' + importFile : ' import=off (only our own)'));
     const entries = loadScripts(looseFolder, importFile, log);
     if (entries.length === 0) {
-      log('lx: no scripts (looked in ' + importFile + ' and ' + looseFolder + ')');
+      log('lx: no scripts (looked in ' + (importFile || 'nothing') + ' and ' + looseFolder + ')');
       return;
     }
 

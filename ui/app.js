@@ -31,10 +31,12 @@
     current: null,
     paused: false,
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
-    settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true },
+    settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true,
+                lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
     folders: [],
     properties: { id: null, items: [], values: {} },
+    lx: { folder: "", parked: "", import: true, importFile: "", importCount: 0, scripts: [], core: false },
     music: { playing: false, paused: false, open: false, positionMs: 0, durationMs: 0,
              volume: 80, track: null, queue: [], index: -1, core: false }
   };
@@ -306,8 +308,107 @@
     return '<label class="switch"><input type="checkbox" id="' + id + '"' + (checked ? " checked" : "") + "><span></span></label>";
   }
 
+  // 音源脚本：文件层面的东西（装了哪些、开没开）+ 边车报的（真跑起来了吗、能取哪些平台）。
+  // 边车的回答是异步来的，所以按名字合并，不另存一份列表。
+  var lxLoaded = [];      // [{name, version, alive, sources:{wy:{...}}}] from the sidecar
+  var lxNote = "";        // the sidecar's complaint when it has not answered yet
+  var lxPollTimer = null;
+  var lxPollTries = 0;
+
+  /**
+   * 边车重载要几秒：只要还有启用的脚本没报「运行中」，就每隔 2.5 秒问一次，
+   * 最多问 40 秒（脚本自己起不来时不要一直问下去）。
+   */
+  function lxPoll() {
+    clearTimeout(lxPollTimer);
+    if (view !== "settings") return;
+    var scripts = (S.lx && S.lx.scripts) || [];
+    var pending = scripts.some(function (item) { return item.enabled && !lxRuntime(item.name, item.version); });
+    if (!pending) { lxPollTries = 0; return; }
+    if (lxPollTries++ > 16) return;
+    lxPollTimer = setTimeout(function () {
+      send({ cmd: "lx", action: "list" });
+      lxPoll();
+    }, 2500);
+  }
+
+  /**
+   * 边车报的某个脚本的运行状态。LX 库里那份和我们装的可能是同一个音源、同一个名字
+   * （甚至同一个版本），所以先按版本号认：版本对得上才算它；边车不报版本（我们自己丢进去的
+   * 散装 .js 就报不出）时退一步算候选，版本明显不同的不认。
+   */
+  function lxRuntime(name, version) {
+    var loose = null;
+    for (var i = 0; i < lxLoaded.length; i++) {
+      var item = lxLoaded[i];
+      if (!item || item.name !== name) continue;
+      var platforms = item.sources ? Object.keys(item.sources) : [];
+      var runtime = {
+        alive: !!item.alive,
+        platforms: platforms,
+        text: item.alive
+          ? (platforms.length ? "运行中 · " + platforms.join("/") : "运行中 · 没报平台")
+          : "没在跑"
+      };
+      if (!version) return runtime;                   // 文件自己没有版本：认第一个同名的
+      if (item.version === version) return runtime;   // 版本对上：就是它
+      if (!item.version && !loose) loose = runtime;   // 边车报不出：留作候选
+    }
+    return loose;
+  }
+
+  function lxRowHtml(script) {
+    var runtime = lxRuntime(script.name, script.version);
+    var meta = [];
+    if (script.version) meta.push(esc(script.version));
+    if (runtime) meta.push(esc(runtime.alive ? "● " + runtime.text : "○ " + runtime.text));
+    else if (script.enabled) meta.push(S.lx.core ? "等着边车重载" : "边车没在跑");
+    if (script.note) meta.push(esc(script.note));
+
+    return '<div class="lx-row' + (script.enabled ? "" : " off") + '">' +
+      '<div class="lx-txt"><b>' + esc(script.name) + "</b>" +
+        (meta.length ? '<span>' + meta.join(" · ") + "</span>" : "") +
+      "</div>" +
+      '<label class="switch small" title="' + (script.enabled ? "停用" : "启用") + '">' +
+        '<input type="checkbox" data-lx-toggle="' + esc(script.file) + '"' + (script.enabled ? " checked" : "") + "><span></span></label>" +
+      '<button class="btn tiny ghost danger" data-lx-remove="' + esc(script.file) + '" title="移到 lx\\removed">移除</button>' +
+      "</div>";
+  }
+
+  /** The 音源脚本 rows inside the 音乐 section. */
+  function lyricSourceBlock() {
+    var lx = S.lx || { scripts: [], import: true, importCount: 0 };
+    var scripts = lx.scripts || [];
+    var enabled = scripts.filter(function (item) { return item.enabled; }).length;
+    var source = lx.import
+      ? "自己装的 " + enabled + " 个 + LX 库里导入的 " + (lx.importCount || 0) + " 个"
+      : "只有自己装的 " + enabled + " 个";
+
+    return '<div class="row"><div class="info"><b>音源脚本</b><span>' +
+        '「歌 → 播放地址」这一步由 LX 音源脚本做。脚本装在这个文件夹里，改完边车会重启重载；' +
+        '停用只是把 .js 改成 .js.off，移除是挪进 removed，都不会删你的文件（有的脚本里带着卡密）。</span>' +
+        '<div class="folder-list"><div><em>现在</em><span>' + esc(source) + "</span></div>" +
+          '<div><em>文件夹</em><span title="' + esc(lx.folder || "") + '">' + esc(lx.folder || "（还不知道）") + "</span></div>" +
+          (lxNote ? '<div><em>边车</em><span>' + esc(lxNote) + "</span></div>" : "") +
+        "</div>" +
+        '<div class="lx-list">' +
+          (scripts.length ? scripts.map(lxRowHtml).join("")
+            : '<div class="lx-empty">还没有自己装的脚本。点「添加脚本…」选一个 .js。</div>') +
+        "</div></div>" +
+      '<div class="ctl col">' +
+        '<button class="btn" data-lx="add">添加脚本…</button>' +
+        '<button class="btn ghost" data-lx="openFolder">打开文件夹</button>' +
+        '<button class="btn ghost" data-lx="list">刷新状态</button>' +
+      "</div></div>" +
+      '<div class="row"><div class="info"><b>只用我自己装的脚本</b><span>' +
+        "打开后不再读 LX 自己的 user_api.json（" + esc(lx.importFile || "") + "）。" +
+        "同一个音源两边都有的话会起两个进程、重复占平台，那就打开这一项。</span></div>" +
+      '<div class="ctl">' + switchHtml("setLxImport", !lx.import) + "</div></div>";
+  }
+
   function renderSettings() {
     var s = S.settings;
+    var lyric = s.lyric || { custom: false, template: false, commandLine: null, builtIn: "", folder: "" };
     var html = "";
 
     html += '<div class="section"><h3>渲染</h3>' +
@@ -345,6 +446,33 @@
         (S.music.track ? esc(S.music.track.name + (S.music.track.singer ? " - " + S.music.track.singer : "")) : "还没有在放") +
         " · 队列 " + S.music.queue.length + " 首</span></div>" +
       '<div class="ctl"><button class="btn" data-view="music">去音乐页</button></div></div>' +
+      lyricSourceBlock() +
+      "</div>";
+
+    html += '<div class="section"><h3>歌词</h3>' +
+      '<div class="row"><div class="info"><b>歌词渲染器</b><span>' +
+        '歌词叠在壁纸上的动画由一段 .js 决定。内置的那份是淡入淡出的标准做法；想换效果就选一个自己的文件，' +
+        '换完立刻重建表面重新注入，不用重启壁纸。</span>' +
+        (lyric.commandLine ? '<span class="warn-line">这次是命令行 --lyric-layer ' + esc(lyric.commandLine) +
+          " 指定的，面板里改了也要等下次启动才生效。</span>" : "") +
+        '<div class="folder-list">' +
+          '<div><em>当前</em><span title="' + esc(lyric.custom ? lyric.path : lyric.builtIn) + '">' +
+            (lyric.custom ? esc(lyric.name || lyric.path) : "内置（lyric-layer.js）") + "</span></div>" +
+          (lyric.custom && !lyric.exists ? '<div><em>注意</em><span>这个文件不在了，页面会退回内置渲染器</span></div>' : "") +
+        "</div></div>" +
+      '<div class="ctl"><select id="setLyricRenderer">' +
+        '<option value="builtin"' + (lyric.custom ? "" : " selected") + ">内置</option>" +
+        '<option value="custom"' + (lyric.custom ? " selected" : "") + ">自定义文件</option>" +
+        "</select></div></div>" +
+      '<div class="row"><div class="info"><b>自己的动画</b><span>' +
+        '「选择文件」用一个现成的渲染器；「用模板做一份」把带注释的模板复制到 penguin-wall\\lyric 并设为当前，' +
+        '改完存盘页面会自己重读。</span></div>' +
+      '<div class="ctl">' +
+        '<button class="btn" data-cmd="lyricPick">选择文件…</button>' +
+        '<button class="btn ghost"' + (lyric.template ? ' data-cmd="lyricTemplate"' : " disabled") + ">用模板做一份</button>" +
+        (lyric.folder ? '<button class="btn ghost icon" data-open="' + esc(lyric.folder) + '" title="打开放渲染器的文件夹">' +
+          '<svg viewBox="0 0 24 24"><path d="M3 7.5h6l2 2.5h10v9.5H3z"/></svg></button>' : "") +
+      "</div></div>" +
       "</div>";
 
     html += '<div class="section"><h3>系统</h3>' +
@@ -378,6 +506,19 @@
     if (autostart) autostart.onchange = function () { send({ cmd: "setting", key: "autostart", value: autostart.checked }); };
     var mediaKeys = $("setMediaKeys");
     if (mediaKeys) mediaKeys.onchange = function () { send({ cmd: "setting", key: "mediaKeys", value: mediaKeys.checked }); };
+    var lxImport = $("setLxImport");
+    if (lxImport) {
+      // 开关说的是「只用我自己装的」，ini 里存的是反面（lx_import=1 表示还要读 LX 的库）。
+      lxImport.onchange = function () { send({ cmd: "setting", key: "lxImport", value: !lxImport.checked }); };
+    }
+    var lyricRenderer = $("setLyricRenderer");
+    if (lyricRenderer) {
+      lyricRenderer.onchange = function () {
+        if (lyricRenderer.value === "builtin") send({ cmd: "setting", key: "lyricRenderer", value: "builtin" });
+        else send({ cmd: "lyricPick" });     // 自定义必须挑一个文件
+      };
+    }
+    lxPoll();
   }
 
   // ------------------------------------------------------------------ side panel
@@ -641,7 +782,7 @@
       '<button class="btn primary" id="mSearchBtn"' + (musicSearching ? " disabled" : "") + ">" +
       (musicSearching ? "搜索中…" : "搜索") + "</button>" +
       '<span class="mq-note">' + esc(musicNote || (music.core
-        ? "音源：星海 · " + platformLabel(musicSource)
+        ? "搜" + platformLabel(musicSource) + " · 取地址交给音源脚本（设置里换）"
         : "边车没在跑：搜索与播放都要 node")) + "</span>" +
       "</div>";
 
@@ -861,6 +1002,7 @@
     S.folders = state.folders || [];
     if (state.music) S.music = state.music;
     if (state.properties) S.properties = state.properties;
+    if (state.lx) S.lx = state.lx;
 
     if (!selectedId && S.current) selectedId = S.current;
     if (selectedId && !itemById(selectedId)) selectedId = S.current;
@@ -897,6 +1039,13 @@
     renderSide();
   }
 
+  function applyLxState(message) {
+    lxLoaded = message.loaded || [];
+    lxNote = message.error || "";
+    log("ui: lx loaded " + lxLoaded.length + (lxNote ? " (" + lxNote + ")" : ""));
+    if (view === "settings") renderContent();
+  }
+
   function applyThumb(message) {
     var item = itemById(message.id);
     if (!item || !message.thumb) return;
@@ -918,13 +1067,14 @@
   // ------------------------------------------------------------------ events
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open]");
     if (!target) return;
 
     if (target.dataset.view) {
       view = target.dataset.view;
       renderAll();
       if (view === "music" && !musicPlatforms.length) askPlatforms();
+      if (view === "settings") send({ cmd: "lx", action: "list" });
       return;
     }
 
@@ -952,9 +1102,28 @@
     if (target.dataset.cmd) {
       var cmd = target.dataset.cmd;
       if (cmd === "addFolder" || cmd === "rescan" || cmd === "openLog" || cmd === "openWallpapers"
-          || cmd === "retryAttach" || cmd === "quit") {
+          || cmd === "retryAttach" || cmd === "quit"
+          || cmd === "lyricPick" || cmd === "lyricTemplate") {
         send({ cmd: cmd });
       }
+      return;
+    }
+
+    if (target.dataset.lx) {
+      if (target.dataset.lx === "add") send({ cmd: "lx", action: "add" });
+      else send({ cmd: "lx", action: target.dataset.lx });
+      log("ui: lx " + target.dataset.lx);
+      return;
+    }
+
+    if (target.dataset.lxRemove) {
+      send({ cmd: "lx", action: "remove", file: target.dataset.lxRemove });
+      log("ui: lx remove " + target.dataset.lxRemove);
+      return;
+    }
+
+    if (target.dataset.open) {
+      send({ cmd: "openFolder", path: target.dataset.open });
       return;
     }
 
@@ -1001,6 +1170,14 @@
     var card = event.target.closest("[data-card]");
     if (!card) return;
     send({ cmd: "apply", id: card.dataset.card });
+  });
+
+  // 音源脚本的启用开关：勾一下就改名重启，走 change 而不是 click（click 会先冒泡一次）。
+  document.addEventListener("change", function (event) {
+    var box = event.target.closest("[data-lx-toggle]");
+    if (!box) return;
+    send({ cmd: "lx", action: "toggle", file: box.dataset.lxToggle, value: box.checked });
+    log("ui: lx toggle " + box.dataset.lxToggle + " -> " + box.checked);
   });
 
   $("search").addEventListener("input", function (event) {
@@ -1071,6 +1248,7 @@
       else if (message.type === "musicTick") applyMusicTick(message);
       else if (message.type === "musicSearch") applyMusicSearch(message);
       else if (message.type === "musicPlatforms") applyMusicPlatforms(message);
+      else if (message.type === "lxState") applyLxState(message);
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });

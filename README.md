@@ -60,6 +60,17 @@ window.addEventListener('penguin:prop', function (e) { ... });  // 或者听事�
 | 开机自动启动 | 写 `HKCU\...\Run`，以 `--tray` 静默启动，只留托盘 |
 | 打开日志 / 退出 | 排错和真正退出 |
 
+**换音源**：`设置 → 音乐 → 音源脚本`。脚本就是 LX 那种 `*.js`（`globalThis.lx` 那套契约），放在 `%LOCALAPPDATA%\penguin-wall\lx`：
+
+- 「添加脚本…」选一个 `.js`，按脚本自己头部的 `@name` 存进来（比如 `星海音乐源.js`），边车随即重启重载；
+- 每一行写着名字、版本、以及它**实际报出来的平台**（`v3.2.19 · ● 运行中 · kg/kw/mg/qs/tx/wy`）。边车要几秒才报出来，页面会自己每 2.5 秒问一次（最多 40 秒），不用手点；
+- 开关 = 把 `x.js` 改名 `x.js.off`（加载器只认 `*.js`，所以这就是停用）；「移除」= 挪进 `lx\removed`，**不删文件**——脚本里常带卡密，删了就找不回来；
+- 「只用我自己装的脚本」打开后不再读 LX 自己的 `%APPDATA%\lx-music-desktop\LxDatas\user_api.json`（ini `lx_import=0`，边车带 `--lx-own`）。**同一个音源两边都有时打开它**：否则会起两个进程、重复占平台。
+
+换脚本要重载边车（约 2–5 秒），正在放的歌和歌词不受影响。
+
+**换歌词动画**：`设置 → 歌词 → 歌词渲染器`。内置那份是淡入淡出；换成自己的 `.js` 就换一套动画，契约仍是 `penguin.lyric/1`，怎么写见 `assets\lyric\layer-template.js` 里的注释。「选择文件…」用现成的文件；「用模板做一份」把模板复制成 `%LOCALAPPDATA%\penguin-wall\lyric\my-lyric-layer.js` 并设为当前（用系统默认程序打开它，`--no-dialog` 时不打开）。换完**立刻**重建表面重新注入，不用重启壁纸；之后改文件存盘，页面会按 mtime/大小自己重读。选择写进 ini `lyric_layer=`，命令行 `--lyric-layer` 优先于它。
+
 托盘菜单：**音乐**（当前曲名 / 播放·暂停 / 上一首 / 下一首）/ 暂停·继续渲染 / 下一张 / 打开壁纸文件夹 / 退出。左键或双击图标叫回面板；菜单每次打开前都会按正在放的东西刷新一遍标签。
 
 **媒体键**：默认由企鹅壁纸接管键盘上的播放/暂停、上一首、下一首（`RegisterHotKey`，面板关着也有效，正好配托盘）。这是**独占**的——接管期间网易云、Spotify 之类拿不到这几个键，所以「设置 → 音乐 → 媒体键控制音乐」可以关掉，关掉即刻把键还给系统（写回 ini 的 `media_keys=0`）；`--no-media-keys` 是同一件事的临时开关。
@@ -247,7 +258,8 @@ build.cmd
 | `--music-volume N` | 音乐音量 0–100（先开 2–3 试声音） |
 | `--music-lx 源:ID[:音质]` | 让 LX 音源脚本自己去解析这首歌的地址再播，例如 `--music-lx wy:347230:320k`（音质默认 320k） |
 | `--lyrics` | 在壁纸页面上叠歌词层：网页壁纸直接注入，视频/图片包成同页播放 |
-| `--lyric-layer <js>` | 换成自己的歌词渲染器（相对路径以 exe 目录为准，也可以写在 ini 的 `lyric_layer=`） |
+| `--lyric-layer <js>` | 换成自己的歌词渲染器（相对路径以 exe 目录为准，也可以写在 ini 的 `lyric_layer=`，面板「设置 → 歌词」也能换） |
+| `--prop 键=值` | 临时盖掉壁纸的一个参数（可重复），只影响这次运行，不写 ini |
 | `--lyric-demo` | 用内置演示页看歌词层本身 |
 | `--lyric-shot <png>` | 8 秒后用 DevTools 协议把歌词页截成 PNG（桌面上看不出来的靠它） |
 | `--no-core` | 不启动 Node 边车 |
@@ -267,6 +279,7 @@ build.cmd
 | 面板 = 真实 HTML（不是死图） | CDP 截图 `panel-video.png`：库、缩略图、视频在右侧**实时播放**、标题栏、筛选计数全在 |
 | 面板 → 内核协议 | `--eval-file` 发 `apply` / `playlist` / `setting`：日志出现 `engine: apply <mp4>`、`ui: playlist ids=3`，ini 里 `playlist=...`、`fps=60`、`pause_maximized=1` 全部落盘 |
 | 播放列表到点换图 | 间隔 30 秒跑 42 秒：`20:11:33 playlist: rotating to gargantua...` → `engine: apply ...Gargantua_BGM.mp4` |
+| 面板上换音源 / 换歌词动画 | `E:/tools/media-test/m10/run.mjs` **30/30**：装真脚本（v3.2.19）→ `lx: 星海音乐源 ready, sources=wy,tx,kg,kw,mg,qs` → 面板 `● 运行中`；只用自己的脚本 → `core: spawned pid=… (own lx scripts only)`、v3.2.18 不再加载；停用/启用只改文件名、移除只挪进 `lx\removed`；歌词渲染器在 内置 → 自定义 → 内置 → 模板 之间切换，页面回执依次 `penguin.lyric/1 → /1+my → /1 → /1+my`，截图 `m10/settings-sources.png`、`m10/settings-lyric.png` |
 | 失败有话说 | `SetParent` 返回 5 时按进程完整性级别给出「程序在低完整性目录里」这类可执行建议，并每 5 秒自动重试 |
 
 **没验证的**：托盘菜单用鼠标逐项点击（M8 只验到「菜单建起来、标签跟着换、动作走的是同一条命令」，点击本身是 WinForms 的事）、开机自启重启后的实际表现、多显示器（本机单屏）、4K 屏下的长时间稳定性、WE `scene` 类型（不支持）。
@@ -297,7 +310,8 @@ build.cmd
 - 多屏只支持「所有屏幕同一张壁纸」；没有按显示器分别设置，也没有按电源/电池切换画质。
 - 工坊只读：不会下载/订阅，只扫描本机已经装好的内容。
 - 没有 `preview.jpg` 的**本地视频**只能显示占位图（工坊项目和图片都正常）。选中后右侧仍然实时播放。
-- 没有音频可视化（计划里的「音频反应粒子」示范壁纸还没做）。
+- **没有实时频谱**：`MediaPlayer` 交不出 PCM。要做音频可视化只有两种路——示范壁纸「音频反应粒子」那种离线做法（`make-ana.mjs` 先把一段鼓点算成 600 帧频谱，页面按周期播），或者换成 WASAPI 环回采集（另一条管线，没做）。
+- 换音源时边车要重启（2–5 秒），这段时间搜索和取址会短暂报「边车正在重启」。
 - 参数面板只认**自己那套 `wallpaper.json`**，Wallpaper Engine 项目里的 `general.properties` 仍然忽略。
 - 「WPF 解码的视频 + 歌词」还没接：实验已经证明透明覆盖层可行（见 `PLAN.md` M3b），但视频源还没加那层，所以 mkv/avi/wmv 上暂时没有歌词。
 - 不支持自动更新、没有安装包；升级就是换掉这个文件夹里的 exe 和 ui。

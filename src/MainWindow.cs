@@ -400,6 +400,18 @@ namespace PenguinWall
                     AddFolder();
                     break;
 
+                case "lx":
+                    LxCommand(message);
+                    break;
+
+                case "lyricPick":
+                    PickLyricLayer(Str(message, "path"));
+                    break;
+
+                case "lyricTemplate":
+                    NewLyricLayerFromTemplate();
+                    break;
+
                 case "openFolder":
                     Native.OpenPath(Str(message, "path"));
                     break;
@@ -522,6 +534,25 @@ namespace PenguinWall
                     _engine.Config.Save();
                     if (_hotkeys != null) _hotkeys.SetEnabled(keys);
                     Toast(keys ? "媒体键现在由企鹅壁纸接" : "媒体键已还给系统和别的播放器", "info");
+                    break;
+
+                case "lxImport":
+                    bool import = Bool(message, "value");
+                    _engine.Config.Set("lx_import", import);
+                    _engine.Config.Save();
+                    Toast(import
+                        ? "音源：自己装的脚本 + LX 库里导入的"
+                        : "音源：只用自己装的脚本（不再读 LX 的 user_api.json）", "info");
+                    RestartCore();
+                    break;
+
+                case "lyricRenderer":
+                    // "builtin" 之外的都要求先选文件，走 lyricPick。
+                    if ((Str(message, "value") ?? "") == "builtin")
+                    {
+                        _engine.SetLyricLayer("");
+                        Toast("歌词渲染器：内置", "info");
+                    }
                     break;
             }
             SendState();
@@ -940,6 +971,253 @@ namespace PenguinWall
             }
         }
 
+        // ---------------------------------------------------------------- lx source scripts
+
+        /// <summary>
+        /// The panel's 音源脚本 block. Every change is a file operation plus a sidecar restart: the
+        /// scripts are read once when node starts, so nothing is live until it comes back up.
+        /// </summary>
+        private void LxCommand(Dictionary<string, object> message)
+        {
+            string action = Str(message, "action") ?? "list";
+            switch (action)
+            {
+                case "add":
+                    AddLxScript(Str(message, "path"));
+                    return;
+
+                case "toggle":
+                    SetLxScript(Str(message, "file"), Bool(message, "value"));
+                    return;
+
+                case "remove":
+                    RemoveLxScript(Str(message, "file"));
+                    return;
+
+                case "openFolder":
+                    Native.OpenPath(LxScripts.Folder);
+                    return;
+
+                default:
+                    SendLxState(0);
+                    return;
+            }
+        }
+
+        /// <summary>Copies the picked script(s) into our lx folder; a given `path` skips the dialog (tests).</summary>
+        private void AddLxScript(string path)
+        {
+            List<string> picked = new List<string>();
+            if (!string.IsNullOrEmpty(path)) picked.Add(path);
+            else
+            {
+                using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
+                {
+                    dialog.Title = "选一个 LX 音源脚本";
+                    dialog.Filter = "音源脚本 (*.js)|*.js|所有文件 (*.*)|*.*";
+                    dialog.Multiselect = true;
+                    try
+                    {
+                        Directory.CreateDirectory(LxScripts.Folder);
+                        dialog.InitialDirectory = LxScripts.Folder;
+                    }
+                    catch (Exception) { }
+                    if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                    picked.AddRange(dialog.FileNames);
+                }
+            }
+
+            int added = 0;
+            string last = null;
+            foreach (string file in picked)
+            {
+                string error;
+                string installed = LxScripts.Add(file, out error);
+                if (installed == null) Toast(error, "warn");
+                else { added++; last = installed; }
+            }
+            if (added == 0) return;
+
+            RestartCore();
+            SendState();
+            Toast(added == 1
+                ? "已装音源脚本：" + last + "（边车正在重载）"
+                : "已装 " + added + " 个音源脚本（边车正在重载）", "info");
+            SendLxState(3000);
+        }
+
+        private void SetLxScript(string file, bool enabled)
+        {
+            if (string.IsNullOrEmpty(file)) return;
+            string error;
+            if (!LxScripts.SetEnabled(file, enabled, out error))
+            {
+                Toast(error, "warn");
+                return;
+            }
+            RestartCore();
+            SendState();
+            Toast((enabled ? "已启用 " : "已停用 ") + file + "（边车正在重载）", "info");
+            SendLxState(2500);
+        }
+
+        private void RemoveLxScript(string file)
+        {
+            if (string.IsNullOrEmpty(file)) return;
+            string error;
+            if (!LxScripts.Remove(file, out error))
+            {
+                Toast(error, "warn");
+                return;
+            }
+            RestartCore();
+            SendState();
+            Toast("已移到 lx\\removed（没有删掉，能拿回来）：" + file, "info");
+            SendLxState(2500);
+        }
+
+        private void RestartCore()
+        {
+            if (_engine.Core != null) _engine.Core.Restart();
+        }
+
+        /// <summary>
+        /// Asks the sidecar what it actually loaded and pushes it to the page. `delayMs` gives a
+        /// restarted node time to announce its sources before the answer is worth anything.
+        /// </summary>
+        private void SendLxState(int delayMs)
+        {
+            if (_engine.Core == null) return;
+            if (delayMs > 0)
+            {
+                System.Windows.Threading.DispatcherTimer timer = new System.Windows.Threading.DispatcherTimer();
+                timer.Interval = TimeSpan.FromMilliseconds(delayMs);
+                timer.Tick += delegate
+                {
+                    timer.Stop();
+                    SendLxState(0);
+                };
+                timer.Start();
+                return;
+            }
+
+            _engine.Core.LxSources(delegate(List<Dictionary<string, object>> scripts, string error)
+            {
+                // The callback runs on a pool thread; the WebView2 lives on the UI thread.
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    Dictionary<string, object> message = new Dictionary<string, object>();
+                    message["type"] = "lxState";
+                    message["loaded"] = scripts == null ? (object)new object[0] : scripts.ToArray();
+                    message["error"] = error;
+                    Send(message);
+                }));
+            });
+        }
+
+        private Dictionary<string, object> LxPayload()
+        {
+            Dictionary<string, object> lx = new Dictionary<string, object>();
+            lx["folder"] = LxScripts.Folder;
+            lx["parked"] = LxScripts.ParkedFolder;
+            lx["import"] = _engine.Config.GetBool("lx_import", true);
+            lx["importFile"] = LxScripts.ImportFile;
+            lx["importCount"] = LxScripts.ImportCount();
+            lx["scripts"] = LxScripts.List().ToArray();
+            lx["core"] = _engine.Core != null && _engine.Core.Ready;
+            return lx;
+        }
+
+        // ---------------------------------------------------------------- lyric renderer
+
+        private static string LyricFolder()
+        {
+            return Path.Combine(CoreSidecar.Folder(), "lyric");
+        }
+
+        private Dictionary<string, object> LyricPayload()
+        {
+            string layer = _engine.Config.Get("lyric_layer", "") ?? "";
+            string resolved = Lyrics.Resolve(layer);
+            Dictionary<string, object> lyric = new Dictionary<string, object>();
+            lyric["layer"] = layer;
+            lyric["path"] = resolved;
+            lyric["name"] = string.IsNullOrEmpty(resolved) ? null : Path.GetFileName(resolved);
+            lyric["custom"] = layer.Length > 0;
+            lyric["exists"] = layer.Length == 0 || (resolved != null && File.Exists(resolved));
+            lyric["commandLine"] = _options.LyricLayer;   // --lyric-layer 压过 ini
+            lyric["builtIn"] = Lyrics.BuiltInPath();
+            lyric["template"] = File.Exists(Lyrics.TemplatePath());
+            lyric["folder"] = LyricFolder();
+            return lyric;
+        }
+
+        /// <summary>Chooses the renderer file; a given `path` skips the dialog (tests).</summary>
+        private void PickLyricLayer(string path)
+        {
+            string picked = path;
+            if (string.IsNullOrEmpty(picked))
+            {
+                using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
+                {
+                    dialog.Title = "选一个歌词渲染器";
+                    dialog.Filter = "歌词渲染器 (*.js)|*.js|所有文件 (*.*)|*.*";
+                    try
+                    {
+                        string folder = LyricFolder();
+                        Directory.CreateDirectory(folder);
+                        string current = Lyrics.Resolve(_engine.Config.Get("lyric_layer", ""));
+                        string currentFolder = string.IsNullOrEmpty(current) ? null : Path.GetDirectoryName(current);
+                        dialog.InitialDirectory = currentFolder != null && Directory.Exists(currentFolder)
+                            ? currentFolder : folder;
+                    }
+                    catch (Exception) { }
+                    if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                    picked = dialog.FileName;
+                }
+            }
+
+            if (!File.Exists(picked))
+            {
+                Toast("这个文件不在了：" + picked, "warn");
+                return;
+            }
+            _engine.SetLyricLayer(picked);
+            Toast("歌词渲染器：" + Path.GetFileName(picked), "info");
+            SendState();
+        }
+
+        /// <summary>
+        /// 用模板做一份: copies the commented template into a folder of the user's own, makes it the
+        /// renderer and opens it - so "自定义" starts from something that already works.
+        /// </summary>
+        private void NewLyricLayerFromTemplate()
+        {
+            string template = Lyrics.TemplatePath();
+            if (!File.Exists(template))
+            {
+                Toast("找不到模板：" + template, "warn");
+                return;
+            }
+            string folder = LyricFolder();
+            string file = Path.Combine(folder, "my-lyric-layer.js");
+            try
+            {
+                Directory.CreateDirectory(folder);
+                if (!File.Exists(file)) File.Copy(template, file);
+            }
+            catch (Exception ex)
+            {
+                Toast("写不了 " + file + "：" + ex.Message, "warn");
+                return;
+            }
+            _engine.SetLyricLayer(file);
+            // Opening an editor is a visible side effect; --no-dialog means "do not surprise me".
+            if (!_options.NoDialog) Native.OpenPath(file);
+            Toast("已生成 " + Path.GetFileName(file) + " 并设为渲染器，改完保存就生效", "info");
+            SendState();
+        }
+
         // ---------------------------------------------------------------- pushes
 
         private void OnEngineChanged()
@@ -1059,6 +1337,7 @@ namespace PenguinWall
             settings["mediaKeys"] = _hotkeys != null
                 ? _hotkeys.Enabled
                 : (!_options.NoMediaKeys && _engine.Config.GetBool("media_keys", true));
+            settings["lyric"] = LyricPayload();
 
             Dictionary<string, object> state = new Dictionary<string, object>();
             state["type"] = "state";
@@ -1071,6 +1350,7 @@ namespace PenguinWall
             state["status"] = BuildStatus();
             state["music"] = MusicPayload();
             state["properties"] = PropertiesPayload();
+            state["lx"] = LxPayload();
             return state;
         }
 

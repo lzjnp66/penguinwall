@@ -48,7 +48,8 @@ const fallback = createFallback({
 });
 const lx = createLx({
   // LX 自己存脚本的地方；也可以把 *.js 直接丢进我们自己的 lx 目录。
-  importFile: args['lx-import'] || defaultLxData(),
+  // --lx-own：只听我们自己的 lx 目录，不读 LX 的 user_api.json（同一个音源装两遍会起两个进程）。
+  importFile: args['lx-own'] ? null : (args['lx-import'] || defaultLxData()),
   folder: args['lx-folder'] || path.join(defaultFolder(), 'lx'),
   lookup: resolver.lookup,
   log,
