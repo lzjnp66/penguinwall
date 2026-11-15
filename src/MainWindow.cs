@@ -277,7 +277,7 @@ namespace PenguinWall
                 Log.Write("ui: app folder not writable (" + ex.Message + "), using %TEMP%");
             }
 
-            folder = Path.Combine(Path.GetTempPath(), "penguin-wall");
+            folder = CoreSidecar.TempFolder;
             Directory.CreateDirectory(folder);
             foreach (string stale in Directory.GetFiles(folder, "ui-*.html"))
             {
@@ -536,14 +536,12 @@ namespace PenguinWall
                     Toast(keys ? "媒体键现在由企鹅壁纸接" : "媒体键已还给系统和别的播放器", "info");
                     break;
 
-                case "lxImport":
-                    bool import = Bool(message, "value");
-                    _engine.Config.Set("lx_import", import);
-                    _engine.Config.Save();
-                    Toast(import
-                        ? "音源：自己装的脚本 + LX 库里导入的"
-                        : "音源：只用自己装的脚本（不再读 LX 的 user_api.json）", "info");
-                    RestartCore();
+                case "lyrics":
+                    _engine.SetLyrics(Bool(message, "value"));
+                    if (_engine.LyricsEnabled) ResolveLyricsForCurrent();
+                    Toast(_engine.LyricsEnabled
+                        ? "桌面歌词：开（正在放的歌会马上补上歌词）"
+                        : "桌面歌词：关（壁纸页面不再注入歌词层）", "info");
                     break;
 
                 case "lyricRenderer":
@@ -813,23 +811,41 @@ namespace PenguinWall
                     _engine.Music.Open(url, true);
                     SendMusicState();
 
-                    // The desktop's lyric layer follows whatever the panel plays (--lyrics only).
-                    if (_options.Lyrics)
-                        core.ResolveLyric(source, id, delegate(Dictionary<string, object> doc, string lyricError)
-                        {
-                            Dispatcher.BeginInvoke((Action)delegate
-                            {
-                                if (doc == null)
-                                {
-                                    Log.Write("lyric: no doc for " + source + ":" + id + ": " + lyricError);
-                                    _engine.ApplyLyricDoc(Engine.EmptyLyric());
-                                    return;
-                                }
-                                _engine.ApplyLyricDoc(doc);
-                            });
-                        });
+                    // The desktop's lyric layer follows whatever the panel plays.
+                    if (_engine.LyricsEnabled) ResolveLyrics(source, id);
                 });
             }, track);
+        }
+
+        /// <summary>
+        /// source + id -> the parsed lyric document -> every surface. Called when a track starts and
+        /// again when the user turns the desktop lyrics back on while something is already playing.
+        /// </summary>
+        private void ResolveLyrics(string source, string id)
+        {
+            CoreSidecar core = _engine.Core;
+            if (core == null || string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id)) return;
+            Log.Write("lyric: asking " + source + ":" + id);
+            core.ResolveLyric(source, id, delegate(Dictionary<string, object> doc, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (doc == null)
+                    {
+                        Log.Write("lyric: no doc for " + source + ":" + id + ": " + error);
+                        _engine.ApplyLyricDoc(Engine.EmptyLyric());
+                        return;
+                    }
+                    _engine.ApplyLyricDoc(doc);
+                });
+            });
+        }
+
+        /// <summary>The same for whatever the queue is on right now (used when lyrics are switched on).</summary>
+        private void ResolveLyricsForCurrent()
+        {
+            if (_now == null) return;
+            ResolveLyrics(Str(_now, "source"), Str(_now, "id"));
         }
 
         private void AdvanceQueue(int delta, bool automatic)
@@ -1120,9 +1136,6 @@ namespace PenguinWall
             Dictionary<string, object> lx = new Dictionary<string, object>();
             lx["folder"] = LxScripts.Folder;
             lx["parked"] = LxScripts.ParkedFolder;
-            lx["import"] = _engine.Config.GetBool("lx_import", true);
-            lx["importFile"] = LxScripts.ImportFile;
-            lx["importCount"] = LxScripts.ImportCount();
             lx["scripts"] = LxScripts.List().ToArray();
             lx["core"] = _engine.Core != null && _engine.Core.Ready;
             return lx;
@@ -1132,7 +1145,7 @@ namespace PenguinWall
 
         private static string LyricFolder()
         {
-            return Path.Combine(CoreSidecar.Folder(), "lyric");
+            return CoreSidecar.LyricFolder;
         }
 
         private Dictionary<string, object> LyricPayload()
@@ -1337,6 +1350,7 @@ namespace PenguinWall
             settings["mediaKeys"] = _hotkeys != null
                 ? _hotkeys.Enabled
                 : (!_options.NoMediaKeys && _engine.Config.GetBool("media_keys", true));
+            settings["lyrics"] = _engine.LyricsEnabled;
             settings["lyric"] = LyricPayload();
 
             Dictionary<string, object> state = new Dictionary<string, object>();

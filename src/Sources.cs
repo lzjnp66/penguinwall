@@ -100,7 +100,7 @@ namespace PenguinWall
         /// file at its natural size.</summary>
         private static string GifDocument(string gif)
         {
-            string dir = Path.Combine(Path.GetTempPath(), "penguin-wall");
+            string dir = CoreSidecar.TempFolder;
             string file = Path.Combine(dir, "scene-" + ShortHash(gif) + ".html");
             string html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>" +
                           "html,body{margin:0;height:100%;background:#000;overflow:hidden}" +

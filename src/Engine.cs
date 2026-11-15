@@ -48,6 +48,10 @@ namespace PenguinWall
 
             PauseOnFullscreen = config.GetBool("pause_fullscreen", true);
             PauseOnMaximized = config.GetBool("pause_maximized", false);
+            // Lyrics on the desktop are on by default: play a song and they show up. The panel's
+            // switch writes ini `lyrics`; --lyrics (or --no-lyrics) only overrides for this run.
+            LyricsEnabled = options.NoLyrics ? false
+                : (options.Lyrics || config.GetBool("lyrics", true));
 
             Folders = new List<LibraryFolder>();
             BuildFolders();
@@ -96,6 +100,7 @@ namespace PenguinWall
         public string AttachError { get { return DesktopHost.LastError; } }
         public int SurfaceCount { get { return _surfaces.Count; } }
         public int Fps { get; private set; }
+        public bool LyricsEnabled;
         public bool PauseOnFullscreen;
         public bool PauseOnMaximized;
 
@@ -204,7 +209,9 @@ namespace PenguinWall
                         });
 
                     // Lyrics come from the same source, in parallel: neither waits for the other.
-                    if (Options.Lyrics)
+                    if (LyricsEnabled)
+                    {
+                        Log.Write("lyric: asking " + Options.LxSource + ":" + Options.LxId);
                         core.ResolveLyric(Options.LxSource, Options.LxId,
                             delegate(Dictionary<string, object> doc, string error)
                             {
@@ -219,6 +226,7 @@ namespace PenguinWall
                                     ApplyLyricDoc(doc);
                                 });
                             });
+                    }
                 }
             }
         }
@@ -578,7 +586,7 @@ namespace PenguinWall
                 return WallpaperSource.Create(item, width, height, Fps, bounds);
             }
 
-            if (!Options.Lyrics || item == null)
+            if (!LyricsEnabled || item == null)
                 return WallpaperSource.Create(item, width, height, Fps, bounds);
 
             string script = Lyrics.Script(string.IsNullOrEmpty(Options.LyricLayer)
@@ -659,6 +667,22 @@ namespace PenguinWall
             Config.Save();
             Evaluate();
             Changed();
+        }
+
+        /// <summary>
+        /// 桌面歌词的总开关。歌词层是建页面时注入的，没有中途往里塞的路，所以改了就重建表面；
+        /// ini 里存 `lyrics`，下次启动还是这个样子。
+        /// </summary>
+        public void SetLyrics(bool on)
+        {
+            if (LyricsEnabled == on) return;
+            LyricsEnabled = on;
+            Config.Set("lyrics", on);
+            Config.Save();
+            Log.Write("lyric: desktop lyrics " + (on ? "on" : "off") + " (panel)");
+            ApplyAll();
+            Changed();
+            RaiseStatus();
         }
 
         /// <summary>

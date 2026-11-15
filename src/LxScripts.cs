@@ -3,13 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
 
 namespace PenguinWall
 {
     /// <summary>
-    /// The LX source scripts this wallpaper runs, one plain *.js per script in
-    /// %LOCALAPPDATA%\penguin-wall\lx (the folder core/lx.mjs reads).
+    /// The LX source scripts this wallpaper runs, one plain *.js per script in <exe>\lx
+    /// (the folder core/lx.mjs reads - next to the program, never in %LOCALAPPDATA%).
     ///
     /// Everything the panel can do happens to files, never inside the sidecar's database:
     ///   add    - copy the picked *.js in, under the name in its own header (@name)
@@ -35,17 +34,6 @@ namespace PenguinWall
         public static string ParkedFolder
         {
             get { return Path.Combine(Folder, "removed"); }
-        }
-
-        /// <summary>Where LX itself keeps its user API scripts (read only when lx_import is on).</summary>
-        public static string ImportFile
-        {
-            get
-            {
-                return Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "lx-music-desktop", "LxDatas", "user_api.json");
-            }
         }
 
         // ---------------------------------------------------------------- list
@@ -111,48 +99,6 @@ namespace PenguinWall
                 row["note"] = "读不了：" + ex.Message;
             }
             return row;
-        }
-
-        /// <summary>How many scripts LX's own database would add, so the panel can say why names repeat.</summary>
-        public static int ImportCount()
-        {
-            try
-            {
-                if (!File.Exists(ImportFile)) return 0;
-                JavaScriptSerializer json = new JavaScriptSerializer();
-                json.MaxJsonLength = 64 * 1024 * 1024;
-                Dictionary<string, object> root =
-                    json.Deserialize<Dictionary<string, object>>(File.ReadAllText(ImportFile, Encoding.UTF8));
-                if (root == null) return 0;
-
-                System.Collections.IList list = root.ContainsKey("list") ? root["list"] as System.Collections.IList : null;
-                if (list == null)
-                {
-                    // LX has stored it as a bare array now and as an object before: accept both.
-                    foreach (object value in root.Values)
-                    {
-                        list = value as System.Collections.IList;
-                        if (list != null) break;
-                    }
-                }
-                if (list == null) return 0;
-
-                int count = 0;
-                foreach (object entry in list)
-                {
-                    Dictionary<string, object> item = entry as Dictionary<string, object>;
-                    if (item == null) continue;
-                    object script;
-                    if (item.TryGetValue("script", out script) && script != null
-                        && Convert.ToString(script).Trim().Length > 0) count++;
-                }
-                return count;
-            }
-            catch (Exception ex)
-            {
-                Log.Write("lx: cannot read " + ImportFile + ": " + ex.Message);
-                return 0;
-            }
         }
 
         // ---------------------------------------------------------------- add

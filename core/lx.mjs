@@ -1,9 +1,9 @@
-/* LX Music 音源：直接读 LX 已经装好的用户 API 脚本，用起来。
+/* LX Music 音源：直接读我们自己文件夹里的用户 API 脚本，用起来。
  *
  * 不抄 LX 的界面，也不重做它的平台逻辑：LX 把「歌名/ID → 播放地址」这一步交给用户 API 脚本，
- * 这里做的事就是——把 LX 已经存下的脚本（%APPDATA%\lx-music-desktop\LxDatas\user_api.json，
- * gz_ 编码也认）拉起来，跑在独立进程里，替它把网络请求转出去，然后把 script 返回的地址交给我们
- * 自己的播放器。
+ * 这里做的事就是——把 <exe>\lx\*.js（面板里添加/停用的那些）拉起来，跑在独立进程里，替它把
+ * 网络请求转出去，然后把 script 返回的地址交给我们自己的播放器。LX 客户端自己那份
+ * %APPDATA%\lx-music-desktop\LxDatas\user_api.json 不再读。
  *
  * 一个脚本 = 一个进程 = 一个 vm 上下文（core/lx-host.mjs）。脚本要的每个请求都回到这里，
  * 只放行它自己写死的域名 + 回环地址；超时就杀掉重启。
@@ -21,10 +21,10 @@ const MaxBody = 8 * 1024 * 1024;
 const InitTimeoutMs = 12000;
 const AskTimeoutMs = 25000;
 
-export function createLx({ folder, importFile, log, lookup }) {
+export function createLx({ folder, log, lookup }) {
   const scripts = [];        // { name, version, sources, child, allowed, restarts }
-  // Copies of the unpacked scripts live under <folder>\.cache: readdirSync skips subfolders, so
-  // they never get loaded twice, and the kernel never sees a .js it did not put there itself.
+  // Copies of the scripts live under <folder>\.cache: readdirSync skips subfolders, so they never
+  // get loaded twice, and the kernel never sees a .js it did not put there itself.
   const looseFolder = folder || path.join(process.env.LOCALAPPDATA || process.cwd(), 'penguin-wall', 'lx');
   const cacheFolder = path.join(looseFolder, '.cache');
   let started = false;
@@ -36,10 +36,10 @@ export function createLx({ folder, importFile, log, lookup }) {
     if (started) return;
     started = true;
 
-    log('lx: folder=' + looseFolder + (importFile ? ' import=' + importFile : ' import=off (only our own)'));
-    const entries = loadScripts(looseFolder, importFile, log);
+    log('lx: folder=' + looseFolder);
+    const entries = loadScripts(looseFolder, log);
     if (entries.length === 0) {
-      log('lx: no scripts (looked in ' + (importFile || 'nothing') + ' and ' + looseFolder + ')');
+      log('lx: no scripts in ' + looseFolder + ' - 面板「设置 → 音乐 → 音源脚本」里添加一个');
       return;
     }
 
@@ -239,7 +239,7 @@ function writeCache(state, cacheFolder) {
   return file;
 }
 
-function loadScripts(folder, importFile, log) {
+function loadScripts(folder, log) {
   const entries = [];
   const seen = new Set();   // the same script twice would mean two processes doing one job
 
@@ -248,25 +248,6 @@ function loadScripts(folder, importFile, log) {
     seen.add(text);
     entries.push({ name, version, text });
   };
-
-  if (importFile && fs.existsSync(importFile)) {
-    try {
-      const json = JSON.parse(fs.readFileSync(importFile, 'utf8'));
-      const list = Array.isArray(json) ? json
-        : (Array.isArray(json.list) ? json.list
-          : (Object.values(json).find(Array.isArray) || []));
-      let imported = 0;
-      for (const entry of list) {
-        const text = decodeScript(entry && entry.script);
-        if (!text) continue;
-        imported++;
-        add(entry.name || 'lx script', entry.version || '', text);
-      }
-      log('lx: imported ' + imported + ' script(s) from ' + importFile);
-    } catch (error) {
-      log('lx: cannot read ' + importFile + ': ' + ((error && error.message) || error));
-    }
-  }
 
   if (folder && fs.existsSync(folder)) {
     for (const file of fs.readdirSync(folder)) {

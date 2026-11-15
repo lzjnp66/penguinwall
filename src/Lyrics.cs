@@ -113,7 +113,7 @@ namespace PenguinWall
         /// </summary>
         public static string MediaPage(string mediaPath, bool video)
         {
-            string dir = Path.Combine(Path.GetTempPath(), "penguin-wall");
+            string dir = CoreSidecar.TempFolder;
             string file = Path.Combine(dir, "media-" + Hash(mediaPath) + ".html");
             string uri = new Uri(mediaPath).AbsoluteUri;
             string media = video

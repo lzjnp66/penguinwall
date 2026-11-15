@@ -1,4 +1,5 @@
-/* The sidecar's only state: one SQLite file under %LOCALAPPDATA%\penguin-wall.
+/* The sidecar's only state: one SQLite file under <exe>\data (the kernel passes --db; a standalone run
+ * falls back to %LOCALAPPDATA%\penguin-wall).
  *
  * node:sqlite ships with Node itself, so there is no native module to compile and nothing to
  * install next to the wallpaper. Everything the panel and the desktop need to agree on - the

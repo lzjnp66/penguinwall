@@ -4,7 +4,8 @@
  * so the desktop would simply be silent). Converting to plain 16-bit WAV also gives us a file we
  * can serve with real Range support, which is what seeking in the player needs.
  *
- * The conversion is cached: one WAV per source under %LOCALAPPDATA%\penguin-wall\cache\audio.
+ * The conversion is cached: one WAV per source under <exe>\data\cache\audio (the kernel passes --cache;
+ * a standalone run falls back to %LOCALAPPDATA%\penguin-wall\cache\audio).
  */
 
 import fs from 'node:fs';

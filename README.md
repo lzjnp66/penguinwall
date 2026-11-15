@@ -60,16 +60,18 @@ window.addEventListener('penguin:prop', function (e) { ... });  // 或者听事�
 | 开机自动启动 | 写 `HKCU\...\Run`，以 `--tray` 静默启动，只留托盘 |
 | 打开日志 / 退出 | 排错和真正退出 |
 
-**换音源**：`设置 → 音乐 → 音源脚本`。脚本就是 LX 那种 `*.js`（`globalThis.lx` 那套契约），放在 `%LOCALAPPDATA%\penguin-wall\lx`：
+**换音源**：`设置 → 音乐 → 音源脚本`。脚本就是 LX 那种 `*.js`（`globalThis.lx` 那套契约），放在**程序自己的 `lx` 文件夹**里（`E:\penguin-wall2\lx`，不在 C 盘）：
 
 - 「添加脚本…」选一个 `.js`，按脚本自己头部的 `@name` 存进来（比如 `星海音乐源.js`），边车随即重启重载；
 - 每一行写着名字、版本、以及它**实际报出来的平台**（`v3.2.19 · ● 运行中 · kg/kw/mg/qs/tx/wy`）。边车要几秒才报出来，页面会自己每 2.5 秒问一次（最多 40 秒），不用手点；
 - 开关 = 把 `x.js` 改名 `x.js.off`（加载器只认 `*.js`，所以这就是停用）；「移除」= 挪进 `lx\removed`，**不删文件**——脚本里常带卡密，删了就找不回来；
-- 「只用我自己装的脚本」打开后不再读 LX 自己的 `%APPDATA%\lx-music-desktop\LxDatas\user_api.json`（ini `lx_import=0`，边车带 `--lx-own`）。**同一个音源两边都有时打开它**：否则会起两个进程、重复占平台。
+- 只用这里的脚本：**不再读** LX 自己的 `%APPDATA%\lx-music-desktop\LxDatas\user_api.json`，也不会起两个进程重复占平台。想用 LX 里那份脚本，把它复制到 `lx\` 就行。
 
 换脚本要重载边车（约 2–5 秒），正在放的歌和歌词不受影响。
 
-**换歌词动画**：`设置 → 歌词 → 歌词渲染器`。内置那份是淡入淡出；换成自己的 `.js` 就换一套动画，契约仍是 `penguin.lyric/1`，怎么写见 `assets\lyric\layer-template.js` 里的注释。「选择文件…」用现成的文件；「用模板做一份」把模板复制成 `%LOCALAPPDATA%\penguin-wall\lyric\my-lyric-layer.js` 并设为当前（用系统默认程序打开它，`--no-dialog` 时不打开）。换完**立刻**重建表面重新注入，不用重启壁纸；之后改文件存盘，页面会按 mtime/大小自己重读。选择写进 ini `lyric_layer=`，命令行 `--lyric-layer` 优先于它。
+**换歌词动画**：`设置 → 歌词 → 歌词渲染器`。内置那份是淡入淡出；换成自己的 `.js` 就换一套动画，契约仍是 `penguin.lyric/1`，怎么写见 `assets\lyric\layer-template.js` 里的注释。「选择文件…」用现成的文件；「用模板做一份」把模板复制成**程序自己的** `lyric\my-lyric-layer.js` 并设为当前（用系统默认程序打开它，`--no-dialog` 时不打开）。换完**立刻**重建表面重新注入，不用重启壁纸；之后改文件存盘，页面会按 mtime/大小自己重读。选择写进 ini `lyric_layer=`，命令行 `--lyric-layer` 优先于它。
+
+**桌面歌词开关**：在**音乐页**（正在播放下面）那条「桌面歌词」上。默认就是开的——放一首歌，歌词自己叠到壁纸底部；关掉之后壁纸页面上不再注入歌词层（ini `lyrics=0`），下次启动还是关着。命令行 `--lyrics` / `--no-lyrics` 是这一次运行的强制开关。
 
 托盘菜单：**音乐**（当前曲名 / 播放·暂停 / 上一首 / 下一首）/ 暂停·继续渲染 / 下一张 / 打开壁纸文件夹 / 退出。左键或双击图标叫回面板；菜单每次打开前都会按正在放的东西刷新一遍标签。
 
@@ -192,11 +194,22 @@ penguin-wall2/
 
 **省电**：守夜定时器 1 秒一次，只做四件事：宿主窗口是否还在、要不要重挂、要不要暂停、播放列表到点没有。暂停 = `MediaElement.Pause()` + Storyboard 暂停 + WebView2 `Collapsed`，画面定格不产帧。
 
-**边车（Node）**：`core/` 是一个独立的 node 进程，由 `src/Core.cs` 拉起。端口由系统分配，写进 `%LOCALAPPDATA%\penguin-wall\core.json`（port/token/pid，token 每轮新生成），除 `/v1/health` 外都要带 `?token=`。内核每秒探活一次，进程没了按 1→2→4→8→16→30 秒退避重启；壁纸被强杀时 node 靠 stdin EOF 自己退出，不留孤儿。找不到 node 时只写一行日志（在 `penguin-wall.ini` 里设 `core_node=<node.exe 路径>` 可指定），壁纸本身照常工作，`--no-core` 或 `core_enabled=0` 可整块关掉。
+**边车（Node）**：`core/` 是一个独立的 node 进程，由 `src/Core.cs` 拉起。端口由系统分配，写进程序旁边的 `data\core.json`（port/token/pid，token 每轮新生成），除 `/v1/health` 外都要带 `?token=`。内核每秒探活一次，进程没了按 1→2→4→8→16→30 秒退避重启；壁纸被强杀时 node 靠 stdin EOF 自己退出，不留孤儿。找不到 node 时只写一行日志（在 `penguin-wall.ini` 里设 `core_node=<node.exe 路径>` 可指定），壁纸本身照常工作，`--no-core` 或 `core_enabled=0` 可整块关掉。
 
-**音频怎么走**：本地文件直接交给 `MediaPlayer`；远端地址一律先换成 `127.0.0.1` 上的 `/proxy?u=`——那样才有 `Range`/206（拖进度靠它）和补齐的 UA/Referer。`MediaPlayer` 打不开的格式（实测 ogg）会先报一次 `music: failed`，随后 `/fallback?u=` 用 ffmpeg 转成 16-bit WAV 再播，转换结果缓存在 `%LOCALAPPDATA%\penguin-wall\cache\audio`。ffmpeg 不在 PATH 时在 ini 里写 `ffmpeg_path=E:\tools\ffmpeg\bin\ffmpeg.exe`。
+**数据放在哪**：全都在 exe 旁边的文件夹里，一个字节都不写 C 盘（`--portable` 意义上的默认行为）：
 
-**LX 音源**：直接吃 LX Music 已经装好的脚本，不用它那个客户端。脚本来源两个：`%APPDATA%\lx-music-desktop\LxDatas\user_api.json`（LX 自己存的，`gz_` 前缀是 base64 + **zlib deflate**）和 `%LOCALAPPDATA%\penguin-wall\lx\*.js`（想放什么就放什么，也认 `gz_`）。每支脚本跑在**自己的 node 子进程 + 一个 `vm` 上下文**里：只看得见 `lx`（`on`/`send`/`request`/`EVENT_NAMES`/`env`/`utils.buffer`）、console、定时器和 `URL`/`TextEncoder`/`atob` 这一档标准对象，**没有** `require`、`process`、`fetch`、`fs`；它发的每个请求都回到边车代发，白名单就是脚本里自己写死的域名加回环地址，别的域名直接拒（日志 `lx: … tried a blocked host`）。挂载时脚本同步跑、10 秒跑不完就砍；单次询问 25 秒没回应就杀进程重来，不拖累边车；内容完全相同的脚本只起一个进程。
+| 位置 | 装什么 |
+| --- | --- |
+| `data\` | `core.json`（边车端口/token）、`core.db`（sqlite：曲目/队列/歌词/状态）、`cache\audio`（ffmpeg 转码结果） |
+| `lx\` | 音源脚本 `*.js`；停用的 `*.js.off`；「移除」挪进的 `removed\` |
+| `lyric\` | 自己的歌词渲染器（`lyric\my-lyric-layer.js` 之类） |
+| `tmp\` | 只有包页面/截图这类临时文件，正常路径根本不产生 |
+
+旧版本（把东西放在 `%LOCALAPPDATA%\penguin-wall`）留下的 `core.db`、`cache`、`lx`、`lyric` 会在启动时自动搬到新位置，搬完把空目录删掉；所以升级只丢一次目录，脚本和缓存都还在。
+
+**音频怎么走**：本地文件直接交给 `MediaPlayer`；远端地址一律先换成 `127.0.0.1` 上的 `/proxy?u=`——那样才有 `Range`/206（拖进度靠它）和补齐的 UA/Referer。`MediaPlayer` 打不开的格式（实测 ogg）会先报一次 `music: failed`，随后 `/fallback?u=` 用 ffmpeg 转成 16-bit WAV 再播，转换结果缓存在 `data\cache\audio`。ffmpeg 不在 PATH 时在 ini 里写 `ffmpeg_path=E:\tools\ffmpeg\bin\ffmpeg.exe`。
+
+**LX 音源**：直接吃 LX Music 那种音源脚本，但不用它那个客户端、也不读它的配置。脚本就一份来源：程序自己的 `lx\*.js`（放什么就是什么，也认 `gz_` = base64 + **zlib deflate** 那种存法）。每支脚本跑在**自己的 node 子进程 + 一个 `vm` 上下文**里：只看得见 `lx`（`on`/`send`/`request`/`EVENT_NAMES`/`env`/`utils.buffer`）、console、定时器和 `URL`/`TextEncoder`/`atob` 这一档标准对象，**没有** `require`、`process`、`fetch`、`fs`；它发的每个请求都回到边车代发，白名单就是脚本里自己写死的域名加回环地址，别的域名直接拒（日志 `lx: … tried a blocked host`）。挂载时脚本同步跑、10 秒跑不完就砍；单次询问 25 秒没回应就杀进程重来，不拖累边车；内容完全相同的脚本只起一个进程。
 
 **DNS 出口**：本机把 `yy.zddyr.top`（星海后端）解析成 `0.0.0.0`，但那个地址本身是通的——所以 `core/resolve.mjs` 先问系统，只有答案全是黑洞（或没有答案）时才用 DNS-over-HTTPS 再问一次（默认 `dns.alidns.com`，可用 ini 的 `dns_doh=`（或环境变量 `PENGUIN_DOH`）换，直接跑边车时是 `--doh`），**只换地址，TLS 的 hostname 不变**，只污染 DNS 的过滤拦不住。/v1/health 的 `dns` 字段能看 `dohLookups` 次数。顺手把 IPv4 排在前面：这台机器去某些 CDN 的 IPv6 是不通的，代理超时就出在这里。ffmpeg 转码那条路不自己解析域名，直接走回环代理。
 
@@ -206,7 +219,7 @@ penguin-wall2/
 
 **面板音乐页**（左栏「音乐」）：最上一排是**平台选择器**（网易云 / QQ 音乐 / 酷狗 / 酷我 / 咪咕，列表由边车的 `/v1/search?platforms=1` 给，不写死在页面里），然后是搜索框 + 正在放的一首 + 两条列表（搜索结果 / 队列）。搜索走边车的 `/v1/search`（这五个平台都不需要 key、cookie 或签名），点一行就放——id 交给已装的 LX 脚本换成地址，地址再走 `/proxy` 交给 `MediaPlayer`，所以拖进度、转码兜底、桌面歌词全都照旧生效。**能搜到什么和能放下什么是两件事**：五个平台都能搜出结果，但星海自带的取流后端目前只对网易云、酷狗、酷我有效（QQ 回「触发人机验证」、咪咕「取流失败」，那是脚本后端的问题，面板会把原话提示出来）。队列由内核保存（不是页面），因此**收起面板后一首放完会自动开下一首**；页面每秒只收一条 `musicTick` 挪进度条，不整页重渲染。`--music` / `--music-lx` 起的播放也算一条单曲队列，所以面板一打开就能看到它在放什么。
 
-**歌词**：`--lyrics` 和 `--music-lx` 一起用就有真歌词——音源脚本能顺手给 `lyric` 就用它的（星海把歌词塞在取流响应里，而它的后端常常不给，这时边车改问平台自己的歌词接口：网易、QQ，都不需要 key，`/v1/lyric` 的 `from` 字段会写 `script` 还是 `platform`），拿到文本后边车把 LRC / 增强 LRC / WebVTT / QQ 逐字四种写法解析成一份文档（`schema: lyra.lyric.v1`，每行都带逐字时间轴，逐行的源按字数加标点停顿合成），翻译行按时间对上就往里塞，然后缓存在 sqlite 的 `lyric` 表里（同一个 ID 第二次直接命中，`?refresh=1` 强制重取）。拿到文档的内核按 25 Hz 推时钟、每秒收一次页面回执，页面照着文档自己扫光；重建挂载后文档会自动补发，不会再退回内置那 10 句演示词。
+**歌词**：歌词层**默认就开着**——放歌（面板点一首，或命令行 `--music-lx`）桌面底部就有歌词，不用加参数；`--no-lyrics` 或音乐页那条「桌面歌词」开关可以关掉。音源脚本能顺手给 `lyric` 就用它的（星海把歌词塞在取流响应里，而它的后端常常不给，这时边车改问平台自己的歌词接口：网易、QQ，都不需要 key，`/v1/lyric` 的 `from` 字段会写 `script` 还是 `platform`），拿到文本后边车把 LRC / 增强 LRC / WebVTT / QQ 逐字四种写法解析成一份文档（`schema: lyra.lyric.v1`，每行都带逐字时间轴，逐行的源按字数加标点停顿合成），翻译行按时间对上就往里塞，然后缓存在 sqlite 的 `lyric` 表里（同一个 ID 第二次直接命中，`?refresh=1` 强制重取）。拿到文档的内核按 25 Hz 推时钟、每秒收一次页面回执，页面照着文档自己扫光；重建挂载后文档会自动补发，不会再退回内置那 10 句演示词。
 
 **自定义歌词动画**：歌词层就是一份注入到页面里的 js，换掉它等于换掉整层动画。`assets/lyric/layer-template.js` 是一份带注释的完整模板（左对齐、紫青渐变扫光、翻译在上、行下进度条），复制一份改，然后：
 
@@ -257,7 +270,8 @@ build.cmd
 | `--music <文件或URL>` | 用桌面之下的音频播放器播这个歌（网页壁纸永远静音，声音只能从这里出） |
 | `--music-volume N` | 音乐音量 0–100（先开 2–3 试声音） |
 | `--music-lx 源:ID[:音质]` | 让 LX 音源脚本自己去解析这首歌的地址再播，例如 `--music-lx wy:347230:320k`（音质默认 320k） |
-| `--lyrics` | 在壁纸页面上叠歌词层：网页壁纸直接注入，视频/图片包成同页播放 |
+| `--lyrics` | 这一次运行强制叠歌词层（默认就开着；网页壁纸直接注入，视频/图片包成同页播放） |
+| `--no-lyrics` | 这一次运行不叠歌词层（面板上那个开关写的是 ini `lyrics=`，两个都别加就是 ini 说了算） |
 | `--lyric-layer <js>` | 换成自己的歌词渲染器（相对路径以 exe 目录为准，也可以写在 ini 的 `lyric_layer=`，面板「设置 → 歌词」也能换） |
 | `--prop 键=值` | 临时盖掉壁纸的一个参数（可重复），只影响这次运行，不写 ini |
 | `--lyric-demo` | 用内置演示页看歌词层本身 |
@@ -279,7 +293,8 @@ build.cmd
 | 面板 = 真实 HTML（不是死图） | CDP 截图 `panel-video.png`：库、缩略图、视频在右侧**实时播放**、标题栏、筛选计数全在 |
 | 面板 → 内核协议 | `--eval-file` 发 `apply` / `playlist` / `setting`：日志出现 `engine: apply <mp4>`、`ui: playlist ids=3`，ini 里 `playlist=...`、`fps=60`、`pause_maximized=1` 全部落盘 |
 | 播放列表到点换图 | 间隔 30 秒跑 42 秒：`20:11:33 playlist: rotating to gargantua...` → `engine: apply ...Gargantua_BGM.mp4` |
-| 面板上换音源 / 换歌词动画 | `E:/tools/media-test/m10/run.mjs` **30/30**：装真脚本（v3.2.19）→ `lx: 星海音乐源 ready, sources=wy,tx,kg,kw,mg,qs` → 面板 `● 运行中`；只用自己的脚本 → `core: spawned pid=… (own lx scripts only)`、v3.2.18 不再加载；停用/启用只改文件名、移除只挪进 `lx\removed`；歌词渲染器在 内置 → 自定义 → 内置 → 模板 之间切换，页面回执依次 `penguin.lyric/1 → /1+my → /1 → /1+my`，截图 `m10/settings-sources.png`、`m10/settings-lyric.png` |
+| 面板上换音源 / 换歌词动画 | `E:/tools/media-test/m10/run.mjs` **37/37**：装真脚本（v3.2.19）→ `lx: 星海音乐源 ready, sources=wy,tx,kg,kw,mg,qs` → 面板 `● 运行中`；停用/启用只改文件名、移除只挪进 `lx\removed`；歌词渲染器在 内置 → 自定义 → 内置 → 模板 之间切换，页面回执依次 `penguin.lyric/1 → /1+my → /1 → /1+my`；音乐页「桌面歌词」开关关掉 → `lyric: desktop lyrics off (panel)`、打开 → 重新注入并回执 renderer，ini 落 `lyrics=1`；`lx`/`lyric`/`data` 全在程序文件夹里，`%LOCALAPPDATA%\penguin-wall` 不再出现。截图 `m10/settings-sources.png`、`m10/music-lyric.png` |
+| 放一首歌桌面就有歌词 | `E:/tools/media-test/m11/lyrics-on.mjs` **10/10**：真网络真脚本 `--music-lx wy:347230:320k`（**不加 `--lyrics`**）→ `lyric: asking wy:347230` → `lyric: doc 46 lines, 642 words, format=lrc` → 页面回执 `penguin.lyric/1`，`--lyric-shot` 抓到的画面上真的有两行歌词（`m11/default-on.png`）；加 `--no-lyrics` 同一首歌照放，日志里一条 `lyric:` 都没有 |
 | 失败有话说 | `SetParent` 返回 5 时按进程完整性级别给出「程序在低完整性目录里」这类可执行建议，并每 5 秒自动重试 |
 
 **没验证的**：托盘菜单用鼠标逐项点击（M8 只验到「菜单建起来、标签跟着换、动作走的是同一条命令」，点击本身是 WinForms 的事）、开机自启重启后的实际表现、多显示器（本机单屏）、4K 屏下的长时间稳定性、WE `scene` 类型（不支持）。

@@ -31,12 +31,12 @@
     current: null,
     paused: false,
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
-    settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true,
+    settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true,
                 lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
     folders: [],
     properties: { id: null, items: [], values: {} },
-    lx: { folder: "", parked: "", import: true, importFile: "", importCount: 0, scripts: [], core: false },
+    lx: { folder: "", parked: "", scripts: [], core: false },
     music: { playing: false, paused: false, open: false, positionMs: 0, durationMs: 0,
              volume: 80, track: null, queue: [], index: -1, core: false }
   };
@@ -377,33 +377,27 @@
 
   /** The 音源脚本 rows inside the 音乐 section. */
   function lyricSourceBlock() {
-    var lx = S.lx || { scripts: [], import: true, importCount: 0 };
+    var lx = S.lx || { scripts: [] };
     var scripts = lx.scripts || [];
     var enabled = scripts.filter(function (item) { return item.enabled; }).length;
-    var source = lx.import
-      ? "自己装的 " + enabled + " 个 + LX 库里导入的 " + (lx.importCount || 0) + " 个"
-      : "只有自己装的 " + enabled + " 个";
 
     return '<div class="row"><div class="info"><b>音源脚本</b><span>' +
-        '「歌 → 播放地址」这一步由 LX 音源脚本做。脚本装在这个文件夹里，改完边车会重启重载；' +
-        '停用只是把 .js 改成 .js.off，移除是挪进 removed，都不会删你的文件（有的脚本里带着卡密）。</span>' +
-        '<div class="folder-list"><div><em>现在</em><span>' + esc(source) + "</span></div>" +
-          '<div><em>文件夹</em><span title="' + esc(lx.folder || "") + '">' + esc(lx.folder || "（还不知道）") + "</span></div>" +
+        '「歌 → 播放地址」这一步由音源脚本做，脚本就放在程序自己的 lx 文件夹里（不在 C 盘）。' +
+        '加进来、停用、移除，边车都会重启重载；停用只是把 .js 改成 .js.off，移除是挪进 removed，' +
+        '都不会删你的文件（有的脚本里带着卡密）。</span>' +
+        '<div class="folder-list"><div><em>现在</em><span>' + enabled + " 个启用 / " + scripts.length + " 个已装</span></div>" +
+          '<div><em>文件夹</em><span data-lx-folder title="' + esc(lx.folder || "") + '">' + esc(lx.folder || "（还不知道）") + "</span></div>" +
           (lxNote ? '<div><em>边车</em><span>' + esc(lxNote) + "</span></div>" : "") +
         "</div>" +
         '<div class="lx-list">' +
           (scripts.length ? scripts.map(lxRowHtml).join("")
-            : '<div class="lx-empty">还没有自己装的脚本。点「添加脚本…」选一个 .js。</div>') +
+            : '<div class="lx-empty">还没有音源脚本。点「添加脚本…」选一个 .js。</div>') +
         "</div></div>" +
       '<div class="ctl col">' +
         '<button class="btn" data-lx="add">添加脚本…</button>' +
         '<button class="btn ghost" data-lx="openFolder">打开文件夹</button>' +
         '<button class="btn ghost" data-lx="list">刷新状态</button>' +
-      "</div></div>" +
-      '<div class="row"><div class="info"><b>只用我自己装的脚本</b><span>' +
-        "打开后不再读 LX 自己的 user_api.json（" + esc(lx.importFile || "") + "）。" +
-        "同一个音源两边都有的话会起两个进程、重复占平台，那就打开这一项。</span></div>" +
-      '<div class="ctl">' + switchHtml("setLxImport", !lx.import) + "</div></div>";
+      "</div></div>";
   }
 
   function renderSettings() {
@@ -465,7 +459,7 @@
         '<option value="custom"' + (lyric.custom ? " selected" : "") + ">自定义文件</option>" +
         "</select></div></div>" +
       '<div class="row"><div class="info"><b>自己的动画</b><span>' +
-        '「选择文件」用一个现成的渲染器；「用模板做一份」把带注释的模板复制到 penguin-wall\\lyric 并设为当前，' +
+        '「选择文件」用一个现成的渲染器；「用模板做一份」把带注释的模板复制到程序自己的 lyric 文件夹并设为当前，' +
         '改完存盘页面会自己重读。</span></div>' +
       '<div class="ctl">' +
         '<button class="btn" data-cmd="lyricPick">选择文件…</button>' +
@@ -506,11 +500,6 @@
     if (autostart) autostart.onchange = function () { send({ cmd: "setting", key: "autostart", value: autostart.checked }); };
     var mediaKeys = $("setMediaKeys");
     if (mediaKeys) mediaKeys.onchange = function () { send({ cmd: "setting", key: "mediaKeys", value: mediaKeys.checked }); };
-    var lxImport = $("setLxImport");
-    if (lxImport) {
-      // 开关说的是「只用我自己装的」，ini 里存的是反面（lx_import=1 表示还要读 LX 的库）。
-      lxImport.onchange = function () { send({ cmd: "setting", key: "lxImport", value: !lxImport.checked }); };
-    }
     var lyricRenderer = $("setLyricRenderer");
     if (lyricRenderer) {
       lyricRenderer.onchange = function () {
@@ -805,6 +794,15 @@
       "</div>" +
       "</div>";
 
+    // 桌面歌词的总开关就放在正在播放下面：放歌的时候最关心它。
+    html += '<div class="lyric-bar">' +
+      '<span class="lb-title">桌面歌词</span>' +
+      '<span class="lb-hint">' + (S.settings.lyrics
+        ? "放歌时歌词会叠在壁纸底部，跟着时间走"
+        : "已关闭：壁纸页面上不画歌词") + "</span>" +
+      switchHtml("setLyricsDesktop", S.settings.lyrics) +
+      "</div>";
+
     html += '<div class="mcols">' +
       '<section class="mcol"><h3>搜索结果' +
         (musicResults.length ? '<span class="n">' + musicResults.length + "</span>" : "") + "</h3>" +
@@ -841,6 +839,12 @@
         volumeTimer = setTimeout(function () {
           send({ cmd: "music", action: "volume", value: S.music.volume });
         }, 120);
+      };
+    }
+    var lyricsSwitch = $("setLyricsDesktop");
+    if (lyricsSwitch) {
+      lyricsSwitch.onchange = function () {
+        send({ cmd: "setting", key: "lyrics", value: lyricsSwitch.checked });
       };
     }
     bindBar();

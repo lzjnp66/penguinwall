@@ -39,7 +39,8 @@ const store = openStore(dbFile);
 const resolver = createResolver({ doh: args.doh, log });
 const proxy = createProxy({ log, lookup: resolver.lookup });
 const fallback = createFallback({
-  cacheDir: path.join(defaultFolder(), 'cache', 'audio'),
+  // 内核给的是 <exe>\data\cache\audio：程序自己目录，不再往 %LOCALAPPDATA% 写。
+  cacheDir: args.cache || path.join(defaultFolder(), 'cache', 'audio'),
   ffmpeg: args.ffmpeg || findFfmpeg(),
   // ffmpeg gets the loopback proxy URL: it never sees a hostname we had to fix.
   loopback: () => (server.address() ? 'http://127.0.0.1:' + server.address().port
@@ -47,9 +48,7 @@ const fallback = createFallback({
   log,
 });
 const lx = createLx({
-  // LX 自己存脚本的地方；也可以把 *.js 直接丢进我们自己的 lx 目录。
-  // --lx-own：只听我们自己的 lx 目录，不读 LX 的 user_api.json（同一个音源装两遍会起两个进程）。
-  importFile: args['lx-own'] ? null : (args['lx-import'] || defaultLxData()),
+  // 只读我们自己的 lx 目录（<exe>\lx\*.js）。LX 客户端那套 user_api.json 不再读：用户要自己加音源。
   folder: args['lx-folder'] || path.join(defaultFolder(), 'lx'),
   lookup: resolver.lookup,
   log,
@@ -117,15 +116,10 @@ process.stdin.resume();
 process.stdin.on('end', () => shutdown('parent gone'));
 process.stdin.on('error', () => shutdown('parent gone'));
 
+/** Only a fallback: the kernel always passes --db/--cache/--lx-folder under its own folder. */
 function defaultFolder() {
   const root = process.env.LOCALAPPDATA || process.cwd();
   return path.join(root, 'penguin-wall');
-}
-
-/** Where lx-music-desktop keeps its user API scripts. */
-function defaultLxData() {
-  const root = process.env.APPDATA || process.env.LOCALAPPDATA || process.cwd();
-  return path.join(root, 'lx-music-desktop', 'LxDatas', 'user_api.json');
 }
 
 /** ffmpeg on PATH, unless the kernel passed --ffmpeg (it knows the ini setting). */

@@ -72,10 +72,53 @@ namespace PenguinWall
             get { return _port > 0 ? "http://127.0.0.1:" + _port + "/" : null; }
         }
 
+        /// <summary>
+        /// Everything this program writes lives next to the exe - the ini and the log already do.
+        /// Nothing goes into %LOCALAPPDATA% any more: the user's rule is "my own folder, not C:".
+        /// </summary>
         public static string Folder()
         {
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "penguin-wall");
+            return System.IO.Path.Combine(Root, "data");
+        }
+
+        /// <summary>The folder the exe sits in, with a trailing separator.</summary>
+        public static string Root
+        {
+            get { return AppDomain.CurrentDomain.BaseDirectory; }
+        }
+
+        /// <summary>LX source scripts: one *.js per script, edited by hand whenever the user likes.</summary>
+        public static string LxFolder
+        {
+            get { return System.IO.Path.Combine(Root, "lx"); }
+        }
+
+        /// <summary>Custom lyric renderers, including the one "用模板做一份" writes.</summary>
+        public static string LyricFolder
+        {
+            get { return System.IO.Path.Combine(Root, "lyric"); }
+        }
+
+        /// <summary>Scratch pages (the flattened panel, the generated media page); emptied on exit.</summary>
+        public static string TempFolder
+        {
+            get { return System.IO.Path.Combine(Root, "tmp"); }
+        }
+
+        /// <summary>Audio conversions ffmpeg keeps, so a second play of the same ogg is instant.</summary>
+        public static string AudioCacheFolder
+        {
+            get { return System.IO.Path.Combine(Folder(), "cache", "audio"); }
+        }
+
+        /// <summary>Where older builds kept everything - only read once, to move it out of C:.</summary>
+        private static string LegacyFolder
+        {
+            get
+            {
+                return System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "penguin-wall");
+            }
         }
 
         /// <summary>Written by the sidecar once it listens: port, token, pid. Deleted by both sides.</summary>
@@ -89,15 +132,9 @@ namespace PenguinWall
             get { return Path.Combine(Folder(), "core.db"); }
         }
 
-        /// <summary>Where our own LX source scripts live: one *.js per script (see LxScripts).</summary>
-        public static string LxFolder
-        {
-            get { return Path.Combine(Folder(), "lx"); }
-        }
-
         /// <summary>
         /// Kill node and let the supervisor start a fresh one. Needed after the LX scripts change:
-        /// the sidecar reads them once at startup, and the ini switches (lx_import) are read at spawn.
+        /// the sidecar reads them once at startup, so a restart is the only reload.
         /// </summary>
         public void Restart()
         {
@@ -136,6 +173,7 @@ namespace PenguinWall
 
         public void Start()
         {
+            AdoptLegacyFolder();
             _node = FindTool(_config.Get("core_node", null), "node.exe");
             _script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "core", "index.mjs");
             if (_node == null)
@@ -158,6 +196,108 @@ namespace PenguinWall
             Log.Write("core: node=" + _node + " script=" + _script + " db=" + DatabaseFile
                       + " ffmpeg=" + (_ffmpeg ?? "not found") + " doh=" + (_doh ?? "default"));
             _thread.Start();
+        }
+
+        /// <summary>
+        /// One-time move out of %LOCALAPPDATA%\penguin-wall (where older builds kept the database,
+        /// the audio cache, the source scripts and the lyric renderers). Nothing is ever deleted
+        /// until it has been copied somewhere else: the database and the user's own *.js files are
+        /// theirs, and a source script can carry a license key.
+        /// </summary>
+        private static void AdoptLegacyFolder()
+        {
+            string legacy = LegacyFolder;
+            try
+            {
+                if (!Directory.Exists(legacy)) return;
+                Directory.CreateDirectory(Folder());
+                int moved = 0;
+
+                foreach (string name in new string[] { "core.db", "core.db-wal", "core.db-shm" })
+                    moved += MoveIfNew(Path.Combine(legacy, name), Path.Combine(Folder(), name));
+
+                moved += MoveFolderIfNew(Path.Combine(legacy, "cache"), Path.Combine(Folder(), "cache"), null);
+
+                // Scripts are the user's: loose *.js / *.js.off plus whatever they parked in removed\.
+                moved += MoveFolderIfNew(Path.Combine(legacy, "lx"), LxFolder, new string[] { ".cache" });
+                moved += MoveFolderIfNew(Path.Combine(legacy, "lyric"), LyricFolder, null);
+
+                // A connection file from a dead process is worthless.
+                try { File.Delete(Path.Combine(legacy, "core.json")); } catch (Exception) { }
+
+                if (moved > 0) Log.Write("core: moved " + moved + " item(s) out of " + legacy + " to " + Root);
+                RemoveIfEmpty(legacy);
+                if (Directory.Exists(legacy)) Log.Write("core: still something in " + legacy
+                    + " (in use?) - it is not read any more, you can delete it");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("core: could not adopt " + legacy + ": " + ex.Message);
+            }
+        }
+
+        private static int MoveIfNew(string from, string to)
+        {
+            try
+            {
+                if (!File.Exists(from) || File.Exists(to)) return 0;
+                Directory.CreateDirectory(Path.GetDirectoryName(to));
+                File.Move(from, to);
+                return 1;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("core: cannot move " + from + ": " + ex.Message);
+                return 0;
+            }
+        }
+
+        private static int MoveFolderIfNew(string from, string to, string[] skip)
+        {
+            if (!Directory.Exists(from)) return 0;
+            int moved = 0;
+            try
+            {
+                Directory.CreateDirectory(to);
+                foreach (string path in Directory.GetFiles(from))
+                {
+                    string name = Path.GetFileName(path);
+                    if (skip != null && Array.IndexOf(skip, name) >= 0)
+                    {
+                        // A node-side cache: regenerated on the next start, nothing to keep.
+                        try { File.Delete(path); } catch (Exception) { }
+                        continue;
+                    }
+                    moved += MoveIfNew(path, Path.Combine(to, name));
+                }
+                foreach (string dir in Directory.GetDirectories(from))
+                {
+                    string name = Path.GetFileName(dir);
+                    if (skip != null && Array.IndexOf(skip, name) >= 0)
+                    {
+                        try { Directory.Delete(dir, true); } catch (Exception) { }
+                        continue;
+                    }
+                    moved += MoveFolderIfNew(dir, Path.Combine(to, name), null);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("core: cannot move " + from + ": " + ex.Message);
+            }
+            return moved;
+        }
+
+        /// <summary>Deletes the old tree only when it is empty all the way down.</summary>
+        private static void RemoveIfEmpty(string path)
+        {
+            try
+            {
+                if (!Directory.Exists(path)) return;
+                foreach (string dir in Directory.GetDirectories(path)) RemoveIfEmpty(dir);
+                if (Directory.GetFileSystemEntries(path).Length == 0) Directory.Delete(path);
+            }
+            catch (Exception) { }
         }
 
         /// <summary>MediaPlayer needs Range/206 and often a Referer: remote bytes come through here.</summary>
@@ -513,16 +653,14 @@ namespace PenguinWall
             string token = Guid.NewGuid().ToString("N");
             try { if (File.Exists(ConnectionFile)) File.Delete(ConnectionFile); } catch (Exception) { }
 
-            // 读在当前这一刻：面板里切换「只用自己装的脚本」之后一重启就生效，不必重启壁纸。
-            bool own = !_config.GetBool("lx_import", true);
-
             ProcessStartInfo info = new ProcessStartInfo(_node);
             info.Arguments = Quote(_script)
                              + " --port 0 --token " + token
                              + " --file " + Quote(ConnectionFile)
                              + " --db " + Quote(DatabaseFile)
+                             + " --cache " + Quote(AudioCacheFolder)
+                             + " --lx-folder " + Quote(LxFolder)
                              + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg))
-                             + (own ? " --lx-own" : "")
                              + (_doh == null ? "" : " --doh " + Quote(_doh));
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
@@ -555,7 +693,7 @@ namespace PenguinWall
             _healthy = false;
             _spawnedAt = DateTime.UtcNow;
             _status = "spawned";
-            Log.Write("core: spawned pid=" + _pid + (own ? " (own lx scripts only)" : ""));
+            Log.Write("core: spawned pid=" + _pid + " lx=" + LxFolder);
         }
 
         /// <summary>

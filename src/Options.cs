@@ -31,6 +31,8 @@ namespace PenguinWall
         /// <summary>Overlay lyrics on the wallpaper itself: injected into a scene page, or into a
         /// generated page for video/image wallpapers.</summary>
         public bool Lyrics;
+        /// <summary>Hard off for this run (the ini switch in the panel writes `lyrics=`).</summary>
+        public bool NoLyrics;
         /// <summary>Our own lyric renderer instead of assets\lyric\lyric-layer.js (relative = next to the exe).</summary>
         public string LyricLayer;
         /// <summary>DevTools screenshot of the lyric page, written after a few seconds.</summary>
@@ -62,6 +64,7 @@ namespace PenguinWall
                 else if (a == "--music-volume" && i + 1 < args.Length) o.MusicVolume = int.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (a == "--lyric-demo") o.LyricDemo = true;
                 else if (a == "--lyrics") o.Lyrics = true;
+                else if (a == "--no-lyrics") o.NoLyrics = true;
                 else if (a == "--lyric-layer" && i + 1 < args.Length) o.LyricLayer = args[++i];
                 else if (a == "--lyric-shot" && i + 1 < args.Length) o.LyricShot = args[++i];
                 else if (a == "--snapshot" && i + 1 < args.Length) o.Snapshot = args[++i];
