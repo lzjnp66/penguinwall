@@ -419,6 +419,7 @@ select {
 .music { display: flex; flex-direction: column; gap: 16px; }
 
 .mq { display: flex; align-items: center; gap: 10px; }
+.mq-src { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .search.wide { flex: 0 1 380px; }
 .mq .btn { flex: 0 0 auto; white-space: nowrap; }
 .mq-note {

@@ -115,11 +115,17 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
         // ---- 搜索：音源脚本不做搜索，这一层直接问平台（返回的 id 就是 --music-lx 用的） ----
         case '/v1/search': {
           if (!search) { send(res, 503, { ok: false, error: '搜索未启用' }); return; }
+          const platforms = search.platforms();
+          // 平台列表单独要（面板的下拉框），和搜索分开：一个请求里只有一件事。
+          if (url.searchParams.get('platforms')) {
+            send(res, 200, { ok: true, platforms });
+            return;
+          }
           const source = url.searchParams.get('source') || 'wy';
           const query = url.searchParams.get('q') || '';
           try {
             const found = await search.search(source, query, url.searchParams.get('limit'));
-            send(res, 200, { ok: true, source, q: query, tracks: found.tracks, cached: found.cached });
+            send(res, 200, { ok: true, source, q: query, platforms, tracks: found.tracks, cached: found.cached });
           } catch (error) {
             send(res, 400, { ok: false, error: String((error && error.message) || error) });
           }

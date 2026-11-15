@@ -138,9 +138,14 @@ namespace PenguinWall
 
         /// <summary>
         /// source + id -> a playable address, resolved by whatever LX script the sidecar loaded.
+        /// `track` is the row the panel drew (name/singer/album/durationMs): the script's backends
+        /// match on those, and 酷狗 needs the id under `hash`, 酷我/QQ under `songmid`. The id is
+        /// handed over under all three names - a script reads them in that precedence order, so
+        /// whichever one it picks gets the same value.
         /// done(url, error) is called exactly once, off the UI thread.
         /// </summary>
-        public void ResolveLx(string source, string id, string quality, Action<string, string> done)
+        public void ResolveLx(string source, string id, string quality, Action<string, string> done,
+            Dictionary<string, object> track = null)
         {
             if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id))
             {
@@ -152,7 +157,10 @@ namespace PenguinWall
 
             string path = "/v1/lx/url?source=" + Uri.EscapeDataString(source)
                           + "&id=" + Uri.EscapeDataString(id)
-                          + "&quality=" + Uri.EscapeDataString(quality);
+                          + "&songmid=" + Uri.EscapeDataString(id)
+                          + "&hash=" + Uri.EscapeDataString(id)
+                          + "&quality=" + Uri.EscapeDataString(quality)
+                          + TrackQuery(track);
             Log.Write("core: lx ask " + source + ":" + id + " quality=" + quality);
 
             ThreadPool.QueueUserWorkItem(delegate
@@ -173,6 +181,34 @@ namespace PenguinWall
                     catch (Exception ex) { Log.Write("core: lx callback failed: " + ex.Message); }
                 }
             });
+        }
+
+        /// <summary>`&name=..&singer=..&album=..&interval=..` for a panel row, or "".</summary>
+        private static string TrackQuery(Dictionary<string, object> track)
+        {
+            if (track == null) return "";
+            System.Text.StringBuilder query = new System.Text.StringBuilder();
+            AddField(query, "name", track, "name");
+            AddField(query, "singer", track, "singer");
+            AddField(query, "album", track, "album");
+            object duration;
+            if (track.TryGetValue("durationMs", out duration) && duration != null)
+            {
+                double ms = Convert.ToDouble(duration, CultureInfo.InvariantCulture);
+                if (ms > 0)
+                    query.Append("&interval=").Append(Math.Round(ms / 1000).ToString(CultureInfo.InvariantCulture));
+            }
+            return query.ToString();
+        }
+
+        private static void AddField(System.Text.StringBuilder query, string key,
+            Dictionary<string, object> track, string field)
+        {
+            object value;
+            if (!track.TryGetValue(field, out value) || value == null) return;
+            string text = Convert.ToString(value, CultureInfo.InvariantCulture);
+            if (text.Length == 0) return;
+            query.Append('&').Append(key).Append('=').Append(Uri.EscapeDataString(text));
         }
 
         /// <summary>
@@ -244,6 +280,31 @@ namespace PenguinWall
                 {
                     try { done(tracks, error); }
                     catch (Exception ex) { Log.Write("core: search callback failed: " + ex.Message); }
+                }
+            });
+        }
+
+        /// <summary>
+        /// The platforms the panel may search, as [{source,label}] - the sidecar knows the list
+        /// (core/search.mjs), so the page never has to hard-code it.
+        /// </summary>
+        public void SearchPlatforms(Action<List<Dictionary<string, object>>, string> done)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string error;
+                Dictionary<string, object> json = RequestWithPending("/v1/search?platforms=1", out error);
+                List<Dictionary<string, object>> platforms = null;
+                if (json != null)
+                {
+                    object raw;
+                    if (json.TryGetValue("platforms", out raw)) platforms = ArrayOfObjects(raw);
+                    if (platforms == null) error = Field(json, "error") ?? "边车没有给出平台列表";
+                }
+                if (done != null)
+                {
+                    try { done(platforms, error); }
+                    catch (Exception ex) { Log.Write("core: platforms callback failed: " + ex.Message); }
                 }
             });
         }

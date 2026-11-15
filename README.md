@@ -144,7 +144,7 @@ penguin-wall2/
 前端 → 后端  {cmd:ready} {cmd:apply,id} {cmd:next} {cmd:prev} {cmd:pause,value}
              {cmd:settings...} {cmd:playlist,enabled,shuffle,interval,ids[]}
              {cmd:rescan} {cmd:retryAttach} {cmd:addFolder} {cmd:openFolder,path}
-             {cmd:music,action,...} 搜索 / 播放 / 暂停 / 上一首 / 下一首 / 拖进度 / 音量
+             {cmd:music,action,...} 搜索 / 播放 / 暂停 / 上一首 / 下一首 / 拖进度 / 音量 / 平台列表
              {cmd:drag} {cmd:minimize} {cmd:maximize} {cmd:close} {cmd:quit}
 后端 → 前端  {type:state,...}  全量状态（库 / 当前 / 播放列表 / 设置 / 状态 / 音乐）
              {type:status,...} 渲染状态（每 1 秒内的变化才推）
@@ -152,6 +152,7 @@ penguin-wall2/
              {type:musicState,...} 当前曲 / 队列 / 位置 / 音量（换歌、暂停、拖完才推）
              {type:musicTick,...}  每秒一次，只有位置与播放状态，页面按它挪进度条
              {type:musicSearch,...} 搜索结果（同名时可带 error）
+             {type:musicPlatforms,...} 能搜哪几个平台（`[{source,label}]`，页面画出那排按钮）
              {type:toast,text,level}
 ```
 
@@ -167,11 +168,11 @@ penguin-wall2/
 
 **DNS 出口**：本机把 `yy.zddyr.top`（星海后端）解析成 `0.0.0.0`，但那个地址本身是通的——所以 `core/resolve.mjs` 先问系统，只有答案全是黑洞（或没有答案）时才用 DNS-over-HTTPS 再问一次（默认 `dns.alidns.com`，可用 ini 的 `dns_doh=`（或环境变量 `PENGUIN_DOH`）换，直接跑边车时是 `--doh`），**只换地址，TLS 的 hostname 不变**，只污染 DNS 的过滤拦不住。/v1/health 的 `dns` 字段能看 `dohLookups` 次数。顺手把 IPv4 排在前面：这台机器去某些 CDN 的 IPv6 是不通的，代理超时就出在这里。ffmpeg 转码那条路不自己解析域名，直接走回环代理。
 
-对外路由：`/v1/search?source=wy&q=&limit=` 搜歌（音源脚本不做搜索，这一层直接问网易，回的是能直接喂 `--music-lx` 的 id），`/v1/lx/sources` 看加载了哪些脚本和它们支持的平台，`/v1/lx/url?source=&id=[&quality=]`、`/v1/lx/lyric`、`/v1/lx/pic` 拿地址/歌词/封面；脚本还没报到（比如刚启动）时回 404 + `pending: true`，内核会等到 20 秒。命令行用 `--music-lx wy:347230:320k` 直接出声，音源与 ID 就是 LX 里那份脚本能认的值。
+对外路由：`/v1/search?source=&q=&limit=` 搜歌（音源脚本不做搜索，这一层直接问平台，回的是能直接喂 `--music-lx` 的 id；`source` 默认 `wy`，可选 `wy` 网易云 / `tx` QQ 音乐 / `kg` 酷狗 / `kw` 酷我 / `mg` 咪咕），`/v1/search?platforms=1` 只要平台列表（`[{source,label}]`，面板的选择器就靠它），`/v1/lx/sources` 看加载了哪些脚本和它们支持的平台，`/v1/lx/url?source=&id=[&quality=]`、`/v1/lx/lyric`、`/v1/lx/pic` 拿地址/歌词/封面；脚本还没报到（比如刚启动）时回 404 + `pending: true`，内核会等到 20 秒。命令行用 `--music-lx wy:347230:320k` 直接出声，音源与 ID 就是 LX 里那份脚本能认的值。取址时同一个 id 会在 `id`/`songmid`/`hash` 三个字段里各给一份——脚本按 `hash ?? songmid ?? id` 取值，酷狗只认 `hash`。
 
 一个实情：本机装的「星海音乐源 v3.2.18」能正常加载（`sources=wy,tx,kg,kw,mg,qs`），但它自己的后端 `yy.zddyr.top` 在这台机器上被 DNS 挡了（解析到 `0.0.0.0`，按 IP 直连也超时），所以它现在对任何请求都回自己的那句「获取服务器令牌失败，请检查网络后重试」——日志里原样带着这句，说明脚本在沙箱里没问题，缺的是网络。修好 DNS/代理，或换一支不依赖自家服务器的脚本，代码不用改。
 
-**面板音乐页**（左栏「音乐」）：一个搜索框 + 正在放的一首 + 两条列表（搜索结果 / 队列）。搜索走边车的 `/v1/search`（网易，无需 key），点一行就放——id 交给已装的 LX 脚本换成地址，地址再走 `/proxy` 交给 `MediaPlayer`，所以拖进度、转码兜底、桌面歌词全都照旧生效。队列由内核保存（不是页面），因此**收起面板后一首放完会自动开下一首**；页面每秒只收一条 `musicTick` 挪进度条，不整页重渲染。`--music` / `--music-lx` 起的播放也算一条单曲队列，所以面板一打开就能看到它在放什么。
+**面板音乐页**（左栏「音乐」）：最上一排是**平台选择器**（网易云 / QQ 音乐 / 酷狗 / 酷我 / 咪咕，列表由边车的 `/v1/search?platforms=1` 给，不写死在页面里），然后是搜索框 + 正在放的一首 + 两条列表（搜索结果 / 队列）。搜索走边车的 `/v1/search`（这五个平台都不需要 key、cookie 或签名），点一行就放——id 交给已装的 LX 脚本换成地址，地址再走 `/proxy` 交给 `MediaPlayer`，所以拖进度、转码兜底、桌面歌词全都照旧生效。**能搜到什么和能放下什么是两件事**：五个平台都能搜出结果，但星海自带的取流后端目前只对网易云、酷狗、酷我有效（QQ 回「触发人机验证」、咪咕「取流失败」，那是脚本后端的问题，面板会把原话提示出来）。队列由内核保存（不是页面），因此**收起面板后一首放完会自动开下一首**；页面每秒只收一条 `musicTick` 挪进度条，不整页重渲染。`--music` / `--music-lx` 起的播放也算一条单曲队列，所以面板一打开就能看到它在放什么。
 
 **歌词**：`--lyrics` 和 `--music-lx` 一起用就有真歌词——音源脚本能顺手给 `lyric` 就用它的（星海把歌词塞在取流响应里，而它的后端常常不给，这时边车改问平台自己的歌词接口：网易、QQ，都不需要 key，`/v1/lyric` 的 `from` 字段会写 `script` 还是 `platform`），拿到文本后边车把 LRC / 增强 LRC / WebVTT / QQ 逐字四种写法解析成一份文档（`schema: lyra.lyric.v1`，每行都带逐字时间轴，逐行的源按字数加标点停顿合成），翻译行按时间对上就往里塞，然后缓存在 sqlite 的 `lyric` 表里（同一个 ID 第二次直接命中，`?refresh=1` 强制重取）。拿到文档的内核按 25 Hz 推时钟、每秒收一次页面回执，页面照着文档自己扫光；重建挂载后文档会自动补发，不会再退回内置那 10 句演示词。
 

@@ -473,6 +473,20 @@
   var musicNote = "";
   var musicDragging = false;
   var volumeTimer = null;
+  var musicSource = "wy";      // which platform the next search asks
+  var musicPlatforms = [];     // [{source,label}] as the sidecar lists them; empty until it answers
+  var platformsAsked = false;
+
+  function platformLabel(source) {
+    for (var i = 0; i < musicPlatforms.length; i++)
+      if (musicPlatforms[i].source === source) return musicPlatforms[i].label;
+    return source;
+  }
+
+  function askPlatforms() {
+    platformsAsked = true;
+    send({ cmd: "music", action: "platforms" });
+  }
 
   function timeText(ms) {
     if (!ms || ms < 0) return "0:00";
@@ -523,12 +537,22 @@
 
     var html = '<div class="music">';
 
+    // 平台选择：搜哪个平台由这一排决定，结果里每条也带着自己的 source。
+    if (musicPlatforms.length > 1) {
+      html += '<div class="mq-src">' + musicPlatforms.map(function (platform) {
+        return '<button class="chipf' + (platform.source === musicSource ? " active" : "") +
+          '" data-music-source="' + esc(platform.source) + '">' + esc(platform.label) + "</button>";
+      }).join("") + "</div>";
+    }
+
     html += '<div class="mq">' +
       '<label class="search wide"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>' +
       '<input id="mQuery" type="search" placeholder="搜歌名或歌手，回车搜索…" autocomplete="off" value="' + esc(musicQuery) + '"></label>' +
       '<button class="btn primary" id="mSearchBtn"' + (musicSearching ? " disabled" : "") + ">" +
       (musicSearching ? "搜索中…" : "搜索") + "</button>" +
-      '<span class="mq-note">' + esc(musicNote || (music.core ? "音源：星海 · 网易云" : "边车没在跑：搜索与播放都要 node")) + "</span>" +
+      '<span class="mq-note">' + esc(musicNote || (music.core
+        ? "音源：星海 · " + platformLabel(musicSource)
+        : "边车没在跑：搜索与播放都要 node")) + "</span>" +
       "</div>";
 
     html += '<div class="now">' +
@@ -598,8 +622,8 @@
     musicSearching = true;
     musicNote = "搜索中…";
     renderMusic();
-    log("ui: music search " + text);
-    send({ cmd: "music", action: "search", query: text, source: "wy", limit: 20 });
+    log("ui: music search " + text + " via " + musicSource);
+    send({ cmd: "music", action: "search", query: text, source: musicSource, limit: 20 });
   }
 
   function bindBar() {
@@ -678,6 +702,7 @@
       musicDragging = false;
       log("ui: music track " + trackKey(S.music.track) + " " + (S.music.track ? S.music.track.name : ""));
     }
+    if (S.music.core && !musicPlatforms.length && !platformsAsked) askPlatforms();
     if (view === "music") renderMusic();
     else {
       updateProgress();
@@ -695,11 +720,24 @@
   function applyMusicSearch(message) {
     musicSearching = false;
     musicResults = message.tracks || [];
+    var where = platformLabel(message.source || musicSource);
     musicNote = message.error
       ? "搜索失败：" + message.error
-      : (musicResults.length ? "找到 " + musicResults.length + " 首" : "没有找到这首歌");
+      : (musicResults.length ? where + " · 找到 " + musicResults.length + " 首" : where + " · 没有找到这首歌");
     log("ui: music search -> " + musicResults.length + " track(s)"
       + (message.error ? " error=" + message.error : ""));
+    if (view === "music") renderMusic();
+  }
+
+  /** The sidecar's platform list: [{source,label}], filled in once per page. */
+  function applyMusicPlatforms(message) {
+    var list = message.platforms || [];
+    if (message.error) log("ui: platform list failed: " + message.error);
+    if (!list.length) { platformsAsked = false; return; }   // core not up yet: try again later
+    musicPlatforms = list;
+    var known = list.some(function (platform) { return platform.source === musicSource; });
+    if (!known) musicSource = list[0].source;
+    log("ui: platforms " + list.map(function (platform) { return platform.source; }).join(","));
     if (view === "music") renderMusic();
   }
 
@@ -789,12 +827,21 @@
   // ------------------------------------------------------------------ events
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply]");
     if (!target) return;
 
     if (target.dataset.view) {
       view = target.dataset.view;
       renderAll();
+      if (view === "music" && !musicPlatforms.length) askPlatforms();
+      return;
+    }
+
+    if (target.dataset.musicSource) {
+      musicSource = target.dataset.musicSource;
+      musicResults = [];          // the old list belongs to the old platform
+      musicNote = "";
+      renderMusic();
       return;
     }
 
@@ -931,9 +978,11 @@
       else if (message.type === "musicState") applyMusicState(message);
       else if (message.type === "musicTick") applyMusicTick(message);
       else if (message.type === "musicSearch") applyMusicSearch(message);
+      else if (message.type === "musicPlatforms") applyMusicPlatforms(message);
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });
+    if (view === "music") askPlatforms();
   } else {
     // Opened outside the app (design check in a browser): show sample data.
     applyState(mockState());

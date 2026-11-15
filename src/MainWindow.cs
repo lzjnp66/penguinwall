@@ -563,6 +563,10 @@ namespace PenguinWall
                     PlayFromPanel(message);
                     return;
 
+                case "platforms":
+                    LoadMusicPlatforms();
+                    return;
+
                 case "next":
                     AdvanceQueue(1, false);
                     return;
@@ -631,6 +635,47 @@ namespace PenguinWall
             message["type"] = "musicSearch";
             message["query"] = query;
             message["tracks"] = tracks == null ? new object[0] : tracks.ToArray();
+            message["error"] = error;
+            Send(message);
+        }
+
+        /// <summary>The panel's platform picker asks once when the music page opens.</summary>
+        private void LoadMusicPlatforms()
+        {
+            CoreSidecar core = _engine.Core;
+            if (core == null)
+            {
+                SendMusicPlatforms(null, "边车没在跑：平台列表要问边车");
+                return;
+            }
+
+            core.SearchPlatforms(delegate(List<Dictionary<string, object>> platforms, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (error != null) Log.Write("music: platform list failed: " + error);
+                    else Log.Write("music: platforms = "
+                                   + string.Join(",", PlatformsText(platforms)));
+                    SendMusicPlatforms(platforms, error);
+                });
+            });
+        }
+
+        private static string[] PlatformsText(List<Dictionary<string, object>> platforms)
+        {
+            if (platforms == null) return new string[0];
+            List<string> text = new List<string>();
+            foreach (Dictionary<string, object> platform in platforms)
+                text.Add(Str(platform, "source") ?? "?");
+            return text.ToArray();
+        }
+
+        private void SendMusicPlatforms(List<Dictionary<string, object>> platforms, string error)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "musicPlatforms";
+            message["platforms"] = platforms == null ? new object[0] : platforms.ToArray();
             message["error"] = error;
             Send(message);
         }
@@ -718,7 +763,7 @@ namespace PenguinWall
                             });
                         });
                 });
-            });
+            }, track);
         }
 
         private void AdvanceQueue(int delta, bool automatic)
