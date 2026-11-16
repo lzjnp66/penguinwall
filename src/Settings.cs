@@ -73,6 +73,12 @@ namespace PenguinWall
             _map[key] = value.ToString(CultureInfo.InvariantCulture);
         }
 
+        /// <summary>Drop a key entirely (the old ini llm_key is deleted once it lives in the vault).</summary>
+        public void Remove(string key)
+        {
+            _map.Remove(key);
+        }
+
         public void Save()
         {
             try

@@ -20,6 +20,7 @@ if not exist "%ROOT%bin\runtimes\win-x64\native" mkdir "%ROOT%bin\runtimes\win-x
  /r:"%FW%\System.Drawing.dll" ^
  /r:"%FW%\System.Windows.Forms.dll" ^
  /r:"%FW%\System.Web.Extensions.dll" ^
+ /r:"%FW%\System.Security.dll" ^
  /r:"%FW%\System.Xaml.dll" ^
  /r:"%FW%\WPF\WindowsBase.dll" ^
  /r:"%FW%\WPF\PresentationCore.dll" ^

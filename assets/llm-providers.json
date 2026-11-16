@@ -1,0 +1,21 @@
+[
+  { "id": "deepseek", "name": "DeepSeek", "base": "https://api.deepseek.com/v1",
+    "keyRequired": true, "models": ["deepseek-chat", "deepseek-reasoner"] },
+  { "id": "openai", "name": "OpenAI", "base": "https://api.openai.com/v1",
+    "keyRequired": true, "models": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"] },
+  { "id": "moonshot", "name": "Kimi / Moonshot", "base": "https://api.moonshot.cn/v1",
+    "keyRequired": true, "models": ["moonshot-v1-8k", "moonshot-v1-32k"] },
+  { "id": "zhipu", "name": "智谱 GLM", "base": "https://open.bigmodel.cn/api/paas/v4",
+    "keyRequired": true, "models": ["glm-4-plus", "glm-4-flash"] },
+  { "id": "dashscope", "name": "通义千问（兼容模式）",
+    "base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "keyRequired": true, "models": ["qwen-plus", "qwen-max"] },
+  { "id": "siliconflow", "name": "硅基流动", "base": "https://api.siliconflow.cn/v1",
+    "keyRequired": true, "models": [] },
+  { "id": "openrouter", "name": "OpenRouter", "base": "https://openrouter.ai/api/v1",
+    "keyRequired": true, "models": [] },
+  { "id": "ollama", "name": "本地 Ollama", "base": "http://127.0.0.1:11434/v1",
+    "keyRequired": false, "models": [] },
+  { "id": "lmstudio", "name": "本地 LM Studio", "base": "http://127.0.0.1:1234/v1",
+    "keyRequired": false, "models": [] }
+]

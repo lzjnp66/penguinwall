@@ -50,8 +50,11 @@ namespace PenguinWall
         // 「AI 写动画」：一次只跑一单，状态就一行字，推回页面。
         private bool _llmBusy;
         private string _llmStatus = "";
-        private const string LlmBaseDefault = "https://api.deepseek.com/v1";
-        private const string LlmModelDefault = "deepseek-chat";
+
+        // 用哪个接口、哪个模型、哪个密钥（M16）。密钥在 DPAPI 库里，页面只拿得到「有没有」
+        // 和末四位；_llmNote 是「刷新模型列表 / 测试连接」那一行的结果。
+        private LlmConfig _llm;
+        private string _llmNote = "";
 
         /// <summary>Width of the invisible grip left around the WebView2 for edge resizing.</summary>
         private const int Grip = 6;
@@ -63,6 +66,10 @@ namespace PenguinWall
         {
             _engine = engine;
             _options = options;
+
+            // AI 接口 / 模型 / 密钥（M16）：读 data\llm.json；第一次启动时顺手把老 ini 里的
+            // llm_base / llm_model / llm_key 迁进来（key 进 DPAPI 库，ini 里那份删掉）。
+            _llm = LlmConfig.Load(_engine.Config);
 
             Title = "企鹅壁纸";
             MinWidth = 1080;
@@ -478,6 +485,31 @@ namespace PenguinWall
 
                 case "lyricAi":
                     SaveLlmConfig(message, true);
+                    break;
+
+                // 面板上每一格各自落盘（M16）：服务商 / 模型 / 接口 / 密钥 / 额外要求。
+                case "llmProvider":
+                case "llmModel":
+                case "llmBase":
+                case "llmKey":
+                case "llmHint":
+                    SaveLlmConfig(message, false);
+                    break;
+
+                case "llmKeyClear":
+                    _llm.ClearKey(_llm.Active);
+                    _llmNote = "密钥已清除（" + _llm.Describe() + "），下次生成前要重新填";
+                    Log.Write("llm: key cleared for " + _llm.Active);
+                    Toast(_llmNote, "info");
+                    SendState();
+                    break;
+
+                case "llmModels":
+                    RefreshLlmModels();
+                    break;
+
+                case "llmTest":
+                    TestLlmConnection();
                     break;
 
                 case "openFolder":
@@ -1862,38 +1894,45 @@ namespace PenguinWall
         // ---------------------------------------------------------------- AI 写动画
 
         /// <summary>
-        /// 面板要的四行配置 + 一行状态。key 只报「有没有」，永远不回明码：页面是一个
-        /// file:// 的网页，没有理由让它拿着 key。
+        /// 面板要的整块 AI 配置：服务商列表 + 当前选中那一份 + 两行状态。密钥只有「有没有」
+        /// 和末四位，永远不回明码：页面是一个 file:// 的网页，没有理由让它拿着 key。
         /// </summary>
         private Dictionary<string, object> LlmPayload()
         {
-            string key = _engine.Config.Get("llm_key", "") ?? "";
-            Dictionary<string, object> ai = new Dictionary<string, object>();
-            ai["base"] = _engine.Config.Get("llm_base", LlmBaseDefault);
-            ai["model"] = _engine.Config.Get("llm_model", LlmModelDefault);
-            ai["keySet"] = key.Length > 0;
+            Dictionary<string, object> ai = _llm.PayloadForPanel();
             ai["hint"] = _engine.Config.Get("llm_hint", "");
             ai["busy"] = _llmBusy;
             ai["status"] = _llmStatus;
+            ai["note"] = _llmNote;
             ai["lastFile"] = _engine.Config.Get("llm_last", "");
             ai["folder"] = LyricFolder();
             return ai;
         }
 
-        /// <summary>四格设置先落盘（空 key 表示"不改"），再看这次是不是顺手要生成。</summary>
+        /// <summary>
+        /// 那几格先落盘（空值表示"不改"）。命令可以只带一格（llmModel / llmBase / llmKey /
+        /// llmHint / llmProvider），也可以像老版本那样一次带全（llmConfig / lyricAi）。
+        /// </summary>
         private void SaveLlmConfig(Dictionary<string, object> message, bool generate)
         {
+            string provider = (Str(message, "provider") ?? "").Trim();
+            if (provider.Length > 0) _llm.Use(provider);
+
+            string id = _llm.Active;
             string baseUrl = (Str(message, "base") ?? "").Trim();
             string model = (Str(message, "model") ?? "").Trim();
             string key = (Str(message, "key") ?? "").Trim();
             string hint = (Str(message, "hint") ?? "").Trim();
 
-            if (baseUrl.Length > 0) _engine.Config.Set("llm_base", baseUrl);
-            if (model.Length > 0) _engine.Config.Set("llm_model", model);
-            if (key.Length > 0) _engine.Config.Set("llm_key", key);
+            if (baseUrl.Length > 0) _llm.SetBase(id, baseUrl);
+            if (model.Length > 0) _llm.SetModel(id, model);
+            if (key.Length > 0) _llm.SetKey(id, key);
             // 音乐页那个按钮只发 {cmd:"lyricAi"}：没有 hint 键就保留 ini 里原来那句。
-            if (message.ContainsKey("hint")) _engine.Config.Set("llm_hint", hint);
-            _engine.Config.Save();
+            if (message.ContainsKey("hint"))
+            {
+                _engine.Config.Set("llm_hint", hint);
+                _engine.Config.Save();
+            }
 
             SendState();
             if (generate) GenerateLyricAnimation(Str(message, "songName"), Str(message, "songSinger"));
@@ -1911,12 +1950,25 @@ namespace PenguinWall
                 return;
             }
 
-            string key = _engine.Config.Get("llm_key", "") ?? "";
-            string baseUrl = _engine.Config.Get("llm_base", LlmBaseDefault) ?? LlmBaseDefault;
-            string model = _engine.Config.Get("llm_model", LlmModelDefault) ?? LlmModelDefault;
-            if (key.Length == 0)
+            // 哪个接口、哪个模型、哪个密钥全看现在选中的那份档案（M16），不再读 ini。
+            LlmProfile profile = _llm.Current;
+            string key = _llm.Key(profile.Id) ?? "";
+            string baseUrl = profile.Base ?? "";
+            string model = profile.Model ?? "";
+            bool keyRequired = _llm.KeyRequired(profile.Id);
+            if (baseUrl.Length == 0)
             {
-                Toast("先填 API Key（存在 ini 里，不进日志，也不回页面）", "warn");
+                Toast("还没填接口地址：设置 → 歌词 → AI 写动画 → 接口", "warn");
+                return;
+            }
+            if (model.Length == 0)
+            {
+                Toast("还没填模型名：设置 → 歌词 → AI 写动画 → 模型", "warn");
+                return;
+            }
+            if (key.Length == 0 && keyRequired)
+            {
+                Toast("先填密钥（DPAPI 加密存在 data\\llm-keys.dat，不进日志，也不回页面）", "warn");
                 return;
             }
             if (_engine.Core == null || !_engine.Core.Ready)
@@ -1960,7 +2012,8 @@ namespace PenguinWall
 
             Dictionary<string, object> request = new Dictionary<string, object>();
             request["base"] = baseUrl;
-            request["key"] = key;
+            if (key.Length > 0) request["key"] = key;   // 本地接口没有密钥：不发 Authorization
+            request["keyRequired"] = keyRequired;
             request["model"] = model;
             request["hint"] = _engine.Config.Get("llm_hint", "");
             request["song"] = song;
@@ -1973,6 +2026,8 @@ namespace PenguinWall
 
             _llmBusy = true;
             _llmStatus = "正在生成…（" + model + "，一般 20–90 秒）";
+            Log.Write("llm: provider " + profile.Id + " keyRequired=" + keyRequired
+                      + " key=" + (key.Length > 0 ? "stored" : "none"));
             Log.Write("llm: asking " + model + " at " + baseUrl + " ref=" + Path.GetFileName(referencePath)
                       + " lyrics=" + lines + " lines");
             SendState();
@@ -2037,7 +2092,7 @@ namespace PenguinWall
                 // 生成出来的这份属于"生成时那首歌"（M17/M19）：登记 + 绑定，之后切回来自动用上它。
                 LyricEntry entry = _library.AddGenerated(file, _now,
                     _engine.Config.Get("llm_hint", ""),
-                    _engine.Config.Get("llm_base", ""), model, "animation-v1");
+                    _llm.Current.Base ?? "", model, "animation-v1");
                 if (entry != null)
                 {
                     string key = SongKey.TrackKey(_now);
@@ -2062,6 +2117,143 @@ namespace PenguinWall
             if (!string.IsNullOrEmpty(_options.LyricLayer))
                 Toast("注意：这次是命令行 --lyric-layer 指定的渲染器，面板换上的要下次启动才生效", "warn");
             SendState();
+        }
+
+        // ---------------------------------------------------------------- 模型列表 / 测试连接
+
+        /// <summary>问边车这个接口有哪些模型（GET /models），回来换掉面板里的模型下拉。</summary>
+        private void RefreshLlmModels()
+        {
+            if (_engine.Core == null || !_engine.Core.Ready)
+            {
+                Toast("边车没在跑（要 node.exe）：模型列表是边车去问的", "warn");
+                return;
+            }
+            LlmProfile profile = _llm.Current;
+            if (string.IsNullOrEmpty(profile.Base))
+            {
+                Toast("先填接口地址，再刷新模型列表", "warn");
+                return;
+            }
+            _llmNote = "正在问 " + profile.Base + " 有哪些模型…";
+            SendState();
+            string id = profile.Id;
+            _engine.Core.PostJson("/v1/llm/models", LlmRequest(profile, null), 40000,
+                delegate(Dictionary<string, object> result, string error)
+                {
+                    // 边车回在池线程上；面板在 UI 线程上。
+                    Dispatcher.BeginInvoke(new Action(delegate { OnLlmModels(id, result, error); }));
+                });
+        }
+
+        private void OnLlmModels(string id, Dictionary<string, object> result, string error)
+        {
+            if (error != null)
+            {
+                _llmNote = "没拿到模型列表：" + error;
+                Log.Write("llm: models failed: " + error);
+                Toast(_llmNote, "warn");
+                SendState();
+                return;
+            }
+            List<string> models = StringList(result, "models");
+            string warning = Str(result, "warning");
+            if (models.Count == 0)
+            {
+                _llmNote = string.IsNullOrEmpty(warning) ? "接口没有给模型列表，模型名可以手填" : warning;
+                Log.Write("llm: no model list for " + id + ": " + _llmNote);
+                Toast(_llmNote, "warn");
+                SendState();
+                return;
+            }
+            _llm.SetModels(id, models);
+            if (string.IsNullOrEmpty(_llm.Profile(id).Model)) _llm.SetModel(id, models[0]);
+            _llmNote = "拿到 " + models.Count + " 个模型"
+                       + (string.IsNullOrEmpty(warning) ? "" : "（" + warning + "）");
+            Log.Write("llm: " + models.Count + " model(s) for " + id
+                      + " (" + string.Join(", ", models.GetRange(0, Math.Min(5, models.Count)).ToArray()) + ")");
+            Toast(_llmNote, "info");
+            SendState();
+        }
+
+        /// <summary>测试连接：先 /models 看通不通，再发一次 max_tokens:1 的小请求验证模型名。</summary>
+        private void TestLlmConnection()
+        {
+            if (_engine.Core == null || !_engine.Core.Ready)
+            {
+                Toast("边车没在跑（要 node.exe）：这个测试是边车去问的", "warn");
+                return;
+            }
+            LlmProfile profile = _llm.Current;
+            if (string.IsNullOrEmpty(profile.Base) || string.IsNullOrEmpty(profile.Model))
+            {
+                Toast("先填接口地址和模型名，再测试连接", "warn");
+                return;
+            }
+            if (_llm.KeyRequired(profile.Id) && string.IsNullOrEmpty(_llm.Key(profile.Id)))
+            {
+                Toast("这个服务商要密钥：先填一次，再测试连接", "warn");
+                return;
+            }
+            _llmNote = "正在测试 " + profile.Model + "…";
+            SendState();
+            _engine.Core.PostJson("/v1/llm/test", LlmRequest(profile, profile.Model), 60000,
+                delegate(Dictionary<string, object> result, string error)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate { OnLlmTest(result, error); }));
+                });
+        }
+
+        private void OnLlmTest(Dictionary<string, object> result, string error)
+        {
+            if (error != null)
+            {
+                _llmNote = "不可用：" + error;
+                Log.Write("llm: test failed: " + error);
+                Toast(_llmNote, "warn");
+                SendState();
+                return;
+            }
+            int ms = Int(result, "ms");
+            string model = Str(result, "model") ?? "";
+            string warning = Str(result, "warning");
+            object verifiedRaw;
+            bool verified = !(result != null && result.TryGetValue("verified", out verifiedRaw)
+                              && verifiedRaw is bool && !(bool)verifiedRaw);
+            _llmNote = verified
+                ? "可用（" + ms + " ms）：" + model
+                : (string.IsNullOrEmpty(warning) ? "接口可达，模型名未验证" : warning);
+            Log.Write("llm: test " + model + " " + (verified ? "ok" : "unverified") + " in " + ms + "ms");
+            Toast(_llmNote, verified ? "info" : "warn");
+            SendState();
+        }
+
+        /// <summary>发给边车的那点东西：base + keyRequired，有 key 才带 key（本地接口没有）。</summary>
+        private Dictionary<string, object> LlmRequest(LlmProfile profile, string model)
+        {
+            Dictionary<string, object> request = new Dictionary<string, object>();
+            request["base"] = profile.Base ?? "";
+            request["keyRequired"] = _llm.KeyRequired(profile.Id);
+            string key = _llm.Key(profile.Id);
+            if (!string.IsNullOrEmpty(key)) request["key"] = key;
+            if (!string.IsNullOrEmpty(model)) request["model"] = model;
+            return request;
+        }
+
+        private static List<string> StringList(Dictionary<string, object> data, string key)
+        {
+            List<string> list = new List<string>();
+            object raw;
+            if (data == null || !data.TryGetValue(key, out raw) || raw == null) return list;
+            if (raw is string) { list.Add((string)raw); return list; }
+            System.Collections.IEnumerable sequence = raw as System.Collections.IEnumerable;
+            if (sequence == null) return list;
+            foreach (object entry in sequence)
+            {
+                string text = Convert.ToString(entry, CultureInfo.InvariantCulture);
+                if (!string.IsNullOrEmpty(text)) list.Add(text);
+            }
+            return list;
         }
 
         private static int LineCount(Dictionary<string, object> doc)

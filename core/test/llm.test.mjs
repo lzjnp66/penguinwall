@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { endpointOf, stripFences, checkScript, lyricText, buildMessages, createLlm } from '../llm.mjs';
+import { endpointOf, modelsUrlOf, stripFences, checkScript, lyricText, buildMessages, createLlm } from '../llm.mjs';
 
 const GOOD = [
   "// penguin.lyric/1",
@@ -175,4 +175,140 @@ test('generate: no key and no model are refused before any network call', async 
   const llm = createLlm({ log: () => {} });
   await assert.rejects(() => llm.generate({ base: 'https://x.test/v1', model: 'm' }), /API Key/);
   await assert.rejects(() => llm.generate({ base: 'https://x.test/v1', key: 'k' }), /模型名/);
+});
+
+// ---------------------------------------------------------------- M16：模型列表 / 测试连接
+
+/** 一个同时提供 /models 和 /chat/completions 的假接口，记下每个请求的头。 */
+function fakeApi({ models, chat }) {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      seen.push({
+        method: req.method,
+        url: req.url,
+        auth: req.headers.authorization,
+        body: text ? JSON.parse(text) : null,
+      });
+      const answer = /\/models$/.test(req.url) ? models : chat;
+      const body = typeof answer === 'function' ? answer(seen.length) : answer;
+      res.writeHead((body && body.status) || 200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify((body && body.json) || {}));
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve({
+      url: 'http://127.0.0.1:' + server.address().port,
+      seen,
+      close: () => new Promise((done) => server.close(done)),
+    }));
+  });
+}
+
+test('modelsUrlOf: bare host, /v1, trailing slash and a full URL all land on /models', () => {
+  assert.equal(modelsUrlOf('https://api.deepseek.com'), 'https://api.deepseek.com/v1/models');
+  assert.equal(modelsUrlOf('https://api.deepseek.com/v1'), 'https://api.deepseek.com/v1/models');
+  assert.equal(modelsUrlOf('https://api.deepseek.com/v1/'), 'https://api.deepseek.com/v1/models');
+  assert.equal(modelsUrlOf('https://x.test/v1/chat/completions'), 'https://x.test/v1/models');
+  assert.equal(modelsUrlOf('http://127.0.0.1:11434/v1'), 'http://127.0.0.1:11434/v1/models');
+  assert.throws(() => modelsUrlOf(''), /接口地址/);
+});
+
+test('listModels: {data:[{id}]}, {models:[{name}]} and {models:["a"]} all become names', async () => {
+  const llm = createLlm({ log: () => {} });
+
+  const openai = await fakeApi({ models: { json: { object: 'list', data: [{ id: 'b-model' }, { id: 'a-model' }, { id: 'a-model' }] } } });
+  try {
+    const found = await llm.listModels({ base: openai.url, key: 'sk-x' });
+    assert.equal(openai.seen[0].method, 'GET');
+    assert.equal(openai.seen[0].url, '/v1/models');
+    assert.equal(openai.seen[0].auth, 'Bearer sk-x');
+    assert.deepEqual(found.models, ['a-model', 'b-model']);   // sorted, no duplicates
+    assert.equal(found.warning, undefined);
+  } finally {
+    await openai.close();
+  }
+
+  const ollama = await fakeApi({ models: { json: { models: [{ name: 'qwen2.5:7b' }, { name: 'llama3:8b' }] } } });
+  try {
+    const found = await llm.listModels({ base: ollama.url + '/v1', keyRequired: false });
+    assert.deepEqual(found.models, ['llama3:8b', 'qwen2.5:7b']);
+  } finally {
+    await ollama.close();
+  }
+
+  const flat = await fakeApi({ models: { json: { models: ['x1', 'x2'] } } });
+  try {
+    const found = await llm.listModels({ base: flat.url });
+    assert.deepEqual(found.models, ['x1', 'x2']);
+  } finally {
+    await flat.close();
+  }
+});
+
+test('keyRequired:false: no key, no Authorization header, generation still works', async () => {
+  const local = await fakeApi({
+    models: { json: { models: ['local-model'] } },
+    chat: { json: { model: 'local-model', choices: [{ message: { content: GOOD }, finish_reason: 'stop' }] } },
+  });
+  try {
+    const llm = createLlm({ log: () => {} });
+    const listed = await llm.listModels({ base: local.url, keyRequired: false });
+    assert.deepEqual(listed.models, ['local-model']);
+    assert.equal(local.seen[0].auth, undefined, 'no key: no header');
+
+    const made = await llm.generate({ base: local.url, keyRequired: false, model: 'local-model', lyrics: doc(['一句']), timeoutMs: 5000 });
+    assert.equal(local.seen[1].auth, undefined, 'no key: no header on the chat call either');
+    assert.equal(made.script.trim(), GOOD.trim());
+
+    const tested = await llm.test({ base: local.url, keyRequired: false, model: 'local-model' });
+    assert.equal(tested.ok, true);
+    assert.equal(tested.verified, true);
+    assert.equal(local.seen.length, 4, 'test() asks /models, then one chat');
+    assert.equal(local.seen[2].url, '/v1/models');
+    assert.equal(local.seen[2].auth, undefined);
+    assert.equal(local.seen[3].auth, undefined);
+    assert.equal(local.seen[3].body.max_tokens, 1);
+  } finally {
+    await local.close();
+  }
+
+  // key 还是必需的接口：本地接口的宽松不能漏到它们身上。
+  const llm = createLlm({ log: () => {} });
+  await assert.rejects(() => llm.generate({ base: 'https://x.test/v1', model: 'm' }), /API Key/);
+});
+
+test('listModels and test: a rejected key comes back as one readable sentence', async () => {
+  const refused = await fakeApi({
+    models: { status: 401, json: { error: { message: 'invalid api key' } } },
+    chat: { status: 401, json: { error: { message: 'invalid api key' } } },
+  });
+  try {
+    const llm = createLlm({ log: () => {} });
+    const found = await llm.listModels({ base: refused.url, key: 'sk-bad' });
+    assert.deepEqual(found.models, []);
+    assert.match(found.warning, /拒绝了这个 Key.*invalid api key/);
+    await assert.rejects(() => llm.test({ base: refused.url, key: 'sk-bad', model: 'm' }),
+      /拒绝了这个 Key.*invalid api key/);
+  } finally {
+    await refused.close();
+  }
+
+  // 模型不接受 max_tokens:1（HTTP 400）：接口通了，只是模型名没验证。
+  const picky = await fakeApi({
+    models: { json: { data: [{ id: 'picky-model' }] } },
+    chat: { status: 400, json: { error: { message: 'max_tokens too small' } } },
+  });
+  try {
+    const llm = createLlm({ log: () => {} });
+    const tested = await llm.test({ base: picky.url, key: 'sk-x', model: 'picky-model' });
+    assert.equal(tested.ok, true);
+    assert.equal(tested.verified, false);
+    assert.match(tested.warning, /模型名未验证.*max_tokens too small/);
+  } finally {
+    await picky.close();
+  }
 });

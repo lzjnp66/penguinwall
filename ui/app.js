@@ -410,19 +410,21 @@
   }
 
   // ---- AI 写动画 -----------------------------------------------------------
-  // 一行要求 + 现在这份渲染器 + 当前歌词 -> 模型写一版新的。四格的改动先存草稿，
-  // 因为状态推送会重渲染整页，而草稿同时是「生成」时发出去的那份值。
+  // 让模型照这首歌写一版渲染器。接口、模型名、密钥各存各的：每格离开时发一条命令落盘，
+  // 草稿只是为了让状态推送重渲染整页时不打断打字。密钥存下就清空，页面上只留 placeholder。
   var llmDraft = null;
-  var LLM_FIELDS = ["base", "model", "key", "hint"];
+  var LLM_FIELDS = ["provider", "base", "model", "key", "hint"];
+  var LLM_COMMANDS = { base: "llmBase", model: "llmModel", key: "llmKey", hint: "llmHint" };
+  var LLM_MODELS_ID = "llmModelChoices";
 
   function llmAi() {
     var ai = (S.settings.lyric && S.settings.lyric.ai) || {};
     if (!llmDraft) {
-      // auto: 这四个值是内核里存着的，用户还没动过。音乐页那个按钮只发命令，别把 hint 冲掉。
+      var provider = ai.provider || {};
       llmDraft = {
-        auto: true,
-        base: ai.base || "",
-        model: ai.model || "",
+        provider: ai.active || provider.id || "",
+        base: provider.base || "",
+        model: provider.model || "",
         key: "",
         hint: ai.hint || ""
       };
@@ -430,27 +432,64 @@
     return ai;
   }
 
-  function llmFieldHtml(field, label, placeholder, type) {
+  /** 现在这份配置能不能直接生成：本地接口（keyRequired=false）不需要密钥。 */
+  function llmKeyReady(ai) {
+    var provider = (ai && ai.provider) || {};
+    return !!provider.keySet || provider.keyRequired === false;
+  }
+
+  function llmFieldHtml(field, label, placeholder, type, listId) {
     var value = llmDraft[field] || "";
     return '<label class="llm-field"><em>' + label + "</em>" +
       '<input type="' + (type || "text") + '" data-llm="' + field + '"' +
+        (listId ? ' list="' + listId + '"' : "") +
         ' value="' + esc(value) + '" placeholder="' + esc(placeholder) + '"' +
         ' spellcheck="false" autocomplete="off"></label>';
   }
 
+  function llmProviderHtml(ai) {
+    var rows = ai.providers || [];
+    var active = (llmDraft && llmDraft.provider) || ai.active || "";
+    return '<select class="llm-select" data-llm="provider">' + rows.map(function (row) {
+      return '<option value="' + esc(row.id) + '"' + (row.id === active ? " selected" : "") + ">" +
+        esc(row.name || row.id) + (row.keySet ? "（有密钥）" : "") + "</option>";
+    }).join("") + "</select>";
+  }
+
   function lyricAiBlock() {
     var ai = llmAi();
+    var provider = ai.provider || {};
+    var keySet = !!provider.keySet;
+    var keyRequired = provider.keyRequired !== false;
+    var models = provider.models || [];
+    var keyHint = keySet
+      ? ("已保存 " + (provider.keyMasked || "") + "，留空不改")
+      : (keyRequired ? "sk-…（DPAPI 加密存在 data\\llm-keys.dat）" : "本地接口可以留空");
     return '<div class="row"><div class="info"><b>AI 写动画</b><span>' +
         "把这首歌的歌词和现在这份渲染器一起发给大模型（任何 OpenAI 兼容接口），它写回来的脚本存成 " +
         "lyric\\ai-lyric-时间.js 并立刻换上；不满意就再点一次，旧文件都留着。" +
-        "Key 只存在 penguin-wall.ini 里，不进日志，也不会回到这个页面。</span>" +
+        "密钥用 Windows 的 DPAPI 加密，只存在这台机器这个账户的 data\\llm-keys.dat 里，" +
+        "不进日志，也不会回到这个页面。</span>" +
+      '<div class="llm-provider">' +
+        '<label class="llm-field"><em>服务商</em>' + llmProviderHtml(ai) + "</label>" +
+        '<button class="btn ghost tiny" data-cmd="llmModels">刷新模型列表</button>' +
+        '<button class="btn ghost tiny" data-cmd="llmTest">测试连接</button>' +
+      "</div>" +
       '<div class="llm-fields">' +
+        llmFieldHtml("model", "模型", "deepseek-chat", "text", LLM_MODELS_ID) +
         llmFieldHtml("base", "接口", "https://api.deepseek.com/v1") +
-        llmFieldHtml("model", "模型", "deepseek-chat") +
-        llmFieldHtml("key", "API Key", ai.keySet ? "已保存，留空不改" : "sk-…", "password") +
+        '<div class="llm-key-row">' +
+          llmFieldHtml("key", "密钥", keyHint, "password") +
+          (keySet ? '<button class="btn ghost tiny" data-cmd="llmKeyClear" title="从密钥库里删掉这份密钥">清除</button>' : "") +
+        "</div>" +
         llmFieldHtml("hint", "额外要求", "例：满屏大字 + 霓虹扫光，安静的段落静止") +
       "</div>" +
+      '<datalist id="' + LLM_MODELS_ID + '">' + models.map(function (model) {
+        return '<option value="' + esc(model) + '"></option>';
+      }).join("") + "</datalist>" +
       (ai.status ? '<span class="warn-line">' + esc(ai.status) + "</span>" : "") +
+      (ai.note ? '<span class="llm-note">' + esc(ai.note) + "</span>" : "") +
+      (ai.keyReentry ? '<span class="warn-line">密钥解不开了（换了 Windows 账户或机器）：重新填一次就好</span>' : "") +
       "</div>" +
       '<div class="ctl col">' +
         '<button class="btn primary" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
@@ -458,17 +497,35 @@
       "</div></div>";
   }
 
-  /** 四格的值发给内核存盘（key 空着就是"不改"）。 */
-  function sendLlmConfig() {
-    var draft = llmDraft || {};
-    send({
-      cmd: "llmConfig",
-      base: draft.base || "",
-      model: draft.model || "",
-      key: draft.key || "",
-      hint: draft.hint || ""
-    });
-    log("ui: llm config (key " + ((draft.key || "").length ? "given" : "unchanged") + ")");
+  /** 输入时只动草稿：状态推送会把整页重渲染，靠草稿把用户刚打的值还原回去。 */
+  function onLlmInput(event) {
+    var field = event.target.dataset.llm;
+    if (llmDraft && LLM_FIELDS.indexOf(field) >= 0) llmDraft[field] = event.target.value;
+  }
+
+  /** 离开一格：把这一格发给内核落盘（空着表示"不改"；密钥存下之后不再留在页面上）。 */
+  function onLlmCommit(event) {
+    var field = event.target.dataset.llm;
+    var cmd = LLM_COMMANDS[field];
+    if (!cmd) return;
+    var value = (event.target.value || "").trim();
+    if (field === "key" && value.length === 0) return;
+    var message = { cmd: cmd };
+    message[field] = value;
+    send(message);
+    log("ui: " + cmd + (field === "key" ? " (given)" : " " + value));
+    if (field === "key") {
+      llmDraft.key = "";
+      event.target.value = "";     // placeholder 里已经写着「已保存」
+    }
+  }
+
+  /** 换服务商：接口和模型由内核推回来的那一份算，草稿作废。 */
+  function onLlmProvider(event) {
+    var id = event.target.value;
+    llmDraft = null;
+    send({ cmd: "llmProvider", provider: id });
+    log("ui: llmProvider " + id);
   }
 
   function renderSettings() {
@@ -589,17 +646,15 @@
     }
     lxPoll();
 
-    // AI 写动画的四格：输入时只动草稿（重渲染会按草稿还原），离开这一格才存盘。
-    var aiInputs = document.querySelectorAll("[data-llm]");
-    for (var a = 0; a < aiInputs.length; a++) {
-      aiInputs[a].addEventListener("input", function (event) {
-        var field = event.target.dataset.llm;
-        if (llmDraft && LLM_FIELDS.indexOf(field) >= 0) {
-          llmDraft[field] = event.target.value;
-          llmDraft.auto = false;      // 用户动过了：生成时把这些值一起发过去
-        }
-      });
-      aiInputs[a].addEventListener("change", sendLlmConfig);
+    // AI 写动画：输入只动草稿（重渲染会按草稿还原），离开这一格才落盘。
+    var aiNodes = document.querySelectorAll("[data-llm]");
+    for (var a = 0; a < aiNodes.length; a++) {
+      if (aiNodes[a].dataset.llm === "provider") {
+        aiNodes[a].addEventListener("change", onLlmProvider);
+        continue;
+      }
+      aiNodes[a].addEventListener("input", onLlmInput);
+      aiNodes[a].addEventListener("change", onLlmCommit);
     }
     if (focusField) {
       var again = document.querySelector('[data-llm="' + focusField + '"]');
@@ -1213,9 +1268,9 @@
         '<span class="lb-title">AI 歌词动画</span>' +
         '<span class="lb-hint">' + esc(ai.busy
           ? "正在生成…（一般 20–90 秒）"
-          : (ai.status || (ai.keySet
+          : (ai.status || (llmKeyReady(ai)
               ? "用设置里那份配置和额外要求，给这首歌现写一版，写完自动换上"
-              : "还没填 API Key：去设置 → AI 写动画里填一次"))) + "</span>" +
+              : "还没填密钥：去设置 → 歌词 → AI 写动画里填一次"))) + "</span>" +
         '<button class="btn tiny" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
           (ai.busy ? "生成中…" : "AI 写动画") + "</button>" +
       "</div>" +
@@ -1826,22 +1881,26 @@
     if (target.dataset.cmd) {
       var cmd = target.dataset.cmd;
       if (cmd === "lyricAi") {
-        // 一起把四格的值发过去：按下去这一刻页面上的值就是用户想要的值。
-        // 草稿还是「从内核读来的」那份（auto）时，hint 就不发了，留给 ini 里原来那句。
+        // 一起把这几格的值发过去：按下去这一刻页面上的值就是用户想要的值。
         var llm = llmDraft || {};
         var track = S.music.track || {};
-        var message = {
+        send({
           cmd: "lyricAi",
+          provider: llm.provider || "",
           base: llm.base || "",
           model: llm.model || "",
           key: llm.key || "",
+          hint: llm.hint || "",
           songName: track.name || "",
           songSinger: track.singer || ""
-        };
-        if (!llm.auto) message.hint = llm.hint || "";
-        send(message);
-        log("ui: lyricAi model=" + (llm.model || "?") + " song=" + (track.name || "-")
-          + (llm.auto ? " (stored config)" : ""));
+        });
+        log("ui: lyricAi model=" + (llm.model || "?") + " song=" + (track.name || "-"));
+        return;
+      }
+      if (cmd === "llmModels" || cmd === "llmTest" || cmd === "llmKeyClear") {
+        llmDraft = null;      // 这三件事改的是内核里的配置：草稿作废，重渲染按新的来
+        send({ cmd: cmd });
+        log("ui: " + cmd);
         return;
       }
       if (cmd === "addFolder" || cmd === "rescan" || cmd === "openLog" || cmd === "openWallpapers"

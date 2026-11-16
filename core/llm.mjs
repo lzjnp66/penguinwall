@@ -49,6 +49,14 @@ export function endpointOf(base) {
   return url + '/v1' + ENDPOINT;
 }
 
+/**
+ * 同一个接口的模型列表：把 /chat/completions 那一截换成 /models。地址的归一化全交给
+ * endpointOf，这里只换最后一截——四种 base 写法就都自动有了。
+ */
+export function modelsUrlOf(base) {
+  return endpointOf(base).replace(/\/chat\/completions$/i, '/models');
+}
+
 /** 模型偶尔会包一层 ```js … ```，或者在代码前说一句「好的，这是脚本」。 */
 export function stripFences(text) {
   let code = String(text || '').replace(/^\uFEFF/, '').trim();
@@ -141,13 +149,32 @@ function contentText(message) {
   return '';
 }
 
+/**
+ * 本地 Ollama / LM Studio 不认 Authorization，带上反而可能被拒（M16）：有 key 才发，
+ * keyRequired 只是「没 key 也能走」的许可，不是「必须发一个空头」。
+ */
+function authHeaders(key) {
+  const trimmed = String(key || '').trim();
+  return trimmed ? { authorization: 'Bearer ' + trimmed } : {};
+}
+
+/** base 必填；keyRequired === false 时允许没有 key（本地接口）。 */
+function needBaseAndKey(request) {
+  const keyRequired = !(request && request.keyRequired === false);
+  const key = String((request && (request.key || request.apiKey)) || '').trim();
+  if (!key && keyRequired) {
+    throw new Error('没有 API Key（面板：歌词 → AI 写动画 → 密钥）');
+  }
+  return { base: request && request.base, key, keyRequired };
+}
+
 export function createLlm({ log }) {
   async function generate(request) {
-    const base = request && request.base;
-    const key = String((request && (request.key || request.apiKey)) || '').trim();
+    const needed = needBaseAndKey(request);
+    const base = needed.base;
+    const key = needed.key;
     const model = String((request && request.model) || '').trim();
-    if (!key) throw new Error('没有 API Key（面板：AI 写动画 → API Key）');
-    if (!model) throw new Error('没有填模型名（面板：AI 写动画 → 模型）');
+    if (!model) throw new Error('没有填模型名（面板：歌词 → AI 写动画 → 模型）');
 
     const endpoint = endpointOf(base);
     const maxTokens = clampInt(request.maxTokens, 256, 32000, 8000);
@@ -170,10 +197,7 @@ export function createLlm({ log }) {
     try {
       response = await fetch(endpoint, {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: 'Bearer ' + key,
-        },
+        headers: Object.assign({ 'content-type': 'application/json' }, authHeaders(key)),
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
@@ -224,7 +248,141 @@ export function createLlm({ log }) {
     };
   }
 
-  return { generate };
+  /**
+   * GET /models。失败不抛：面板要能照常显示预设模型名，所以原因放进 warning 里。
+   * 形状兼容 {data:[{id}]}（OpenAI 那套）和 {models:[{name}]} 或 {models:["a"]}（Ollama 那套）。
+   */
+  async function listModels(request) {
+    const key = String((request && (request.key || request.apiKey)) || '').trim();
+    const timeoutMs = clampInt(request && request.timeoutMs, 2000, 60000, 15000);
+    let url;
+    try {
+      url = modelsUrlOf(request && request.base);
+    } catch (error) {
+      return { models: [], warning: String((error && error.message) || error) };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let response;
+    let body;
+    try {
+      response = await fetch(url, { method: 'GET', headers: authHeaders(key), signal: controller.signal });
+      body = await response.text();
+    } catch (error) {
+      if (error && error.name === 'AbortError') {
+        return { models: [], warning: '模型列表 ' + (timeoutMs / 1000).toFixed(0) + ' 秒没回话（' + url + '）' };
+      }
+      const reason = (error && (error.cause && error.cause.message)) || (error && error.message) || error;
+      return { models: [], warning: '拿不到模型列表（' + url + '）：' + reason };
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!response.ok) return { models: [], warning: upstreamError(response.status, body, url).message };
+
+    let json;
+    try { json = JSON.parse(body); }
+    catch (error) { return { models: [], warning: '模型列表回来的不是 JSON（' + url + '）：' + snippet(body) }; }
+
+    const models = modelIds(json);
+    if (models.length === 0) {
+      return { models: [], warning: '接口没有给出模型列表（' + url + '），可以手填模型名' };
+    }
+    if (log) log('llm: ' + models.length + ' model(s) from ' + url);
+    return { models, url };
+  }
+
+  /**
+   * 两步验证：先 /models 看接口通不通，再用 max_tokens:1 的一次小额请求验证模型名。
+   * 个别推理模型不接受 max_tokens:1，那时降级成「接口可达，模型名未验证」——接口是通的，
+   * 不该报成失败。
+   */
+  async function testConnection(request) {
+    const needed = needBaseAndKey(request);
+    const model = String((request && request.model) || '').trim();
+    if (!model) throw new Error('没有填模型名（面板：歌词 → AI 写动画 → 模型）');
+    const endpoint = endpointOf(needed.base);
+    const started = Date.now();
+
+    const listed = await listModels({ base: needed.base, key: needed.key, timeoutMs: 15000 });
+    if (listed.warning) throw new Error(listed.warning);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    let response;
+    let body;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: Object.assign({ 'content-type': 'application/json' }, authHeaders(needed.key)),
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content: 'ping' }],
+          max_tokens: 1,
+          stream: false,
+        }),
+        signal: controller.signal,
+      });
+      body = await response.text();
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw new Error('模型接口 30 秒没回话（' + endpoint + '）');
+      const reason = (error && (error.cause && error.cause.message)) || (error && error.message) || error;
+      throw new Error('连不上模型接口 ' + endpoint + '：' + reason);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const latencyMs = Date.now() - started;
+    const modelCount = listed.models.length;
+    const modelListed = listed.models.indexOf(model) >= 0;
+
+    if (!response.ok) {
+      // 401/403/404/429 是硬伤（key 不对 / 地址不对 / 没额度）；其余多半只是模型名或
+      // max_tokens 的脾气，接口本身通了，不算失败。
+      if (response.status === 401 || response.status === 403
+          || response.status === 404 || response.status === 429) {
+        throw upstreamError(response.status, body, endpoint);
+      }
+      return {
+        ok: true, verified: false, latencyMs, model, modelCount, modelListed,
+        warning: '接口可达，模型名未验证（HTTP ' + response.status + '：' + snippet(body) + '）',
+      };
+    }
+
+    let json = null;
+    try { json = JSON.parse(body); }
+    catch (error) { json = null; }
+    if (json && json.error) {
+      const detail = typeof json.error === 'string' ? json.error : (json.error.message || JSON.stringify(json.error));
+      throw new Error('模型接口回了错误：' + snippet(detail));
+    }
+    if (log) log('llm: test ' + model + ' ok in ' + latencyMs + 'ms');
+    return {
+      ok: true, verified: true, latencyMs, model, modelCount, modelListed,
+      answered: (json && json.model) || model,
+    };
+  }
+
+  return { generate, listModels, test: testConnection };
+}
+
+/** /models 的各种返回形状 -> 一串模型名（去掉重复，排好序）。 */
+function modelIds(json) {
+  const rows = [];
+  const push = (value) => { if (Array.isArray(value)) rows.push(...value); };
+  if (Array.isArray(json)) push(json);
+  else if (json && typeof json === 'object') {
+    if (Array.isArray(json.data)) push(json.data);
+    else if (Array.isArray(json.models)) push(json.models);
+  }
+  const ids = [];
+  for (const row of rows) {
+    const raw = typeof row === 'string' ? row : (row && (row.id || row.name || row.model));
+    const id = String(raw === undefined || raw === null ? '' : raw).trim();
+    if (id && ids.indexOf(id) < 0) ids.push(id);
+  }
+  return ids.sort((a, b) => (a < b ? -1 : (a > b ? 1 : 0)));
 }
 
 function upstreamError(status, body, endpoint) {

@@ -309,13 +309,14 @@ lyric: page renderer penguin.lyric/1+my for file:///E:/penguin-wall2/wallpapers/
 
 ## 6b. 让大模型先写一版（不想自己写就从这里起步）
 
-面板 `设置 → 歌词 → AI 写动画`，四格 + 一个「生成并应用」：
+面板 `设置 → 歌词 → AI 写动画`，选服务商、挑模型、填密钥（本地接口可以留空），再按「生成并应用」：
 
 | 格子 | 填什么 |
 |---|---|
-| 接口 | 任何 OpenAI 兼容的 `/chat/completions`：`https://api.deepseek.com/v1`、`https://api.openai.com/v1`、本地 ollama 的 `http://127.0.0.1:11434/v1`。不带 `/v1`、带 `/v1`、直接写到 `/chat/completions` 都认 |
-| 模型 | 那个接口要求的名字，默认 `deepseek-chat` |
-| API Key | 只存进 `penguin-wall.ini` 的 `llm_key=`，**不进日志、不回传给页面**；留空表示「不改」 |
+| 服务商 | DeepSeek / OpenAI / Kimi / 智谱 / 通义兼容 / 硅基流动 / OpenRouter / 本地 Ollama / LM Studio / 自定义接口；`刷新模型列表` 问一次 `GET <base>/models` 把真实模型名拉下来，`测试连接` 先看接口通不通再验模型名。这些存进 `data\llm.json`（可读、无密钥） |
+| 接口 | 选了服务商就自动带出来；「自定义接口」自己填。任何 OpenAI 兼容的 `/chat/completions`：`https://api.deepseek.com/v1`、`https://api.openai.com/v1`、本地 ollama 的 `http://127.0.0.1:11434/v1`。不带 `/v1`、带 `/v1`、直接写到 `/chat/completions` 都认 |
+| 模型 | 下拉里挑（刷新过就是接口给的真实列表，也可以手打）。本地接口没有默认值，自己填 `qwen2.5:7b` 这类 |
+| 密钥 | 存进 `data\llm-keys.dat`（`PWKEY1` + Windows DPAPI，按服务商分开存），**不进日志、不回传给页面**，面板只知道「有没有」和末四位；输入框留空表示「不改」，旁边有「清除」。本地 Ollama / LM Studio 可以留空 |
 | 额外要求 | 一句话，例：`满屏大字 + 霓虹扫光，安静的段落静止`。空着就交给模型自由发挥 |
 
 按下去之后发生的事：先把**这首歌的歌词文档**（最多 120 行）、**现在生效的那份渲染器全文**（没自定义过就是 `assets\lyric\layer-template.js`）、歌名和那句话一起发给边车 → 边车 `POST <接口>/v1/chat/completions`（非流式，`max_tokens` 8000，180 秒超时）→ 回来的内容去掉 ```js 围栏 → `vm` 编译一次（语法错就整单失败）→ 查 `penguinLyric`/`penguin-clock`/`penguin-ack`/`penguin-lyric` 四个合同标记（缺了只是 warning）→ 存成 `lyric\ai-lyric-YYYYMMDD-HHMMSS.js` → 写上 `lyric_layer=` 并立刻重建表面。

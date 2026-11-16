@@ -211,6 +211,41 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        // ---- 模型列表 / 测试连接（M16）：换模型前先看看这个接口有哪些 --------------
+        case '/v1/llm/models': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!llm) { send(res, 503, { ok: false, error: '大模型接口未启用' }); return; }
+          const request = await readJson(req, 256 * 1024);
+          if (!request) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          const started = Date.now();
+          // 拿不到列表不算错误：预设模型名照常可用，warning 里写原因。
+          const found = await llm.listModels(request);
+          send(res, 200, {
+            ok: true,
+            models: found.models,
+            warning: found.warning || null,
+            url: found.url || null,
+            ms: Date.now() - started,
+          });
+          return;
+        }
+
+        case '/v1/llm/test': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!llm) { send(res, 503, { ok: false, error: '大模型接口未启用' }); return; }
+          const request = await readJson(req, 256 * 1024);
+          if (!request) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          const started = Date.now();
+          try {
+            const result = await llm.test(request);
+            send(res, 200, { ok: true, ...result, ms: result.latencyMs || (Date.now() - started) });
+          } catch (error) {
+            console.error('llm: test failed: ' + ((error && error.message) || error));
+            send(res, 502, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
         // ---- 歌单：链接 / .lxmc / 存过的 / 我的喜欢 ------------------------------
         case '/v1/playlist/resolve': {
           if (!playlists) { send(res, 503, { ok: false, error: '歌单未启用' }); return; }
