@@ -79,6 +79,33 @@
     return words;
   }
 
+  // ---------------------------------------------------------------- beat
+  // 节拍层（M21）：没有音频也能动。词时间就是节拍源——每个字开始的那一刻算一记击打，
+  // 用指数衰减折成 0..1 的脉冲；行首那一记更重。等 M22 把真频段挂上 penguin-clock
+  // （bands/energy/beat），渲染器可以用那些字段，这一层继续当"没有分析结果时"的兜底。
+
+  var BEAT_DECAY = 0.34;         // 秒：中文一句里相邻字大概这个间隔
+  var BEAT_LINE_WEIGHT = 1.0;    // 行首
+  var BEAT_WORD_WEIGHT = 0.62;   // 句中每个字
+
+  function lineBeat(line, t) {
+    if (!line || !line.words || !line.words.length) return 0;
+    var startedAt = -1;
+    var weight = 0;
+    for (var i = 0; i < line.words.length; i++) {
+      var start = line.words[i].start;
+      if (start > t) break;
+      startedAt = start;
+      weight = BEAT_WORD_WEIGHT;
+    }
+    if (line.start <= t && (startedAt < 0 || line.start >= startedAt)) {
+      startedAt = line.start;
+      weight = BEAT_LINE_WEIGHT;
+    }
+    if (startedAt < 0 || startedAt > t) return 0;
+    return weight * Math.exp(-(t - startedAt) / BEAT_DECAY);
+  }
+
   // ---------------------------------------------------------------- canvas
 
   var canvas = null, ctx = null, dpr = 1;
@@ -165,6 +192,8 @@
     }
 
     var line = lines[idx];
+    // 节拍：这一句每唱到一个字就亮一下，行首最亮，字与字之间自然衰减。
+    var pulse = lineBeat(line, t);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.font = fitFont(line.text, w * 0.9, size);
@@ -173,6 +202,25 @@
     var fullWidth = ctx.measureText(full).width;
     var x = (w - fullWidth) / 2;
     var y = baseY;
+
+    // 节拍层：字的时间在跑，画面就跟着呼吸——一句里每唱一个字都有一次轻微的涨缩与光晕。
+    // 只在这一行附近画，不整屏开阴影，30 fps 下开销可以忽略。
+    if (pulse > 0.01) {
+      var radius = size * (2.4 + 1.2 * pulse);
+      var halo = ctx.createRadialGradient(w / 2, y, 0, w / 2, y, radius);
+      halo.addColorStop(0, 'rgba(120,220,255,' + (0.15 * pulse).toFixed(3) + ')');
+      halo.addColorStop(1, 'rgba(120,220,255,0)');
+      ctx.save();
+      ctx.fillStyle = halo;
+      ctx.fillRect(w / 2 - radius, y - radius, radius * 2, radius * 2);
+      ctx.restore();
+    }
+
+    var beatScale = 1 + 0.022 * pulse;
+    ctx.save();
+    ctx.translate(w / 2, y);
+    ctx.scale(beatScale, beatScale);
+    ctx.translate(-w / 2, -y);
 
     // Base layer: everything dim.
     ctx.fillStyle = 'rgba(255,255,255,0.42)';
@@ -196,13 +244,15 @@
       ctx.beginPath();
       ctx.rect(x - 2, y - size, sungWidth + 4, size * 2);
       ctx.clip();
-      ctx.fillStyle = '#8fe6ff';
+      ctx.fillStyle = pulse > 0.45 ? '#b6f0ff' : '#8fe6ff';
       ctx.shadowColor = 'rgba(120,220,255,0.85)';
-      ctx.shadowBlur = Math.round(size * 0.55);
+      ctx.shadowBlur = Math.round(size * (0.4 + 0.6 * pulse));
       ctx.textAlign = 'left';
       ctx.fillText(full, x, y);
       ctx.restore();
     }
+
+    ctx.restore();
 
     if (line.translation) {
       ctx.textAlign = 'center';
@@ -250,7 +300,15 @@
     setClock: setClock,
     setDoc: setDoc,
     position: position,
-    hasDoc: function () { return !!doc; }
+    hasDoc: function () { return !!doc; },
+    // 节拍层对外的读法：beat() 给当前时刻的脉冲，beat(t) 给任意秒数的脉冲（秒，和词一样）。
+    // 自测和"能不能动"的检查都靠它，别的渲染器也可以照这个套路自己算。
+    beat: function (seconds) {
+      if (!doc) return 0;
+      var t = typeof seconds === 'number' ? seconds : position() / 1000;
+      var idx = currentIndex(t);
+      return idx < 0 ? 0 : lineBeat(doc.lines[idx], t);
+    }
   };
 
   if (document.readyState === 'loading') {

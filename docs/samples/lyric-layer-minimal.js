@@ -6,6 +6,8 @@
  *   3. 暴露 window.penguinLyric = { version, setDoc, setClock, position, hasDoc }
  *   4. 自己建一层 canvas 盖在页面最上面（position:fixed + z-index）
  * 效果：当前行逐字弹跳 + 已唱部分渐变扫光 + 上一行暗色、翻译在下面。
+ * 注意：下面每个字「唱到就弹一下」的那段，就是节拍层的最小实现——没有音频、没有频谱也能跟着
+ *       歌动。内置渲染器把它做成了 `window.penguinLyric.beat()`（0..1 的脉冲），细节见教程 5.6。
  *
  * 用法：面板「设置 → 歌词 → 歌词渲染器 → 选择文件…」选它，
  *       或者 lyric-sandbox.html?layer=lyric-layer-minimal.js 先在浏览器里看。

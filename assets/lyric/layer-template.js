@@ -140,6 +140,31 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
+  // ---- 节拍层（M21） -----------------------------------------------------------
+  // 没有音频也要动：词时间就是节拍，每个字开始时一记击打，指数衰减成 0..1 的脉冲。
+  // M22 之后 penguin-clock 会带上 bands/energy/beat，渲染器可以在有真数据时改用它。
+  var BEAT_DECAY = 0.34;
+  var BEAT_LINE_WEIGHT = 1.0;
+  var BEAT_WORD_WEIGHT = 0.62;
+
+  function lineBeat(line, t) {
+    if (!line || !line.words || !line.words.length) return 0;
+    var startedAt = -1;
+    var weight = 0;
+    for (var i = 0; i < line.words.length; i++) {
+      var start = line.words[i].start;
+      if (start > t) break;
+      startedAt = start;
+      weight = BEAT_WORD_WEIGHT;
+    }
+    if (line.start <= t && (startedAt < 0 || line.start >= startedAt)) {
+      startedAt = line.start;
+      weight = BEAT_LINE_WEIGHT;
+    }
+    if (startedAt < 0 || startedAt > t) return 0;
+    return weight * Math.exp(-(t - startedAt) / BEAT_DECAY);
+  }
+
   function fitFont(text, maxWidth, size) {
     var font = '700 ' + size + 'px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
     ctx.font = font;
@@ -162,6 +187,7 @@
     if (idx !== shownIndex) { shownIndex = idx; shownAt = now(); }
 
     var line = doc.lines[idx];
+    var pulse = lineBeat(line, t);          // 这一句里唱到每个字时的那一下
     var size = Math.max(18, Math.round(h * 0.052));
     var left = Math.round(w * 0.08);
     var y = Math.round(h * 0.74);
@@ -197,6 +223,13 @@
     var full = line.text;
     var fullWidth = ctx.measureText(full).width;
 
+    // 节拍：整句随字轻微涨缩，字与字之间是衰减不是硬切
+    var beatScale = 1 + 0.016 * pulse;
+    ctx.save();
+    ctx.translate(left, y);
+    ctx.scale(beatScale, beatScale);
+    ctx.translate(-left, -y);
+
     // 底色：整句都是暗的
     ctx.shadowBlur = 0;
     ctx.fillStyle = 'rgba(226,236,255,0.34)';
@@ -216,31 +249,32 @@
 
     if (sung > 0) {
       var gradient = ctx.createLinearGradient(left, y, left + Math.max(1, fullWidth), y);
-      gradient.addColorStop(0, '#c4a1ff');
-      gradient.addColorStop(1, '#6ff0ff');
+      gradient.addColorStop(0, pulse > 0.5 ? '#dcc2ff' : '#c4a1ff');
+      gradient.addColorStop(1, pulse > 0.5 ? '#a6f7ff' : '#6ff0ff');
       ctx.save();
       ctx.beginPath();
       ctx.rect(left - 2, y - size, sung + 4, size * 2);
       ctx.clip();
       ctx.fillStyle = gradient;
       ctx.shadowColor = 'rgba(150,200,255,0.75)';
-      ctx.shadowBlur = Math.round(size * 0.5);
+      ctx.shadowBlur = Math.round(size * (0.3 + 0.55 * pulse));
       ctx.fillText(full, left, y);
       ctx.restore();
     }
 
-    // 行下方一条细进度条（这一版新增的视觉效果）
+    // 行下方一条细进度条（这一版新增的视觉效果）：每唱一个字长高一点点
     if (fullWidth > 0) {
       var barY = y + size * 0.85;
-      var barH = Math.max(2, Math.round(size * 0.055));
+      var barH = Math.max(2, Math.round(size * (0.055 + 0.03 * pulse)));
       var ratio = Math.min(1, sung / fullWidth);
       ctx.shadowBlur = 0;
       ctx.fillStyle = 'rgba(255,255,255,0.10)';
       ctx.fillRect(left, barY, fullWidth, barH);
-      ctx.fillStyle = 'rgba(140,230,255,0.85)';
+      ctx.fillStyle = 'rgba(140,230,255,' + (0.7 + 0.3 * pulse).toFixed(3) + ')';
       ctx.fillRect(left, barY, fullWidth * ratio, barH);
     }
 
+    ctx.restore();
     ctx.globalAlpha = 1;
   }
 
@@ -280,6 +314,12 @@
     setClock: setClock,
     setDoc: setDoc,
     position: position,
+    beat: function (seconds) {
+      if (!doc) return 0;
+      var t = typeof seconds === 'number' ? seconds : position() / 1000;
+      var idx = currentIndex(t);
+      return idx < 0 ? 0 : lineBeat(doc.lines[idx], t);
+    },
     hasDoc: function () { return !!doc; }
   };
 

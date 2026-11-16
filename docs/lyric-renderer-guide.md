@@ -217,11 +217,51 @@ ctx.globalAlpha = 1;
 
 ### 5.4 粒子 / 频谱环
 
-思路：把每句的 `words[].start` 当节拍点，在节拍瞬间注入能量（比如每次换行 `energy = 1`），然后每帧 `energy *= 0.94` 衰减，用 `energy` 去驱动半径/粒子速度。**没有真实频谱**，但「跟着句子呼吸」的效果在桌面上几乎看不出区别。
+思路：把每句的 `words[].start` 当节拍点，在节拍瞬间注入能量（比如每次换行 `energy = 1`），然后每帧 `energy *= 0.94` 衰减，用 `energy` 去驱动半径/粒子速度。这就是下面 5.6 的节拍层，内置渲染器已经这么做了：**没有真实频谱**，但「跟着句子呼吸」的效果在桌面上几乎看不出区别。
 
 ### 5.5 用 DOM + CSS 而不是 canvas
 
 完全合法：建一个 `position:fixed` 的容器，句子里每个字一个 `<span>`，用 `transform` / `filter` / CSS 动画做效果，`opacity` 按唱到的比例算。适合做「歌词像弹幕飘过」「整屏文字排版」这类。注意 `pointer-events:none` 和 `z-index` 一样要自己设。
+
+### 5.6 节拍层：只靠词时间也能动（M21）
+
+不需要麦克风、不需要分析音频，`words[].start` 本身就是一张鼓点表——每个字开始唱的那一刻算一记击打：
+
+```js
+var BEAT_DECAY = 0.34;   // 秒：中文一句里相邻字大概这个间隔
+
+function lineBeat(line, t) {
+  var startedAt = -1, weight = 0;
+  for (var i = 0; i < line.words.length; i++) {
+    if (line.words[i].start > t) break;
+    startedAt = line.words[i].start;
+    weight = 0.62;                                   // 句中每个字
+  }
+  if (line.start <= t && (startedAt < 0 || line.start >= startedAt)) {
+    startedAt = line.start; weight = 1;              // 行首最重
+  }
+  return startedAt < 0 ? 0 : weight * Math.exp(-(t - startedAt) / BEAT_DECAY);
+}
+```
+
+得到的是 0..1 的脉冲：行首 1.0，然后按 0.34 秒的常数衰减，下一个字开始再抬起来。拿它去驱动字号、阴影、光晕、粒子速度都行，**别做成硬切**——衰减曲线才是"有节奏"和"在闪"的区别。
+
+内置渲染器 `assets/lyric/lyric-layer.js` 和参考模板 `assets/lyric/layer-template.js` 都自带这一层，映射是：
+
+| 脉冲 | 内置桌面歌词 | 模板（AI 起步用） |
+|---|---|---|
+| 当前句 | 涨缩 2.2%，字变亮一档 | 涨缩 1.6% |
+| 阴影 | `shadowBlur` 0.4 → 1.0 × 字号 | 0.3 → 0.85 × 字号 |
+| 扩散 | 句下一团 120 ms 淡出的青色光晕 | 行下进度条随字长高、变亮 |
+
+两个文件都把脉冲开出来了，自己的渲染器也能读：
+
+```js
+var pulse = window.penguinLyric.beat();       // 当前时刻的 0..1
+var at    = window.penguinLyric.beat(12.75);  // 第 12.75 秒的 0..1
+```
+
+**换成真音频以后怎么办**：内核在 M22 会给 `penguin-clock` 增加可选的 `bands`（8 段 0–255）、`energy`、`beat`、`audioIndex`。渲染器先看有没有这些字段，有就用真的，没有就退回上面的词时间节拍——**永远不要假设字段一定存在**，那台机器可能没装 ffmpeg。
 
 ---
 
