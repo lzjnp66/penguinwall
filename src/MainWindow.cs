@@ -55,6 +55,8 @@ namespace PenguinWall
         // 和末四位；_llmNote 是「刷新模型列表 / 测试连接」那一行的结果。
         private LlmConfig _llm;
         private string _llmNote = "";
+        // 边车自己换过模型（M16.5 的重试）就 +1：面板拿它跟自己的草稿比，对不上就把模型格改成新的。
+        private int _llmModelEpoch;
 
         /// <summary>Width of the invisible grip left around the WebView2 for edge resizing.</summary>
         private const int Grip = 6;
@@ -1905,6 +1907,7 @@ namespace PenguinWall
             ai["status"] = _llmStatus;
             ai["note"] = _llmNote;
             ai["lastFile"] = _engine.Config.Get("llm_last", "");
+            ai["modelEpoch"] = _llmModelEpoch;
             ai["folder"] = LyricFolder();
             return ai;
         }
@@ -1958,7 +1961,9 @@ namespace PenguinWall
             bool keyRequired = _llm.KeyRequired(profile.Id);
             if (baseUrl.Length == 0)
             {
-                Toast("还没填接口地址：设置 → 歌词 → AI 写动画 → 接口", "warn");
+                Toast(profile.Id == "magpie"
+                    ? "还没填 Magpie 的地址，长这样：http://127.0.0.1:8080/v1（设置 → 歌词 → AI 写动画 → 接口）"
+                    : "还没填接口地址：设置 → 歌词 → AI 写动画 → 接口", "warn");
                 return;
             }
             if (model.Length == 0)
@@ -2015,6 +2020,11 @@ namespace PenguinWall
             if (key.Length > 0) request["key"] = key;   // 本地接口没有密钥：不发 Authorization
             request["keyRequired"] = keyRequired;
             request["model"] = model;
+            // 聚合中转（Magpie）背后的上游很多：整份模型列表交给边车，某个模型这会儿不可用时
+            // 它换下一个再试一次（M16.5，ini 里 llm_magpie_retry=0 可关）。
+            request["models"] = _llm.ModelChoices(profile.Id).ToArray();
+            request["retry"] = _engine.Config.GetInt("llm_magpie_retry", 1) != 0;
+            request["provider"] = profile.Id;
             request["hint"] = _engine.Config.Get("llm_hint", "");
             request["song"] = song;
             request["lyrics"] = doc;
@@ -2036,12 +2046,13 @@ namespace PenguinWall
             _engine.Core.GenerateAnimation(request, delegate(Dictionary<string, object> result, string error)
             {
                 // The sidecar answers on a pool thread; the panel lives on the UI thread.
-                Dispatcher.BeginInvoke(new Action(delegate { OnAnimationResult(result, error, model); }));
+                Dispatcher.BeginInvoke(new Action(delegate { OnAnimationResult(result, error, model, profile.Id); }));
             });
         }
 
         /// <summary>边车回来了：成功就存文件、换渲染器、把状态推回页面；失败就只留一行原因。</summary>
-        private void OnAnimationResult(Dictionary<string, object> result, string error, string model)
+        private void OnAnimationResult(Dictionary<string, object> result, string error, string model,
+            string profileId)
         {
             _llmBusy = false;
 
@@ -2062,6 +2073,21 @@ namespace PenguinWall
                 Toast(_llmStatus, "warn");
                 SendState();
                 return;
+            }
+
+            // 边车换过模型（M16.5）：这次用的是另一个名字，档案跟着改，下次直接用它。
+            bool retried = false;
+            object retriedRaw;
+            if (result != null && result.TryGetValue("retried", out retriedRaw) && retriedRaw is bool)
+                retried = (bool)retriedRaw;
+            string usedModel = Str(result, "usedModel");
+            if (retried && !string.IsNullOrEmpty(usedModel)
+                && !string.Equals(usedModel, model, StringComparison.Ordinal))
+            {
+                _llm.SetModel(profileId, usedModel);
+                _llmModelEpoch++;
+                Log.Write("llm: model now " + usedModel + " (was " + model + ", after retry)");
+                model = usedModel;
             }
 
             List<string> warnings = BuildWarnings(result);
@@ -2105,7 +2131,7 @@ namespace PenguinWall
             }
             _engine.SetLyricLayer(file);      // 写 ini lyric_layer= + 立刻重建表面，页面马上换脚本
 
-            _llmStatus = "已换上 " + Path.GetFileName(file) + "（"
+            _llmStatus = (retried ? "换了 " + model + " 重试成功；" : "") + "已换上 " + Path.GetFileName(file) + "（"
                          + (bytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture) + " KB，"
                          + (ms / 1000.0).ToString("F1", CultureInfo.InvariantCulture) + " s）";
             Log.Write("llm: applied " + file + " (" + script.Length + " chars, " + bytes + " bytes, "

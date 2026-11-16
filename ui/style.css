@@ -448,6 +448,8 @@ select {
 }
 .llm-select:focus { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.07); }
 .llm-note { display: block; margin-top: 8px; font-size: 11px; color: var(--muted); }
+/* 模型那一格下面的一行计数（聚合中转几百个模型时才知道自己看的是哪一截） */
+.llm-model-note { display: block; margin-top: 8px; font-size: 11px; color: var(--muted); }
 /* 密钥那一格 + 紧跟其后的「清除」：按钮永远贴着输入框，不会跑到下一格前面去 */
 .llm-key-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 320px; }
 .llm-key-row .llm-field { flex: 1 1 auto; }

@@ -169,18 +169,18 @@ function needBaseAndKey(request) {
 }
 
 export function createLlm({ log }) {
-  async function generate(request) {
-    const needed = needBaseAndKey(request);
-    const base = needed.base;
-    const key = needed.key;
-    const model = String((request && request.model) || '').trim();
-    if (!model) throw new Error('没有填模型名（面板：歌词 → AI 写动画 → 模型）');
-
-    const endpoint = endpointOf(base);
-    const maxTokens = clampInt(request.maxTokens, 256, 32000, 8000);
-    const temperature = clampNumber(request.temperature, 0, 2, 0.8);
-    const timeoutMs = clampInt(request.timeoutMs, 5000, 300000, 180000);
-    const messages = buildMessages(request);
+  /**
+   * 一次往返：把已经拼好的两份 message 发给 endpoint，回来一份去掉围栏、过了语法检查的脚本。
+   * 校验与「换模型重试」都在 generate 里，这里只管一次——重试时同一份歌词和参考脚本原样再发。
+   */
+  async function generateOnce(context) {
+    const endpoint = context.endpoint;
+    const key = context.key;
+    const model = context.model;
+    const messages = context.messages;
+    const maxTokens = context.maxTokens;
+    const temperature = context.temperature;
+    const timeoutMs = context.timeoutMs;
 
     const payload = {
       model,
@@ -218,6 +218,9 @@ export function createLlm({ log }) {
     try { json = JSON.parse(body); }
     catch (error) { throw new Error('模型接口回来的不是 JSON（' + endpoint + '）：' + snippet(body)); }
 
+    // 中转（Magpie 这类）会把上游的错误包在 200 里（M16.5）：那不是脚本，必须当失败。
+    if (json && json.error) throw upstreamError(response.status, body, endpoint);
+
     const choice = json && Array.isArray(json.choices) ? json.choices[0] : null;
     const raw = contentText(choice && (choice.message || choice));
     if (!raw.trim()) {
@@ -246,6 +249,69 @@ export function createLlm({ log }) {
       usage,
       promptChars: messages[1].content.length,
     };
+  }
+
+  /**
+   * 一次生成，失败时**换一个模型再试一次**（M16.5）：聚合中转背后有很多上游，某个模型这会儿
+   * 不可用（上游欠费、限流、下架）时换一个就好。只对可重试的错误重试（见 describeUpstream），
+   * 而且只在同一份档案的模型列表里换；第二次还失败就照旧把原因交回去，错误里带两个模型名。
+   */
+  async function generate(request) {
+    const needed = needBaseAndKey(request);
+    const model = String((request && request.model) || '').trim();
+    if (!model) throw new Error('没有填模型名（面板：歌词 → AI 写动画 → 模型）');
+
+    const context = {
+      endpoint: endpointOf(needed.base),
+      key: needed.key,
+      model,
+      messages: buildMessages(request),
+      maxTokens: clampInt(request.maxTokens, 256, 32000, 8000),
+      temperature: clampNumber(request.temperature, 0, 2, 0.8),
+      timeoutMs: clampInt(request.timeoutMs, 5000, 300000, 180000),
+    };
+    const models = Array.isArray(request.models) ? request.models : [];
+    const retryEnabled = request.retry !== false;
+    const attempts = [];
+    let current = model;
+
+    for (;;) {
+      context.model = current;
+      try {
+        const result = await generateOnce(context);
+        result.retried = attempts.length > 0;
+        result.attempts = attempts;
+        result.usedModel = current;
+        return result;
+      } catch (thrown) {
+        const error = thrown || new Error('模型接口出错了');
+        const message = String(error.message || error);
+        attempts.push({
+          model: current,
+          message,
+          code: error.code || '',
+          kind: error.kind || '',
+          retryable: !!error.retryable,
+        });
+        const gaveUp = attempts.length > 1;
+        if (gaveUp) {
+          error.message = message + '（已换 ' + attempts[0].model + ' → ' + current + ' 重试一次，仍失败）';
+          error.attempts = attempts;
+          throw error;
+        }
+        if (!retryEnabled || !error.retryable) {
+          error.attempts = attempts;
+          throw error;
+        }
+        const next = nextModel(models, current);
+        if (!next) {
+          error.attempts = attempts;
+          throw error;
+        }
+        if (log) log('llm: retry ' + current + ' -> ' + next + ' after ' + (attempts[0].code || attempts[0].kind || 'error'));
+        current = next;
+      }
+    }
   }
 
   /**
@@ -353,10 +419,8 @@ export function createLlm({ log }) {
     let json = null;
     try { json = JSON.parse(body); }
     catch (error) { json = null; }
-    if (json && json.error) {
-      const detail = typeof json.error === 'string' ? json.error : (json.error.message || JSON.stringify(json.error));
-      throw new Error('模型接口回了错误：' + snippet(detail));
-    }
+    // 中转也可能用 200 回一个错误（M16.5）：跟别的失败一样说人话。
+    if (json && json.error) throw upstreamError(response.status, body, endpoint);
     if (log) log('llm: test ' + model + ' ok in ' + latencyMs + 'ms');
     return {
       ok: true, verified: true, latencyMs, model, modelCount, modelListed,
@@ -385,25 +449,109 @@ function modelIds(json) {
   return ids.sort((a, b) => (a < b ? -1 : (a > b ? 1 : 0)));
 }
 
-function upstreamError(status, body, endpoint) {
-  let detail = snippet(body);
-  try {
-    const json = JSON.parse(body);
-    const error = json && json.error;
-    if (error && (error.message || typeof error === 'string')) detail = error.message || error;
-    else if (json && json.message) detail = json.message;
-  } catch (error) { /* body was not json: keep the snippet */ }
+/**
+ * 「接口 / 中转说了什么」-> 一句人话 + 能不能换模型重试（M16.5）。
+ *
+ * 聚合中转（Magpie 这类）会把上游的错误原样包一层，常见的三种：
+ *   1. HTTP 200 但正文是 `{error:{…}}`（中转吞了状态码）；
+ *   2. `error.type === 'upstream_error'`（中转在说「我这边上游挂了」）；
+ *   3. `error.code === 'model_not_found'`（模型名在中转里不存在，换一个就好）。
+ * 前两种确实是失败（不能当脚本用），第 3 种与上游 429/5xx 值得换一个模型再试一次；
+ * 401/403（钥匙不对）换多少模型都没用，不重试。
+ */
+export function describeUpstream(status, body, endpoint) {
+  const parsed = parseErrorBody(body);
+  const code = parsed.code || parsed.type;
+  const detail = parsed.code && parsed.message.indexOf(parsed.code) < 0
+    ? parsed.code + '：' + parsed.message
+    : parsed.message;
+  const upstream = /upstream/i.test(parsed.type) || /upstream/i.test(parsed.code);
+  const modelGone = MODEL_MISSING.test(parsed.code + ' ' + parsed.type + ' ' + parsed.message);
+
+  let kind = 'http';
+  let message;
+  let retryable = false;
 
   if (status === 401 || status === 403) {
-    return new Error('模型接口拒绝了这个 Key（HTTP ' + status + '）：' + detail);
+    kind = 'auth';
+    message = '模型接口拒绝了这个 Key（HTTP ' + status + '）：' + detail;
+  } else if (upstream) {
+    kind = 'upstream';
+    retryable = true;
+    message = '中转的上游出错了（HTTP ' + status + '）：' + detail;
+  } else if (modelGone) {
+    kind = 'model';
+    retryable = true;
+    message = '这个接口没有这个模型（HTTP ' + status + (code ? '，code=' + code : '') + '）：' + detail;
+  } else if (status === 404) {
+    kind = 'endpoint';
+    message = '接口地址不对（HTTP 404）：' + endpoint + '，检查是不是少了 /v1';
+  } else if (status === 429) {
+    kind = 'rate';
+    retryable = true;
+    message = '模型接口在限流或没额度（HTTP 429）：' + detail;
+  } else if (status === 200) {
+    message = '接口回了 HTTP 200 但正文是错误：' + detail;
+  } else {
+    retryable = status >= 500;
+    message = '模型接口回了 HTTP ' + status + '：' + detail;
   }
-  if (status === 404) {
-    return new Error('接口地址不对（HTTP 404）：' + endpoint + '，检查是不是少了 /v1');
+
+  return { message, kind, code, status, retryable };
+}
+
+/** 某个模型名这会儿不可用：换一个再试（中转最常见的失败）。 */
+const MODEL_MISSING = /model[_\- ]?not[_\- ]?(found|exist)|invalid[_\- ]?model|no[_\- ]?such[_\- ]?model|model[_\- ]?unavailable/i;
+
+/** 错误正文 -> { message, code, type }；不是 JSON 就把原文当 message。 */
+function parseErrorBody(body) {
+  let json = null;
+  try { json = JSON.parse(body); } catch (error) { json = null; }
+  let message = '';
+  let code = '';
+  let type = '';
+  if (json && typeof json === 'object') {
+    const error = json.error;
+    if (typeof error === 'string') message = error;
+    else if (error && typeof error === 'object') {
+      message = String(error.message || error.msg || error.detail || '');
+      code = String(error.code || '').trim();
+      type = String(error.type || '').trim();
+    }
+    if (!message && typeof json.message === 'string') message = json.message;
+    if (!message && typeof json.detail === 'string') message = json.detail;
   }
-  if (status === 429) {
-    return new Error('模型接口在限流或没额度（HTTP 429）：' + detail);
-  }
-  return new Error('模型接口回了 HTTP ' + status + '：' + detail);
+  return { message: (message || snippet(body)).trim(), code, type };
+}
+
+/**
+ * 下一个模型名：先在同一「厂商前缀」里找（`anthropic/claude-3-5-sonnet` → 换 `anthropic/…`），
+ * 没有就随便换一个（跳过现在这个）。列表里只有它自己时回 null（没什么可换的）。
+ */
+export function nextModel(models, current) {
+  const list = (models || []).map((model) => String(model || '').trim()).filter(Boolean);
+  if (!list.length) return null;
+  const now = String(current || '');
+  const vendor = (model) => {
+    const slash = model.indexOf('/');
+    return slash > 0 ? model.slice(0, slash) : '';
+  };
+  const home = vendor(now);
+  const sameVendor = list.filter((model) => model !== now && vendor(model) === home);
+  if (sameVendor.length) return sameVendor[0];
+  const others = list.filter((model) => model !== now);
+  return others.length ? others[0] : null;
+}
+
+/** 带上下文的错误：消息给人看，code/kind/retryable 给重试逻辑看。 */
+function upstreamError(status, body, endpoint) {
+  const info = describeUpstream(status, body, endpoint);
+  const error = new Error(info.message);
+  error.status = status;
+  error.kind = info.kind;
+  error.code = info.code;
+  error.retryable = info.retryable;
+  return error;
 }
 
 function snippet(text) {

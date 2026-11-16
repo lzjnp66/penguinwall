@@ -206,7 +206,11 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             send(res, 200, { ok: true, ...result, ms: Date.now() - started });
           } catch (error) {
             console.error('llm: failed: ' + ((error && error.message) || error));
-            send(res, 502, { ok: false, error: String((error && error.message) || error) });
+            // 换过模型的话，两次各自的失败原因也带回去（M16.5）：面板只显示一句话，
+            // 但落盘/排障时「哪个模型说了什么」比「总之失败了」有用。
+            const failed = { ok: false, error: String((error && error.message) || error) };
+            if (error && Array.isArray(error.attempts)) failed.attempts = error.attempts;
+            send(res, 502, failed);
           }
           return;
         }

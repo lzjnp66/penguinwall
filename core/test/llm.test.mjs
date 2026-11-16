@@ -5,7 +5,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { endpointOf, modelsUrlOf, stripFences, checkScript, lyricText, buildMessages, createLlm } from '../llm.mjs';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { endpointOf, modelsUrlOf, stripFences, checkScript, lyricText, buildMessages, createLlm,
+  describeUpstream, nextModel } from '../llm.mjs';
 
 const GOOD = [
   "// penguin.lyric/1",
@@ -312,3 +315,184 @@ test('listModels and test: a rejected key comes back as one readable sentence', 
     await picky.close();
   }
 });
+
+// ---------------------------------------------------------------- M16.5：Magpie 聚合中转
+
+test('describeUpstream: 200+error, upstream_error, model_not_found and a plain 404 read differently', () => {
+  const endpoint = 'http://127.0.0.1:8080/v1/chat/completions';
+
+  // 中转把上游的错误包在 200 里
+  const wrapped = describeUpstream(200,
+    JSON.stringify({ error: { type: 'upstream_error', message: 'rate limited' } }), endpoint);
+  assert.match(wrapped.message, /中转的上游出错了（HTTP 200）：rate limited/);
+  assert.equal(wrapped.kind, 'upstream');
+  assert.equal(wrapped.retryable, true);
+
+  const limited = describeUpstream(429, JSON.stringify({ error: { message: 'too many requests' } }), endpoint);
+  assert.match(limited.message, /限流或没额度.*too many requests/);
+  assert.equal(limited.retryable, true);
+
+  const gone = describeUpstream(404,
+    JSON.stringify({ error: { code: 'model_not_found', message: 'no such model: x' } }), endpoint);
+  assert.match(gone.message, /这个接口没有这个模型（HTTP 404，code=model_not_found）/);
+  assert.equal(gone.code, 'model_not_found');
+  assert.equal(gone.retryable, true);
+
+  // 404 但不是模型名的问题：还是「地址填错了」，而且不该换模型重试
+  const wrongUrl = describeUpstream(404, 'not found', endpoint);
+  assert.match(wrongUrl.message, /接口地址不对（HTTP 404）/);
+  assert.equal(wrongUrl.retryable, false);
+
+  const denied = describeUpstream(401, JSON.stringify({ error: { message: 'invalid api key' } }), endpoint);
+  assert.equal(denied.kind, 'auth');
+  assert.equal(denied.retryable, false);
+});
+
+test('nextModel: same vendor prefix first, then anything else, null when there is nothing to switch to', () => {
+  assert.equal(nextModel(['openai/gpt-4o', 'openai/gpt-4o-mini', 'anthropic/claude-3-5-sonnet'], 'openai/gpt-4o'),
+    'openai/gpt-4o-mini');
+  assert.equal(nextModel(['anthropic/claude-3-5-sonnet', 'google/gemini-2.5-pro'], 'anthropic/claude-3-5-sonnet'),
+    'google/gemini-2.5-pro');
+  assert.equal(nextModel(['plain-1', 'plain-2'], 'plain-1'), 'plain-2');
+  assert.equal(nextModel(['a/x'], 'a/x'), null);
+  assert.equal(nextModel([], 'a/x'), null);
+  assert.equal(nextModel(null, 'a/x'), null);
+});
+
+test('generate: a dead model is swapped for the next one, retried exactly once', async () => {
+  const log = [];
+  const server = await fakeApi({
+    models: { json: {} },
+    chat: (count) => (count === 1
+      ? { status: 404, json: { error: { code: 'model_not_found', message: 'no such model' } } }
+      : { json: { model: 'anthropic/claude-3-7-sonnet', choices: [{ message: { content: GOOD } }] } }),
+  });
+  try {
+    const llm = createLlm({ log: (line) => log.push(line) });
+    const result = await llm.generate({
+      base: server.url,
+      key: 'sk-x',
+      model: 'anthropic/claude-3-5-sonnet',
+      // 同一前缀的排在列表后面，也仍然优先换它（google 那个是别的厂商）。
+      models: ['google/gemini-2.5-pro', 'anthropic/claude-3-7-sonnet'],
+      lyrics: doc(['一句']),
+      reference: GOOD,
+      timeoutMs: 5000,
+    });
+    assert.equal(server.seen.length, 2);
+    assert.equal(server.seen[0].body.model, 'anthropic/claude-3-5-sonnet');
+    assert.equal(server.seen[1].body.model, 'anthropic/claude-3-7-sonnet');
+    assert.equal(server.seen[1].body.messages[1].content, server.seen[0].body.messages[1].content,
+      'the retry sends the very same lyrics and reference');
+    assert.equal(result.retried, true);
+    assert.equal(result.usedModel, 'anthropic/claude-3-7-sonnet');
+    assert.equal(result.script.trim(), GOOD.trim());
+    assert.deepEqual(result.attempts.map((one) => one.code), ['model_not_found']);
+    assert.ok(log.some((line) => /^llm: retry anthropic\/claude-3-5-sonnet -> anthropic\/claude-3-7-sonnet after model_not_found$/.test(line)),
+      log.join(' | '));
+  } finally {
+    await server.close();
+  }
+});
+
+test('generate: a 200 that only holds an error is a failure, not a script', async () => {
+  const server = await fakeApi({
+    models: { json: {} },
+    chat: { status: 200, json: { error: { type: 'upstream_error', message: 'upstream is down' } } },
+  });
+  try {
+    const llm = createLlm({ log: () => {} });
+    await assert.rejects(() => llm.generate({
+      base: server.url, key: 'sk-x', model: 'm', retry: false, lyrics: doc(['x']), timeoutMs: 5000,
+    }), /中转的上游出错了（HTTP 200）：upstream is down/);
+    assert.equal(server.seen.length, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test('generate: no retry for a wrong key, for llm_magpie_retry=0, or when there is no other model', async () => {
+  const denied = await fakeApi({
+    models: { json: {} },
+    chat: { status: 401, json: { error: { message: 'invalid api key' } } },
+  });
+  try {
+    const llm = createLlm({ log: () => {} });
+    await assert.rejects(() => llm.generate({
+      base: denied.url, key: 'sk-bad', model: 'a/m1', models: ['a/m1', 'a/m2'], lyrics: doc(['x']), timeoutMs: 5000,
+    }), /拒绝了这个 Key/);
+    assert.equal(denied.seen.length, 1, 'a wrong key is not worth a second model');
+  } finally {
+    await denied.close();
+  }
+
+  const off = await fakeApi({
+    models: { json: {} },
+    chat: { status: 404, json: { error: { code: 'model_not_found' } } },
+  });
+  try {
+    const llm = createLlm({ log: () => {} });
+    await assert.rejects(() => llm.generate({
+      base: off.url, key: 'sk-x', model: 'a/m1', models: ['a/m1', 'a/m2'], retry: false,
+      lyrics: doc(['x']), timeoutMs: 5000,
+    }), /这个接口没有这个模型/);
+    assert.equal(off.seen.length, 1, 'retry:false means one call only');
+  } finally {
+    await off.close();
+  }
+
+  const alone = await fakeApi({
+    models: { json: {} },
+    chat: { status: 404, json: { error: { code: 'model_not_found' } } },
+  });
+  try {
+    const llm = createLlm({ log: () => {} });
+    await assert.rejects(() => llm.generate({
+      base: alone.url, key: 'sk-x', model: 'a/m1', models: ['a/m1'], lyrics: doc(['x']), timeoutMs: 5000,
+    }), /这个接口没有这个模型/);
+    assert.equal(alone.seen.length, 1, 'nothing else to switch to');
+  } finally {
+    await alone.close();
+  }
+});
+
+test('generate: when the retry fails as well, both model names land in the error', async () => {
+  const server = await fakeApi({
+    models: { json: {} },
+    chat: { status: 404, json: { error: { code: 'model_not_found', message: 'gone' } } },
+  });
+  try {
+    const llm = createLlm({ log: () => {} });
+    await assert.rejects(() => llm.generate({
+      base: server.url, key: 'sk-x', model: 'a/m1', models: ['a/m1', 'a/m2'], lyrics: doc(['x']), timeoutMs: 5000,
+    }), /已换 a\/m1 → a\/m2 重试一次，仍失败/);
+    assert.equal(server.seen.length, 2);
+  } finally {
+    await server.close();
+  }
+});
+
+test('filterModels (ui/llm-models.js): every word must match, vendor prefix counts, LIMIT is 200', () => {
+  // 面板里那份纯函数，用 vm 直接跑同一份文件——不做第二份实现。
+  const code = readFileSync(new URL('../../ui/llm-models.js', import.meta.url), 'utf8');
+  const sandbox = {};
+  vm.runInNewContext(code, sandbox);
+  const api = sandbox.PenguinLlm;
+  assert.ok(api && typeof api.filterModels === 'function', 'ui/llm-models.js exports PenguinLlm.filterModels');
+  assert.equal(api.LIMIT, 200);
+
+  const models = ['openai/gpt-4o', 'openai/gpt-4o-mini', 'anthropic/claude-3-5-sonnet', 'google/gemini-2.5-pro'];
+  // 函数跑在另一个 realm 里，回来的数组是那边的 Array：摊成本地的再比。
+  const pick = (query) => Array.from(api.filterModels(models, query));
+  assert.deepEqual(pick(''), models);
+  assert.deepEqual(pick('   '), models);
+  assert.deepEqual(pick('CLAUDE'), ['anthropic/claude-3-5-sonnet']);
+  assert.deepEqual(pick('anthropic/'), ['anthropic/claude-3-5-sonnet']);
+  assert.deepEqual(pick('gemini 2.5'), ['google/gemini-2.5-pro']);
+  assert.deepEqual(pick('gpt openai'), ['openai/gpt-4o', 'openai/gpt-4o-mini']);
+  assert.deepEqual(pick('nope'), []);
+
+  const many = Array.from({ length: 300 }, (_, i) => 'v/m' + i);
+  assert.equal(api.filterModels(many, '').length, 300, 'the full list stays; the panel only draws LIMIT of them');
+});
+

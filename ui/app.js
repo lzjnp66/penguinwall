@@ -413,9 +413,13 @@
   // 让模型照这首歌写一版渲染器。接口、模型名、密钥各存各的：每格离开时发一条命令落盘，
   // 草稿只是为了让状态推送重渲染整页时不打断打字。密钥存下就清空，页面上只留 placeholder。
   var llmDraft = null;
+  var llmEpoch = -1;      // 内核报过的 modelEpoch：变了说明它自己换过模型（重试），草稿要跟上
+
   var LLM_FIELDS = ["provider", "base", "model", "key", "hint"];
   var LLM_COMMANDS = { base: "llmBase", model: "llmModel", key: "llmKey", hint: "llmHint" };
   var LLM_MODELS_ID = "llmModelChoices";
+  // 一次最多画多少个模型名（聚合中转常常几百条）。除了枚举之外不做什么——真要找就打字。
+  var LLM_MODELS_SHOWN = (window.PenguinLlm && window.PenguinLlm.LIMIT) || 200;
 
   function llmAi() {
     var ai = (S.settings.lyric && S.settings.lyric.ai) || {};
@@ -429,6 +433,11 @@
         hint: ai.hint || ""
       };
     }
+    // 内核自己换过模型（聚合中转换模型重试）：模型格跟着换，否则格子里写的和真用的是两个名字。
+    if (typeof ai.modelEpoch === "number" && ai.modelEpoch !== llmEpoch) {
+      llmEpoch = ai.modelEpoch;
+      if (llmDraft) llmDraft.model = (ai.provider && ai.provider.model) || "";
+    }
     return ai;
   }
 
@@ -436,6 +445,43 @@
   function llmKeyReady(ai) {
     var provider = (ai && ai.provider) || {};
     return !!provider.keySet || provider.keyRequired === false;
+  }
+
+  /** 模型格里的字 -> 命中的模型名（规则在 llm-models.js，和单测共用一份）。 */
+  function llmModelsMatching(query) {
+    var ai = llmAi();
+    var all = (ai.provider && ai.provider.models) || [];
+    return window.PenguinLlm ? window.PenguinLlm.filterModels(all, query) : all.slice();
+  }
+
+  /** 模型格下面那行小字：一共多少、匹配多少、只列了前几个。 */
+  function llmModelNote(query) {
+    var ai = llmAi();
+    var all = (ai.provider && ai.provider.models) || [];
+    if (!all.length) return "";
+    var matched = llmModelsMatching(query);
+    if (!query) {
+      return matched.length > LLM_MODELS_SHOWN
+        ? "共 " + all.length + " 个模型，先列前 " + LLM_MODELS_SHOWN + " 个——在模型格里继续输入可以缩小范围"
+        : "共 " + all.length + " 个模型";
+    }
+    return "匹配 " + matched.length + " / " + all.length + " 个模型" +
+      (matched.length > LLM_MODELS_SHOWN ? "，先列前 " + LLM_MODELS_SHOWN + " 个" : "");
+  }
+
+  function llmModelOptionsHtml(query) {
+    return llmModelsMatching(query).slice(0, LLM_MODELS_SHOWN).map(function (model) {
+      return '<option value="' + esc(model) + '"></option>';
+    }).join("");
+  }
+
+  /** 模型格里打字：只重画下拉和那行计数（整页重渲染会把光标弄丢）。 */
+  function refreshModelChoices() {
+    var query = (llmDraft && llmDraft.model) || "";
+    var list = $("llmModelChoices");
+    if (list) list.innerHTML = llmModelOptionsHtml(query);
+    var note = $("llmModelNote");
+    if (note) note.textContent = llmModelNote(query);
   }
 
   function llmFieldHtml(field, label, placeholder, type, listId) {
@@ -452,7 +498,8 @@
     var active = (llmDraft && llmDraft.provider) || ai.active || "";
     return '<select class="llm-select" data-llm="provider">' + rows.map(function (row) {
       return '<option value="' + esc(row.id) + '"' + (row.id === active ? " selected" : "") + ">" +
-        esc(row.name || row.id) + (row.keySet ? "（有密钥）" : "") + "</option>";
+        esc(row.name || row.id) + (row.note ? " · " + esc(row.note) : "") +
+        (row.keySet ? "（有密钥）" : "") + "</option>";
     }).join("") + "</select>";
   }
 
@@ -461,13 +508,17 @@
     var provider = ai.provider || {};
     var keySet = !!provider.keySet;
     var keyRequired = provider.keyRequired !== false;
-    var models = provider.models || [];
+    var magpie = provider.id === "magpie";
+    // 自建中转没有统一地址（Magpie 就是这种）：留空，格子里给个样子照着填。
+    var baseHint = magpie ? "http://127.0.0.1:8080/v1（填你的 Magpie 地址）" : "https://api.deepseek.com/v1";
     var keyHint = keySet
       ? ("已保存 " + (provider.keyMasked || "") + "，留空不改")
-      : (keyRequired ? "sk-…（DPAPI 加密存在 data\\llm-keys.dat）" : "本地接口可以留空");
+      : (magpie ? "Magpie 的 token"
+        : (keyRequired ? "sk-…（DPAPI 加密存在 data\\llm-keys.dat）" : "本地接口可以留空"));
     return '<div class="row"><div class="info"><b>AI 写动画</b><span>' +
         "把这首歌的歌词和现在这份渲染器一起发给大模型（任何 OpenAI 兼容接口），它写回来的脚本存成 " +
         "lyric\\ai-lyric-时间.js 并立刻换上；不满意就再点一次，旧文件都留着。" +
+        "用 Magpie 这类聚合中转时，接口填中转地址、密钥填中转的 token——上游的 key 都放在中转里，这里只存一把。" +
         "密钥用 Windows 的 DPAPI 加密，只存在这台机器这个账户的 data\\llm-keys.dat 里，" +
         "不进日志，也不会回到这个页面。</span>" +
       '<div class="llm-provider">' +
@@ -477,16 +528,15 @@
       "</div>" +
       '<div class="llm-fields">' +
         llmFieldHtml("model", "模型", "deepseek-chat", "text", LLM_MODELS_ID) +
-        llmFieldHtml("base", "接口", "https://api.deepseek.com/v1") +
+        llmFieldHtml("base", "接口", baseHint) +
         '<div class="llm-key-row">' +
           llmFieldHtml("key", "密钥", keyHint, "password") +
           (keySet ? '<button class="btn ghost tiny" data-cmd="llmKeyClear" title="从密钥库里删掉这份密钥">清除</button>' : "") +
         "</div>" +
         llmFieldHtml("hint", "额外要求", "例：满屏大字 + 霓虹扫光，安静的段落静止") +
       "</div>" +
-      '<datalist id="' + LLM_MODELS_ID + '">' + models.map(function (model) {
-        return '<option value="' + esc(model) + '"></option>';
-      }).join("") + "</datalist>" +
+      '<span class="llm-model-note" id="llmModelNote">' + esc(llmModelNote(llmDraft.model || "")) + "</span>" +
+      '<datalist id="' + LLM_MODELS_ID + '">' + llmModelOptionsHtml(llmDraft.model || "") + "</datalist>" +
       (ai.status ? '<span class="warn-line">' + esc(ai.status) + "</span>" : "") +
       (ai.note ? '<span class="llm-note">' + esc(ai.note) + "</span>" : "") +
       (ai.keyReentry ? '<span class="warn-line">密钥解不开了（换了 Windows 账户或机器）：重新填一次就好</span>' : "") +
@@ -501,6 +551,8 @@
   function onLlmInput(event) {
     var field = event.target.dataset.llm;
     if (llmDraft && LLM_FIELDS.indexOf(field) >= 0) llmDraft[field] = event.target.value;
+    // 模型格里打的字同时是下拉的过滤词（几百个模型时全靠它）。
+    if (field === "model") refreshModelChoices();
   }
 
   /** 离开一格：把这一格发给内核落盘（空着表示"不改"；密钥存下之后不再留在页面上）。 */

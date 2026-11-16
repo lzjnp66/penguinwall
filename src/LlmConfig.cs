@@ -13,6 +13,8 @@ namespace PenguinWall
         public string Name;
         public string Base;
         public bool KeyRequired = true;
+        /// <summary>One short line for the dropdown ("一个密钥 · 多个上游"), optional.</summary>
+        public string Note;
         /// <summary>Offline defaults. The real list comes from /models; this is what works without
         /// a network round trip (and what the panel still shows when /models fails).</summary>
         public readonly List<string> Models = new List<string>();
@@ -121,6 +123,7 @@ namespace PenguinWall
                 provider.Id = Str(map, "id");
                 provider.Name = Str(map, "name");
                 provider.Base = Str(map, "base");
+                provider.Note = Str(map, "note");
                 object keyRequired;
                 if (map.TryGetValue("keyRequired", out keyRequired) && keyRequired is bool)
                     provider.KeyRequired = (bool)keyRequired;
@@ -128,14 +131,17 @@ namespace PenguinWall
                 if (map.TryGetValue("models", out models) && models is System.Collections.IEnumerable)
                     foreach (object model in (System.Collections.IEnumerable)models)
                         if (model is string && ((string)model).Length > 0) provider.Models.Add((string)model);
-                if (!string.IsNullOrEmpty(provider.Id) && !string.IsNullOrEmpty(provider.Base))
-                    list.Add(provider);
+                // An empty base is allowed on purpose: a self-hosted gateway (M16.5 Magpie) has an
+                // address only the user knows, so the entry ships as a placeholder to fill in.
+                if (!string.IsNullOrEmpty(provider.Id)) list.Add(provider);
             }
             return list;
         }
 
         /// <summary>Only used when assets\llm-providers.json is missing (a hand-assembled folder).</summary>
         private const string BuiltInProviders = @"[
+  { ""id"": ""magpie"", ""name"": ""Magpie 聚合中转"", ""base"": """", ""keyRequired"": true,
+    ""models"": [], ""note"": ""一个密钥 · 多个上游"" },
   { ""id"": ""deepseek"", ""name"": ""DeepSeek"", ""base"": ""https://api.deepseek.com/v1"",
     ""keyRequired"": true, ""models"": [""deepseek-chat"", ""deepseek-reasoner""] },
   { ""id"": ""openai"", ""name"": ""OpenAI"", ""base"": ""https://api.openai.com/v1"",
@@ -246,8 +252,18 @@ namespace PenguinWall
 
             if (string.IsNullOrEmpty(_active) || !_profiles.ContainsKey(_active ?? ""))
             {
-                // Nothing saved yet: start on the first catalogue entry so "生成" has a target.
-                LlmProvider first = _providers.Count > 0 ? _providers[0] : null;
+                // Nothing saved yet: start on the first catalogue entry that already knows its
+                // address so "生成" has a target. Entries with an empty base (M16.5 Magpie: only
+                // the user knows the URL) are offered first in the dropdown but never become the
+                // default before somebody fills the address in.
+                LlmProvider first = null;
+                foreach (LlmProvider provider in _providers)
+                {
+                    if (string.IsNullOrEmpty(provider.Base)) continue;
+                    first = provider;
+                    break;
+                }
+                if (first == null && _providers.Count > 0) first = _providers[0];
                 if (first != null)
                 {
                     _active = first.Id;
@@ -433,6 +449,7 @@ namespace PenguinWall
             current["id"] = profile.Id;
             current["name"] = provider != null ? provider.Name
                 : (string.IsNullOrEmpty(profile.Label) ? "自定义接口" : profile.Label);
+            current["note"] = provider != null ? provider.Note : null;
             current["base"] = profile.Base ?? "";
             current["model"] = profile.Model ?? "";
             current["keyRequired"] = KeyRequired(profile.Id);
@@ -448,6 +465,7 @@ namespace PenguinWall
                 Dictionary<string, object> row = new Dictionary<string, object>();
                 row["id"] = one.Id;
                 row["name"] = one.Name;
+                row["note"] = one.Note;
                 row["base"] = theirs != null && !string.IsNullOrEmpty(theirs.Base) ? theirs.Base : one.Base;
                 row["model"] = theirs != null ? (theirs.Model ?? "") : (one.Models.Count > 0 ? one.Models[0] : "");
                 row["keyRequired"] = one.KeyRequired;
