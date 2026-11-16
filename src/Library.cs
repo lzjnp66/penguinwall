@@ -13,8 +13,8 @@ namespace PenguinWall
         Image,
         Video,
         Web,
-        /// <summary>A Wallpaper Engine scene (.pkg). Not renderable here - the item carries the
-        /// author's preview (GIF or still) so the wallpaper still moves.</summary>
+        /// <summary>Only read back from old data: Wallpaper Engine scenes (.pkg) are no longer
+        /// scanned (see Library.LooksLikeScene), so nothing ever becomes one now.</summary>
         Scene
     }
 
@@ -87,7 +87,7 @@ namespace PenguinWall
                     "  视频  .mp4 .m4v .webm .mkv .avi .mov .wmv（取决于系统解码器，H.264 mp4 最稳）\r\n" +
                     "  网页  .html / 子文件夹里的 index.html\r\n\r\n" +
                     "也可以直接放 Wallpaper Engine 的工程文件夹（带 project.json、preview.jpg），\r\n" +
-                    "程序会读它的标题和封面；scene 类型（.pkg 场景包）暂时不支持。\r\n");
+                    "程序会读它的标题和封面；scene 类型（.pkg 场景包）不扫描——它只能被 WE 自己的引擎渲染。\r\n");
             }
             catch (Exception ex)
             {
@@ -101,7 +101,7 @@ namespace PenguinWall
         {
             List<WallpaperItem> items = new List<WallpaperItem>();
             Dictionary<string, bool> seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-            int sceneCount = 0;
+            int skippedScenes = 0;
 
             foreach (LibraryFolder folder in folders)
             {
@@ -109,7 +109,7 @@ namespace PenguinWall
                 Log.Write("library: scanning [" + folder.Origin + "] " + folder.Path);
                 try
                 {
-                    ScanOne(folder, items, seen, ref sceneCount);
+                    ScanOne(folder, items, seen, ref skippedScenes);
                 }
                 catch (Exception ex)
                 {
@@ -123,7 +123,9 @@ namespace PenguinWall
                 if (o != 0) return o;
                 return string.Compare(a.Title, b.Title, StringComparison.CurrentCultureIgnoreCase);
             });
-            Log.Write("library: " + items.Count + " wallpaper(s), " + sceneCount + " scene preview(s)");
+            Log.Write("library: " + items.Count + " wallpaper(s), 0 scene preview(s)");
+            if (skippedScenes > 0)
+                Log.Write("library: skipped " + skippedScenes + " scene project(s) - .pkg needs Wallpaper Engine itself");
             return items;
         }
 
@@ -135,12 +137,12 @@ namespace PenguinWall
         }
 
         private static void ScanOne(LibraryFolder folder, List<WallpaperItem> items,
-            Dictionary<string, bool> seen, ref int sceneCount)
+            Dictionary<string, bool> seen, ref int skippedScenes)
         {
             // 1. folders that are projects
             foreach (string dir in Directory.GetDirectories(folder.Path))
             {
-                WallpaperItem item = FromProject(dir, folder.Origin, ref sceneCount);
+                WallpaperItem item = FromProject(dir, folder.Origin, ref skippedScenes);
                 if (item != null) Add(item, items, seen);
             }
 
@@ -155,7 +157,7 @@ namespace PenguinWall
             // 3. a project folder that is itself the scanned folder
             if (File.Exists(Path.Combine(folder.Path, "project.json")))
             {
-                WallpaperItem item = FromProject(folder.Path, folder.Origin, ref sceneCount);
+                WallpaperItem item = FromProject(folder.Path, folder.Origin, ref skippedScenes);
                 if (item != null) Add(item, items, seen);
             }
         }
@@ -168,7 +170,7 @@ namespace PenguinWall
             items.Add(item);
         }
 
-        private static WallpaperItem FromProject(string dir, string origin, ref int sceneCount)
+        private static WallpaperItem FromProject(string dir, string origin, ref int skippedScenes)
         {
             string manifest = Path.Combine(dir, "project.json");
             if (!File.Exists(manifest)) return null;
@@ -181,12 +183,12 @@ namespace PenguinWall
             if (type == "scene" || type == "Scene"
                 || (media != null && media.EndsWith(".pkg", StringComparison.OrdinalIgnoreCase)))
             {
-                // Wallpaper Engine renders these with its own engine, but every scene project
-                // ships a preview: play that instead of hiding the item entirely.
-                sceneCount++;
-                WallpaperItem scene = BuildScene(dir, origin, json);
-                if (scene == null) Log.Write("library: scene project without preview " + dir);
-                return scene;
+                // A scene is Wallpaper Engine's own compiled effects, and the preview art it ships
+                // is not a reliable stand-in (wrong framing, wrong motion, a still where the user
+                // expects movement). Listing it as a playable wallpaper only led to dead cards.
+                skippedScenes++;
+                Log.Write("library: skipped scene " + dir);
+                return null;
             }
 
             if (string.IsNullOrEmpty(media)) media = FirstMedia(dir, null);
@@ -231,43 +233,29 @@ namespace PenguinWall
             return item;
         }
 
-        /// <summary>Turns a scene project into a playable item by using its preview art: the GIF
-        /// most workshop scenes ship (which animates) or a still image.</summary>
-        private static WallpaperItem BuildScene(string dir, string origin, Dictionary<string, object> json)
+        /// <summary>True when an id looks like a Wallpaper Engine scene: a .pkg, a project folder
+        /// holding scene.pkg, or a project.json whose type is scene. Scenes are no longer scanned,
+        /// so a saved id from an older version stops resolving - this explains the one-time switch
+        /// instead of silently jumping to another wallpaper.</summary>
+        public static bool LooksLikeScene(string path)
         {
-            string preview = Str(json, "preview");
-            string chosen = null;
-            if (!string.IsNullOrEmpty(preview))
+            if (string.IsNullOrEmpty(path)) return false;
+            try
             {
-                string candidate = Path.Combine(dir, preview);
-                if (File.Exists(candidate)) chosen = candidate;
+                if (path.EndsWith(".pkg", StringComparison.OrdinalIgnoreCase)) return true;
+                if (!Directory.Exists(path)) return false;
+                if (File.Exists(Path.Combine(path, "scene.pkg"))) return true;
+                string manifest = Path.Combine(path, "project.json");
+                if (!File.Exists(manifest)) return false;
+                Dictionary<string, object> json = ReadJson(manifest);
+                if (json == null) return false;
+                string type = Str(json, "type");
+                return type == "scene" || type == "Scene";
             }
-            if (chosen == null) chosen = FindScenePreview(dir);
-            if (chosen == null) return null;
-
-            string pkg = Path.Combine(dir, "scene.pkg");
-            WallpaperItem item = new WallpaperItem();
-            item.Id = File.Exists(pkg) ? pkg : dir;
-            item.MediaPath = chosen;
-            item.Folder = dir;
-            item.Kind = WallpaperKind.Scene;
-            item.PreviewPath = chosen;
-            item.Title = Str(json, "title");
-            if (string.IsNullOrEmpty(item.Title)) item.Title = Path.GetFileName(dir.TrimEnd('\\'));
-            item.Origin = origin;
-            FillSize(item);
-            return item;
-        }
-
-        private static string FindScenePreview(string dir)
-        {
-            string[] names = { "preview.gif", "preview.jpg", "preview.jpeg", "preview.png", "preview.webp" };
-            foreach (string name in names)
+            catch (Exception)
             {
-                string path = Path.Combine(dir, name);
-                if (File.Exists(path)) return path;
+                return false;
             }
-            return null;
         }
 
         private static void FillSize(WallpaperItem item)

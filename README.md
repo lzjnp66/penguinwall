@@ -117,11 +117,13 @@ Key 明文写在 `penguin-wall.ini` 的 `llm_key=`，**不进日志、不回传�
 - 判定是通用的，不针对某张壁纸：工坊里任何用 `<dialog>` 或 div 模态的面板都适用
 
 
-### 场景（.pkg）为什么只能放预览
+### 场景（.pkg）为什么不再显示
 
 `.pkg` 是 Wallpaper Engine 自己的引擎产物：里面是它编译好的着色器、粒子系统、材质和场景图，只有 WE 的 DirectX 引擎能解释；换个程序想"播放"它，等于重写 WE 的整套特效管线。
 
-能拿到的部分是**作者随包发布的预览图**：本机 13 个场景工程里 9 个带 `preview.gif`（循环动画），其余是 `preview.jpg`。所以场景壁纸现在会进库、会显示在桌面上——GIF 用 WebView2 播放（`Sources.SceneSource` 生成一个 `object-fit: cover` 的临时文档），静态图走图片源。界面上标 `场景 · 预览`、扩展名显示 `PKG`，避免和真渲染混淆。
+以前的做法是拿**作者随包发布的预览图**顶上去（多数是 `preview.gif`）。实践下来这是错的：预览的机位、缩放和运动跟真场景常常对不上，静态预览更是"点了没反应"，库里因此多出一堆点开没用的卡片。所以现在**扫描时直接跳过场景工程**，日志留一行 `library: skipped scene <目录>`，汇总行 `N wallpaper(s), 0 scene preview(s)` 和 `library: skipped N scene project(s)` 可以对照。
+
+如果升级前桌面正好是场景壁纸，启动时会自动换成第一张能播的壁纸，面板弹一句「场景壁纸已不支持，已切换到…」，并把 ini 里的 `current` 改成新那张。用户文件一个都不动，WE 的工程和工坊内容照旧躺在原处。
 
 
 | 类型 | 认什么 | 怎么渲染 |
@@ -129,7 +131,7 @@ Key 明文写在 `penguin-wall.ini` 的 `llm_key=`，**不进日志、不回传�
 | 图片 | `.jpg .jpeg .png .bmp .webp .tif .tiff` | WPF `Image` + 70 秒一轮的极慢推拉 |
 | 视频 | `.mp4 .m4v .webm .mkv .avi .mov .wmv` | `MediaElement` 静音循环，解码走系统 Media Foundation（H.264 mp4 最稳） |
 | 网页 | `.html` / `index.html` | WebView2（系统自带 Edge 运行时），CSS/Canvas/WebGL 都能跑 |
-| WE 工程 | 文件夹里有 `project.json` | 读 `title`/`file`/`preview`；`type: scene` 走 `preview.gif` / `preview.jpg` |
+| WE 工程 | 文件夹里有 `project.json` | 读 `title`/`file`/`preview`；`type: scene`（或带 `scene.pkg`）的工程**不收录**，见上一节 |
 
 自带三张动态壁纸（全部离线 Canvas，不联网、无外部资源）：`极光雪原`、`深海光带`、`雨窗城市`。
 

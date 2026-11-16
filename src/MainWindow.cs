@@ -352,6 +352,7 @@ namespace PenguinWall
                     SendLyricDoc();
                     StartMusicTimer();
                     _engine.EnsureThumbnails();
+                    NotifySceneFallback();
                     LogPanelGeometry();
                     break;
 
@@ -2096,6 +2097,18 @@ namespace PenguinWall
             message["text"] = text;
             message["level"] = level;
             Send(message);
+        }
+
+        /// <summary>Wallpaper Engine scenes were listed as "preview" wallpapers until M27; the
+        /// saved one is not in the library any more, so the engine picked a playable replacement.
+        /// Say so once - a silent jump to another wallpaper looks like a bug.</summary>
+        private void NotifySceneFallback()
+        {
+            if (string.IsNullOrEmpty(_engine.SceneSwitchedFrom)) return;
+            Log.Write("ui: scene fallback notice " + _engine.SceneSwitchedFrom);
+            _engine.SceneSwitchedFrom = null;
+            string now = _engine.Current == null ? "内置渐变" : "「" + _engine.Current.Title + "」";
+            Toast("场景壁纸已不支持，已切换到" + now, "warn");
         }
 
         private void Send(Dictionary<string, object> message)

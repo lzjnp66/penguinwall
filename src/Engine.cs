@@ -95,6 +95,10 @@ namespace PenguinWall
         public List<LibraryFolder> Folders { get; private set; }
         public Playlist Playlist { get { return _playlist; } }
         public string CurrentId { get; private set; }
+        /// <summary>Set by Start() when the wallpaper saved in the ini was a Wallpaper Engine
+        /// scene. Scenes are no longer scanned, so a playable one is picked instead and the panel
+        /// explains the switch once (it clears this after showing the toast).</summary>
+        public string SceneSwitchedFrom { get; set; }
         public bool UserPaused { get; private set; }
         public bool Attached { get { return _host != IntPtr.Zero && _surfaces.Count > 0; } }
         public string AttachError { get { return DesktopHost.LastError; } }
@@ -145,8 +149,20 @@ namespace PenguinWall
             Rescan(false);
             string wanted = Options.File ?? Config.Get("current", null);
             WallpaperItem item = Find(wanted);
+            if (item == null && Library.LooksLikeScene(wanted))
+            {
+                SceneSwitchedFrom = wanted;
+                Log.Write("library: saved wallpaper is a WE scene (no longer supported): " + wanted);
+            }
             if (item == null && Items.Count > 0) item = Items[0];
             CurrentId = item == null ? null : item.Id;
+            if (SceneSwitchedFrom != null)
+            {
+                // Drop the dead id so the next start does not repeat this.
+                Config.Set("current", CurrentId ?? "");
+                Config.Save();
+                Log.Write("library: scene fallback -> " + (CurrentId ?? "<built-in gradient>"));
+            }
 
             Rebuild();
             if (Options.StartPaused)

@@ -68,7 +68,6 @@ namespace PenguinWall
                 {
                     case WallpaperKind.Web: return new WebWallpaper(item.MediaPath, width, height, bounds, null, false, null);
                     case WallpaperKind.Video: return new VideoWallpaper(item.MediaPath, width, height);
-                    case WallpaperKind.Scene: return SceneSource(item, width, height, fps, bounds);
                     default: return new ImageWallpaper(item.MediaPath, width, height);
                 }
             }
@@ -79,55 +78,6 @@ namespace PenguinWall
             return new GradientWallpaper(width, height, fps);
         }
 
-        /// <summary>
-        /// A WE scene (.pkg) cannot be played here: the package holds Wallpaper Engine's own
-        /// compiled effects and shaders, not something another engine can interpret. What it does
-        /// hold is the author's preview - a looping GIF for most workshop items, a still image
-        /// otherwise - so that is what we show.
-        /// </summary>
-        private static WallpaperSource SceneSource(WallpaperItem item, double width, double height,
-                                                   int fps, System.Drawing.Rectangle bounds)
-        {
-            string path = item.MediaPath;
-            if (!string.IsNullOrEmpty(path) && path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
-                return new WebWallpaper(GifDocument(path), width, height, bounds, null, false, null);
-            if (!string.IsNullOrEmpty(path) && File.Exists(path))
-                return new ImageWallpaper(path, width, height);
-            return new GradientWallpaper(width, height, fps);
-        }
-
-        /// <summary>A GIF only fills the screen through a page: Chromium would letterbox the raw
-        /// file at its natural size.</summary>
-        private static string GifDocument(string gif)
-        {
-            string dir = CoreSidecar.TempFolder;
-            string file = Path.Combine(dir, "scene-" + ShortHash(gif) + ".html");
-            string html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>" +
-                          "html,body{margin:0;height:100%;background:#000;overflow:hidden}" +
-                          "img{width:100%;height:100%;object-fit:cover;display:block}" +
-                          "</style></head><body><img src=\"" + new Uri(gif).AbsoluteUri + "\"></body></html>";
-            try
-            {
-                Directory.CreateDirectory(dir);
-                if (!File.Exists(file)) File.WriteAllText(file, html, new System.Text.UTF8Encoding(false));
-            }
-            catch (Exception ex)
-            {
-                Log.Write("scene: cannot write " + file + ": " + ex.Message);
-            }
-            return file;
-        }
-
-        private static string ShortHash(string text)
-        {
-            uint hash = 2166136261;
-            foreach (char c in text)
-            {
-                hash ^= c;
-                hash *= 16777619;
-            }
-            return hash.ToString("x8");
-        }
     }
 
     // ------------------------------------------------------------------ image

@@ -82,7 +82,7 @@ size(); addEventListener('resize', size);
 
 | 字段 | 作用 |
 |---|---|
-| `type` | `web` / `video` / `image`；写 `scene` 表示这是 WE 场景工程（不支持，只会拿它的 `preview.gif` 当静态图） |
+| `type` | `web` / `video` / `image`；写 `scene`（或目录里带 `scene.pkg`）表示这是 WE 场景工程——`.pkg` 只能由 Wallpaper Engine 自己渲染，程序直接跳过，不会进库 |
 | `file` | 主文件，相对工程目录。不写就取目录里第一个能认的媒体文件 |
 | `title` | 库里显示的名字，不写就用文件夹名 |
 | `preview` | 封面图，不写就找 `preview.jpg/png`、`thumb.jpg`、`thumbnail.png`，还找不到就程序自己截 |
