@@ -87,6 +87,10 @@ namespace PenguinWall
             }
         }
 
+        /// <summary>Video containers a page can open. Media Foundation is narrower, not wider: the
+        /// same file can fail on the desktop and play in the page (M28).</summary>
+        public const string PageExtensions = ".mp4 .m4v .webm .ogv";
+
         /// <summary>
         /// True when the installed WebView2 (Chromium) can decode this file. Anything else keeps
         /// playing through WPF MediaElement, just without a lyric layer above it.
@@ -109,7 +113,9 @@ namespace PenguinWall
 
         /// <summary>
         /// Writes a minimal page that shows one video or image full screen, so the injected lyric
-        /// canvas has a page to live in. Same trick the scene previews use for GIFs.
+        /// canvas has a page to live in. Same trick the scene previews use for GIFs. A video page
+        /// also reports its own decode failures (M28): the engine would otherwise only see a black
+        /// page and could not tell "still loading" from "Chromium refuses this codec".
         /// </summary>
         public static string MediaPage(string mediaPath, bool video)
         {
@@ -122,11 +128,20 @@ namespace PenguinWall
             string html = "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><style>" +
                           "html,body{margin:0;height:100%;background:#000;overflow:hidden}" +
                           "video,img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}" +
-                          "</style></head><body>" + media + "</body></html>";
+                          "</style></head><body>" + media + Report + "</body></html>";
             try
             {
                 Directory.CreateDirectory(dir);
-                if (!File.Exists(file)) File.WriteAllText(file, html, new System.Text.UTF8Encoding(false));
+                // The page is cached per file path, but a newer build can change what it says:
+                // rewrite it whenever the text differs, so an upgrade never keeps the old page.
+                bool stale = true;
+                try
+                {
+                    if (File.Exists(file))
+                        stale = File.ReadAllText(file, System.Text.Encoding.UTF8) != html;
+                }
+                catch (Exception) { }
+                if (stale) File.WriteAllText(file, html, new System.Text.UTF8Encoding(false));
             }
             catch (Exception ex)
             {
@@ -134,6 +149,18 @@ namespace PenguinWall
             }
             return file;
         }
+
+        /// <summary>Page -&gt; kernel: this file will not decode here, and why (MediaError code).</summary>
+        private const string Report =
+            "<script>(function(){" +
+            "var v=document.querySelector('video');" +
+            "if(!v)return;" +
+            "function tell(kind,detail){try{window.chrome.webview.postMessage(" +
+            "JSON.stringify({penguinMedia:kind,detail:detail}));}catch(e){}}" +
+            "v.addEventListener('error',function(){var e=v.error||{};" +
+            "tell('penguin-media-error','MEDIA_ERR '+(e.code||0)+' '+(e.message||'')+' '+v.currentSrc);});" +
+            "v.addEventListener('stalled',function(){tell('penguin-media-stalled',v.currentSrc);});" +
+            "})();</script>";
 
         private static string Hash(string text)
         {

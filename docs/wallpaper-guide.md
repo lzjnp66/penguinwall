@@ -74,8 +74,8 @@ size(); addEventListener('resize', size);
 | 类型 | 扩展名 | 走哪条路 |
 |---|---|---|
 | 图片 | `.jpg .jpeg .png .bmp .webp .tif .tiff` | WPF 静态画（有桌面歌词时会被包进一个页面，见 3.2） |
-| 视频 | `.mp4 .m4v .webm` | 有桌面歌词时用页面里的 `<video>`；没有时用 WPF `MediaElement` |
-| 视频（其他容器） | `.mkv .avi .mov .wmv` | 只能 WPF `MediaElement`，取决于系统解码器，这种**没有桌面歌词** |
+| 视频 | `.mp4 .m4v .webm .ogv` | 两条解码路都行：有桌面歌词时用页面里的 `<video>`，探测出系统解码器不支持这个编码（VP9/AV1）时也用页面，其余用 WPF `MediaElement` |
+| 视频（其他容器） | `.mkv .avi .mov .wmv` | 只能 WPF `MediaElement`，取决于系统解码器，这种**没有桌面歌词**；两个都不行要看原因卡 |
 | 网页 | `.html .htm` | WebView2 |
 
 `project.json` 的字段（就用到这几个）：
@@ -108,6 +108,11 @@ pointer: forwarding mouse to 1920x1080 surface (1536x864 dip)
 ```
 lyric: mode=inject-page  E:\penguin-wall2\wallpapers\雨窗城市\index.html   ← 网页壁纸，直接把歌词层注进去
 lyric: mode=media-page   video E:\...\Gargantua.mp4                       ← 视频包成页面
+video: probe E:\...\Gargantua.mp4 codec=h264 profile=Main pix_fmt=yuv420p 1920x1080 duration=107.96s … ← 这个文件到底是什么
+video: mode=wpf E:\...\clip.mkv                                              ← 系统解码器那条路
+video: failed … hresult=0xC00D11B1 msg=… size=…                              ← 解不了，hresult 才是真原因
+video: media foundation refused …, retrying the same file in webview2         ← 换另一条路再试一次
+video: both decoders refused … / video: reason card for …                     ← 两条都不行，桌面显示原因卡
 ```
 
 对你的网页没有任何影响：注入的是独立的一段 JS，不改你的 DOM。

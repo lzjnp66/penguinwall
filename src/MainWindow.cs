@@ -382,6 +382,34 @@ namespace PenguinWall
                     _engine.Apply(Str(message, "id"), true);
                     break;
 
+                case "probe":
+                {
+                    // The panel asked what this video actually is (M28). One ffprobe run per file,
+                    // cached in the kernel; the answer also fills the size fields the scan left at 0.
+                    WallpaperItem target = _engine.Find(Str(message, "id"));
+                    if (target == null || target.Kind != WallpaperKind.Video) break;
+                    MediaFacts facts = MediaProbe.Get(target.MediaPath, _engine.Config);
+                    if (facts != null && facts.Known)
+                    {
+                        target.Width = facts.Width;
+                        target.Height = facts.Height;
+                    }
+                    Dictionary<string, object> reply = new Dictionary<string, object>();
+                    reply["type"] = "probe";
+                    reply["id"] = target.Id;
+                    reply["w"] = target.Width;
+                    reply["h"] = target.Height;
+                    reply["known"] = facts != null && facts.Known;
+                    reply["codec"] = facts == null ? null : facts.Codec;
+                    reply["codecLabel"] = facts == null ? null : facts.Short;
+                    reply["durationMs"] = facts == null ? 0 : (int)facts.DurationMs;
+                    reply["audio"] = facts == null ? null : facts.AudioCodec;
+                    reply["container"] = facts == null ? null : facts.Container;
+                    reply["damage"] = facts == null ? null : facts.Damage;
+                    Send(reply);
+                    break;
+                }
+
                 case "setProperty":
                 {
                     string key = Str(message, "key");

@@ -100,8 +100,11 @@
   }
 
   function resLabel(item) {
-    if (!item.w || !item.h) return "—";
-    return item.w + " × " + item.h;
+    var probe = probeOf(item);
+    var w = (probe && probe.w) || item.w;
+    var h = (probe && probe.h) || item.h;
+    if (!w || !h) return "—";
+    return w + " × " + h;
   }
 
   function kindsOf(items) {
@@ -609,6 +612,44 @@
 
   // ------------------------------------------------------------------ side panel
 
+  // 内核给的是 file:/// 绝对 URI（非 ASCII 已百分号编码）；万一拿到裸路径，补上编码。
+  function urlOf(src) {
+    return /^[a-z][a-z0-9+.-]*:/i.test(src) ? src : encodeURI(src);
+  }
+
+  // 视频预览失败时给出原因，而不是一块黑（M28）。这里只说面板这一路，桌面那一路由内核
+  // 先用网页引擎再试一次，两次都不行就换成原因卡——日志里是 video: failed 那一行。
+  function watchVideoPreview(video, item, stage) {
+    var note = stage.querySelector(".media-note");
+    function bad(text) {
+      var box = stage.querySelector(".media");
+      if (box) {
+        box.innerHTML = item.thumb
+          ? '<img src="' + item.thumb + '" alt="">'
+          : '<div class="empty" style="' + placeholderStyle(item.title) + '">' +
+            esc(item.kindLabel) + " · 预览不了</div>";
+      }
+      if (note) {
+        note.hidden = false;
+        note.className = "media-note bad";
+        note.textContent = text;
+      }
+      log("ui: video preview failed for " + item.title + ": " + text);
+    }
+    video.addEventListener("loadeddata", function () {
+      if (note) note.hidden = true;
+    });
+    video.addEventListener("error", function () {
+      var code = video.error ? video.error.code : 0;
+      var why = code === 1 ? "预览被中止"
+        : code === 2 ? "读取文件出错"
+          : code === 3 ? "解码失败（编码不支持或文件损坏）"
+            : code === 4 ? "这个格式面板打不开" : "未知错误";
+      bad("面板预览不了：" + why + "（MEDIA_ERR " + code + "）。桌面会先用网页引擎再试一次，"
+        + "两次都不行就显示原因卡，日志里是 video: failed 那一行。");
+    });
+  }
+
   function updateStage(item) {
     var stage = $("stage");
     if (!item) { stage.innerHTML = ""; lastStageId = null; return; }
@@ -616,9 +657,12 @@
     lastStageId = item.id;
 
     var media = '<div class="media">';
+    var note = "";
     var tag = "";
     if (item.kind === "video" && item.src) {
-      media += '<video src="' + esc(item.src) + '" muted loop autoplay playsinline></video>';
+      media += '<video src="' + esc(urlOf(item.src)) + '" preload="metadata" muted loop autoplay playsinline></video>';
+      // 提示条是 .media 的兄弟：预览出错时整块内容会被换成缩略图，理由得留下来。
+      note = '<div class="media-note" hidden>加载中…</div>';
       tag = "视频预览";
     } else if (item.kind === "web" && item.src) {
       media += '<iframe src="' + esc(item.src) + '" style="pointer-events:none"></iframe>';
@@ -632,11 +676,37 @@
         esc(item.kindLabel) + " · 暂无预览图</div>";
     }
     media += "</div>";
-    stage.innerHTML = media + (tag ? '<span class="tag">' + tag + "</span>" : "");
+    stage.innerHTML = media + note + (tag ? '<span class="tag">' + tag + "</span>" : "");
+
+    var preview = stage.querySelector("video");
+    if (preview) watchVideoPreview(preview, item, stage);
+  }
+
+  var probes = {};      // id -> 内核回来的探测结果（编码/时长/损坏原因）
+  var probeAsked = {};  // id -> 已经问过，别每秒重发
+
+  function probeOf(item) {
+    return item ? probes[item.id] || null : null;
+  }
+
+  function durationLabel(ms) {
+    var total = Math.round(ms / 1000);
+    var minutes = Math.floor(total / 60);
+    var seconds = total % 60;
+    if (!minutes) return seconds + " 秒";
+    return minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
+  }
+
+  function ensureProbe(item) {
+    if (!item || item.kind !== "video") return;
+    if (probes[item.id] || probeAsked[item.id]) return;
+    probeAsked[item.id] = true;
+    send({ cmd: "probe", id: item.id });
   }
 
   function renderSide() {
     var item = selectedItem();
+    ensureProbe(item);
     if (!item) {
       $("side").querySelector(".side-empty").hidden = false;
       $("sideBody").hidden = true;
@@ -673,9 +743,16 @@
       ["类型", item.kindLabel],
       ["来源", item.origin],
       ["分辨率", resLabel(item)],
-      ["大小", sizeLabel(item.size)],
-      ["位置", item.folder]
+      ["大小", sizeLabel(item.size)]
     ];
+    if (item.kind === "video") {
+      var probe = probeOf(item);
+      facts.push(["编码", probe ? (probe.codecLabel || "—") : "读取中…"]);
+      if (probe && probe.durationMs) facts.push(["时长", durationLabel(probe.durationMs)]);
+      if (probe && probe.container) facts.push(["容器", probe.container]);
+
+    }
+    facts.push(["位置", item.folder]);
     $("pvFacts").innerHTML = facts.map(function (row) {
       return "<dt>" + esc(row[0]) + "</dt><dd>" + esc(row[1]) + "</dd>";
     }).join("");
@@ -685,7 +762,7 @@
     $("pvHint").textContent = item.kind === "web"
       ? "网页壁纸会整页渲染在图标下面，CSS 动画、Canvas、WebGL 都能跑；鼠标位置会实时送进页面，所以跟随鼠标的互动效果是活的（页面拿不到的是键盘输入）。"
       : item.kind === "video"
-        ? "视频静音循环播放，解码走系统 Media Foundation（H.264 的 mp4 最稳）。"
+        ? "视频静音循环播放。先交给网页引擎（VP9/AV1 也能解），再交给系统解码器（Media Foundation），两条都不行就显示原因卡而不是黑屏。"
         : "图片会加一层很慢的推拉，桌面不会像死图一样钉住。";
   }
 
@@ -1616,6 +1693,15 @@
     renderSide();
   }
 
+  // 内核探测回来：这个视频是什么编码、多长、坏没坏（M28）。
+  function applyProbe(probe) {
+    if (!probe || !probe.id) return;
+    probes[probe.id] = probe;
+    log("ui: probe " + probe.id.split(/[\\/]/).pop() + " -> " + (probe.codecLabel || "?")
+      + (probe.durationMs ? " · " + durationLabel(probe.durationMs) : ""));
+    if (probe.id === selectedId) renderSide();
+  }
+
   function applyLxState(message) {
     lxLoaded = message.loaded || [];
     lxNote = message.error || "";
@@ -1953,6 +2039,7 @@
       else if (message.type === "musicCharts") applyMusicCharts(message);
       else if (message.type === "musicChart") applyMusicChart(message);
       else if (message.type === "lyricDoc") applyLyricDoc(message);
+      else if (message.type === "probe") applyProbe(message);
       else if (message.type === "lxState") applyLxState(message);
       else if (message.type === "toast") toast(message.text, message.level);
     });

@@ -304,6 +304,15 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .stage .media > * { width: 100%; height: 100%; object-fit: cover; display: block; border: 0; }
 .stage .media > .empty { display: grid; place-items: center; font-size: 12.5px; color: rgba(255, 255, 255, 0.55); }
 .stage .tag { top: 10px; left: 10px; }
+.stage .media-note {
+  position: absolute; left: 8px; right: 8px; bottom: 8px;
+  padding: 7px 10px; border-radius: 8px;
+  font-size: 11.5px; line-height: 1.5;
+  background: rgba(6, 8, 12, 0.86); border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72); backdrop-filter: blur(4px);
+}
+.stage .media-note.bad { border-color: rgba(255, 138, 128, 0.42); color: #ffc2ba; }
+.stage .media-note[hidden] { display: none; }
 .stage .empty {
   width: 100%; height: 100%; display: grid; place-items: center;
   color: #47526a; font-size: 12.5px;

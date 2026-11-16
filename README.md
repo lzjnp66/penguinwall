@@ -116,10 +116,24 @@ Key 明文写在 `penguin-wall.ini` 的 `llm_key=`，**不进日志、不回传�
 
 | 类型 | 能不能跑 | 说明 |
 | --- | --- | --- |
-| 视频（MP4 / WebM / MKV …） | ✅ | 走 WPF `MediaElement`（Media Foundation），静音循环 |
+| 视频（MP4 / WebM / MKV …） | ✅ | 先用网页引擎（Chromium）试，再交给系统解码器 `MediaElement`；两个都不行会显示原因卡，不会是黑屏（见下） |
 | 网页（HTML） | ✅ | 整页跑在 WebView2 里，CSS 动画 / Canvas / WebGL 都行 |
 | 图片（JPG / PNG / BMP / WebP / TIF） | ✅ | 加一层很慢的推拉，避免桌面像死图 |
 | **场景（`.pkg`）** | ⚠️ 只能放预览 | 见下 |
+
+### 视频播不了的时候（M28）
+
+同一个文件在不同电脑上可能一个能放一个不能——解码器是系统的事，不是文件的事。所以这里不再"猜"，而是**两条路依次试 + 失败必须说出原因**：
+
+1. **先问文件是什么**：探测走 ffprobe（用 ini 里 `ffmpeg_path` 旁边的 `ffprobe.exe`，或 `ffprobe_path=` 直接指），日志一行 `video: probe <文件> codec=… profile=… pix_fmt=… 1920x1080 duration=… audio=… container=… size=…`；面板「详情」里的**编码 / 时长 / 容器**就是它，分辨率也靠它补（以前视频这一格是「—」）。
+2. **两条路**：
+   - 网页引擎（WebView2 里的 Chromium）：能解 VP9 / AV1 / WebM，`.mp4 .m4v .webm .ogv` 都能往里塞。桌面歌词开着时视频本来就在这层页面上，所以这条路是现成的；关着歌词也会走它——**只要探测出系统解码器根本不解这个编码**（vp9 / av1 / vp8），省掉一次注定失败的黑屏。
+   - 系统解码器（WPF `MediaElement` → Media Foundation）：mkv/avi/mov/wmv 只能走这里，能不能放取决于装了哪些解码器（H.264 的 mp4 最稳）。
+3. **第一次失败**：日志 `video: failed <文件> hresult=0xC00D11B1 msg=… size=…`（以前只写一句本地化的中文消息，看不出是哪类失败），然后**自动拿同一个文件换另一条路再试一次**，日志 `video: media foundation refused … retrying the same file in webview2`。
+4. **两条都不行**：桌面换成**原因卡**——文件名、探测到的编码、两个解码器各自的原话、一句建议（常见的就是换 H.264 的 mp4，或 `ffmpeg -i in.webm -c:v libx264 -pix_fmt yuv420p out.mp4` 转一份）。日志 `video: both decoders refused …`。
+5. **面板预览**同理：视频预览用 `preload="metadata"`，播不了就把 `MediaError.code` 翻成人话（"解码失败（编码不支持或文件损坏）"），并退回缩略图，不再是黑块。
+
+想单独确认一个文件，最省事的是 `ffprobe -v error -show_entries stream=codec_name,profile,pix_fmt -of json 文件`。ffprobe 不是必需的：找不到它就只能靠运行时结果（照样有 hresult 与原因卡），只是面板里的编码会显示「没有探测（找不到 ffprobe）」。
 
 ### 网页壁纸的鼠标互动
 
@@ -153,7 +167,7 @@ Key 明文写在 `penguin-wall.ini` 的 `llm_key=`，**不进日志、不回传�
 | 类型 | 认什么 | 怎么渲染 |
 | --- | --- | --- |
 | 图片 | `.jpg .jpeg .png .bmp .webp .tif .tiff` | WPF `Image` + 70 秒一轮的极慢推拉 |
-| 视频 | `.mp4 .m4v .webm .mkv .avi .mov .wmv` | `MediaElement` 静音循环，解码走系统 Media Foundation（H.264 mp4 最稳） |
+| 视频 | `.mp4 .m4v .webm .mkv .avi .mov .wmv` | 静音循环。`.mp4/.m4v/.webm/.ogv` 且有桌面歌词、或探测出系统解码器不支持这个编码时，交给网页引擎（Chromium）播；其余走 WPF `MediaElement`（Media Foundation）。任一路失败会再试另一路，都不行换成原因卡 |
 | 网页 | `.html` / `index.html` | WebView2（系统自带 Edge 运行时），CSS/Canvas/WebGL 都能跑 |
 | WE 工程 | 文件夹里有 `project.json` | 读 `title`/`file`/`preview`；`type: scene`（或带 `scene.pkg`）的工程**不收录**，见上一节 |
 

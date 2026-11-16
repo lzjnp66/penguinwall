@@ -25,6 +25,19 @@ namespace PenguinWall
         /// </summary>
         public Func<bool, bool> Overlay;
 
+        /// <summary>
+        /// Playback died after the source was built (the video decoder refused the file, the page
+        /// could not load it). The engine answers with a second attempt on the other path and,
+        /// when both are out, a card that says why - never a black desktop. See M28.
+        /// </summary>
+        public Action<WallpaperSource, string> Failed;
+
+        protected void RaiseFailed(string reason)
+        {
+            Action<WallpaperSource, string> handler = Failed;
+            if (handler != null) handler(this, reason);
+        }
+
         public abstract void Start();
         public abstract void Suspend();
         public abstract void Resume();
@@ -173,6 +186,7 @@ namespace PenguinWall
     {
         private readonly MediaElement _media;
         private readonly Canvas _canvas;
+        private bool _reported;
 
         public VideoWallpaper(string path, double width, double height)
         {
@@ -199,10 +213,17 @@ namespace PenguinWall
                           + " " + _media.NaturalVideoWidth + "x" + _media.NaturalVideoHeight
                           + " duration=" + _media.NaturalDuration);
             };
+            // MediaFailed is the only place Media Foundation says anything useful: keep the whole
+            // exception (HResult included - the message alone is a localized sentence like
+            // "媒体文件下载失败。") and hand it to the engine, which tries the page next.
             _media.MediaFailed += delegate(object s, ExceptionRoutedEventArgs e)
             {
-                Log.Write("video: playback failed for " + path + ": "
-                          + (e.ErrorException == null ? "?" : e.ErrorException.Message));
+                string reason = DescribeFailure(e.ErrorException);
+                Log.Write("video: failed " + path + " hresult=" + HResultOf(e.ErrorException)
+                          + " msg=" + reason + " size=" + SizeOf(path));
+                if (_reported) return;
+                _reported = true;
+                RaiseFailed(reason);
             };
 
             _canvas = new Canvas();
@@ -212,6 +233,27 @@ namespace PenguinWall
             _canvas.Background = Brushes.Black;
             _canvas.Children.Add(_media);
             Visual = _canvas;
+        }
+
+        /// <summary>"异常来自 HRESULT:0xC00D11B1" adds nothing once the HResult is on the line.</summary>
+        private static string DescribeFailure(Exception error)
+        {
+            if (error == null) return "?";
+            string text = (error.Message ?? "").Trim();
+            if (text.Length == 0) return error.GetType().Name;
+            return text;
+        }
+
+        private static string HResultOf(Exception error)
+        {
+            if (error == null) return "0x00000000";
+            return "0x" + error.HResult.ToString("X8", CultureInfo.InvariantCulture);
+        }
+
+        private static string SizeOf(string path)
+        {
+            try { return new FileInfo(path).Length.ToString(CultureInfo.InvariantCulture); }
+            catch (Exception) { return "?"; }
         }
 
         public override void Start()
@@ -244,6 +286,147 @@ namespace PenguinWall
         }
     }
 
+    // ------------------------------------------------------------------ broken video
+
+    /// <summary>
+    /// Both playback paths refused a video, so show why instead of a black desktop (M28): the
+    /// file that failed, what ffprobe says it is, what each decoder answered, and what to do.
+    /// The wallpaper's own preview picture sits behind it, dimmed, so it still looks like a
+    /// wallpaper went wrong rather than the screen dying.
+    /// </summary>
+    internal sealed class BrokenWallpaper : WallpaperSource
+    {
+        private static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(238, 242, 248));
+        private static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(154, 164, 178));
+        private static readonly Brush Hot = new SolidColorBrush(Color.FromRgb(255, 176, 160));
+        private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(143, 230, 255));
+
+        public BrokenWallpaper(WallpaperItem item, string decoderReason, string pageReason,
+                               MediaFacts facts, double width, double height)
+        {
+            Grid root = new Grid();
+            root.Width = width;
+            root.Height = height;
+            root.Background = new SolidColorBrush(Color.FromRgb(10, 12, 16));
+            root.ClipToBounds = true;
+
+            string preview = item == null ? null : item.PreviewPath;
+            if (!string.IsNullOrEmpty(preview) && File.Exists(preview))
+            {
+                try
+                {
+                    BitmapImage bitmap = new BitmapImage();
+                    bitmap.BeginInit();
+                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                    bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+                    bitmap.DecodePixelWidth = (int)Math.Max(320, width);
+                    bitmap.UriSource = new Uri(preview, UriKind.Absolute);
+                    bitmap.EndInit();
+                    bitmap.Freeze();
+
+                    Image image = new Image();
+                    image.Source = bitmap;
+                    image.Stretch = Stretch.UniformToFill;
+                    image.Opacity = 0.32;
+                    root.Children.Add(image);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("video card: preview " + preview + " -> " + ex.Message);
+                }
+            }
+
+            Border veil = new Border();
+            veil.Background = new SolidColorBrush(Color.FromArgb(214, 6, 8, 12));
+            root.Children.Add(veil);
+
+            StackPanel stack = new StackPanel();
+            stack.Children.Add(Text("这个视频在桌面播不了", 30, Ink, true));
+            stack.Children.Add(Text(item == null ? "（未知文件）" : item.Title + " · "
+                                  + Path.GetFileName(item.MediaPath), 16, Accent, false));
+            stack.Children.Add(Spacer(10));
+            if (facts != null)
+                stack.Children.Add(Text(facts.Short + " · " + Bytes(facts.Size), 13, Muted, false));
+            stack.Children.Add(Text("系统解码器（Media Foundation）：" + (decoderReason ?? "未尝试"),
+                13, Hot, false));
+            stack.Children.Add(Text("内置网页引擎（Chromium）：" + (pageReason ?? "未尝试"), 13, Hot, false));
+            stack.Children.Add(Spacer(12));
+            stack.Children.Add(Text(Suggestion(facts), 13, Muted, false));
+            stack.Children.Add(Spacer(10));
+            stack.Children.Add(Text("日志里有完整原因：penguin-wall.log 里的 video: failed 一行。",
+                12, Muted, false));
+
+            Border card = new Border();
+            card.Background = new SolidColorBrush(Color.FromRgb(20, 23, 30));
+            card.BorderBrush = new SolidColorBrush(Color.FromRgb(44, 50, 62));
+            card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(16);
+            card.Padding = new Thickness(34, 28, 34, 30);
+            card.MaxWidth = Math.Max(420, Math.Min(820, width * 0.74));
+            card.HorizontalAlignment = HorizontalAlignment.Center;
+            card.VerticalAlignment = VerticalAlignment.Center;
+            card.Child = stack;
+            root.Children.Add(card);
+
+            Visual = root;
+        }
+
+        private static string Suggestion(MediaFacts facts)
+        {
+            if (facts != null && facts.Damage != null)
+                return "建议：文件本身读不出来（" + facts.Damage + "），换一份完整文件。";
+            string codec = facts == null ? null : facts.Codec;
+            if (codec == "vp9" || codec == "av1" || codec == "hevc")
+                return "建议：这台机器的系统解码器不支持 " + codec.ToUpperInvariant()
+                       + "，换成 H.264 的 mp4 最稳；也可以先用 ffmpeg 转一份：\r\n"
+                       + "ffmpeg -i \"" + (facts == null ? "in.webm" : Path.GetFileName(facts.Path))
+                       + "\" -c:v libx264 -pix_fmt yuv420p out.mp4";
+            return "建议：换成 H.264 的 mp4（win10/11 自带解码器），或确认文件没有损坏。";
+        }
+
+        private static TextBlock Spacer(double height)
+        {
+            TextBlock gap = new TextBlock();
+            gap.Height = height;
+            return gap;
+        }
+
+        private static TextBlock Text(string text, double size, Brush brush, bool bold)
+        {
+            TextBlock block = new TextBlock();
+            block.Text = text;
+            block.FontSize = size;
+            block.Foreground = brush;
+            block.FontFamily = new FontFamily("Microsoft YaHei UI, Microsoft YaHei, Segoe UI");
+            block.TextWrapping = TextWrapping.Wrap;
+            block.Margin = new Thickness(0, 0, 0, 6);
+            if (bold) block.FontWeight = FontWeights.SemiBold;
+            return block;
+        }
+
+        private static string Bytes(long bytes)
+        {
+            if (bytes <= 0) return "大小未知";
+            if (bytes >= 1024L * 1024L * 1024L)
+                return (bytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.00", CultureInfo.InvariantCulture) + " GB";
+            if (bytes >= 1024L * 1024L)
+                return (bytes / (1024.0 * 1024.0)).ToString("0.0", CultureInfo.InvariantCulture) + " MB";
+            return (bytes / 1024.0).ToString("0", CultureInfo.InvariantCulture) + " KB";
+        }
+
+        public override void Start()
+        {
+        }
+
+        public override void Suspend()
+        {
+        }
+
+        public override void Resume()
+        {
+        }
+    }
+
     // ------------------------------------------------------------------ web
 
     /// <summary>
@@ -267,6 +450,10 @@ namespace PenguinWall
         private bool _initialising;
         private bool _ready;
         private bool _visible = true;
+
+        /// <summary>This page was generated to show one video/image file (Lyrics.MediaPage). Only
+        /// then is a media error in the page worth reporting to the engine.</summary>
+        public bool MediaPage;
 
         // Clock channel - only alive when this page carries a lyric layer.
         private bool _lyricReady;
@@ -584,6 +771,20 @@ namespace PenguinWall
             try { text = e.TryGetWebMessageAsString(); }
             catch (Exception) { return; }
             if (string.IsNullOrEmpty(text)) return;
+            if (text.IndexOf("penguin-media-error", StringComparison.Ordinal) >= 0)
+            {
+                // A generated video page could not decode the file (the same file that just made
+                // MediaElement fail, or a page that was the first choice). Keep the reason.
+                string why = MediaReason(text);
+                Log.Write("video: page failed " + _uri + " " + why);
+                if (MediaPage) RaiseFailed(why);
+                return;
+            }
+            if (text.IndexOf("penguin-media-stalled", StringComparison.Ordinal) >= 0)
+            {
+                Log.Write("video: page stalled " + _uri + " " + Shorten(text));
+                return;
+            }
             if (text.IndexOf("penguin-ack", StringComparison.Ordinal) >= 0)
             {
                 if (_lyrics) OnAck(text);
@@ -607,6 +808,25 @@ namespace PenguinWall
                 if (open) Pointer.Detach(_view.CoreWebView2);
                 else if (_visible) Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
             }
+        }
+
+        /// <summary>The page posts {"penguinMedia":"…","detail":"…"}: keep the detail only, short.</summary>
+        private static string MediaReason(string text)
+        {
+            try
+            {
+                JavaScriptSerializer json = new JavaScriptSerializer();
+                Dictionary<string, object> message = json.Deserialize<Dictionary<string, object>>(text);
+                object detail;
+                if (message != null && message.TryGetValue("detail", out detail) && detail != null)
+                {
+                    string clean = Convert.ToString(detail, CultureInfo.InvariantCulture);
+                    if (!string.IsNullOrEmpty(clean))
+                        return clean.Length <= 160 ? clean : clean.Substring(0, 160) + "…";
+                }
+            }
+            catch (Exception) { }
+            return Shorten(text);
         }
 
         internal static Task<CoreWebView2Environment> Environment()

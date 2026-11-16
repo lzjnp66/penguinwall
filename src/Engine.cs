@@ -107,6 +107,18 @@ namespace PenguinWall
         /// scene. Scenes are no longer scanned, so a playable one is picked instead and the panel
         /// explains the switch once (it clears this after showing the toast).</summary>
         public string SceneSwitchedFrom { get; set; }
+        /// <summary>Videos whose WPF decoder refused them in this run: the next attempt for the
+        /// same file goes straight to the WebView2 page (M28).</summary>
+        private readonly HashSet<string> _pageFallback = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Videos that failed on both paths: the desktop shows the reason card.</summary>
+        private readonly HashSet<string> _gaveUp = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Why each of those failed, for the card and the log.</summary>
+        private readonly Dictionary<string, string> _decoderReason =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _pageReason =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>A retry is queued on the dispatcher: one failure at a time rebuilds the screens.</summary>
+        private bool _fallbackScheduled;
         public bool UserPaused { get; private set; }
         public bool Attached { get { return _host != IntPtr.Zero && _surfaces.Count > 0; } }
         public string AttachError { get { return DesktopHost.LastError; } }
@@ -388,6 +400,12 @@ namespace PenguinWall
             if (item == null) return;
             CurrentId = id;
             Log.Write("engine: apply " + id);
+            // An explicit apply is a fresh attempt: a video that failed before gets both decoders
+            // again instead of coming straight back as a reason card.
+            _pageFallback.Remove(id);
+            _gaveUp.Remove(id);
+            _decoderReason.Remove(id);
+            _pageReason.Remove(id);
             if (persist)
             {
                 Config.Set("current", id);
@@ -417,7 +435,12 @@ namespace PenguinWall
         {
             WallpaperItem item = Current;
             LoadProperties(item);
-            foreach (Surface surface in _surfaces) surface.Load(BuildSource(surface, item));
+            foreach (Surface surface in _surfaces)
+            {
+                WallpaperSource source = BuildSource(surface, item);
+                if (source != null) source.Failed = OnSourceFailed;
+                surface.Load(source);
+            }
             // A page that was just created has no document yet: hand it what we already have.
             if (_lyricDoc != null)
                 foreach (Surface surface in _surfaces) surface.SetLyric(_lyricDoc);
@@ -593,7 +616,9 @@ namespace PenguinWall
         /// Picks what one screen shows. With the lyric layer on, the picture has to live in the
         /// same WebView2 page as the lyrics, so a video or image wallpaper becomes a generated
         /// page (M3) and a web scene just gets the renderer injected (M3). Anything Chromium
-        /// cannot decode keeps the WPF path and simply goes without lyrics.
+        /// cannot decode keeps the WPF path and simply goes without lyrics. Videos always go
+        /// through <see cref="BuildVideo"/>, whatever the lyric switch says: that is the only way
+        /// a file cannot play on one path and go black on the other (M28).
         /// </summary>
         private WallpaperSource BuildSource(Surface surface, WallpaperItem item)
         {
@@ -615,11 +640,17 @@ namespace PenguinWall
                 return WallpaperSource.Create(item, width, height, Fps, bounds);
             }
 
+            string script = LyricsEnabled
+                ? Lyrics.Script(string.IsNullOrEmpty(Options.LyricLayer)
+                    ? Config.Get("lyric_layer", null) : Options.LyricLayer)
+                : null;
+
+            if (item != null && item.Kind == WallpaperKind.Video)
+                return BuildVideo(item, width, height, bounds, script);
+
             if (!LyricsEnabled || item == null)
                 return WallpaperSource.Create(item, width, height, Fps, bounds);
 
-            string script = Lyrics.Script(string.IsNullOrEmpty(Options.LyricLayer)
-                ? Config.Get("lyric_layer", null) : Options.LyricLayer);
             if (script == null)
             {
                 Log.Write("lyric: no renderer, " + item.Kind.ToString().ToLowerInvariant()
@@ -636,9 +667,8 @@ namespace PenguinWall
 
             if (Lyrics.PageCanRender(item))
             {
-                bool video = item.Kind == WallpaperKind.Video;
-                string page = Lyrics.MediaPage(item.MediaPath, video);
-                Log.Write("lyric: mode=media-page " + (video ? "video " : "image ") + item.MediaPath);
+                string page = Lyrics.MediaPage(item.MediaPath, false);
+                Log.Write("lyric: mode=media-page image " + item.MediaPath);
                 return new WebWallpaper(page, width, height, bounds, script, true,
                     delegate { return Music.PositionMs; });
             }
@@ -646,6 +676,137 @@ namespace PenguinWall
             Log.Write("lyric: cannot put " + Path.GetFileName(item.MediaPath)
                       + " in a page (Chromium has no decoder), keeping the WPF path without lyrics");
             return WallpaperSource.Create(item, width, height, Fps, bounds);
+        }
+
+        /// <summary>
+        /// One video, three possible answers (M28). The page (Chromium) is tried first when it can
+        /// open the file and either the lyrics use the same page anyway or the probe says Media
+        /// Foundation has no decoder for that codec; otherwise the WPF decoder plays it and a
+        /// failure comes back through OnSourceFailed, which walks this list a second time and
+        /// finally shows the reason card. Only the desktop lyrics switch changes which path a file
+        /// takes - the same file never silently plays on one and goes black on the other.
+        /// </summary>
+        private WallpaperSource BuildVideo(WallpaperItem item, double width, double height,
+                                           Rectangle bounds, string script)
+        {
+            string id = item.Id;
+            MediaFacts facts = MediaProbe.Get(item.MediaPath, Config);
+
+            if (_gaveUp.Contains(id))
+            {
+                Log.Write("video: reason card for " + item.MediaPath);
+                return new BrokenWallpaper(item, Reason(_decoderReason, id), Reason(_pageReason, id),
+                    facts, width, height);
+            }
+
+            bool pageOk = Lyrics.PageCanRender(item);
+            bool wantLyrics = LyricsEnabled && script != null;
+            if (LyricsEnabled && script == null)
+                Log.Write("lyric: no renderer, " + item.Kind.ToString().ToLowerInvariant()
+                          + " keeps the plain path");
+            // Three reasons to put the file in a page instead of Media Foundation: the lyrics
+            // already need that page, the probe says MF has no decoder for the codec, or the
+            // decoder has just refused this very file (retry).
+            bool preferPage = pageOk
+                              && (wantLyrics || NoDecoder(facts) || _pageFallback.Contains(id));
+            if (preferPage)
+            {
+                string page = Lyrics.MediaPage(item.MediaPath, true);
+                Log.Write("lyric: mode=media-page video " + item.MediaPath
+                          + (wantLyrics ? "" : " (no lyrics, the page only decodes the video)"));
+                WebWallpaper web = new WebWallpaper(page, width, height, bounds,
+                    wantLyrics ? script : null, wantLyrics, delegate { return Music.PositionMs; });
+                web.MediaPage = true;
+                return web;
+            }
+
+            if (!pageOk && _pageFallback.Contains(id))
+            {
+                // Media Foundation refused it and Chromium has no demuxer for this container.
+                Log.Write("video: " + Path.GetFileName(item.MediaPath)
+                          + " cannot be retried in a page (Chromium opens " + Lyrics.PageExtensions
+                          + " only)");
+                _gaveUp.Add(id);
+                return new BrokenWallpaper(item, Reason(_decoderReason, id), "这个格式无法交给网页引擎",
+                    facts, width, height);
+            }
+
+            Log.Write("video: mode=wpf " + item.MediaPath
+                      + (LyricsEnabled ? " (Chromium cannot take this file, so no lyrics)" : ""));
+            return WallpaperSource.Create(item, width, height, Fps, bounds);
+        }
+
+        /// <summary>Codecs the installed Chromium decodes and Media Foundation on Windows does not.</summary>
+        private static bool NoDecoder(MediaFacts facts)
+        {
+            if (facts == null || !facts.Known) return false;
+            return facts.Codec == "vp9" || facts.Codec == "av1" || facts.Codec == "vp8";
+        }
+
+        private static string Reason(Dictionary<string, string> reasons, string id)
+        {
+            string text;
+            return reasons.TryGetValue(id, out text) ? text : null;
+        }
+
+        /// <summary>
+        /// A source died after it was on screen. One retry on the other path, then the reason
+        /// card: a black desktop never tells the user anything (M28).
+        /// </summary>
+        private void OnSourceFailed(WallpaperSource source, string reason)
+        {
+            WallpaperItem item = Current;
+            if (item == null || item.Kind != WallpaperKind.Video) return;
+            string id = item.Id;
+            bool page = source is WebWallpaper;
+            if (page) _pageReason[id] = reason;
+            else _decoderReason[id] = reason;
+
+            // Called from a MediaElement event: never rebuild the surfaces underneath it.
+            if (_fallbackScheduled) return;
+            _fallbackScheduled = true;
+            WallpaperSource failed = source;
+            _dispatcher.BeginInvoke((Action)delegate
+            {
+                _fallbackScheduled = false;
+                RetryAfterFailure(failed, page);
+            });
+        }
+
+        private void RetryAfterFailure(WallpaperSource failed, bool pageFailed)
+        {
+            WallpaperItem item = Current;
+            if (item == null || item.Kind != WallpaperKind.Video) return;
+            string id = item.Id;
+
+            if (pageFailed)
+            {
+                if (_gaveUp.Contains(id)) return;
+                _gaveUp.Add(id);
+                Log.Write("video: both decoders refused " + item.MediaPath
+                          + " - media foundation: " + Reason(_decoderReason, id)
+                          + " / webview2: " + Reason(_pageReason, id));
+                ApplyAll();
+                RaiseStatus();
+                return;
+            }
+
+            if (_pageFallback.Contains(id)) return;
+            _pageFallback.Add(id);
+            if (!Lyrics.PageCanRender(item))
+            {
+                Log.Write("video: media foundation refused " + item.MediaPath + " ("
+                          + Reason(_decoderReason, id) + ") and Chromium opens "
+                          + Lyrics.PageExtensions + " only - no second path for this file");
+                _gaveUp.Add(id);
+            }
+            else
+            {
+                Log.Write("video: media foundation refused " + item.MediaPath + " ("
+                          + Reason(_decoderReason, id) + "), retrying the same file in webview2");
+            }
+            ApplyAll();
+            RaiseStatus();
         }
 
         /// <summary>Screenshots every lyric surface, so a wallpaper page can be inspected at all.</summary>
