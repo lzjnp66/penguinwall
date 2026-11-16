@@ -11,3 +11,7 @@ webview2-data/
 webview2-ui/
 EBWebView/
 ui/runtime-*.html
+
+# 运行时数据：大模型档案/密钥库、歌词动画库（留在程序目录，不进仓库）
+data/
+lyric/

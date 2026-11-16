@@ -264,7 +264,12 @@ build.cmd
 
 产物 `bin\penguin-wall.exe`，依赖只有 exe 同目录的三个 WebView2 dll（`lib\` 里有，build 自动拷），不需要 .NET SDK，不需要安装任何东西。
 
-**编译完会自动部署**：`build.cmd` 最后把 exe、dll、`ui\`、`runtimes\`、`wallpapers\`、`README.md` 复制到 `E:\penguin-wall2\`，打印 `DEPLOYED -> ...`。
+**编译完会自动部署**：`build.cmd` 最后把 exe、dll、`ui\`、`runtimes\`、`wallpapers\`、`README.md` 复制到部署目录（默认 `E:\penguin-wall2`），打印 `DEPLOYED -> ...`。部署目录可以覆盖，换台机器不用改脚本：
+
+```bat
+set PENGUIN_DEPLOY=D:\penguin-wall-2
+build.cmd
+```
 
 > ⚠️ **运行 `E:\penguin-wall2\penguin-wall.exe`，不要运行 `bin\` 里那一份。** 源码目录 `E:\deepseekworkspace` 带低完整性标签，在那儿编译/运行的 exe 也跟着变成低完整性，挂不上桌面。从 `bin\` 启动时程序只会弹一个提示框告诉你该双击哪个文件，然后退出。
 

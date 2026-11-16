@@ -5,7 +5,9 @@ set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
 set CSC=%FW%\csc.exe
 rem Where the runnable copy lives. The source folder is low integrity here, so the binary
 rem must be started from a normal folder - build publishes it there.
-set DEPLOY=E:\penguin-wall2
+rem Override with: set PENGUIN_DEPLOY=D:\my-folder  (before running build.cmd)
+if not defined PENGUIN_DEPLOY set PENGUIN_DEPLOY=E:\penguin-wall2
+set DEPLOY=%PENGUIN_DEPLOY%
 
 if not exist "%ROOT%bin" mkdir "%ROOT%bin"
 if not exist "%ROOT%bin\runtimes\win-x64\native" mkdir "%ROOT%bin\runtimes\win-x64\native"
