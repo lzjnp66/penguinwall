@@ -74,12 +74,36 @@ window.addEventListener('penguin:prop', function (e) { ... });  // 或者听事�
 
 换脚本要重载边车（约 2–5 秒），正在放的歌和歌词不受影响。
 
-**换歌词动画**：`设置 → 歌词 → 歌词渲染器`。内置那份是淡入淡出；换成自己的 `.js` 就换一套动画，契约仍是 `penguin.lyric/1`，怎么写见 `assets\lyric\layer-template.js` 里的注释。「选择文件…」用现成的文件；「用模板做一份」把模板复制成**程序自己的** `lyric\my-lyric-layer.js` 并设为当前（用系统默认程序打开它，`--no-dialog` 时不打开）。换完**立刻**重建表面重新注入，不用重启壁纸；之后改文件存盘，页面会按 mtime/大小自己重读。选择写进 ini `lyric_layer=`，命令行 `--lyric-layer` 优先于它。
+**歌词动画库（一首歌一份动画）**：`设置 → 歌词 → 歌词渲染器` 管的其实是 `lyric\` 这个文件夹和里面的索引 `library.json`。渲染器就是一份 `.js`（契约 `penguin.lyric/1`，怎么写见 `assets\lyric\layer-template.js` 里的注释），**文件名就是歌名**（`lyric\海阔天空.js`），同名自动加 `(2)`、`(3)`。放歌时按这个顺序挑一份注入：
+
+| 顺序 | 怎么算命中 | 日志里写的是 |
+| --- | --- | --- |
+| 1 | 库里这条绑定了这首歌（`source:id`，比如 `wy:347230`） | `bound wy:347230` |
+| 2 | 文件名/头部注释里的歌名和这首歌归一化后一样（同名多份取最新的） | `title` |
+| 3 | 库里的"默认动画"（面板「选择文件…」或「用模板做一份」设的那份） | `default` |
+| 4 | 都没有 → 内置 `assets\lyric\lyric-layer.js` | `builtin` |
+
+- 归一化 = 去掉括号里的尾巴（`（Live版）`、`【…】`）、标点、空格、大小写，和换源守卫用的是同一份规则（`src/SongKey.cs`）。
+- **只在渲染器真的变了才重建页面**：整张专辑共用默认动画时，换歌不会有任何闪动（日志 `lyric: layer kept …`）。换歌时听到的"闪一下"只发生在动画真的换了的那一次。
+- 升级上来第一次启动，ini 里原来那套 `lyric_layer=` 指向的文件会被登记成"默认动画"（日志 `library: adopted …`），所以**开箱行为和以前一样**（所有歌一套），再逐首绑定。
+- 桌面歌词关着的时候只把选择写进 ini（日志 `lyric: renderer saved -> … (desktop lyrics are off, nothing is rebuilt)`），不重建页面。
+- 文件被删了不崩：那一份跳过、退回同名的另一份或默认动画，日志 `library: … is not on disk any more, skipping it`。
+- 「内置」这个选项会同时清掉默认动画（`library: default cleared`），否则下一首歌又会挑回原来那份。
+- 想回滚整套行为：ini 写 `lyric_library=0`（或命令行 `--no-lyric-library`），就退回"全局一份 `lyric_layer`"的老路子。
+- 动画文件头部可以写自描述注释，索引丢了能靠它重建，看起来也清楚（值里允许空格，只按第一个 `=` 切）：
+
+```js
+// @penguin-layer name=海阔天空
+// @penguin-layer artist=Beyond
+// @penguin-layer track=wy:347230
+// @penguin-layer contract=penguin.lyric/1
+// @penguin-layer source=ai
+```
 
 **桌面歌词开关**：在**音乐页**（正在播放下面）那条「桌面歌词」上。默认就是开的——放一首歌，歌词自己叠到壁纸底部；关掉之后壁纸页面上不再注入歌词层（ini `lyrics=0`），下次启动还是关着。命令行 `--lyrics` / `--no-lyrics` 是这一次运行的强制开关。
 
 **让大模型写一版动画**：`设置 → 歌词 → AI 写动画`。填一次**接口地址 / 模型 / API Key**（任何 OpenAI 兼容的 `/chat/completions` 都行，`https://api.deepseek.com/v1`、`https://api.openai.com/v1`、本地 ollama 的 `http://127.0.0.1:11434/v1` 都是这个形状），想加风格就写一句「额外要求」，然后按「生成并应用」。发过去的是**这首歌的歌词文档**（最多 120 行）+ **现在生效的那份渲染器全文**（没有自定义过就是 `assets\lyric\layer-template.js`）+ 歌名与那句话，没有别的。
-回来的东西先去掉 ```js 围栏、用 `vm` 编译一次（语法错就整单失败，不会把坏脚本存下来），再查 `penguinLyric` / `penguin-clock` / `penguin-ack` / `penguin-lyric` 四个合同标记（缺了只提示，照样给你看），然后存成 `lyric\ai-lyric-YYYYMMDD-HHMMSS.js` 并**立刻换上**——跟「选择文件…」走的是同一条路（写 ini `lyric_layer=` + 重建表面），所以不满意可以直接再点一次，旧文件都留着，随时能在「歌词渲染器」里选回去。
+回来的东西先去掉 ```js 围栏、用 `vm` 编译一次（语法错就整单失败，不会把坏脚本存下来），再查 `penguinLyric` / `penguin-clock` / `penguin-ack` / `penguin-lyric` 四个合同标记（缺了只提示，照样给你看），然后存成 `lyric\ai-lyric-YYYYMMDD-HHMMSS.js`、登记进动画库并**绑定到生成时那首歌**（日志 `library: generated … for "歌名" (bound wy:…)`），再立刻换上。不满意可以直接再点一次，旧文件都留着，随时能在「歌词渲染器」里选回去；换到别的歌时它会自动换回那首歌自己的动画。
 Key 明文写在 `penguin-wall.ini` 的 `llm_key=`，**不进日志、不回传给面板**（面板只知道「有没有」，输入框留空就是不改）。其它可调项也在 ini：`llm_base`、`llm_model`、`llm_hint`、`llm_tokens`（默认 8000）、`llm_temperature100`（默认 80 = 0.8）、`llm_timeout`（秒，默认 180）。请求由边车发出去（node 的 fetch），面板是 `file://` 页面，不碰 CORS、也不该拿着 key。
 
 托盘菜单：**音乐**（当前曲名 / 播放·暂停 / 上一首 / 下一首）/ 暂停·继续渲染 / 下一张 / 打开壁纸文件夹 / 退出。左键或双击图标叫回面板；菜单每次打开前都会按正在放的东西刷新一遍标签。
@@ -160,6 +184,8 @@ penguin-wall2/
     Interop.cs           Win32 / DWM / 完整性级别
     Music.cs             单实例 MediaPlayer：音频与时钟真值（网页那边永远静音）
     Lyrics.cs            选歌词渲染器（内置或自定义，按修改时间重读）、把视频/图片包成临时页、占位歌词文档
+    LyricLibrary.cs      动画库：library.json、命名/去重、按歌解析、绑定/默认/改名/移除/导入、头部注释
+    SongKey.cs           「同一首歌」的归一化（换源守卫和动画库共用）
     Core.cs              Node 边车守护：拉起、1 Hz 探活、退避重启、退出清理
   core/                  Node 边车（只用内置模块，不需要 npm install）
     index.mjs            启动、写连接文件、优雅退出
@@ -226,7 +252,7 @@ penguin-wall2/
 | --- | --- |
 | `data\` | `core.json`（边车端口/token）、`core.db`（sqlite：曲目/队列/歌词/状态）、`cache\audio`（ffmpeg 转码结果） |
 | `lx\` | 音源脚本 `*.js`；停用的 `*.js.off`；「移除」挪进的 `removed\` |
-| `lyric\` | 自己的歌词渲染器（`lyric\my-lyric-layer.js` 之类） |
+| `lyric\` | 歌词动画：一份 `.js` 一个动画，文件名就是歌名；`library.json` 是索引（绑定/默认/元信息）；「移除」只挪进 `removed\`，不删文件 |
 | `tmp\` | 只有包页面/截图这类临时文件，正常路径根本不产生 |
 
 旧版本（把东西放在 `%LOCALAPPDATA%\penguin-wall`）留下的 `core.db`、`cache`、`lx`、`lyric` 会在启动时自动搬到新位置，搬完把空目录删掉；所以升级只丢一次目录，脚本和缓存都还在。
@@ -303,7 +329,9 @@ build.cmd
 | `--music-lx 源:ID[:音质]` | 让 LX 音源脚本自己去解析这首歌的地址再播，例如 `--music-lx wy:347230:320k`（音质默认 320k） |
 | `--lyrics` | 这一次运行强制叠歌词层（默认就开着；网页壁纸直接注入，视频/图片包成同页播放） |
 | `--no-lyrics` | 这一次运行不叠歌词层（面板上那个开关写的是 ini `lyrics=`，两个都别加就是 ini 说了算） |
-| `--lyric-layer <js>` | 换成自己的歌词渲染器（相对路径以 exe 目录为准，也可以写在 ini 的 `lyric_layer=`，面板「设置 → 歌词」也能换） |
+| `--lyric-layer <js>` | 钉死这一份渲染器（相对路径以 exe 目录为准，也可以写在 ini 的 `lyric_layer=`）。钉住之后动画库不抢，日志 `lyric: layer pinned by --lyric-layer` |
+| `--no-lyric-library` | 关掉按歌匹配，退回"全局一份"（等于 ini `lyric_library=0`） |
+| `--library-selftest <folder> <tracks.json>` | 不开窗口：把这几首歌的解析结果和几个名字的命名结果打到日志（`library: "海阔天空" -> 海阔天空.js (bound wy:347230)`），用来验证优先级 |
 | `--prop 键=值` | 临时盖掉壁纸的一个参数（可重复），只影响这次运行，不写 ini |
 | `--lyric-demo` | 用内置演示页看歌词层本身 |
 | `--lyric-shot <png>` | 8 秒后用 DevTools 协议把歌词页截成 PNG（桌面上看不出来的靠它） |

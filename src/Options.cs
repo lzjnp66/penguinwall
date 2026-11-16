@@ -37,6 +37,12 @@ namespace PenguinWall
         public string LyricLayer;
         /// <summary>DevTools screenshot of the lyric page, written after a few seconds.</summary>
         public string LyricShot;
+        /// <summary>Roll the animation library back to "one renderer for everything" (M17 rollback).</summary>
+        public bool NoLyricLibrary;
+        /// <summary>--library-selftest &lt;folder&gt; &lt;tracks.json&gt;: print the resolution for each
+        /// track and exit. No window, no desktop, no sidecar.</summary>
+        public string LibrarySelftestFolder;
+        public string LibrarySelftestTracks;
         public string Snapshot;
         public string Shot;
         public string UiShot;
@@ -88,6 +94,12 @@ namespace PenguinWall
                 }
                 else if (a == "--no-core") o.NoCore = true;
                 else if (a == "--no-media-keys") o.NoMediaKeys = true;
+                else if (a == "--no-lyric-library") o.NoLyricLibrary = true;
+                else if (a == "--library-selftest" && i + 2 < args.Length)
+                {
+                    o.LibrarySelftestFolder = args[++i];
+                    o.LibrarySelftestTracks = args[++i];
+                }
             }
             if (o.Fps < 12) o.Fps = 12;
             if (o.Fps > 144) o.Fps = 144;

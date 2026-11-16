@@ -17,6 +17,13 @@ namespace PenguinWall
                       + " args=" + string.Join(" ", args)
                       + " integrity=" + Native.IntegrityLevel().ToString("X"));
 
+            // --library-selftest: pure logic, no window at all. Runs before the integrity check so
+            // it works from the low-integrity source folder too.
+            if (!string.IsNullOrEmpty(options.LibrarySelftestFolder))
+            {
+                return LibrarySelfTest.Run(options.LibrarySelftestFolder, options.LibrarySelftestTracks);
+            }
+
             // Low integrity: the desktop refuses the surface with error 5 and the panel cannot
             // even write its own files. Nothing this process can do makes the shell start a
             // medium copy for it, so the only useful output is the path to run instead.

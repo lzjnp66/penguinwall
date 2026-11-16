@@ -42,6 +42,9 @@ namespace PenguinWall
             _dispatcher = dispatcher;
             Config = config;
             Options = options;
+            _layerPinned = !string.IsNullOrEmpty(options.LyricLayer);
+            _appliedLayer = NormalizeLayer(options.LyricLayer != null && options.LyricLayer.Length > 0
+                ? options.LyricLayer : config.Get("lyric_layer", ""));
             Fps = config.GetInt("fps", options.Fps);
             if (Fps < 12) Fps = 12;
             if (Fps > 144) Fps = 144;
@@ -95,6 +98,11 @@ namespace PenguinWall
         public List<LibraryFolder> Folders { get; private set; }
         public Playlist Playlist { get { return _playlist; } }
         public string CurrentId { get; private set; }
+        /// <summary>哪个渲染器在页面上（相对路径，"" = 内置）。换歌时跟目标值比一下，
+        /// 一样就不重建页面 —— 整张专辑共用一份默认动画时不该闪十几次。</summary>
+        private string _appliedLayer = "";
+        /// <summary>命令行 --lyric-layer 钉住了渲染器：动画库不许抢。</summary>
+        private bool _layerPinned;
         /// <summary>Set by Start() when the wallpaper saved in the ini was a Wallpaper Engine
         /// scene. Scenes are no longer scanned, so a playable one is picked instead and the panel
         /// explains the switch once (it clears this after showing the toast).</summary>
@@ -714,12 +722,67 @@ namespace PenguinWall
         public void SetLyricLayer(string path)
         {
             string value = (path ?? "").Trim();
+            _appliedLayer = NormalizeLayer(value);
             Config.Set("lyric_layer", value);
             Config.Save();
             Log.Write("lyric: renderer -> " + (value.Length == 0 ? "built-in" : value));
             ApplyAll();
             Changed();
             RaiseStatus();
+        }
+
+        /// <summary>
+        /// 换渲染器（M17）：只在"真的不一样"时重建页面。桌面歌词关着时只写 ini —— 页面根本没
+        /// 注入歌词层，重建没有意义，下次打开歌词时自然会用上新的那份。
+        /// </summary>
+        public void SelectLyricLayer(string path, string why)
+        {
+            if (_layerPinned)
+            {
+                if (!string.IsNullOrEmpty(path) && NormalizeLayer(path) != _appliedLayer)
+                    Log.Write("lyric: layer pinned by --lyric-layer, not switching to \"" + path
+                              + "\" (" + (why ?? "") + ")");
+                return;
+            }
+
+            string value = NormalizeLayer(path);
+            if (value == _appliedLayer)
+            {
+                Log.Write("lyric: layer kept " + (value.Length == 0 ? "built-in" : value)
+                          + " (" + (why ?? "") + ")");
+                return;
+            }
+
+            _appliedLayer = value;
+            Config.Set("lyric_layer", value);
+            Config.Save();
+            string label = value.Length == 0 ? "built-in" : value;
+            if (!LyricsEnabled)
+            {
+                // 不写 "renderer ->"：那行表示"页面重建过"，关掉桌面歌词时什么都没重建。
+                Log.Write("lyric: renderer saved -> " + label + " (" + (why ?? "")
+                          + ", desktop lyrics are off, nothing is rebuilt)");
+                return;
+            }
+            Log.Write("lyric: renderer -> " + label + " (" + (why ?? "") + ")");
+            ApplyAll();
+            Changed();
+            RaiseStatus();
+        }
+
+        /// <summary>库里存相对路径（lyric\x.js）；绝对路径在程序目录下面也认，比较前归一化。</summary>
+        public static string NormalizeLayer(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "";
+            string value = path.Trim().Replace('/', '\\');
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+                if (Path.IsPathRooted(value) && value.StartsWith(baseDir + "\\", StringComparison.OrdinalIgnoreCase))
+                    value = value.Substring(baseDir.Length + 1);
+            }
+            catch (Exception) { }
+            return value;
         }
 
         public void SavePlaylist(bool enabled, bool shuffle, int intervalSeconds, List<string> ids)

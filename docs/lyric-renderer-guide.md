@@ -275,6 +275,21 @@ var at    = window.penguinLyric.beat(12.75);  // 第 12.75 秒的 0..1
 | ini | `E:\penguin-wall2\penguin-wall.ini` 里写 `lyric_layer=E:\my\layer.js`（相对路径以 exe 目录为准） |
 | 命令行 | `penguin-wall.exe --lyric-layer E:\my\layer.js`（优先于 ini，只影响这次运行） |
 
+**从 M17 起，渲染器是一首歌一份的**：`lyric\` 就是动画库，文件名 = 歌名（`lyric\海阔天空.js`，同名自动 `(2)`），索引是 `lyric\library.json`。放歌时按「绑定 `source:id` → 同名 → 默认动画 → 内置」挑一份注入，只有真的换了才重建页面。所以：
+
+- 想给某一首专用：把文件命名成那首歌的名字就行；同名不同版本会共用同一份（有意的）。
+- 想一劳永逸用在所有歌：面板「选择文件…」（或「用模板做一份」）会把它设成**默认动画**。
+- 文件头写自描述注释，索引丢了也能重建，看起来也清楚：
+
+```js
+// @penguin-layer name=海阔天空
+// @penguin-layer artist=Beyond
+// @penguin-layer track=wy:347230
+// @penguin-layer contract=penguin.lyric/1
+```
+
+想回到"全局一份"的老行为：ini 写 `lyric_library=0`（或 `--no-lyric-library`）；命令行 `--lyric-layer` 会钉死这一份，动画库不抢。
+
 生效时机：
 
 - **换上/换掉 = 立刻**：面板里一改就重建所有表面重新注入（画面会闪一下）。

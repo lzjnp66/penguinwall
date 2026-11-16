@@ -42,6 +42,11 @@ namespace PenguinWall
         private Hotkeys _hotkeys;
         private System.Windows.Interop.HwndSource _hotkeySource;
 
+        // 歌词动画库（M17）：哪首歌用哪份动画，真相在 lyric\library.json。
+        private LyricLibrary _library;
+        private string _libraryMatchedBy = "builtin";
+        private string _libraryCurrentId = "";
+
         // 「AI 写动画」：一次只跑一单，状态就一行字，推回页面。
         private bool _llmBusy;
         private string _llmStatus = "";
@@ -86,6 +91,19 @@ namespace PenguinWall
             chrome.GlassFrameThickness = new Thickness(0);
             chrome.UseAeroCaptionButtons = false;
             System.Windows.Shell.WindowChrome.SetWindowChrome(this, chrome);
+
+            // 动画库要在建任何页面之前读好：Engine.Start() 之后立刻就会注入渲染器。
+            if (options.NoLyricLibrary)
+            {
+                Log.Write("library: off (--no-lyric-library)");
+            }
+            else
+            {
+                string layer = string.IsNullOrEmpty(options.LyricLayer)
+                    ? _engine.Config.Get("lyric_layer", "") : options.LyricLayer;
+                _library = new LyricLibrary(CoreSidecar.LyricFolder, _engine.Config);
+                _library.Load(layer);
+            }
 
             _web = new WebView2();
             _web.DefaultBackgroundColor = Color.FromArgb(15, 17, 22);
@@ -570,8 +588,9 @@ namespace PenguinWall
                     // "builtin" 之外的都要求先选文件，走 lyricPick。
                     if ((Str(message, "value") ?? "") == "builtin")
                     {
-                        _engine.SetLyricLayer("");
-                        Toast("歌词渲染器：内置", "info");
+                        // 内置 = 没有默认动画：库里的 defaultId 一起清掉，不然下一首歌又会挑回它。
+                        UseDefaultRenderer("", "builtin");
+                        Toast("歌词渲染器：内置（默认动画已清掉）", "info");
                     }
                     break;
             }
@@ -1269,6 +1288,7 @@ namespace PenguinWall
             _now = track;
             _panelLyric = Engine.EmptyLyric();      // 上一首的词先撤掉，面板别停在旧歌上
             SendLyricDoc();
+            SyncLyricLibrary(track);                // 换歌换动画（M17）：只在渲染器真的变了时重建页面
 
             string source = Str(track, "source") ?? "";
             string id = Str(track, "id") ?? "";
@@ -1395,30 +1415,62 @@ namespace PenguinWall
         private static Dictionary<string, object> SameSong(List<Dictionary<string, object>> hits, string name)
         {
             if (hits == null) return null;
-            string wanted = TitleKey(name);
+            string wanted = SongKey.TitleKey(name);
             if (wanted.Length == 0) return null;
             for (int i = 0; i < hits.Count; i++)
             {
-                if (TitleKey(Str(hits[i], "name") ?? "") != wanted) continue;
+                if (SongKey.TitleKey(Str(hits[i], "name") ?? "") != wanted) continue;
                 return hits[i];
             }
             return null;
         }
 
-        /// <summary>"（Live版）"、feat.、「」、空格、大小写都不算差别。</summary>
-        private static string TitleKey(string title)
+        /// <summary>
+        /// 换歌换动画（M17）：库按「来源绑定 → 同歌名 → 默认 → 内置」挑一份，引擎只在渲染器真的
+        /// 变了时重建页面。桌面歌词关着也照样挑：ini 里记下正确的那份，用户一开歌词就是对的。
+        /// </summary>
+        private void SyncLyricLibrary(Dictionary<string, object> track)
         {
-            if (string.IsNullOrEmpty(title)) return "";
-            System.Text.StringBuilder text = new System.Text.StringBuilder(title.Length);
-            int depth = 0;
-            foreach (char c in title.ToLowerInvariant())
+            if (_library == null) return;
+            if (!_library.Enabled)
             {
-                if (c == '(' || c == '（' || c == '[' || c == '【') { depth++; continue; }
-                if (c == ')' || c == '）' || c == ']' || c == '】') { if (depth > 0) depth--; continue; }
-                if (depth > 0) continue;
-                if (char.IsLetterOrDigit(c)) text.Append(c);
+                Log.Write("library: off (lyric_library=0), keeping the one lyric_layer");
+                return;
             }
-            return text.ToString();
+
+            string matchedBy;
+            LyricEntry entry;
+            string layer = _library.Resolve(track, out matchedBy, out entry);
+            _libraryMatchedBy = matchedBy;
+            _libraryCurrentId = layer == null || entry == null ? "" : entry.Id;
+            Log.Write(_library.Describe(track));
+
+            string why = layer == null ? "builtin"
+                : (matchedBy == "bound" ? "bound " + SongKey.TrackKey(track) : matchedBy);
+            _engine.SelectLyricLayer(layer, why);
+            SendState();                            // 面板显示"这首歌匹配到了哪份"
+        }
+
+        /// <summary>
+        /// 手动选一份渲染器 = "设为默认动画"（M17）：登记进库、设为默认，然后立刻换上。
+        /// 以前这个操作是全局换一份，现在它只影响"没有专属动画的歌"。
+        /// </summary>
+        private void UseDefaultRenderer(string path, string source)
+        {
+            if (_library != null && _library.Enabled)
+            {
+                if (string.IsNullOrEmpty(path))
+                {
+                    if (_library.SetDefault("")) Log.Write("library: default cleared (built-in)");
+                }
+                else
+                {
+                    LyricEntry entry = _library.Register(path, source, _now);
+                    if (entry != null && _library.SetDefault(entry.Id))
+                        Log.Write("library: default -> " + entry.File + " (" + source + ")");
+                }
+            }
+            _engine.SetLyricLayer(path);
         }
 
         /// <summary>
@@ -1772,6 +1824,10 @@ namespace PenguinWall
             lyric["template"] = File.Exists(Lyrics.TemplatePath());
             lyric["folder"] = LyricFolder();
             lyric["ai"] = LlmPayload();
+            lyric["matchedBy"] = _libraryMatchedBy;
+            lyric["currentId"] = _libraryCurrentId;
+            lyric["library"] = _library == null
+                ? null : _library.PayloadForPanel(_now, _libraryMatchedBy, _libraryCurrentId);
             return lyric;
         }
 
@@ -1948,6 +2004,22 @@ namespace PenguinWall
             long bytes = new FileInfo(file).Length;
             _engine.Config.Set("llm_last", file);
             _engine.Config.Save();
+            if (_library != null && _library.Enabled)
+            {
+                // 生成出来的这份属于"生成时那首歌"（M17/M19）：登记 + 绑定，之后切回来自动用上它。
+                LyricEntry entry = _library.AddGenerated(file, _now,
+                    _engine.Config.Get("llm_hint", ""),
+                    _engine.Config.Get("llm_base", ""), model, "animation-v1");
+                if (entry != null)
+                {
+                    string key = SongKey.TrackKey(_now);
+                    if (key.Length > 0) _library.Bind(entry.Id, key);
+                    _libraryCurrentId = entry.Id;
+                    _libraryMatchedBy = key.Length > 0 ? "bound" : "default";
+                    Log.Write("library: generated " + entry.File + " for \"" + entry.SongTitle + "\""
+                              + (key.Length > 0 ? " (bound " + key + ")" : " (not bound: nothing is playing)"));
+                }
+            }
             _engine.SetLyricLayer(file);      // 写 ini lyric_layer= + 立刻重建表面，页面马上换脚本
 
             _llmStatus = "已换上 " + Path.GetFileName(file) + "（"
@@ -2018,8 +2090,8 @@ namespace PenguinWall
                 Toast("这个文件不在了：" + picked, "warn");
                 return;
             }
-            _engine.SetLyricLayer(picked);
-            Toast("歌词渲染器：" + Path.GetFileName(picked), "info");
+            UseDefaultRenderer(picked, "import");
+            Toast("默认动画：" + Path.GetFileName(picked) + "（没有专属动画的歌都用它）", "info");
             SendState();
         }
 
@@ -2047,7 +2119,7 @@ namespace PenguinWall
                 Toast("写不了 " + file + "：" + ex.Message, "warn");
                 return;
             }
-            _engine.SetLyricLayer(file);
+            UseDefaultRenderer(file, "template");
             // Opening an editor is a visible side effect; --no-dialog means "do not surprise me".
             if (!_options.NoDialog) Native.OpenPath(file);
             Toast("已生成 " + Path.GetFileName(file) + " 并设为渲染器，改完保存就生效", "info");
