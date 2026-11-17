@@ -450,6 +450,12 @@ select {
 .llm-note { display: block; margin-top: 8px; font-size: 11px; color: var(--muted); }
 /* 模型那一格下面的一行计数（聚合中转几百个模型时才知道自己看的是哪一截） */
 .llm-model-note { display: block; margin-top: 8px; font-size: 11px; color: var(--muted); }
+/* 这首歌自己的动画（M19）：一句说明 + 一颗「重写这一份」。要压在 `.row .info span/b{display:block}`
+   之上（那边把 .info 里所有 span、b 都当段落画），否则句子会被拆成三行。 */
+.row .info .llm-own { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.row .info .llm-own-text { display: block; flex: 1 1 auto; min-width: 0; margin: 0; }
+.row .info .llm-own b { display: inline; font-weight: 500; color: #c6d1e2; }
+.row .info .llm-own .btn { flex: 0 0 auto; }
 /* 密钥那一格 + 紧跟其后的「清除」：按钮永远贴着输入框，不会跑到下一格前面去 */
 .llm-key-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 320px; }
 .llm-key-row .llm-field { flex: 1 1 auto; }

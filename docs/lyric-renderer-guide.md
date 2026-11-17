@@ -319,20 +319,23 @@ lyric: page renderer penguin.lyric/1+my for file:///E:/penguin-wall2/wallpapers/
 | 密钥 | 存进 `data\llm-keys.dat`（`PWKEY1` + Windows DPAPI，按服务商分开存），**不进日志、不回传给页面**，面板只知道「有没有」和末四位；输入框留空表示「不改」，旁边有「清除」。本地 Ollama / LM Studio 可以留空 |
 | 额外要求 | 一句话，例：`满屏大字 + 霓虹扫光，安静的段落静止`。空着就交给模型自由发挥 |
 
-按下去之后发生的事：先把**这首歌的歌词文档**（最多 120 行）、**现在生效的那份渲染器全文**（没自定义过就是 `assets\lyric\layer-template.js`）、歌名和那句话一起发给边车 → 边车 `POST <接口>/v1/chat/completions`（非流式，`max_tokens` 8000，180 秒超时）→ 回来的内容去掉 ```js 围栏 → `vm` 编译一次（语法错就整单失败）→ 查 `penguinLyric`/`penguin-clock`/`penguin-ack`/`penguin-lyric` 四个合同标记（缺了只是 warning）→ 存成 `lyric\ai-lyric-YYYYMMDD-HHMMSS.js` → 写上 `lyric_layer=` 并立刻重建表面。
+按下去之后发生的事：先把**这首歌的歌词文档**（最多 120 行）、**现在生效的那份渲染器全文**（没自定义过就是 `assets\lyric\layer-template.js`）、歌名和那句话一起发给边车 → 边车 `POST <接口>/v1/chat/completions`（非流式，`max_tokens` 8000，180 秒超时）→ 回来的内容去掉 ```js 围栏 → `vm` 编译一次（语法错就整单失败）→ 查 `penguinLyric`/`penguin-clock`/`penguin-ack`/`penguin-lyric` 四个合同标记（缺了只是 warning）→ **存成 `lyric\歌名.js`**（第一行是 `// @penguin-layer name=… track=…`，索引丢了也能靠它重建绑定）→ 登记进动画库并绑到这首歌 → 写上 `lyric_layer=` 并立刻重建表面。
 
-想让它更像你想要的样子：**先把自己的渲染器选成当前**，模型就是「照着这份改」；不满意再点一次，每次都是新文件，旧的一个不删，随时能在「歌词渲染器」里选回去。日志对照：
+想让它更像你想要的样子：**先把自己的渲染器选成当前**，模型就是「照着这份改」。同一首歌再点一次是**就地重写它自己那份**（不产生 `歌名 (2).js`）；面板上「这首歌现在用的是 `…js`（AI 写的 · 模型名）」旁边那颗「重写这一份」可以为**不在放的歌**重写：内核自己按 `source:id` 去 `/v1/lyric` 取词，写完只入库、不打断桌面上的动画。模型这次回来的正文如果和库里某份完全一样，就只把这首歌绑上去，不再写第二份。日志对照：
 
 ```
 llm: asking deepseek-chat at https://api.deepseek.com/v1 ref=layer-template.js lyrics=46 lines
-llm: applied E:\penguin-wall2\lyric\ai-lyric-20261115-183012.js (9321 chars, 10112 bytes, 28140ms, model=deepseek-chat)
-lyric: layer E:\penguin-wall2\lyric\ai-lyric-20261115-183012.js (10112 bytes, 18:30:12)
+library: generated 海阔天空.js for "海阔天空" (bound wy:347230)
+llm: applied E:\penguin-wall2\lyric\海阔天空.js (9321 chars, 10112 bytes, 28140ms, model=deepseek-chat)
+lyric: layer E:\penguin-wall2\lyric\海阔天空.js (10112 bytes, 18:30:12)
 lyric: page renderer penguin.lyric/1 for file:///…
 ```
 
+为**别的歌**重写时最后两行换成 `llm: stored … (…, not playing)`，桌面那份不动。库关着（ini `lyric_library=0`）时还是老样子：`lyric\ai-lyric-YYYYMMDD-HHMMSS.js`、不带头、谁也绑不上。
+
 失败了就一行 `llm: failed: …`（Key 不对是 `模型接口拒绝了这个 Key（HTTP 401）`，脚本有问题只会是 `语法错误`，不会留下坏文件）。ini 里另有 `llm_tokens`（默认 8000）、`llm_temperature100`（默认 80 = 0.8）、`llm_timeout`（秒，默认 180）。
 
-> 模型给的是**起点**不是终点：它写的通常是「能跑、够看」，还没到你自己抠一个通宵的水平。上手路径建议是：先用它生成一版 → 从 `docs/samples/lyric-sandbox.html?layer=../../lyric/ai-lyric-….js` 打开看 → 再按第 5 节那几段配方改自己想要的细节。
+> 模型给的是**起点**不是终点：它写的通常是「能跑、够看」，还没到你自己抠一个通宵的水平。上手路径建议是：先用它生成一版 → 从 `docs/samples/lyric-sandbox.html?layer=../../lyric/海阔天空.js` 打开看 → 再按第 5 节那几段配方改自己想要的细节。文件名里如果有空格或中文，`layer=` 记得做 URL 编码。
 
 ---
 

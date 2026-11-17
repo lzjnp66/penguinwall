@@ -447,6 +447,15 @@
     return !!provider.keySet || provider.keyRequired === false;
   }
 
+  /** 这首歌自己的动画（M19）：库说「当前匹配到的那一条」就是它；只有 AI 写的才有「重写」按钮。 */
+  function aiEntryNow() {
+    var library = (S.settings.lyric && S.settings.lyric.library) || null;
+    var list = (library && library.entries) || [];
+    for (var i = 0; i < list.length; i++)
+      if (list[i].current) return list[i];
+    return null;
+  }
+
   /** 模型格里的字 -> 命中的模型名（规则在 llm-models.js，和单测共用一份）。 */
   function llmModelsMatching(query) {
     var ai = llmAi();
@@ -503,6 +512,21 @@
     }).join("") + "</select>";
   }
 
+  /** 这首歌现在用的那份动画是谁写的（M19）：AI 写的那份给一颗「重写这一份」。 */
+  function ownAnimationHtml(busy) {
+    var own = aiEntryNow();
+    if (!own) return "";
+    var by = own.source === "ai" ? "AI 写的" : (own.source === "import" ? "导入的" : "自己的文件");
+    var text = "这首歌现在用的是 <b>" + esc(own.file) + "</b>（" + by +
+      (own.model && own.source === "ai" ? " · " + esc(own.model) : "") + "）" +
+      (own.missing ? " —— 文件不在了，重写一份就回来" : "");
+    text = '<span class="llm-own-text">' + text + "</span>";
+    if (own.source !== "ai") return '<span class="llm-note llm-own" id="llmOwn">' + text + "</span>";
+    return '<span class="llm-note llm-own" id="llmOwn">' + text +
+      '<button class="btn ghost tiny" data-regenerate="' + esc(own.id) + '"' + (busy ? " disabled" : "") +
+        ' title="让模型照这首歌的歌词重写这一份（写回同一个文件，不另起一份）">重写这一份</button></span>';
+  }
+
   function lyricAiBlock() {
     var ai = llmAi();
     var provider = ai.provider || {};
@@ -517,7 +541,7 @@
         : (keyRequired ? "sk-…（DPAPI 加密存在 data\\llm-keys.dat）" : "本地接口可以留空"));
     return '<div class="row"><div class="info"><b>AI 写动画</b><span>' +
         "把这首歌的歌词和现在这份渲染器一起发给大模型（任何 OpenAI 兼容接口），它写回来的脚本存成 " +
-        "lyric\\ai-lyric-时间.js 并立刻换上；不满意就再点一次，旧文件都留着。" +
+        "lyric\\歌名.js 并立刻换上：同一首歌再点一次是重新写它自己那份，放别的歌时不会互相顶掉。" +
         "用 Magpie 这类聚合中转时，接口填中转地址、密钥填中转的 token——上游的 key 都放在中转里，这里只存一把。" +
         "密钥用 Windows 的 DPAPI 加密，只存在这台机器这个账户的 data\\llm-keys.dat 里，" +
         "不进日志，也不会回到这个页面。</span>" +
@@ -537,6 +561,7 @@
       "</div>" +
       '<span class="llm-model-note" id="llmModelNote">' + esc(llmModelNote(llmDraft.model || "")) + "</span>" +
       '<datalist id="' + LLM_MODELS_ID + '">' + llmModelOptionsHtml(llmDraft.model || "") + "</datalist>" +
+      ownAnimationHtml(ai.busy) +
       (ai.status ? '<span class="warn-line">' + esc(ai.status) + "</span>" : "") +
       (ai.note ? '<span class="llm-note">' + esc(ai.note) + "</span>" : "") +
       (ai.keyReentry ? '<span class="warn-line">密钥解不开了（换了 Windows 账户或机器）：重新填一次就好</span>' : "") +
@@ -1837,7 +1862,7 @@
   // ------------------------------------------------------------------ events
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate]");
     if (!target) return;
 
     if (target.dataset.chart) {
@@ -1960,6 +1985,22 @@
           || cmd === "lyricPick" || cmd === "lyricTemplate") {
         send({ cmd: cmd });
       }
+      return;
+    }
+
+    if (target.dataset.regenerate) {
+      // 重写这一首（M19）：内核取词 → 生成 → 写回同一个文件；正在放别的歌就只入库，不打断桌面。
+      var regenLlm = llmDraft || {};
+      send({
+        cmd: "libraryRegenerate",
+        id: target.dataset.regenerate,
+        provider: regenLlm.provider || "",
+        base: regenLlm.base || "",
+        model: regenLlm.model || "",
+        key: regenLlm.key || "",
+        hint: regenLlm.hint || ""
+      });
+      log("ui: libraryRegenerate " + target.dataset.regenerate);
       return;
     }
 

@@ -46,6 +46,8 @@ namespace PenguinWall
         private LyricLibrary _library;
         private string _libraryMatchedBy = "builtin";
         private string _libraryCurrentId = "";
+        // 这次生成是为哪首歌（M19）：落盘时定文件名与绑定，回来时判断"要不要立刻换上"。
+        private Dictionary<string, object> _generatingTrack;
 
         // 「AI 写动画」：一次只跑一单，状态就一行字，推回页面。
         private bool _llmBusy;
@@ -479,6 +481,15 @@ namespace PenguinWall
 
                 case "lyricTemplate":
                     NewLyricLayerFromTemplate();
+                    break;
+
+                case "libraryRegenerate":
+                    // 和「生成并应用」一样：按下去这一刻格子里的接口/模型/密钥就是想要的（M19）。
+                    if (message.ContainsKey("provider") || message.ContainsKey("base")
+                        || message.ContainsKey("model") || message.ContainsKey("key")
+                        || message.ContainsKey("hint"))
+                        SaveLlmConfig(message, false);
+                    RegenerateForEntry(Str(message, "id"));
                     break;
 
                 case "llmConfig":
@@ -1942,10 +1953,26 @@ namespace PenguinWall
         }
 
         /// <summary>
-        /// 把「这首歌的歌词 + 现在这份渲染器 + 一句话要求」交给边车，让模型写一版新的。
-        /// 回来的脚本另存成带时间戳的文件（不覆盖旧的），然后照常 SetLyricLayer 换上。
+        /// 「AI 写一版」：把**正在放的这首歌**的歌词交给边车，让模型照它写一份动画（M13/M19）。
+        /// 身份用 `_now`（有 source:id），生成出来的文件才绑得上这首歌；没在放就只带歌名。
         /// </summary>
         private void GenerateLyricAnimation(string songName, string songSinger)
+        {
+            Dictionary<string, object> track = _now;
+            if (track == null)
+            {
+                track = new Dictionary<string, object>();
+                track["name"] = songName;
+                track["singer"] = songSinger;
+            }
+            StartGeneration(track, _engine.LyricDoc);
+        }
+
+        /// <summary>
+        /// 为**某一首歌**生成（M19）：`track` 决定文件名（歌名）、绑定（source:id）与"生成完要不要立刻换上"；
+        /// `doc` 是那首歌的歌词文档（正在放的那首用内存里的，别的歌先问边车取词）。
+        /// </summary>
+        private void StartGeneration(Dictionary<string, object> track, Dictionary<string, object> doc)
         {
             if (_llmBusy)
             {
@@ -1982,7 +2009,6 @@ namespace PenguinWall
                 return;
             }
 
-            Dictionary<string, object> doc = _engine.LyricDoc;
             int lines = LineCount(doc);
             if (lines == 0)
             {
@@ -2005,12 +2031,9 @@ namespace PenguinWall
                 return;
             }
 
-            // 音乐页那个按钮不带歌名：用正在放的这首补上，模型才知道写给谁。
-            if (string.IsNullOrEmpty(songName) && _now != null)
-            {
-                songName = Str(_now, "name");
-                songSinger = Str(_now, "singer");
-            }
+            // 模型要知道写给谁：歌名歌手从 track 来（正在放的、或者库里那一条绑定的那首）。
+            string songName = track == null ? null : Str(track, "name");
+            string songSinger = track == null ? null : Str(track, "singer");
             Dictionary<string, object> song = new Dictionary<string, object>();
             song["name"] = songName;
             song["singer"] = songSinger;
@@ -2034,6 +2057,7 @@ namespace PenguinWall
             request["temperature"] = _engine.Config.GetInt("llm_temperature100", 80) / 100.0;
             request["timeoutMs"] = _engine.Config.GetInt("llm_timeout", 180) * 1000;
 
+            _generatingTrack = track;
             _llmBusy = true;
             _llmStatus = "正在生成…（" + model + "，一般 20–90 秒）";
             Log.Write("llm: provider " + profile.Id + " keyRequired=" + keyRequired
@@ -2050,11 +2074,100 @@ namespace PenguinWall
             });
         }
 
+        /// <summary>
+        /// 「重新生成」库里的一条（M19）：正在放的就是它 → 直接用内存里的词；否则问边车取词
+        /// （`/v1/lyric`，有缓存就直接回）。生成完不打断正在放的歌，见 OnAnimationResult。
+        /// </summary>
+        private void RegenerateForEntry(string entryId)
+        {
+            if (_library == null || !_library.Enabled)
+            {
+                Toast("动画库没启用（lyric_library=0），先把它打开", "warn");
+                return;
+            }
+            LyricEntry entry = _library.FindById(entryId);
+            if (entry == null)
+            {
+                Toast("库里没有这一条（可能刚被移走）", "warn");
+                return;
+            }
+
+            Dictionary<string, object> track = TrackOfEntry(entry);
+            if (track == null)
+            {
+                Toast("这一条没有绑定任何歌：先放一遍那首歌，再让它写", "warn");
+                return;
+            }
+            if (IsSameSong(track, _now))
+            {
+                StartGeneration(track, _engine.LyricDoc);     // 正在放的就是它，词就在手边
+                return;
+            }
+            if (_engine.Core == null || !_engine.Core.Ready)
+            {
+                Toast("边车没在跑（要 node.exe）：取歌词要它", "warn");
+                return;
+            }
+
+            string source = Str(track, "source") ?? "";
+            string id = Str(track, "id") ?? "";
+            string title = Str(track, "name") ?? id;
+            _llmStatus = "正在取《" + title + "》的歌词…";
+            SendState();
+            Log.Write("library: regenerate \"" + entry.SongTitle + "\" needs its own lyrics ("
+                      + source + ":" + id + ")");
+            _engine.Core.ResolveLyric(source, id, delegate(Dictionary<string, object> lyric, string error)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (lyric == null || LineCount(lyric) == 0)
+                    {
+                        _llmStatus = "这首歌还没有歌词，先放一遍再生成"
+                                   + (string.IsNullOrEmpty(error) ? "" : "（" + error + "）");
+                        Log.Write("library: no lyrics for \"" + entry.SongTitle + "\": " + (error ?? "empty doc"));
+                        Toast(_llmStatus, "warn");
+                        SendState();
+                        return;
+                    }
+                    StartGeneration(track, lyric);
+                }));
+            });
+        }
+
+        /// <summary>库条目 -> 一首歌的身份（trackKeys 里第一个 source:id）。</summary>
+        private static Dictionary<string, object> TrackOfEntry(LyricEntry entry)
+        {
+            if (entry == null || entry.TrackKeys == null || entry.TrackKeys.Count == 0) return null;
+            string key = entry.TrackKeys[0] ?? "";
+            int at = key.IndexOf(':');
+            if (at <= 0 || at >= key.Length - 1) return null;
+            Dictionary<string, object> track = new Dictionary<string, object>();
+            track["source"] = key.Substring(0, at);
+            track["id"] = key.Substring(at + 1);
+            track["name"] = entry.SongTitle;
+            track["singer"] = entry.SongArtist;
+            return track;
+        }
+
+        /// <summary>两首歌是不是同一首：先比 source:id，没有 id 的（本地/未命名）再看归一化歌名。</summary>
+        private static bool IsSameSong(Dictionary<string, object> a, Dictionary<string, object> b)
+        {
+            if (a == null || b == null) return false;
+            string ka = SongKey.TrackKey(a);
+            string kb = SongKey.TrackKey(b);
+            if (ka.Length > 0 && kb.Length > 0) return string.Equals(ka, kb, StringComparison.OrdinalIgnoreCase);
+            string ta = SongKey.TitleKey(Str(a, "name"));
+            string tb = SongKey.TitleKey(Str(b, "name"));
+            return ta.Length > 0 && string.Equals(ta, tb, StringComparison.Ordinal);
+        }
+
         /// <summary>边车回来了：成功就存文件、换渲染器、把状态推回页面；失败就只留一行原因。</summary>
         private void OnAnimationResult(Dictionary<string, object> result, string error, string model,
             string profileId)
         {
             _llmBusy = false;
+            Dictionary<string, object> track = _generatingTrack;
+            _generatingTrack = null;
 
             if (error != null)
             {
@@ -2093,49 +2206,100 @@ namespace PenguinWall
             List<string> warnings = BuildWarnings(result);
             int ms = Int(result, "ms");
 
+            // 这首歌是谁（M19）：文件名、绑定、要不要立刻换上，全看它。
+            string songTitle = track == null ? "" : (Str(track, "name") ?? "");
+            string songKey = SongKey.TrackKey(track);
+            bool live = IsSameSong(track, _now);
+
             string folder = LyricFolder();
-            string file = Path.Combine(folder, "ai-lyric-"
-                + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".js");
-            try
+            string file = null;
+            LyricEntry entry = null;
+            bool libraryOn = _library != null && _library.Enabled;
+
+            if (libraryOn)
             {
-                Directory.CreateDirectory(folder);
-                File.WriteAllText(file, script, new System.Text.UTF8Encoding(false));
+                // 同内容不写第二份（M19）：库里已经有一模一样的正文，就把它绑到这首歌上。
+                LyricEntry same = _library.FindByScriptHash(LyricLibrary.Sha256OfText(script));
+                if (same != null)
+                {
+                    file = _library.PathOf(same);
+                    entry = same;
+                    // 同一份脚本两首歌用（M19）：把这首歌也绑上去，下次放它就直接命中。
+                    if (songKey.Length > 0) _library.Bind(same.Id, songKey);
+                    Log.Write("library: same content, reusing " + same.File
+                              + (songKey.Length > 0 ? " (bound " + songKey + ")" : ""));
+                }
             }
-            catch (Exception ex)
+            if (file == null)
             {
-                _llmStatus = "写不了 " + file + "：" + ex.Message;
-                Log.Write("llm: cannot write " + file + ": " + ex.Message);
-                Toast(_llmStatus, "warn");
-                SendState();
-                return;
+                if (libraryOn)
+                {
+                    // 文件名就是歌名（`lyric\海阔天空.js`，同名 (2)(3)）；同一首歌重新生成写回它自己那份。
+                    entry = _library.GenerateFile(songTitle, track, script,
+                        _engine.Config.Get("llm_hint", ""), _llm.Current.Base ?? "", model, "animation-v1");
+                    if (entry == null)
+                    {
+                        _llmStatus = "没成功：写不进 " + folder;
+                        Log.Write("llm: cannot write the generated script into " + folder);
+                        Toast(_llmStatus, "warn");
+                        SendState();
+                        return;
+                    }
+                    file = _library.PathOf(entry);
+                }
+                else
+                {
+                    // 库关着（lyric_library=0）：回到老行为，时间戳文件名，谁也别管。
+                    file = Path.Combine(folder, "ai-lyric-"
+                        + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".js");
+                    try
+                    {
+                        Directory.CreateDirectory(folder);
+                        File.WriteAllText(file, script, new System.Text.UTF8Encoding(false));
+                    }
+                    catch (Exception ex)
+                    {
+                        _llmStatus = "写不了 " + file + "：" + ex.Message;
+                        Log.Write("llm: cannot write " + file + ": " + ex.Message);
+                        Toast(_llmStatus, "warn");
+                        SendState();
+                        return;
+                    }
+                }
+                if (entry != null)
+                {
+                    Log.Write("library: generated " + entry.File + " for \"" + entry.SongTitle + "\""
+                              + (songKey.Length > 0 ? " (bound " + songKey + ")" : " (not bound: nothing is playing)"));
+                }
             }
 
             long bytes = new FileInfo(file).Length;
             _engine.Config.Set("llm_last", file);
             _engine.Config.Save();
-            if (_library != null && _library.Enabled)
+
+            string size = (bytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture)
+                          + " KB，" + (ms / 1000.0).ToString("F1", CultureInfo.InvariantCulture) + " s";
+            if (live)
             {
-                // 生成出来的这份属于"生成时那首歌"（M17/M19）：登记 + 绑定，之后切回来自动用上它。
-                LyricEntry entry = _library.AddGenerated(file, _now,
-                    _engine.Config.Get("llm_hint", ""),
-                    _llm.Current.Base ?? "", model, "animation-v1");
                 if (entry != null)
                 {
-                    string key = SongKey.TrackKey(_now);
-                    if (key.Length > 0) _library.Bind(entry.Id, key);
                     _libraryCurrentId = entry.Id;
-                    _libraryMatchedBy = key.Length > 0 ? "bound" : "default";
-                    Log.Write("library: generated " + entry.File + " for \"" + entry.SongTitle + "\""
-                              + (key.Length > 0 ? " (bound " + key + ")" : " (not bound: nothing is playing)"));
+                    _libraryMatchedBy = songKey.Length > 0 ? "bound" : "default";
                 }
+                _engine.SetLyricLayer(file);   // 写 ini lyric_layer= + 立刻重建表面，页面马上换脚本
+                _llmStatus = (retried ? "换了 " + model + " 重试成功；" : "") + "已换上 "
+                             + Path.GetFileName(file) + "（" + size + "）";
+                Log.Write("llm: applied " + file + " (" + script.Length + " chars, " + bytes + " bytes, "
+                          + ms + "ms, model=" + model + ")");
             }
-            _engine.SetLyricLayer(file);      // 写 ini lyric_layer= + 立刻重建表面，页面马上换脚本
-
-            _llmStatus = (retried ? "换了 " + model + " 重试成功；" : "") + "已换上 " + Path.GetFileName(file) + "（"
-                         + (bytes / 1024.0).ToString("F1", CultureInfo.InvariantCulture) + " KB，"
-                         + (ms / 1000.0).ToString("F1", CultureInfo.InvariantCulture) + " s）";
-            Log.Write("llm: applied " + file + " (" + script.Length + " chars, " + bytes + " bytes, "
-                      + ms + "ms, model=" + model + ")");
+            else
+            {
+                // 正在放的还是别的歌（M19）：只入库，不打断桌面上的动画。
+                _llmStatus = "已存进动画库：" + Path.GetFileName(file)
+                             + (songTitle.Length > 0 ? "（放到《" + songTitle + "》时自动用上）" : "");
+                Log.Write("llm: stored " + file + " (" + script.Length + " chars, " + bytes + " bytes, "
+                          + ms + "ms, model=" + model + ", not playing)");
+            }
             if (warnings.Count > 0) Log.Write("llm: warnings " + string.Join("; ", warnings.ToArray()));
 
             Toast(warnings.Count > 0 ? _llmStatus + "；" + warnings[0] : _llmStatus,

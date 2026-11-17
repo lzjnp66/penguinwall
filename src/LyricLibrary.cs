@@ -25,6 +25,8 @@ namespace PenguinWall
         public string Style = "";         // 文件首行 // STYLE: 的那句
         public string Contract = "";      // penguin.lyric/1
         public string Sha256 = "";
+        /// <summary>去掉文件头注释之后的正文哈希：同内容去重用（M19）。</summary>
+        public string ScriptSha256 = "";
         public long Size;
         public long CreatedAt;
         public long UpdatedAt;
@@ -184,6 +186,7 @@ namespace PenguinWall
             entry.Style = Str(map, "style") ?? "";
             entry.Contract = Str(map, "contract") ?? "";
             entry.Sha256 = Str(map, "sha256") ?? "";
+            entry.ScriptSha256 = Str(map, "scriptSha256") ?? "";
             entry.Size = Num(map, "size");
             entry.CreatedAt = Num(map, "createdAt");
             entry.UpdatedAt = Num(map, "updatedAt");
@@ -218,6 +221,7 @@ namespace PenguinWall
             map["style"] = entry.Style;
             map["contract"] = entry.Contract;
             map["sha256"] = entry.Sha256;
+            map["scriptSha256"] = entry.ScriptSha256;
             map["size"] = entry.Size;
             map["createdAt"] = entry.CreatedAt;
             map["updatedAt"] = entry.UpdatedAt;
@@ -343,6 +347,23 @@ namespace PenguinWall
         }
 
         /// <summary>
+        /// "同一首歌里能原地重写的那一份"（M19）：模型写的、文件还在。索引里常留着早就被删掉的
+        /// 文件（用户自己删、测试跑完清理），所以这里挑的是第一个真能用的，而不是第一个命中的 ——
+        /// 不然重新生成会绕开自己那份，又起一个 "(2)"。
+        /// </summary>
+        public LyricEntry FindRegenerable(string trackKey)
+        {
+            if (string.IsNullOrEmpty(trackKey)) return null;
+            foreach (LyricEntry entry in _entries)
+            {
+                if (!SongKey.SameKey(entry.TrackKeys, trackKey)) continue;
+                if (!string.Equals(entry.Source, "ai", StringComparison.OrdinalIgnoreCase)) continue;
+                if (Exists(entry)) return entry;
+            }
+            return null;
+        }
+
+        /// <summary>
         /// 同名多份时取 updatedAt 最新、而且文件还在的那份（同名不同版本会共用，这是有意的）。
         /// 文件被用户删掉的那条直接跳过 —— 退回同名的另一份，而不是一路掉到默认动画。
         /// </summary>
@@ -445,6 +466,62 @@ namespace PenguinWall
             entry.UpdatedAt = NowMs();
             if (track != null) entry.SongTitle = Str(track, "name") ?? entry.SongTitle;
             entry.TitleKey = SongKey.TitleKey(entry.SongTitle);
+            return entry;
+        }
+
+        /// <summary>
+        /// 模型写回来的一份脚本落盘（M19）：文件名就是歌名（`lyric\海阔天空.js`，同名自动 (2)(3)），
+        /// 同一首歌「重新生成」写回它自己那份（名字不动、旧内容被替换）。写进去时带 @penguin-layer 头，
+        /// 索引丢了也能靠它把绑定重建回来。返回 null 表示写不进去。
+        /// </summary>
+        public LyricEntry GenerateFile(string title, Dictionary<string, object> track, string script,
+                                       string hint, string provider, string model, string prompt)
+        {
+            if (string.IsNullOrEmpty(script)) return null;
+            EnsureFolder();
+
+            string trackKey = SongKey.TrackKey(track);
+            // 只有"模型生成的、文件还在的那一份"才会被原地替换；用户自己的/导入的绝不覆盖。
+            LyricEntry entry = FindRegenerable(trackKey);
+            bool fresh = entry == null;
+            if (fresh) entry = new LyricEntry();
+
+            string clean = (title ?? "").Trim();
+            if (clean.Length > 0) entry.SongTitle = clean;
+            if (string.IsNullOrEmpty(entry.SongTitle)) entry.SongTitle = "未命名";
+            string artist = track == null ? null : Str(track, "singer");
+            if (!string.IsNullOrEmpty(artist)) entry.SongArtist = artist;
+            if (trackKey.Length > 0 && !SongKey.SameKey(entry.TrackKeys, trackKey)) entry.TrackKeys.Add(trackKey);
+            entry.TitleKey = SongKey.TitleKey(entry.SongTitle);
+            entry.Source = "ai";
+            entry.Provider = provider ?? "";
+            entry.Model = model ?? "";
+            entry.Hint = hint ?? "";
+            entry.Prompt = prompt ?? "";
+            if (string.IsNullOrEmpty(entry.Contract)) entry.Contract = "penguin.lyric/1";
+
+            long now = NowMs();
+            if (fresh)
+            {
+                entry.Id = NewId();
+                entry.CreatedAt = now;
+                entry.File = FileNameFor(entry.SongTitle);
+            }
+            entry.UpdatedAt = now;
+
+            string path = PathOf(entry);
+            try
+            {
+                File.WriteAllText(path, HeaderBlock(entry) + script, new UTF8Encoding(false));
+            }
+            catch (Exception ex)
+            {
+                Log.Write("library: cannot write " + path + ": " + ex.Message);
+                return null;
+            }
+            FillFileFacts(entry);
+            if (fresh) _entries.Add(entry);
+            Save();
             return entry;
         }
 
@@ -766,6 +843,7 @@ namespace PenguinWall
                 if (!info.Exists) return;
                 entry.Size = info.Length;
                 entry.Sha256 = Sha256Of(path);
+                entry.ScriptSha256 = ScriptHashOfFile(path);
             }
             catch (Exception) { }
         }
@@ -784,6 +862,52 @@ namespace PenguinWall
                 }
             }
             catch (Exception) { return ""; }
+        }
+
+        /// <summary>去掉开头那几行 `// @penguin-layer …` 再算的哈希。换行统一成 \n，所以 CRLF/LF 算同一份。</summary>
+        public static string ScriptHashOfFile(string path)
+        {
+            try { return Sha256OfText(StripHeader(File.ReadAllText(path, Encoding.UTF8))); }
+            catch (Exception) { return ""; }
+        }
+
+        /// <summary>只剥开头的注释块；正文里自己写的注释不动。</summary>
+        public static string StripHeader(string text)
+        {
+            string rest = (text ?? "").Replace("\r\n", "\n");
+            while (rest.Length > 0)
+            {
+                int newline = rest.IndexOf('\n');
+                string head = newline < 0 ? rest : rest.Substring(0, newline);
+                if (!head.StartsWith("// @penguin-layer ", StringComparison.Ordinal)) break;
+                rest = newline < 0 ? "" : rest.Substring(newline + 1);
+            }
+            return rest;
+        }
+
+        public static string Sha256OfText(string text)
+        {
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(new UTF8Encoding(false).GetBytes((text ?? "").Replace("\r\n", "\n")));
+                StringBuilder hex = new StringBuilder(hash.Length * 2);
+                foreach (byte b in hash) hex.Append(b.ToString("x2", CultureInfo.InvariantCulture));
+                return hex.ToString();
+            }
+        }
+
+        /// <summary>库里有没有正文一模一样的这份（M19：同样的回答不写第二个文件）。</summary>
+        public LyricEntry FindByScriptHash(string hash)
+        {
+            if (string.IsNullOrEmpty(hash)) return null;
+            foreach (LyricEntry entry in _entries)
+            {
+                if (!Exists(entry)) continue;
+                string own = entry.ScriptSha256;
+                if (string.IsNullOrEmpty(own)) own = ScriptHashOfFile(PathOf(entry));
+                if (string.Equals(own, hash, StringComparison.OrdinalIgnoreCase)) return entry;
+            }
+            return null;
         }
 
         // ---------------------------------------------------------------- naming
