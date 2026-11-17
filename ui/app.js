@@ -46,6 +46,8 @@
   var filter = "all";
   var query = "";
   var selectedId = null;
+  var lyricSelected = "";      // 动画库页选中的条目 id
+  var lyricRename = null;      // 正在改的名字（null = 没在改）
   var lastStageId = null;
   var toastTimer = null;
 
@@ -135,6 +137,7 @@
     library: ["库", "把壁纸贴到桌面图标层下面"],
     playlist: ["播放列表", "按顺序自动轮换，到点自己换一张"],
     music: ["音乐", "搜到就放，队列自己往下走"],
+    lyrics: ["动画库", "每首歌一份动画：谁绑了哪份、默认是哪份，都在这儿"],
     player: ["正在播放", "歌词跟着这首歌走，进度、来源都在这儿"],
     settings: ["设置", "渲染、暂停规则和壁纸来源"]
   };
@@ -144,10 +147,13 @@
     $("viewTitle").textContent = meta[0];
     $("viewSub").textContent = meta[1];
     var searchBox = document.querySelector(".search");
-    if (searchBox) searchBox.style.display = view === "library" ? "" : "none";
+    if (searchBox) searchBox.style.display = (view === "library" || view === "lyrics") ? "" : "none";
+    // 同一个搜索框两个视图共用，提示语得跟着换，不然动画库页写着「搜索壁纸」。
+    var searchInput = $("search");
+    if (searchInput) searchInput.placeholder = view === "lyrics" ? "搜索动画（文件名/歌名/绑定）…" : "搜索壁纸…";
     // 音乐页要三列列表、正在播放页要整块放歌词：这两种视图都不需要右栏的壁纸预览。
     var app = $("app");
-    if (app) app.classList.toggle("no-side", view === "music" || view === "player");
+    if (app) app.classList.toggle("no-side", view === "music" || view === "player" || view === "lyrics");
 
     var icon = $("pauseIcon");
     icon.innerHTML = S.paused ? '<path d="M8 5l11 7-11 7z"/>' : '<path d="M9 5v14M15 5v14"/>';
@@ -1182,6 +1188,8 @@
       "</div>" +
       "</div>";
 
+    html += lyricOwnBar();
+
     html += '<div class="lyrics" id="mLyrics">' +
       (lines.length ? lyricListHtml(lines, index)
         : '<div class="lyrics-empty">' + (track
@@ -1757,6 +1765,200 @@
     if (view === "player") renderPlayer();
   }
 
+  // ------------------------------------------------------------------ lyrics library view (M18)
+
+  /** payload 里的动画库那一块：没起来也给一份空壳，页面不用到处判空。 */
+  function lyricLibrary() {
+    var lyric = S.settings.lyric || {};
+    return lyric.library || { enabled: true, folder: "", entries: [], defaultId: "", currentId: "", matchedBy: "" };
+  }
+
+  function lyricEntries() { return lyricLibrary().entries || []; }
+
+  function lyricEntry(id) {
+    if (!id) return null;
+    var list = lyricEntries();
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+
+  /** 选中的那一条：用户点过的 → 当前匹配到的 → 默认动画 → 第一份。 */
+  function lyricSelectedEntry() {
+    var library = lyricLibrary();
+    var one = lyricEntry(lyricSelected);
+    if (one) return one;
+    return lyricEntry(library.currentId) || lyricEntry(library.defaultId) || lyricEntries()[0] || null;
+  }
+
+  function lyricSourceLabel(entry) {
+    if (!entry) return "";
+    if (entry.source === "ai") return "AI 写的";
+    if (entry.source === "template") return "模板";
+    if (entry.source === "import") return "导入的";
+    return "老的";
+  }
+
+  /** payload 的 matchedBy -> 人话。 */
+  function lyricMatchLabel(by) {
+    if (by === "bound") return "按绑定";
+    if (by === "title") return "按歌名";
+    if (by === "default") return "默认动画";
+    return "内置";
+  }
+
+  function sizeText(bytes) {
+    var n = Number(bytes) || 0;
+    if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
+    return (n / 1024).toFixed(1) + " KB";
+  }
+
+  function dayText(ms) {
+    var n = Number(ms) || 0;
+    if (!n) return "—";
+    var d = new Date(n);
+    if (isNaN(d.getTime())) return "—";
+    var pad = function (v) { return (v < 10 ? "0" : "") + v; };
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  /** 列表里一行：文件名、来源/模型/绑定几首/大小，右边是「当前 / 默认 / 文件不在了」。 */
+  function lyricRowHtml(entry, library, selectedId) {
+    var flags = "";
+    if (entry.id === library.currentId) flags += '<span class="lyb-flag on">当前</span>';
+    if (entry.id === library.defaultId) flags += '<span class="lyb-flag def">默认</span>';
+    if (entry.missing) flags += '<span class="lyb-flag warn">文件不在了</span>';
+    var bound = (entry.bound || []).length;
+    var sub = lyricSourceLabel(entry) + (entry.source === "ai" && entry.model ? " · " + entry.model : "") +
+      (bound ? " · 绑了 " + bound + " 首" : "") + " · " + sizeText(entry.size);
+    var initial = String(entry.songTitle || entry.file || "?").replace(/\.js$/i, "").charAt(0);
+    return '<div class="lyb-row' + (entry.id === selectedId ? " selected" : "") + '"' +
+      ' data-lyb="select" data-lyric-id="' + esc(entry.id) + '" title="' + esc(entry.file) + '">' +
+      '<span class="lyb-avatar" style="' + placeholderStyle(entry.file) + '">' + esc(initial) + "</span>" +
+      '<div class="lyb-txt"><b>' + esc(entry.file) + "</b><span>" + esc(sub) + "</span></div>" +
+      '<div class="lyb-flags">' + flags + "</div></div>";
+  }
+
+  /** 右边详情：键值表 + 绑定（每个都能点掉）+ 一组按钮（绑到这首歌 / 设默认 / 改名 / 移除）。 */
+  function lyricDetailHtml(entry, library) {
+    var folder = library.folder || "";
+    if (!entry) {
+      return '<div class="lyb-detail"><div class="lyb-empty">还没有动画。先用「选择文件…」「用模板做一份」或「AI 写一版」弄一份，再来这儿管' +
+        "：绑定、设默认、改名、移除都在这儿。</div>" +
+        '<div class="lyb-actions">' +
+          '<button class="btn ghost tiny" data-lyb="import">导入一份…</button>' +
+          '<button class="btn ghost tiny" data-lyb="rebuild">整理索引</button>' +
+          (folder ? '<button class="btn ghost tiny" data-open="' + esc(folder) + '">打开文件夹</button>' : "") +
+        "</div></div>";
+    }
+
+    var isCurrent = entry.id === library.currentId;
+    var isDefault = entry.id === library.defaultId;
+    var playing = !!S.music.track;
+
+    var kv = "";
+    function row(name, value) {
+      kv += "<em>" + esc(name) + "</em><span>" + value + "</span>";
+    }
+    row("文件", esc(entry.file) + (entry.missing ? ' <b class="lyb-warn-inline">（文件不在了）</b>' : ""));
+    row("歌名", esc(entry.songTitle || "—") + (entry.songArtist ? " · " + esc(entry.songArtist) : ""));
+    row("来源", esc(lyricSourceLabel(entry)) + (entry.model ? " · " + esc(entry.model) : ""));
+    row("大小", esc(sizeText(entry.size)) + " · " + esc(dayText(entry.updatedAt || entry.createdAt)));
+    if (entry.sha256) row("文件哈希", esc(String(entry.sha256).slice(0, 12)));
+    if (entry.scriptSha256) row("正文哈希", esc(String(entry.scriptSha256).slice(0, 12)));
+    if (entry.contract) row("契约", esc(entry.contract));
+    if (entry.style) row("风格", esc(entry.style));
+    row("正在放", playing
+      ? (isCurrent ? esc(lyricMatchLabel(library.matchedBy)) + "匹配到这一份" : "没在用（这一份不是这首的）")
+      : "还没在放歌");
+    row("默认", isDefault ? "是：没有专属动画的歌都用它" : (library.defaultId ? "不是" : "还没设"));
+
+    var binds = (entry.bound || []).length
+      ? '<div class="lyb-binds">' + entry.bound.map(function (key) {
+          return '<span class="lyb-bind">' + esc(key) +
+            '<button data-lyb="unbind" data-track="' + esc(key) + '" title="解绑 ' + esc(key) + '">×</button></span>';
+        }).join("") + "</div>"
+      : '<div class="lyb-binds"><span class="lyb-bind muted">还没绑任何歌：放那首歌的时候按下面的「绑到正在放的这首歌」</span></div>';
+
+    var actions = '<div class="lyb-actions">' +
+      '<button class="btn tiny" data-lyb="bind"' + (playing ? "" : " disabled") +
+        ' title="' + (playing ? "把这份动画绑到正在放的这首歌上" : "先在音乐页放一首歌") + '">绑到正在放的这首歌</button>' +
+      (isDefault
+        ? '<button class="btn ghost tiny" data-lyb="undefault">取消默认</button>'
+        : '<button class="btn ghost tiny" data-lyb="default">设为默认动画</button>') +
+      (entry.source === "ai" && !entry.missing
+        ? '<button class="btn ghost tiny" data-lyb="regen">让 AI 重写这一份</button>' : "") +
+      '<button class="btn ghost tiny" data-lyb="remove">移除（移到 removed\\）</button>' +
+      "</div>";
+
+    var renameText = lyricRename !== null ? lyricRename : (entry.songTitle || "");
+    var rename = '<div class="lyb-rename">' +
+      '<input id="lybRename" value="' + esc(renameText) + '" placeholder="改成歌名，文件跟着改名" autocomplete="off">' +
+      '<button class="btn tiny" data-lyb="rename">改名</button></div>';
+
+    return '<div class="lyb-detail">' +
+      "<h2>" + esc(entry.file) + "</h2>" +
+      '<div class="lyb-kv">' + kv + "</div>" +
+      binds + actions + rename +
+      "</div>";
+  }
+
+  function renderLyrics() {
+    var library = lyricLibrary();
+    var entries = lyricEntries();
+    var needle = (query || "").toLowerCase();
+    var shown = entries.filter(function (entry) {
+      if (!needle) return true;
+      var hay = [entry.file, entry.songTitle, entry.songArtist, entry.model, (entry.bound || []).join(" ")]
+        .join(" ").toLowerCase();
+      return hay.indexOf(needle) >= 0;
+    });
+    var selected = lyricSelectedEntry();
+    if (selected && shown.indexOf(selected) < 0) selected = shown[0] || null;
+    var playing = S.music.track;
+    var defaultEntry = lyricEntry(library.defaultId);
+
+    var head = '<div class="lyb-head">' +
+      "<span>" + entries.length + " 份动画" + (needle ? " · 匹配 " + shown.length : "") + "</span>" +
+      "<span>默认：" + esc(defaultEntry ? defaultEntry.file : "没设（没有专属动画的歌用内置）") + "</span>" +
+      "<span>" + (library.enabled === false ? "库关着：ini 里 lyric_library=0"
+        : playing ? "正在放：" + esc(playing.name || playing.id) + " · " + esc(lyricMatchLabel(library.matchedBy))
+          : "还没在放歌") + "</span>" +
+      "</div>";
+
+    var tools = '<div class="lyb-tools">' +
+      '<button class="btn ghost tiny" data-lyb="import">导入…</button>' +
+      '<button class="btn ghost tiny" data-lyb="rebuild">整理索引</button>' +
+      (library.folder
+        ? '<button class="btn ghost tiny icon" data-open="' + esc(library.folder) + '" title="打开放动画的文件夹">' +
+          '<svg viewBox="0 0 24 24"><path d="M3 7.5h6l2 2.5h10v9.5H3z"/></svg></button>' : "") +
+      "</div>";
+
+    var rows = shown.length
+      ? shown.map(function (entry) { return lyricRowHtml(entry, library, selected ? selected.id : ""); }).join("")
+      : '<div class="lyb-empty-row">' + (entries.length
+          ? "没有匹配「" + esc(query) + "」的动画" : "还没有动画：去设置页弄一份，或者在这儿导入") + "</div>";
+
+    $("content").innerHTML = head + '<div class="lyb">' +
+      '<div class="lyb-list">' + tools + '<div class="lyb-rows">' + rows + "</div></div>" +
+      lyricDetailHtml(selected, library) + "</div>";
+  }
+
+  /** 正在播放页那一行「这首歌的动画」（M18）：哪一份、怎么匹配上的、写一版 / 换个默认。 */
+  function lyricOwnBar() {
+    var library = lyricLibrary();
+    var entry = lyricEntry(library.currentId);
+    var text = entry
+      ? "<b>" + esc(entry.file) + "</b>（" + esc(lyricMatchLabel(library.matchedBy)) + "）"
+      : "内置渲染器（这首歌没有专属动画）";
+    return '<div class="own-anim">' +
+      '<span class="oa-title">这首歌的动画</span>' +
+      '<span class="oa-text">' + text + "</span>" +
+      '<button class="btn ghost tiny" data-cmd="lyricAi">为这首歌写一版</button>' +
+      '<button class="btn ghost tiny" data-view="lyrics">换个默认</button>' +
+      "</div>";
+  }
+
   // ------------------------------------------------------------------ render
 
   function renderContent() {
@@ -1764,6 +1966,7 @@
     else if (view === "playlist") renderPlaylist();
     else if (view === "music") renderMusic();
     else if (view === "player") renderPlayer();
+    else if (view === "lyrics") renderLyrics();
     else renderSettings();
   }
 
@@ -1862,8 +2065,56 @@
   // ------------------------------------------------------------------ events
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb]");
     if (!target) return;
+
+    if (target.dataset.lyb) {
+      var lby = target.dataset.lyb;
+      if (lby === "select") {
+        lyricSelected = target.dataset.lyricId || "";
+        lyricRename = null;
+        renderLyrics();
+        return;
+      }
+      if (lby === "import") { send({ cmd: "libraryImport" }); log("ui: libraryImport"); return; }
+      if (lby === "rebuild") { send({ cmd: "libraryRebuild" }); log("ui: libraryRebuild"); return; }
+      var one = lyricSelectedEntry();
+      if (!one) return;
+      if (lby === "bind") {
+        send({ cmd: "libraryBind", id: one.id });
+        log("ui: libraryBind " + one.file);
+      } else if (lby === "unbind") {
+        send({ cmd: "libraryUnbind", id: one.id, trackKey: target.dataset.track || "" });
+        log("ui: libraryUnbind " + one.file + " " + (target.dataset.track || ""));
+      } else if (lby === "default") {
+        send({ cmd: "libraryDefault", id: one.id });
+        log("ui: libraryDefault " + one.file);
+      } else if (lby === "undefault") {
+        send({ cmd: "libraryDefault", id: "" });
+        log("ui: libraryDefault (none)");
+      } else if (lby === "rename") {
+        var input = $("lybRename");
+        var text = input ? input.value.trim() : "";
+        if (!text) { toast("名字不能是空的"); return; }
+        send({ cmd: "libraryRename", id: one.id, name: text });
+        log("ui: libraryRename " + one.file + " -> " + text);
+        lyricRename = null;
+      } else if (lby === "remove") {
+        send({ cmd: "libraryRemove", id: one.id });
+        log("ui: libraryRemove " + one.file);
+        lyricSelected = "";
+        lyricRename = null;
+      } else if (lby === "regen") {
+        var regen = llmDraft || {};
+        send({
+          cmd: "libraryRegenerate", id: one.id,
+          provider: regen.provider || "", base: regen.base || "",
+          model: regen.model || "", key: regen.key || "", hint: regen.hint || ""
+        });
+        log("ui: libraryRegenerate " + one.file);
+      }
+      return;
+    }
 
     if (target.dataset.chart) {
       resolveChart(target.dataset.chartSource, target.dataset.chart, target.textContent);
@@ -2115,6 +2366,11 @@
     if (!box) return;
     send({ cmd: "lx", action: "toggle", file: box.dataset.lxToggle, value: box.checked });
     log("ui: lx toggle " + box.dataset.lxToggle + " -> " + box.checked);
+  });
+
+  // 改名格里的字要记住：状态推送会重渲染整页，不然打到一半就没了。
+  document.addEventListener("input", function (event) {
+    if (event.target && event.target.id === "lybRename") lyricRename = event.target.value;
   });
 
   $("search").addEventListener("input", function (event) {

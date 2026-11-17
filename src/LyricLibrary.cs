@@ -978,8 +978,13 @@ namespace PenguinWall
                 row["provider"] = entry.Provider;
                 row["model"] = entry.Model;
                 row["style"] = entry.Style;
+                row["hint"] = entry.Hint;
+                row["contract"] = entry.Contract;
+                row["sha256"] = entry.Sha256;
+                row["scriptSha256"] = entry.ScriptSha256;
                 row["size"] = entry.Size;
                 row["createdAt"] = entry.CreatedAt;
+                row["updatedAt"] = entry.UpdatedAt;
                 row["missing"] = !Exists(entry);
                 row["current"] = entry.Id == currentId;
                 row["default"] = entry.Id == _defaultId;

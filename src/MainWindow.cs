@@ -483,6 +483,39 @@ namespace PenguinWall
                     NewLyricLayerFromTemplate();
                     break;
 
+                // 动画库视图（M18）：绑定 / 解绑 / 设默认 / 改名 / 移除 / 导入 / 整理 / 打开文件夹。
+                case "libraryBind":
+                    BindLibraryEntry(Str(message, "id"), Str(message, "trackKey"));
+                    break;
+
+                case "libraryUnbind":
+                    UnbindLibraryEntry(Str(message, "id"), Str(message, "trackKey"));
+                    break;
+
+                case "libraryDefault":
+                    SetLibraryDefault(Str(message, "id"));
+                    break;
+
+                case "libraryRename":
+                    RenameLibraryEntry(Str(message, "id"), Str(message, "name"));
+                    break;
+
+                case "libraryRemove":
+                    RemoveLibraryEntry(Str(message, "id"));
+                    break;
+
+                case "libraryImport":
+                    ImportLibraryEntry(Str(message, "path"));
+                    break;
+
+                case "libraryRebuild":
+                    RebuildLibrary();
+                    break;
+
+                case "libraryOpenFolder":
+                    Native.OpenPath(LyricFolder());
+                    break;
+
                 case "libraryRegenerate":
                     // 和「生成并应用」一样：按下去这一刻格子里的接口/模型/密钥就是想要的（M19）。
                     if (message.ContainsKey("provider") || message.ContainsKey("base")
@@ -2072,6 +2105,211 @@ namespace PenguinWall
                 // The sidecar answers on a pool thread; the panel lives on the UI thread.
                 Dispatcher.BeginInvoke(new Action(delegate { OnAnimationResult(result, error, model, profile.Id); }));
             });
+        }
+
+        // ---------------------------------------------------------------- 动画库视图（M18）
+
+        /// <summary>管理库之前的两条前提：库起来了、并且开着（ini lyric_library=0 时整块只读）。</summary>
+        private bool LibraryUsable()
+        {
+            if (_library == null)
+            {
+                Toast("动画库没有起来", "warn");
+                return false;
+            }
+            if (!_library.Enabled)
+            {
+                Toast("动画库关着（ini 里 lyric_library=0）：打开它才能管理", "warn");
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>条目变了之后重挑一次渲染器：正在放的歌立刻跟上，别的歌不动。</summary>
+        private void AfterLibraryChange(string why)
+        {
+            Log.Write("library: " + why);
+            if (_now != null) SyncLyricLibrary(_now);
+            SendState();
+        }
+
+        private LyricEntry FindByFile(string file)
+        {
+            if (_library == null || string.IsNullOrEmpty(file)) return null;
+            foreach (LyricEntry entry in _library.Entries)
+                if (string.Equals(entry.File, file, StringComparison.OrdinalIgnoreCase)) return entry;
+            return null;
+        }
+
+        private string FileOfEntry(string entryId)
+        {
+            if (_library == null || string.IsNullOrEmpty(entryId)) return null;
+            LyricEntry entry = _library.FindById(entryId);
+            return entry == null ? null : entry.File;
+        }
+
+        /// <summary>绑定（M18）：不带 trackKey 就是「正在放的这首歌」。</summary>
+        private void BindLibraryEntry(string entryId, string trackKey)
+        {
+            if (!LibraryUsable()) return;
+            LyricEntry entry = _library.FindById(entryId);
+            if (entry == null)
+            {
+                Toast("这一条不在了：按「整理索引」重扫一遍", "warn");
+                SendState();
+                return;
+            }
+            string key = string.IsNullOrEmpty(trackKey) ? SongKey.TrackKey(_now) : trackKey;
+            if (string.IsNullOrEmpty(key))
+            {
+                Toast("先放一首歌，再从面板上按「绑到这首歌」", "warn");
+                return;
+            }
+            _library.Bind(entryId, key);
+            Toast("已绑定：" + entry.File + " ← " + key + "（放到这首歌时自动用上）", "info");
+            AfterLibraryChange("bound " + entry.File + " to " + key);
+        }
+
+        private void UnbindLibraryEntry(string entryId, string trackKey)
+        {
+            if (!LibraryUsable()) return;
+            LyricEntry entry = _library.FindById(entryId);
+            if (entry == null)
+            {
+                Toast("这一条不在了：按「整理索引」重扫一遍", "warn");
+                SendState();
+                return;
+            }
+            string key = string.IsNullOrEmpty(trackKey) ? SongKey.TrackKey(_now) : trackKey;
+            if (string.IsNullOrEmpty(key) || !SongKey.SameKey(entry.TrackKeys, key))
+            {
+                Toast("这一份没绑着 " + (string.IsNullOrEmpty(key) ? "这首歌" : key), "warn");
+                return;
+            }
+            _library.Unbind(entryId, key);
+            Toast("已解绑：" + entry.File + " ✕ " + key, "info");
+            AfterLibraryChange("unbound " + entry.File + " from " + key);
+        }
+
+        /// <summary>设默认（M18）：没有专属动画的歌都用它；传空 id = 清掉默认，回到内置。</summary>
+        private void SetLibraryDefault(string entryId)
+        {
+            if (!LibraryUsable()) return;
+            if (string.IsNullOrEmpty(entryId))
+            {
+                _library.SetDefault("");
+                Toast("默认动画清掉了：没有专属动画的歌回到内置", "info");
+                AfterLibraryChange("default cleared (built-in)");
+                return;
+            }
+            LyricEntry entry = _library.FindById(entryId);
+            if (entry == null)
+            {
+                Toast("这一条不在了：按「整理索引」重扫一遍", "warn");
+                SendState();
+                return;
+            }
+            _library.SetDefault(entryId);
+            Toast("默认动画：" + entry.File + "（没有专属动画的歌都用它）", "info");
+            AfterLibraryChange("default -> " + entry.File);
+        }
+
+        private void RenameLibraryEntry(string entryId, string name)
+        {
+            if (!LibraryUsable()) return;
+            if (string.IsNullOrEmpty(name) || name.Trim().Length == 0)
+            {
+                Toast("名字不能是空的", "warn");
+                return;
+            }
+            string before = FileOfEntry(entryId);
+            LyricEntry entry = _library.Rename(entryId, name);
+            if (entry == null)
+            {
+                Toast("改不了：文件不在了，或者这个名字里没有能用的字", "warn");
+                SendState();
+                return;
+            }
+            Toast("改名：" + (before ?? "?") + " → " + entry.File, "info");
+            AfterLibraryChange("renamed " + (before ?? "?") + " -> " + entry.File);
+        }
+
+        private void RemoveLibraryEntry(string entryId)
+        {
+            if (!LibraryUsable()) return;
+            LyricEntry entry = _library.FindById(entryId);
+            if (entry == null)
+            {
+                Toast("这一条不在了", "warn");
+                SendState();
+                return;
+            }
+            string file = entry.File;
+            if (!_library.Remove(entryId))
+            {
+                Toast("移不走 " + file + "（可能在别的程序里开着）", "warn");
+                SendState();
+                return;
+            }
+            Toast("已移除：lyric\\removed\\" + file + "（文件没删，随时能捞回来）", "info");
+            AfterLibraryChange("removed " + file);
+        }
+
+        private void ImportLibraryEntry(string path)
+        {
+            if (!LibraryUsable()) return;
+            string picked = path;
+            if (string.IsNullOrEmpty(picked))
+            {
+                using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
+                {
+                    dialog.Title = "导入一份歌词动画";
+                    dialog.Filter = "歌词渲染器 (*.js)|*.js|所有文件 (*.*)|*.*";
+                    try { dialog.InitialDirectory = LyricFolder(); } catch (Exception) { }
+                    if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                    picked = dialog.FileName;
+                }
+            }
+            if (!File.Exists(picked))
+            {
+                Toast("这个文件不在了：" + picked, "warn");
+                return;
+            }
+            LyricEntry entry = _library.Import(picked);
+            if (entry == null)
+            {
+                Toast("导入失败：" + Path.GetFileName(picked), "warn");
+                SendState();
+                return;
+            }
+            Toast("已导入：" + entry.File + "（挑一首歌按「绑到这首歌」，或者设为默认）", "info");
+            AfterLibraryChange("imported " + entry.File + " from " + Path.GetFileName(picked));
+        }
+
+        /// <summary>
+        /// 整理索引：按 lyric 文件夹里的 *.js 重扫。条目 id 会重排，所以默认动画按文件名找回来；
+        /// 带 track= 头的文件能把绑定带回来，老的（没头）文件本来就没有绑定。
+        /// </summary>
+        private void RebuildLibrary()
+        {
+            if (!LibraryUsable()) return;
+            int before = _library.Entries.Count;
+            string defaultFile = FileOfEntry(_library.DefaultId);
+            _library.Rebuild();
+            bool restored = false;
+            if (!string.IsNullOrEmpty(defaultFile))
+            {
+                LyricEntry def = FindByFile(defaultFile);
+                if (def != null) restored = _library.SetDefault(def.Id);
+            }
+            _library.Save();
+            Log.Write("library: rebuilt " + before + " -> " + _library.Entries.Count + " entries"
+                      + (string.IsNullOrEmpty(defaultFile) ? " (no default)"
+                         : restored ? " (default " + defaultFile + ")"
+                         : " (default " + defaultFile + " is gone)"));
+            Toast("整理完了：" + _library.Entries.Count + " 份动画"
+                  + (!string.IsNullOrEmpty(defaultFile) && !restored ? "（默认动画那份文件不在了）" : ""), "info");
+            if (_now != null) SyncLyricLibrary(_now); else SendState();
         }
 
         /// <summary>

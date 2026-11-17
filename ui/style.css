@@ -790,4 +790,100 @@ select {
 ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.1); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.2); background-clip: content-box; }
 
+/* ------------------------------------------------------------------ 动画库（M18） */
+/* 动画库页（M18）：左边列表、右边详情 */
+.lyb-head {
+  display: flex; flex-wrap: wrap; gap: 4px 16px;
+  margin: 0 0 12px; font-size: 12px; color: var(--muted);
+}
+.lyb { display: grid; grid-template-columns: minmax(250px, 340px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.lyb-list {
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--panel); padding: 10px; min-width: 0;
+}
+.lyb-tools { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.lyb-tools .btn:first-child { margin-right: auto; }
+.lyb-rows {
+  display: flex; flex-direction: column; gap: 4px;
+  max-height: calc(100vh - 300px); overflow-y: auto; overscroll-behavior: contain;
+}
+.lyb-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px; border-radius: 10px; cursor: pointer;
+  border: 1px solid transparent;
+}
+.lyb-row:hover { background: rgba(255, 255, 255, 0.04); }
+.lyb-row.selected { background: var(--accent-soft); border-color: var(--line-strong); }
+.lyb-avatar {
+  width: 34px; height: 34px; border-radius: 9px; flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 14px; color: #e6eefa;
+}
+.lyb-txt { min-width: 0; flex: 1 1 auto; }
+.lyb-txt b {
+  display: block; font-size: 12.5px; font-weight: 500; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lyb-txt span {
+  display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lyb-flags { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex: 0 0 auto; }
+.lyb-flag {
+  font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+}
+.lyb-flag.on { color: #8ee6c0; border-color: rgba(142, 230, 192, 0.42); }
+.lyb-flag.def { color: #f0b96b; border-color: rgba(240, 185, 107, 0.42); }
+.lyb-flag.warn { color: #f08b8b; border-color: rgba(240, 139, 139, 0.42); }
+
+.lyb-detail {
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--panel); padding: 16px 18px; min-width: 0;
+}
+.lyb-detail h2 {
+  margin: 0 0 12px; font-size: 16px; font-weight: 600; line-height: 1.35;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.lyb-kv { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 7px 12px; font-size: 12px; }
+.lyb-kv em { font-style: normal; color: var(--muted); }
+.lyb-kv span { color: #c6d1e2; word-break: break-all; }
+.lyb-warn-inline { color: #f08b8b; font-weight: 500; }
+
+.lyb-binds { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 2px; }
+.lyb-bind {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; padding: 3px 6px 3px 9px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); color: #b7c2d3;
+}
+.lyb-bind.muted { background: transparent; border-style: dashed; color: var(--muted); }
+.lyb-bind button {
+  width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08); color: var(--muted);
+  font-size: 11px; line-height: 16px; cursor: pointer;
+}
+.lyb-bind button:hover { background: rgba(240, 139, 139, 0.22); color: #f7b4b4; }
+
+.lyb-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.lyb-rename { display: flex; gap: 8px; margin-top: 12px; }
+.lyb-rename input {
+  flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04); color: var(--text);
+  font-family: inherit; font-size: 12px; outline: none;
+}
+.lyb-rename input:focus { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.07); }
+.lyb-empty { color: var(--muted); font-size: 12.5px; line-height: 1.7; padding: 6px 2px 4px; }
+.lyb-empty-row { color: var(--muted); font-size: 12px; padding: 16px 8px; text-align: center; }
+
+/* 正在播放页那一行「这首歌的动画」（M18） */
+.own-anim {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 14px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--panel); font-size: 12.5px; color: var(--muted);
+}
+.own-anim .oa-title { color: var(--text); white-space: nowrap; }
+.own-anim .oa-text { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.own-anim .oa-text b { color: #c6d1e2; font-weight: 500; }
+
 [hidden] { display: none !important; }
