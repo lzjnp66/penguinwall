@@ -326,11 +326,33 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   padding: 3px 9px; border-radius: 999px;
   background: var(--panel-2); border: 1px solid var(--line); color: #b7c2d3;
 }
-.actions { display: flex; gap: 8px; margin-bottom: 16px; }
+.actions { display: flex; gap: 8px; margin-bottom: 16px; align-items: center; }
 .actions .primary { flex: 1; }
-.facts { margin: 0 0 12px; display: grid; grid-template-columns: 84px 1fr; row-gap: 8px; font-size: 12.5px; }
-.facts dt { color: var(--muted); }
-.facts dd { margin: 0; color: #cfd8e6; word-break: break-all; }
+/* 已经在桌面上的那张不再给一个灰按钮，换成这枚徽标 */
+.state-badge {
+  flex: 1 1 auto; display: inline-flex; align-items: center; gap: 8px;
+  height: 36px; padding: 0 13px; border-radius: 10px;
+  background: var(--accent-soft); border: 1px solid rgba(69, 224, 192, 0.4);
+  color: #7cf0d8; font-size: 12.5px; white-space: nowrap;
+}
+.state-badge i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(69, 224, 192, 0.16); }
+
+/* key-value 两列：键列宽度由最长的键决定，值列吃掉剩下的宽度 */
+.facts {
+  margin: 0 0 14px;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 16px;
+  row-gap: 7px;
+  font-size: 12.5px;
+}
+.facts dt { color: var(--muted); white-space: nowrap; }
+.facts dd { margin: 0; color: #cfd8e6; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.facts dd.dim { color: #6b7689; font-size: 12px; }
+.facts dd.loc { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.facts dd.loc .mono { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facts dd.loc .btn { height: 24px; font-size: 11.5px; }
 .hint { font-size: 12px; color: #6b7689; line-height: 1.6; margin: 0; }
 
 /* ------------------------------------------------------------------ playlist */
@@ -375,7 +397,23 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 
 .section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 4px 18px 6px; margin-bottom: 16px; }
 .section h3 { margin: 16px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 1.2px; color: var(--muted); text-transform: uppercase; }
+/* 分区头：标题、一句说明、靠右的「?」 —— 三者在同一条基线上 */
+.section-head { display: flex; align-items: baseline; gap: 10px; padding: 16px 0 2px; }
+.section-head h3 { margin: 0; }
+.section-sub { flex: 1 1 auto; min-width: 0; font-size: 12px; color: #6b7689; }
+.section-head .more { flex: 0 0 auto; margin: -4px 0 0; }
+.more { margin: 6px 0 0; }
+.more summary {
+  list-style: none; width: 18px; height: 18px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line-strong); border-radius: 50%;
+  color: var(--muted); font-size: 11px; cursor: pointer;
+}
+.more summary::-webkit-details-marker { display: none; }
+.more summary:hover { color: var(--text); border-color: var(--text); }
+.more p { margin: 7px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-top: 1px solid var(--line); }
+.section-head + .row { border-top: 0; }
 .section h3 + .row { border-top: 0; }
 .row .info { min-width: 0; }
 .row .info b { display: block; font-size: 13.5px; font-weight: 500; }
@@ -390,7 +428,8 @@ select {
 }
 
 .switch { position: relative; display: inline-block; width: 42px; height: 24px; flex: 0 0 auto; }
-.switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+/* inset 上下各多 8px：滑块看着还是 24px 高，点得到的地方有 40px 以上 */
+.switch input { position: absolute; inset: -8px 0; width: 100%; height: auto; opacity: 0; margin: 0; cursor: pointer; }
 .switch span { position: absolute; inset: 0; border-radius: 999px; background: #2a3140; transition: background 0.16s; }
 .switch span::after {
   content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
@@ -405,21 +444,57 @@ select {
 
 .warn-line { color: #f0b96b !important; }
 
-/* 音源脚本：一行一个脚本，停用的整行压暗 */
-.lx-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+/* 音源脚本：一块卡片里放摘要、工具栏和脚本清单，一个脚本自己是一张两行的小卡 */
+.block {
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel-2); padding: 12px 14px 14px; margin: 12px 0 4px;
+}
+.block-head { display: flex; align-items: baseline; gap: 10px; }
+.block-head b { font-size: 13.5px; font-weight: 500; flex: 0 0 auto; }
+.block-sub { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--muted); }
+.block-head .more { flex: 0 0 auto; margin: -4px 0 0; }
+.lx-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.lx-sum-count b { color: var(--text); font-variant-numeric: tabular-nums; }
+.lx-sum-folder { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lx-sum-core { font-size: 11.5px; color: #f0b96b; }
+.lx-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+/* 脚本多的时候列表自己滚，不把这一页撑长 */
+.lx-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 340px; overflow-y: auto; overscroll-behavior: contain; }
 .lx-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px;
-  background: var(--panel-2);
+  display: block;
+  padding: 8px 10px 9px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--panel);
 }
 .lx-row.off { opacity: 0.55; }
-.lx-txt { min-width: 0; flex: 1 1 auto; }
-.lx-txt b { display: block; font-size: 12.5px; font-weight: 500; color: var(--text); }
-.lx-txt span { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
+.lx-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lx-name {
+  /* basis 160px 而不是 auto：名字再长也不会把版本和状态点挤到第二行去 */
+  flex: 1 1 160px; min-width: 0;
+  font-size: 12.5px; font-weight: 500; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lx-ver { flex: 0 0 auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lx-state { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); }
+.lx-state i { width: 6px; height: 6px; border-radius: 50%; background: #5b6679; }
+.lx-state.on { color: #7cf0d8; }
+.lx-state.on i { background: var(--accent); box-shadow: 0 0 0 3px rgba(69, 224, 192, 0.14); }
+.lx-state.warn { color: #f0b96b; }
+.lx-state.warn i { background: #f0b96b; }
+.lx-state.off { color: #6b7689; }
+.lx-chips { display: flex; flex-wrap: wrap; gap: 4px; flex: 0 1 auto; justify-content: flex-end; }
+.lx-chips i {
+  font-style: normal; font-size: 10.5px; line-height: 16px; padding: 0 6px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--panel-2); color: #b7c2d3;
+}
+.lx-card-foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.lx-note { flex: 1 1 auto; min-width: 0; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lx-empty { font-size: 12px; color: var(--muted); padding: 8px 2px; }
 .ctl.col { flex-direction: column; align-items: stretch; }
 .ctl.col .btn { width: 100%; }
 .switch.small { width: 36px; height: 20px; }
+.switch.small input { inset: -10px 0; }
 .switch.small span::after { width: 14px; height: 14px; }
 .switch.small input:checked + span::after { transform: translateX(16px); }
 
@@ -887,3 +962,38 @@ select {
 .own-anim .oa-text b { color: #c6d1e2; font-weight: 500; }
 
 [hidden] { display: none !important; }
+
+/* ------------------------------------------------------------------ 细节（M26） */
+
+/* 路径、版本、计数用等宽字体，读起来更容易对上 */
+.mono {
+  font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 键盘操作时看得见焦点落在哪儿（鼠标点击不显示） */
+:focus-visible { outline: 2px solid rgba(69, 224, 192, 0.7); outline-offset: 2px; border-radius: 6px; }
+.btn:focus-visible, .more summary:focus-visible, .switch input:focus-visible + span {
+  outline: 2px solid rgba(69, 224, 192, 0.7); outline-offset: 2px;
+}
+.switch input:focus-visible + span { outline-offset: 3px; }
+.winbtn:focus-visible { outline-offset: -3px; }
+
+/* 设置页：卡片不再跟着窗口无限变宽，左右留白对称 */
+.content.settings > .section { max-width: 980px; margin-left: auto; margin-right: auto; }
+
+/* 一行里的控件同高：按钮和下拉框都是 34px（tiny 的自带尺寸不动） */
+.content.settings .row .ctl .btn:not(.tiny) { height: 34px; }
+.content.settings .row .ctl select { height: 34px; }
+
+/* 窄窗（1080 宽）：右边预览收窄，设置内容自己占满剩下的宽度 */
+@media (max-width: 1200px) {
+  .app { grid-template-columns: 88px minmax(0, 1fr) 336px; }
+  .side-scroll { padding: 14px 14px 20px; }
+  .side-scroll h2 { font-size: 15px; }
+  .content.settings { padding: 16px 16px 28px; }
+  .lx-list { max-height: 260px; }
+  /* 平台 chips 挪到名字下面一整行，名字才有完整宽度 */
+  .lx-card-head { flex-wrap: wrap; }
+  .lx-chips { flex: 1 1 100%; justify-content: flex-start; margin-top: 2px; }
+}

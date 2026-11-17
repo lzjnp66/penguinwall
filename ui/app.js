@@ -61,6 +61,14 @@
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
+  /** 长路径中间省略（CSS 只会尾省略），完整值留在 title 里。 */
+  function midEllipsis(text, max) {
+    var value = String(text == null ? "" : text);
+    if (value.length <= max) return value;
+    var keep = Math.floor((max - 1) / 2);
+    return value.slice(0, max - 1 - keep) + "…" + value.slice(value.length - keep);
+  }
+
   function itemById(id) {
     for (var i = 0; i < S.items.length; i++) if (S.items[i].id === id) return S.items[i];
     return null;
@@ -372,46 +380,67 @@
     return loose;
   }
 
+  /** 一个音源脚本 = 两行卡片：名字/版本/状态点/平台在上，开关与移除在下。 */
   function lxRowHtml(script) {
     var runtime = lxRuntime(script.name, script.version);
-    var meta = [];
-    if (script.version) meta.push(esc(script.version));
-    if (runtime) meta.push(esc(runtime.alive ? "● " + runtime.text : "○ " + runtime.text));
-    else if (script.enabled) meta.push(S.lx.core ? "等着边车重载" : "边车没在跑");
-    if (script.note) meta.push(esc(script.note));
+    var state, stateText;
+    if (runtime && runtime.alive) { state = "on"; stateText = "运行中"; }
+    else if (runtime) { state = "warn"; stateText = "没在跑"; }
+    else if (script.enabled) { state = "warn"; stateText = S.lx.core ? "等着边车重载" : "边车没在跑"; }
+    else { state = "off"; stateText = "已停用"; }
+    var platforms = (runtime && runtime.platforms) || [];
 
-    return '<div class="lx-row' + (script.enabled ? "" : " off") + '">' +
-      '<div class="lx-txt"><b>' + esc(script.name) + "</b>" +
-        (meta.length ? '<span>' + meta.join(" · ") + "</span>" : "") +
+    return '<div class="lx-row lx-card' + (script.enabled ? "" : " off") + '">' +
+      '<div class="lx-card-head">' +
+        '<b class="lx-name" title="' + esc(script.name) + '">' + esc(script.name) + "</b>" +
+        (script.version ? '<span class="lx-ver">' + esc(script.version) + "</span>" : "") +
+        '<span class="lx-state ' + state + '"><i></i>' + stateText + "</span>" +
+        (platforms.length ? '<span class="lx-chips">' + platforms.map(function (platform) {
+          return '<i title="这个脚本负责 ' + esc(platform) + " 平台\">" + esc(platform) + "</i>";
+        }).join("") + "</span>" : "") +
       "</div>" +
-      '<label class="switch small" title="' + (script.enabled ? "停用" : "启用") + '">' +
-        '<input type="checkbox" data-lx-toggle="' + esc(script.file) + '"' + (script.enabled ? " checked" : "") + "><span></span></label>" +
-      '<button class="btn tiny ghost danger" data-lx-remove="' + esc(script.file) + '" title="移到 lx\\removed">移除</button>' +
+      '<div class="lx-card-foot">' +
+        '<label class="switch small" title="' + (script.enabled ? "停用：只把 .js 改成 .js.off" : "启用") + '">' +
+          '<input type="checkbox" data-lx-toggle="' + esc(script.file) + '"' + (script.enabled ? " checked" : "") + "><span></span></label>" +
+        '<span class="lx-note">' + (script.enabled ? "开着" : "停用中") +
+          (script.note ? " · " + esc(script.note) : "") + "</span>" +
+        '<button class="btn tiny danger" data-lx-remove="' + esc(script.file) + '" title="只是移到 lx\\removed，不删文件">移除</button>' +
+      "</div>" +
       "</div>";
   }
 
-  /** The 音源脚本 rows inside the 音乐 section. */
+  /**
+   * The 音源脚本 card inside the 音乐 section: head (title + one line + 「?」展开的细节),
+   * one summary line (enabled count + folder), one toolbar, then the list.
+   */
   function lyricSourceBlock() {
     var lx = S.lx || { scripts: [] };
     var scripts = lx.scripts || [];
     var enabled = scripts.filter(function (item) { return item.enabled; }).length;
+    var folder = lx.folder || "";
 
-    return '<div class="row"><div class="info"><b>音源脚本</b><span>' +
-        '「歌 → 播放地址」这一步由音源脚本做，脚本就放在程序自己的 lx 文件夹里（不在 C 盘）。' +
-        '加进来、停用、移除，边车都会重启重载；停用只是把 .js 改成 .js.off，移除是挪进 removed，' +
-        '都不会删你的文件（有的脚本里带着卡密）。</span>' +
-        '<div class="folder-list"><div><em>现在</em><span>' + enabled + " 个启用 / " + scripts.length + " 个已装</span></div>" +
-          '<div><em>文件夹</em><span data-lx-folder title="' + esc(lx.folder || "") + '">' + esc(lx.folder || "（还不知道）") + "</span></div>" +
-          (lxNote ? '<div><em>边车</em><span>' + esc(lxNote) + "</span></div>" : "") +
-        "</div>" +
-        '<div class="lx-list">' +
-          (scripts.length ? scripts.map(lxRowHtml).join("")
-            : '<div class="lx-empty">还没有音源脚本。点「添加脚本…」选一个 .js。</div>') +
-        "</div></div>" +
-      '<div class="ctl col">' +
-        '<button class="btn" data-lx="add">添加脚本…</button>' +
-        '<button class="btn ghost" data-lx="openFolder">打开文件夹</button>' +
-        '<button class="btn ghost" data-lx="list">刷新状态</button>' +
+    return '<div class="block" id="lxBlock">' +
+      '<div class="block-head">' +
+        '<b>音源脚本</b>' +
+        '<span class="block-sub">「歌 → 播放地址」由这些脚本提供，放在程序自己的 lx 文件夹里。</span>' +
+        moreHtml("加进来、停用、移除，边车都会重启重载；停用只是把 .js 改成 .js.off，" +
+          "移除是把它挪进 lx\\removed，都不会删你的文件（有的脚本里带着卡密）。") +
+      "</div>" +
+      '<div class="lx-sum">' +
+        '<span class="lx-sum-count"><b>' + enabled + "</b> 个启用 / " + scripts.length + " 个已装</span>" +
+        '<span class="lx-sum-sep">·</span>' +
+        '<span class="lx-sum-folder mono" data-lx-folder title="' + esc(folder) + '">' +
+          esc(folder ? midEllipsis(folder, 42) : "（还不知道文件夹在哪儿）") + "</span>" +
+        (lxNote ? '<span class="lx-sum-core">' + esc(lxNote) + "</span>" : "") +
+      "</div>" +
+      '<div class="lx-tools">' +
+        '<button class="btn tiny primary" data-lx="add">添加脚本…</button>' +
+        '<button class="btn tiny ghost" data-lx="openFolder">打开文件夹</button>' +
+        '<button class="btn tiny ghost" data-lx="list">刷新状态</button>' +
+      "</div>" +
+      '<div class="lx-list">' +
+        (scripts.length ? scripts.map(lxRowHtml).join("")
+          : '<div class="lx-empty">还没有音源脚本。点「添加脚本…」选一个 .js。</div>') +
       "</div></div>";
   }
 
@@ -611,6 +640,19 @@
     log("ui: llmProvider " + id);
   }
 
+  /** 说明太长的部分收进一个「?」，点开才看得到。 */
+  function moreHtml(text) {
+    return '<details class="more"><summary title="更多说明">?</summary><p>' + text + "</p></details>";
+  }
+
+  /** 分区头：一行标题 + 一句说明 + 想深究才点开的「?」。 */
+  function sectionHead(title, sub, more) {
+    return '<div class="section-head"><h3>' + title + "</h3>" +
+      (sub ? '<span class="section-sub">' + sub + "</span>" : "") +
+      (more ? moreHtml(more) : "") +
+      "</div>";
+  }
+
   function renderSettings() {
     var s = S.settings;
     var lyric = s.lyric || { custom: false, template: false, commandLine: null, builtIn: "", folder: "" };
@@ -621,7 +663,7 @@
     if (focusField) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
     var html = "";
 
-    html += '<div class="section"><h3>渲染</h3>' +
+    html += '<div class="section">' + sectionHead("渲染", "画面怎么画、多快。") +
       '<div class="row"><div class="info"><b>帧率上限</b><span>画面每秒最多更新多少次。30 帧对动态壁纸足够，60 帧更顺但更耗电。</span></div>' +
       '<div class="ctl"><select id="setFps">' +
         [24, 30, 60].map(function (fps) {
@@ -629,14 +671,14 @@
         }).join("") + "</select></div></div>" +
       "</div>";
 
-    html += '<div class="section"><h3>什么时候不画</h3>' +
+    html += '<div class="section">' + sectionHead("什么时候不画", "省电的时机。") +
       '<div class="row"><div class="info"><b>全屏程序在跑时暂停</b><span>独占全屏的游戏或播放器把桌面整个盖住时，停掉渲染省电。切换窗口会自动恢复。</span></div>' +
       '<div class="ctl">' + switchHtml("setFullscreen", s.pauseFullscreen) + "</div></div>" +
       '<div class="row"><div class="info"><b>窗口最大化时暂停</b><span>有窗口铺满屏幕就停（比全屏更激进）。默认关掉，因为壁纸在最大化窗口后面本来就看不见。</span></div>' +
       '<div class="ctl">' + switchHtml("setMaximized", s.pauseMaximized) + "</div></div>" +
       "</div>";
 
-    html += '<div class="section"><h3>壁纸库</h3>' +
+    html += '<div class="section">' + sectionHead("壁纸库", "壁纸从哪些文件夹来。") +
       '<div class="row"><div class="info"><b>添加文件夹</b><span>图片、视频、HTML 或者 Wallpaper Engine 工程都认。</span></div>' +
       '<div class="ctl"><button class="btn" data-cmd="addFolder">选择文件夹…</button></div></div>' +
       '<div class="row"><div class="info"><b>重新扫描</b><span>往文件夹里拷了新东西之后点这里。</span></div>' +
@@ -648,9 +690,10 @@
       "</div></div></div>" +
       "</div>";
 
-    html += '<div class="section"><h3>音乐</h3>' +
-      '<div class="row"><div class="info"><b>媒体键控制音乐</b><span>键盘上的播放/暂停、上一首、下一首直接控制这里正在放的歌，面板关着也有效。' +
-        '这几个键是独占的：打开时网易云、Spotify 之类就拿不到它们了，冲突的话关掉这一项。</span></div>' +
+    html += '<div class="section">' + sectionHead("音乐", "媒体键、正在播放、音源脚本。") +
+      '<div class="row"><div class="info"><b>媒体键控制音乐</b><span>键盘上的播放/暂停、上一首、下一首直接控制这里正在放的歌，面板关着也有效。</span>' +
+        moreHtml("这几个键是独占的：打开时网易云、Spotify 之类就拿不到它们了，冲突的话关掉这一项。") +
+        "</div>" +
       '<div class="ctl">' + switchHtml("setMediaKeys", s.mediaKeys) + "</div></div>" +
       '<div class="row"><div class="info"><b>正在播放</b><span>' +
         (S.music.track ? esc(S.music.track.name + (S.music.track.singer ? " - " + S.music.track.singer : "")) : "还没有在放") +
@@ -659,10 +702,10 @@
       lyricSourceBlock() +
       "</div>";
 
-    html += '<div class="section"><h3>歌词</h3>' +
-      '<div class="row"><div class="info"><b>歌词渲染器</b><span>' +
-        '歌词叠在壁纸上的动画由一段 .js 决定。内置的那份是淡入淡出的标准做法；想换效果就选一个自己的文件，' +
-        '换完立刻重建表面重新注入，不用重启壁纸。</span>' +
+    html += '<div class="section">' + sectionHead("歌词", "叠在壁纸上的那一层。") +
+      '<div class="row"><div class="info"><b>歌词渲染器</b><span>动画由一段 .js 决定，换完立刻生效。</span>' +
+        moreHtml("内置的那份是淡入淡出的标准做法；想换效果就选一个自己的文件。" +
+          "换完立刻重建表面重新注入，不用重启壁纸。") +
         (lyric.commandLine ? '<span class="warn-line">这次是命令行 --lyric-layer ' + esc(lyric.commandLine) +
           " 指定的，面板里改了也要等下次启动才生效。</span>" : "") +
         '<div class="folder-list">' +
@@ -674,10 +717,10 @@
         '<option value="builtin"' + (lyric.custom ? "" : " selected") + ">内置</option>" +
         '<option value="custom"' + (lyric.custom ? " selected" : "") + ">自定义文件</option>" +
         "</select></div></div>" +
-      '<div class="row"><div class="info"><b>自己的动画</b><span>' +
-        '「选择文件」用一个现成的渲染器；「用模板做一份」把带注释的模板复制到程序自己的 lyric 文件夹并设为当前，' +
-        '改完存盘页面会自己重读。不想写代码就按「AI 写一版」——下面那份配置会让模型照这首歌现写一份，写完自动换上。' +
-        '</span></div>' +
+      '<div class="row"><div class="info"><b>自己的动画</b><span>换个现成渲染器、复制模板自己改，或者让 AI 现写一版。</span>' +
+        moreHtml("「用模板做一份」把带注释的模板复制到程序自己的 lyric 文件夹并设为当前，改完存盘页面会自己重读。" +
+          "不想写代码就按「AI 写一版」——下面那份配置会让模型照这首歌现写一份，写完自动换上。") +
+        "</div>" +
       '<div class="ctl">' +
         '<button class="btn" data-cmd="lyricPick">选择文件…</button>' +
         '<button class="btn ghost"' + (lyric.template ? ' data-cmd="lyricTemplate"' : " disabled") + ">用模板做一份</button>" +
@@ -689,7 +732,7 @@
       lyricAiBlock() +
       "</div>";
 
-    html += '<div class="section"><h3>系统</h3>' +
+    html += '<div class="section">' + sectionHead("系统", "开机启动、日志、退出。") +
       '<div class="row"><div class="info"><b>开机自动启动</b><span>登录 Windows 后自动把壁纸挂上，只留托盘图标，不弹面板。</span></div>' +
       '<div class="ctl">' + switchHtml("setAutostart", s.autostart) + "</div></div>" +
       '<div class="row"><div class="info"><b>日志</b><span>出问题时先看日志，里面记着挂载过程和失败原因。</span></div>' +
@@ -698,7 +741,7 @@
       '<div class="ctl"><button class="btn danger" data-cmd="quit">退出</button></div></div>' +
       "</div>";
 
-    html += '<div class="section"><h3>桌面挂载</h3>' +
+    html += '<div class="section">' + sectionHead("桌面挂载", "壁纸贴在图标下面这件事本身。") +
       '<div class="row"><div class="info"><b>' +
         (S.status.attached ? "已经贴在图标下面" : "还没有挂上桌面") + "</b><span>" +
         (S.status.attached
@@ -867,33 +910,44 @@
     $("pvChips").innerHTML = chips.join("");
 
     var apply = $("btnApply");
-    if (item.id === S.current) {
-      apply.textContent = "已应用到桌面";
-      apply.disabled = true;
-    } else {
+    var badge = $("pvState");
+    var applied = item.id === S.current;
+    // 已经贴在桌面上的那张不再给一个灰掉的按钮，改成一枚状态徽标。
+    if (badge) badge.hidden = !applied;
+    if (apply) {
+      apply.hidden = applied;
+      apply.disabled = applied;
       apply.textContent = "应用到桌面";
-      apply.disabled = false;
-      apply.onclick = function () { send({ cmd: "apply", id: item.id }); };
+      if (!applied) apply.onclick = function () { send({ cmd: "apply", id: item.id }); };
     }
     $("btnOpenFolder").onclick = function () { send({ cmd: "openFolder", path: item.folder }); };
 
-    var facts = [
-      ["类型", item.kindLabel],
-      ["来源", item.origin],
-      ["分辨率", resLabel(item)],
-      ["大小", sizeLabel(item.size)]
+    // 两列对齐：左边键、右边值。值是空的时候不是留一个「—」，而是说清为什么没有。
+    function fact(label, value, empty) {
+      var missing = !value || value === "—";
+      return "<dt>" + esc(label) + "</dt><dd" + (missing ? ' class="dim"' : "") + ">" +
+        esc(missing ? (empty || "—") : value) + "</dd>";
+    }
+    var rows = [
+      fact("类型", item.kindLabel),
+      fact("来源", item.origin),
+      fact("分辨率", resLabel(item), "还没读到（视频要等解码器探测完）"),
+      fact("大小", sizeLabel(item.size), "读不到文件大小")
     ];
     if (item.kind === "video") {
       var probe = probeOf(item);
-      facts.push(["编码", probe ? (probe.codecLabel || "—") : "读取中…"]);
-      if (probe && probe.durationMs) facts.push(["时长", durationLabel(probe.durationMs)]);
-      if (probe && probe.container) facts.push(["容器", probe.container]);
-
+      if (probe) {
+        rows.push(fact("编码", probe.codecLabel, "解码器没报编码"));
+        if (probe.durationMs) rows.push(fact("时长", durationLabel(probe.durationMs)));
+        if (probe.container) rows.push(fact("容器", probe.container));
+      } else {
+        rows.push(fact("编码", "读取中…"));
+      }
     }
-    facts.push(["位置", item.folder]);
-    $("pvFacts").innerHTML = facts.map(function (row) {
-      return "<dt>" + esc(row[0]) + "</dt><dd>" + esc(row[1]) + "</dd>";
-    }).join("");
+    rows.push('<dt>位置</dt><dd class="loc"><span class="mono" title="' + esc(item.folder) + '">' +
+      esc(midEllipsis(item.folder, 40)) + "</span>" +
+      '<button class="btn tiny ghost" data-open="' + esc(item.folder) + '" title="在文件夹中显示">在文件夹中显示</button></dd>');
+    $("pvFacts").innerHTML = rows.join("");
 
     renderProperties(item);
 
@@ -1962,6 +2016,12 @@
   // ------------------------------------------------------------------ render
 
   function renderContent() {
+    // 设置页单独一个 class：卡片宽度封顶、窄窗时留白对称，别的视图不受影响。
+    var box = $("content");
+    if (box) {
+      if (view === "settings") box.classList.add("settings");
+      else box.classList.remove("settings");
+    }
     if (view === "library") renderLibrary();
     else if (view === "playlist") renderPlaylist();
     else if (view === "music") renderMusic();
