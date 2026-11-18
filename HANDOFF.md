@@ -235,7 +235,7 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 ## 5. 下一步待办清单
 
 > 顺序是"性价比 × 依赖"，不是用户催的程度。每项都写清"做到什么程度算完成"。
-> 前 6 项来自 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`（v2.5），第 0 项是这次交接新增的；第 1 项在规划里编号 **M30**（§2.10），也是本次交接新增。
+> 前 6 项来自 `docs/upgrade-plan.md`（v2.5，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库），第 0 项是这次交接新增的；第 1 项在规划里编号 **M30**（§2.10），也是本次交接新增。
 
 **0.（最高优先级，与功能无关）把验收脚本纳入仓库**
 现在 `E:/tools/media-test/mNN/` 是交接的最大单点风险：换台机器就全没了，而"这些脚本跑通"是目前唯一的验收标准。
@@ -267,7 +267,7 @@ Pass 1 出 `{label, valence, arousal, palette[], sections[], motifs[]}` 进 `lib
 
 ### 5.1 「歌词动画层置顶」计划（本次新增）
 
-> 规划文件 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md` 已升到 **v2.5**，编号 **M30**（§2.10），内容与本小节一致；**那份规划不在仓库里**（跟 `E:/tools/media-test` 一样只在开发机上），所以这里留一份完整版，别只依赖它。
+> 规划文件已移入仓库 **`docs/upgrade-plan.md`**（2026-11-18；原仓库外路径 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md` 只留一行指针 stub），版本 **v2.5**，编号 **M30**（§2.10），内容与本小节一致；完整规划以仓库里那份为准（含 §0.4 Magpie 连接实测档案），本小节留摘要便于快速交接。
 
 **需求**：桌面上的歌词动画层可以**浮到所有窗口之上**（像歌词悬浮窗），并且这是**面板上的一个按钮/开关**，随时能开能关，重启后记得。
 

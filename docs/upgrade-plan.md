@@ -1,0 +1,279 @@
+# 企鹅壁纸 2 · 升级规划 v2.5（2026-11-17 更新：M26 已交付；新增 M30 歌词动画层置顶。2026-11-18 补记：M25 准备定稿——实施方案入库、10 项决策拍板、M22 契约前置，编码冻结等 M30 入库；M30 首轮验收 47/59 未过、返工中。2026-11-18 再补记：计划全文移入仓库 `docs/upgrade-plan.md`（原仓库外路径留指针 stub），新增 §0.4 Magpie 连接实测档案）
+
+**基线**：commit `e2a6215`（M26 已完成）。源码 `E:\deepseekworkspace\penguin-wall2`，部署 `E:\penguin-wall2`，测试资产 `E:\tools\media-test`。当前单测 `node --test core/test/` **38/38**，`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`，动画库面板验收 `m18/run.mjs` **82/82**、设置页与右侧预览验收 `m26/run.mjs` **58/58**。
+
+**这份文档和旧版的区别**：旧版（同目录 `upgrade-plan-v1-archived.md`，89616 字节，2026-11-18 一并移入仓库）里已经做完的部分压成 §0.1 的一行表，不再占篇幅；**没做的按现在的代码重写**（旧版对已完成模块的描述已经不成立）；Magpie 已在 M16.5 落地、AI 按歌生成入库已在 M19 落地、面板动画库视图已在 M18 落地、设置页重排已在 M26 落地（都见 §0.1）。
+
+**规矩没变**：一次只做一个模块、单独 commit、单独验收；每模块提交前三件套 = `node --test core/test/` 全绿 + `build.cmd` 成功 + 真程序跑一遍。更细的伪代码/字段表仍留在旧版，正文里用「v1 §X / 行号」指过去。
+
+---
+
+## 0. 现在的状态
+
+### 0.1 已交付（不要再做）
+
+| # | 内容 | commit | 验收 | 回滚 |
+| --- | --- | --- | --- | --- |
+| M15.5 | `PENGUIN_DEPLOY` 可覆盖；`.gitignore` 加 `data/`、`lyric/` | `22a60de` | `build.cmd` → `BUILD OK` + `DEPLOYED` | 无 |
+| M27 | 不再扫描 WE 场景（`.pkg`），当前是场景时启动回退 | `d4e973e` | `m17/m27.mjs` 20/20 | 恢复扫描分支 |
+| M21 | 节拍层：只用词时间做脉冲/呼吸，`window.penguinLyric.beat()` | `5683e9e` | `m17/m21.mjs` 14/14 | 换回旧渲染器 |
+| M17 | 动画库内核 + 按歌匹配（`lyric\library.json`） | `6e6e17c` | `m17/m17-selftest.mjs` 17/17、`m17/m17-app.mjs` 21/21 | `lyric_library=0` |
+| M28 | 视频壁纸：编码探测 + 两条解码路 + 原因卡 | `25473f5` | `m28/run.mjs` 42/42 | 探测只读，无开关 |
+| M16 | AI 服务商/模型可选 + 密钥 DPAPI + 旧 ini 迁移 | `494152a` | `m16b/run.mjs` 43/43 | 删 `data\llm.json`、`data\llm-keys.dat`，从 `data\penguin-wall.ini.bak-*` 抄回 `llm_key=` |
+| M16.5 | Magpie 聚合中转：预设 + 模型搜索 + 中转错误说人话 + 换模型重试一次 | `065aa01` | `m16.5/run.mjs` 43/43、单测 38/38 | 删预设条目与 `data\llm.json` 里的 magpie 档案；`llm_magpie_retry=0` |
+| M19 | AI 写的动画按歌入库：存成 `lyric\歌名.js`、同内容复用、重写自己那份、给别的歌写只入库不打断桌面、面板「重写这一份」 | `82f3a1d` | `m19/run.mjs` 49/49、单测 38/38、m14/m16b/m16.5 全绿 | `lyric_library=0` 回到时间戳文件；删 `library.json` 只是按文件头重扫 |
+| M18 | 面板「动画库」页：列表/搜索/详情、绑定与解绑、设默认与取消默认、改名（文件跟着改）、移除（进 `removed\`）、导入、整理索引、正在播放页那行「这首歌的动画」 | `1333817` | `m18/run.mjs` 82/82、单测 38/38、m19 49/49、m14/m16b/m16.5 全绿、m17 自检 ALL OK | 面板只是 `library*` 命令的调用方，删视图即回；数据格式没动 |
+| M26 | 设置页重排：音源脚本两行卡片、右侧预览 key-value、状态徽标、统一分区头与「?」、按钮/开关/焦点/窄窗 | `e2a6215` | `m26/run.mjs` 58/58（1360×860 与 1080×680 各一次真程序 + 截图）、单测 38/38、m10 37/37、m18 82/82、m19 49/49、m14/m16b/m16.5/m17/m28 全绿 | `git revert` 这一个提交：只动三份前端文件的渲染与样式，命令与数据格式没变 |
+
+### 0.2 还没做的，以及现在代码里的真实状态
+
+| 需求 | 现在是什么样 | 缺什么 | 编号 |
+| --- | --- | --- | --- |
+| 库没有缩略图 | 列表/详情只能看文件名首字 | `lyric\thumbs\<id>.png`（隐藏 WebView2 + 沙盒页截图） | **M20**（可选） |
+| 音频反应只有节拍层 | M21 的 `lineBeat()` 只用词时间；没有真频段、没有能量包络 | `core/audio.mjs`（ffmpeg 分析）+ `audio_analysis` 缓存 + `penguin-clock` 带 `bands/energy/beat` + 降级链 | **M22** |
+| 没有分析驱动的自动风格 | 没专属动画就回内置 | BPM/能量 → 挑默认模板与强度 | **M23**（可选） |
+| 提示词写死在边车里 | `core/llm.mjs` 的 `SYSTEM` 是 10 条散文规则；`buildMessages()` 只喂歌词文档 + 参考渲染器 + hint；`checkScript()` 只查语法与 4 个契约标记 | 外置成带版本的 `assets\prompts\lyric-animation.md`、音频摘要、性能预算、语法/契约失败自动重试一次、`llm_prompt` 切版本 | **M24** |
+| 下发频率 1 Hz，播放条整秒跳 | `Music.cs` 的定时器 1 s 一次 `musicTick`；`updateProgress()` 直接按百分比摆 | `clock_hz` 默认 30、`music_tick_ms` 默认 250、面板 rAF 插值、进度条改 `transform` | **M25** |
+| 歌词被窗口盖住 | 歌词层是壁纸页面的一部分（`SetParent` 到 WorkerW），**永远在桌面图标下面**，开个浏览器就看不见了 | 置顶覆盖层窗口（Topmost + 点击穿透）＋面板一颗开关＋全屏让路 | **M30** |
+| 头像/风格不贴歌 | 单段生成，提示词里没有情绪、没有段落 | 情绪画像（Pass 1）+ 两段式（Pass 2），画像进 `library.json`、可手改 | **M29** |
+
+### 0.3 可以直接复用的东西（别再重造）
+
+- **密钥与档案**：`SecretVault`（DPAPI）+ `LlmConfig`（一 key 多档案、`keyRequired:false`、`keySet/keyMasked`）。加一个服务商 = 往 `assets\llm-providers.json` 加一条。
+- **边车三件套**：`/v1/llm/models`、`/v1/llm/test`、`/v1/llm/animation`，错误都走 `upstreamError()`（401/403/404/429 有人话）。
+- **动画库内核**：`Resolve()` 的优先级（绑定 → 歌名 → 默认 → 内置）已经过 38 项自测，面板只要调命令。
+- **媒体工具**：`MediaProbe`（ffprobe，按 路径+大小+mtime 缓存）、`core/fallback.mjs`（ffmpeg 已在用，路径由 `core/index.mjs` 给）。
+- **测试骨架**：`m8/ini.mjs` 的 `shieldIni()`/`shieldLlm()`、`m16b/run.mjs`（假 OpenAI 接口 + 面板驱动 + 落盘断言）、`m17/m17-selftest.mjs`（纯内核逻辑）。新模块复制一份就是现成的 harness。
+- **面板驱动骨架（M18 起）**：`m18/run.mjs` 里有三样以后每个动面板的模块都用得上的东西——只读 DOM 的采证函数（`probe()` 把行数/详情/角标/按钮一次性打进日志）、`ready(file, needPlay)` 这种「等界面到位再动手、返回 false 就重试」的门（面板偶尔会自己重载一次，靠固定延时必漏）、以及「把 `lyric\` 整个目录挪进 `fixture\`、跑完原样放回」的隔离（`Rebuild()` 会按文件头重建绑定，不挪干净的话老条目会抢戏）。M26/M29 直接抄。
+
+### 0.4 Magpie 连接实测档案（M16 / M16.5，2026-11-18 核实）
+
+**结论先说**：M16（`494152a`）与 M16.5（`065aa01`）都已交付并验收（见 §0.1）。但**当前部署仍直连 DeepSeek，没有走 Magpie**——只读核对 `E:\penguin-wall2\data\llm.json`（2026-11-18）：`active:"legacy"`、`base:"https://api.deepseek.com/v1"`、`model:"deepseek-chat"`，文件里没有 magpie 档案。Magpie 预设在目录里 `base` 故意留空（`assets\llm-providers.json`，自建网关的地址只有用户知道），等人在面板里填；新装机器默认仍选第一个有地址的目录项（DeepSeek）。**别因为看见预设就以为已经接上了。**
+
+**壁纸边车实际怎么连**（M16/M16.5 链路，代码核实）：
+
+1. 面板是 `file://` 页面，不直连外网：面板 → 内核 `src/MainWindow.cs` 的 `LlmRequest()` → 回环 POST 边车（`core/api.mjs`）`/v1/llm/animation`、`/v1/llm/models`、`/v1/llm/test` → `core/llm.mjs` 用 node fetch 打外部 OpenAI 兼容接口。key 只出现在内核→边车的回环请求与边车→上游的 `Authorization` 头里；面板拿到的只有 `keySet`/`keyMasked`（末 4 位，`SecretVault.Mask()`）。
+2. **端点归一化**（`core/llm.mjs` 的 `endpointOf()`）：base 以 `/chat/completions` 结尾 → 原样用；以 `/v1`（任意 `/vN`）结尾 → 补 `/chat/completions`；否则补 `/v1/chat/completions`。模型列表 = 同一地址把最后一截换成 `/models`（`modelsUrlOf()`）。所以填 `http://127.0.0.1:3425` 或 `http://127.0.0.1:3425/v1` 都行。
+3. **鉴权**：key 非空才发 `Authorization: Bearer <key>`；key 为空且 `keyRequired:false`（ollama / lmstudio / 自定义）时不发鉴权头（`authHeaders()`）。magpie 预设 `keyRequired:true`，面板会要求填密钥。
+4. **请求体**：`{model, messages:[system,user], stream:false, temperature, max_tokens}`。默认值与 ini 旋钮（`MainWindow.cs` 读、`core/llm.mjs` clamp）：
+
+| ini 键（exe 旁 `penguin-wall.ini`） | 默认 | 含义 |
+| --- | --- | --- |
+| `llm_hint` | 空 | 一句话额外要求，进 user message |
+| `llm_tokens` | 8000 | max_tokens（clamp 256..32000） |
+| `llm_temperature100` | 80（=0.8） | temperature ×100（clamp 0..2） |
+| `llm_timeout` | 180（秒） | 边车超时（clamp 5..300 秒）；内核动画请求等 240 秒 |
+| `llm_magpie_retry` | 1 | M16.5 换模型重试一次，=0 关 |
+
+5. **M16.5 中转加固**（`core/llm.mjs`）：HTTP 200 但正文是 `{error:{…}}` 一律当失败；`describeUpstream()` 把 401/403（钥匙不对）、404（地址不对，多半少了 `/v1`）、429（限流/没额度）、`error.type=upstream_error`、`error.code=model_not_found` 翻成人话；可重试错误（upstream / 模型没了 / 429 / 5xx）**自动换同一份档案模型列表里的下一个再试一次**（`nextModel()` 优先同厂商前缀，如 `anthropic/…` 换 `anthropic/…`），成功后面板模型格与 `data\llm.json` 都跟着换；401/403 换多少模型都没用，不重试。
+
+**密钥与档案存哪**（「密钥不入库」纪律）：
+
+- `data\llm.json`（exe 旁，`CoreSidecar.Folder()` = exe 目录`\data`）：`version/active/profiles{<id>:{base,model,label,models[]}}/savedAt`，**设计上不含密钥**。模型全量列表存这里（面板只画前 200 条，模型格里打字即过滤）。
+- `data\llm-keys.dat`：`SecretVault`（`src/SecretVault.cs`），格式 = 6 字节魔数 `PWKEY1` + DPAPI `CurrentUser` 密文（entropy `penguin-wall/llm-keys/v1`），明文是 `{profileId: key}` 的 JSON，文件带隐藏属性。**同机同 Windows 账户才能解**；换机/换账户解密失败置 `NeedsReentry`，面板提示重新粘贴，绝不回退明文。面板与日志永远只见「…末 4 位」。实测 284 字节（2026-11-18，与验收日志一致）。
+- 旧 ini 键 `llm_base`/`llm_model`/`llm_key` 由 M16 一次性迁移：ini 先备份到 `data\penguin-wall.ini.bak-<时间>`，key 进 vault，ini 里删掉 `llm_key` 行；`llm.json` 存在后 ini 里残留的 `llm_base`/`llm_model` 行被忽略（实测 ini 仍有这两行、`llm_key` 已迁走）。
+- 纪律：**任何密钥原文不进仓库、不进日志、不进文档、不进命令行历史**。本节只写占位与机制；`data/` 已在 `.gitignore`。
+
+**Magpie 侧实测**（2026-11-18，全部只读命令，输出中的 key 一律打码）：
+
+- `E:\magpie\magpie.exe --version` → `magpie 0.1.4322`；`magpie status` → `serves the gateway on 127.0.0.1:3425 · app · pid 9644`；netstat 确认 `127.0.0.1:3425 LISTENING`。
+- **网关 base URL = `http://127.0.0.1:3425/v1`**（`magpie models` 输出的最后一行就是这个地址）。`GET /v1/models` 实测不带 key 也回 200（本机回环的模型列表开放）；chat 接口的鉴权行为未实测（避免消耗 token）。`magpie gateway-key list` 实测**为空**——还没签发过专用网关 key；要给壁纸签一把用 `magpie gateway-key add <名字>`（改状态命令，本次核实未执行），可按 key 限模型、限并发、限只读。
+- 上游 **`bailian-token-plan`**（阿里云百炼 Token Plan，`billing=plan`，Essential 档）：chat 上游 `https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，anthropic 上游 `https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic`。密钥配置在 magpie 侧（打码管理，不入库）。17 个模型里暴露了 5 个，**模型 id 形如 `<provider>/<model>`**：`bailian-token-plan/qwen3.8-flash`、`bailian-token-plan/glm-5.3`、`bailian-token-plan/deepseek-v4.1-flash-1017`、`bailian-token-plan/qwen4-max-preview`、`bailian-token-plan/qwen4-max`。
+- `deepseek` 供应商当前 switched off。**`penguin` 插件（Penguin Go / MMSP）在盘上但未注册**：`E:\magpie\plugins\penguin-mmsp\` 有 index.mjs / README / key.txt，而 `magpie plugin list` 回 "No plugins"。要启用得 `magpie plugin add E:\magpie\plugins\penguin-mmsp`（改状态，未执行）。
+
+**怎么切换到 Magpie**（面板操作，不手改文件）：
+
+1. 设置 → 歌词 → AI 写动画 → 服务商下拉选「Magpie 聚合中转」；
+2. 接口填 `http://127.0.0.1:3425/v1`；
+3. 密钥填 Magpie 网关 token（先用 `magpie gateway-key add` 签一把；若网关处于本机免 key 信任状态，也可改用「自定义接口」档案，`keyRequired:false` 允许空 key）；保存后进 `llm-keys.dat`；
+4. 「刷新模型列表」拉全量，模型格选 `bailian-token-plan/qwen3.8-flash` 这类带前缀的 id（打字即过滤）；
+5. 「测试连接」（`/v1/llm/test`：先 /models，再一次 `max_tokens:1` 小额请求）确认。
+
+**直连百炼与经 Magpie 的差别**：直连 = 预设「通义千问（兼容模式）」（`https://dashscope.aliyuncs.com/compatible-mode/v1`）+ 百炼 API key，模型 id 是裸名（`qwen-plus`）；经 Magpie = 一把网关 token，模型 id 带 `bailian-token-plan/` 前缀，上游 key 只放在 magpie 里，另得换模型重试、错误人话、按 key 限流。注意：**Token Plan 订阅的 key 与 dashscope API key 不是一回事**，Token Plan 走专用 host `token-plan.cn-beijing.maas.aliyuncs.com`，别把 Token Plan 的 key 填进 dashscope 预设。
+
+**并发与限流**（已知约束，如实写）：
+
+- Token Plan Essential 档上游约 **2~3 并发**（运维实测口径，不是 magpie 的设置项）；magpie 侧可用 `magpie gateway-key concurrency <id> <n>` 再按 key 限并发，超了排队。penguin-mmsp 插件的 `package.json` 声明 `magpie.maxConcurrency: 2`。
+- 对壁纸的影响：「AI 写动画」是手动单次请求（180 秒超时），正常不触顶；但 M16.5 的换模型重试会在 429 后立刻补第二发，若 Alma/其它 agent 同时占着同一上游，会抢这 2~3 个名额——生成动画时尽量与其它 agent 的批量任务错峰。
+- **与 M25 / M22 无直接冲突**：`clock_hz` 是内核→页面 postMessage 的频率（本机，不走网络）；M22 音频分析是本地 ffmpeg 计算 + `core.db` 缓存，不调 LLM。真正的交点在 **M24/M29**：两段式生成一次点击可能连发 2 个请求（Pass 1 画像 + Pass 2 渲染器），Essential 档下建议串行并错峰；M29 可关两段式回单段（见 §2.9 回滚项）。
+
+**已知坑**（踩过的，写下来免得后人重踩）：
+
+1. **百炼 Token Plan 的多模态必须走原生接口**：OpenAI 兼容层 `/compatible-mode/v1` 只服务 chat 与 models，打图片/语音/视频端点会 400 `url error` 或 404（运维实测）。壁纸边车目前只用 `/chat/completions` 与 `/models`，不受影响；后续里程碑若要多模态，别指向兼容层。
+2. **MMSP 上游无 function calling**：penguin 插件的模型全是 `tool_call:false`；也不支持 `role:"system"`（插件折进第一条 user）、`config` 只认 `max_tokens`（temperature / top_p / thinking_budget 全 400）。壁纸的生成请求带 system message 与 temperature——走这条上游时插件会折叠 system、忽略 temperature，行为降级但不报错；纯文本生成可用，别指望工具调用。
+3. **中转把错误包在 200 里**：M16.5 已处理，重构 `core/llm.mjs` 时别把那道检查删了。
+4. **llm-keys.dat 跟机器+账户走**：部署目录拷到别的机器要重粘密钥（`NeedsReentry`），这是设计不是 bug。
+5. **Magpie 预设 base 为空**：新装默认仍是 DeepSeek；面板占位符 `http://127.0.0.1:8080/v1` 只是示例，本机实际端口是 **3425**。
+
+**验证方法**（可复现、全部只读；输出里的任何 key 一律打码）：
+
+```
+E:\magpie\magpie.exe --version        :: 版本
+E:\magpie\magpie.exe status           :: 谁在跑网关、监听地址
+E:\magpie\magpie.exe providers        :: 上游列表（key 列 magpie 自己打码）
+E:\magpie\magpie.exe models           :: 全部可选模型 id + 网关 base URL
+E:\magpie\magpie.exe plugin list      :: 插件注册状态
+E:\magpie\magpie.exe gateway-key list :: 网关 key 列表
+curl http://127.0.0.1:3425/v1/models  :: 本机回环模型列表，无需 key
+```
+
+壁纸侧自检用面板「测试连接」按钮（走 `/v1/llm/test`，会发一次 `max_tokens:1` 小额请求、消耗极少量 token，属用户操作）；命令行里不放 key。本档案核实时只跑了上面的只读命令，没有签发 key、没有注册插件、没有发 chat 请求。
+
+---
+
+## 1. 目标（只剩没做的）
+
+| 编号 | 目标 |
+| --- | --- |
+| G6 | 动画库界面：列表、搜索、当前匹配方式、绑定/解绑、设默认、改名、移到 `removed\`、导入、整理索引、打开文件夹 |
+| G9 | 音频反应：`clock_hz` 频率带 `bands/energy/beat`，与播放位置严格对齐 |
+| G10 | 没有 ffmpeg / 没有分析结果时降级到节拍层，不崩、不影响播放与歌词 |
+| G11 | AI 提示词外置、可版本化、带音频摘要与性能预算、失败重试一次 |
+| G12 | 下发频率可配（默认 30 Hz），面板播放条 rAF 插值到视觉 60 fps |
+| G13 | 设置页 UI 重排（音源卡片、右侧 key-value、层级与按钮） |
+| G16 | 情绪画像 + 两段式生成（Pass 1 懂歌，Pass 2 画） |
+| G17 | 歌词动画层可以浮到所有窗口之上（置顶覆盖层），面板上一个按钮开关、重启记得、全屏程序时自动让路 |
+
+**非目标（不变）**：多轮/流式聊天、页面里抓波形、实时频谱、WE 场景、视频自动转码、云同步、同时画多个渲染器。
+
+---
+
+## 2. 剩下的模块（细节在旧版里，这里给要点与行号）
+
+### 2.1 M18 · 面板动画库视图 —— ✅ 已交付（`1333817`，2026-11-17）
+
+**交付了什么**：`ui\index.html` 左栏「音乐」「设置」之间多一颗「动画库」；`ui\app.js` 的 `VIEW_META` 加 `lyrics` 一页——左列每份动画一行（文件名 + 来源·模型·绑了几首·大小 + 「当前 / 默认 / 文件不在了」角标），右边详情（文件、歌名、来源、大小与时间、`sha256`/`scriptSha256` 前 12、`contract`、`style`、正在放**怎么匹配上的**、默认是不是它、绑定的歌一颗颗可点掉）；搜索框按文件名/歌名/歌手/模型/绑定过滤，提示语随视图在「搜索壁纸…」与「搜索动画（文件名/歌名/绑定）…」之间换。命令全部落地：`libraryBind{id,trackKey?}`（不带 = 正在播放这首）、`libraryUnbind{id,trackKey}`、`libraryDefault{id}`（空 id = 清默认）、`libraryRename{id,name}`、`libraryRemove{id}`、`libraryImport{path?}`（不给 path 才弹对话框，测试走这条）、`libraryRebuild`、`libraryOpenFolder`，每个都回推 `SendState()` 并先写一行 `library: …` 日志；`AfterLibraryChange()` 顺手 `SyncLyricLibrary(_now)`，所以正在放的那首当场换层、别的歌不动。正在播放页那行「这首歌的动画 X.js（按绑定）」+「为这首歌写一版」+「换个默认」也在（`lyricOwnBar()`）。`PayloadForPanel` 补推 `hint/contract/sha256/scriptSha256/updatedAt`。
+
+**与当初计划的两处差别**：① 缩略图仍用文件名首字（`lyb-avatar`），真截图归 M20；② `// STYLE:` / `// MOOD:` 这类头部注释不在这一轮解析，详情里显示的是索引里的 `style` 字段。
+
+**验收**：`E:/tools/media-test/m18/run.mjs` **82/82**、3 张截图（列表 / 设成默认 / 移除之后），逐条日志见 `PLAN.md` 的 M18 行与 `README.md` 的验证表。回滚：只动 `ui/` + 新增命令，删视图即回。
+**旧版**：v1 §4.7（行 431–468）、§4.10 第 3–6 条（行 495–505）。
+
+### 2.2 M19 · AI 按歌生成入库 —— ✅ 已交付（`82f3a1d`，2026-11-17）
+
+落盘改成 `lyric\歌名.js` + `// @penguin-layer` 头；同内容 `FindByScriptHash` 复用并补绑；同一首歌重写自己那份（`FindRegenerable` 会跳过索引里文件已没了的老条目）；不在同歌时只入库（`llm: stored … not playing`）；「重新生成」走 `/v1/lyric` 取词。证据与回滚见 §0.1 的 M19 行、`PLAN.md` 的 M19 行、`E:/tools/media-test/m19/run.mjs`（49/49）。
+
+### 2.3 M20 · 预览图与维护（可选，1 天）
+
+`src/LayerPreview.cs`（隐藏 WebView2 + `docs/samples/lyric-sandbox.html?layer=…` + CDP 截图，复刻 M0 的 `probe-page` 思路）→ `lyric\thumbs\<id>.png`，按 `sha256` 失效；失败显示占位不阻塞列表；顺带给「整理索引」加自愈（文件不在了就标灰、可一键清）。
+**旧版**：v1 §4.8（行 469–478）。
+
+### 2.4 M22 · 音频分析 + 时钟同频分发（2–3 天）
+
+**现状**：只有 M21 的节拍层（词时间脉冲）。真频段一条都没有。
+
+**要做**（照 v1 §5.1–5.9 的边界与降级链）：`core/audio.mjs` 用 ffmpeg 解成 8 kHz 单声道 → 8 段能量 + 能量包络 + BPM/beat → 存 `core.db` 的 `audio_analysis` 表（按 文件 sha256+mtime）→ `POST /v1/audio/analyse`、`GET /v1/audio?key=` → 内核 `src/Audio.cs` 按 `clock_hz` 搭 `penguin-clock` 的车下发 `bands/energy/beat/audioIndex/audioPending` → 内置渲染器与模板用上（映射表、门限、性能预算）→ 两份教程补字段。
+**降级链**（每步都留日志）：分析结果 → 只有 `beat` → 只有词时间节拍层（M21）→ 完全静态。没有 ffmpeg 不报错，只记 `audio: no ffmpeg, beat layer only`。
+**验收**：`core/test/audio.test.mjs`（合成点击轨的峰值帧位置、8 段范围、缓存复用、ffmpeg 缺失报错）+ 真程序（30 s 内 `penguin-clock` 帧数 ≈ 900、seek 后 `audioIndex` 跟上、暂停冻结、像素随能量变化）。
+**回滚**：`audio_reactive=0` / `--no-audio`。
+**旧版**：v1 §5.1–5.9（行 510–594）。
+
+### 2.5 M23 · 分析驱动自动风格（可选，1 天）
+
+没有专属动画时，用 BPM/能量/亮度在库里挑一份更合适的默认（或调强度），判断结果写进日志与条目字段 `audioReactive`。纯增量，不改播放路径。
+**旧版**：v1 §5.10（行 595–604）。
+
+### 2.6 M24 · 提示词外置 + 失败重试（1 天）
+
+`assets\prompts\lyric-animation.md`（带 `version:` 头、音频摘要段、降级要求、性能预算：30 fps / 常驻 / 多屏 / 125% 缩放 / 每帧开销上限、输出格式与契约）；`core/llm.mjs` 读文件（读不到回内置 v1，日志 `llm: prompt <version|builtin>`）；`llm_prompt` 切版本；语法错或契约缺 2 个以上标记时**自动重试一次**（同一提示词 + 一句「上次的问题：…」），第二次还不行才失败。
+**验收**：假模型断言提示词含音频字段说明/降级/性能预算；一次语法错触发重试并最终落盘；`llm_prompt=animation-v1` 回内置；日志无 key。
+**旧版**：v1 §6.1（行 617–636）。
+
+### 2.7 M25 · 下发频率 + 播放条（1.5–2 天）—— 准备完成、编码冻结（2026-11-18）
+
+`clock_hz` 默认 30（`Music.cs` 定时器 = `1000/clock_hz`）、`music_tick_ms` 默认 250、面板 `updateProgress()` 改 rAF 插值 + 进度条用 `transform: scaleX()`（不触发重排）；拖动/暂停/换歌不出现回跳。
+**验收**：10 s 内 `musicTick` ≈ 40；进度条与真实位置误差 < 50 ms；DevTools 一帧 < 2 ms；30/60 Hz 各跑一次；截图对比 1 Hz 与 4 Hz+插值。
+**旧版**：v1 §6.2（行 637–653）。
+
+**本轮进展（2026-11-18）：M25 已进入「准备完成、编码冻结」状态，等 M30 入库后才开工。**
+
+- **实施方案已落盘并入库**：仓库 `docs/M25-plan.md`——函数/行号级现状盘点、逐文件改动清单、与 M30 未提交改动的重叠矩阵与衔接顺序、`fps`/`clock_hz`/`music_tick_ms` 三键契约（渲染帧率/时钟消息频率/面板推送间隔，互不混用）、M22 接口形状预留、commit 划分（C1/C2/C3）、回归风险与纪律清单。文中行号以当前工作区（含 M30 未提交改动）为准，M30 commit 后按函数名重新定位。
+- **10 项设计决策已定稿**（2026-11-18，李先生授权 Alma 拍板；逐条理由见方案 §8）：
+  1. `clock_hz` 用**白名单 25/30/50/60**，默认 **30**，非法值回落 30 并记一条 warn 日志；
+  2. **设置页不暴露这两个键**，只走 ini（`SendState` 协议字段照加，供诊断）；
+  3. `music_tick_ms` 默认 **250**，clamp **100..1000**（上限 1000 正好是回滚档）；
+  4. `core/llm.mjs` L27 硬编码「每 25 Hz」**M25 不动**，登记为 M24 债务（见下）；
+  5. 「位置误差 < 50 ms」判**面板侧**（画出位置 vs 最新 tick + 本地流逝的 p95）；内核侧误差只记录、不判定；
+  6. 「一帧 < 2 ms」指 **rAF 回调内的 JS 耗时**（包 rAF 的方式量）；DevTools 全帧耗时只作参考记录，不作判据；
+  7. 1 Hz 对比截图**走回滚档**（`clock_hz=25` + `music_tick_ms=1000`），**不新增 debug 键**；报告如实注明插值仍然开着，属**保守对照**（真实差异被低估而非高估）；
+  8. **不加 CLI 覆盖**（不做 `--clock-hz`/`--music-tick-ms`），验收三档全走 shieldIni 临时 ini，跑完还原并摘测试键；
+  9. `penguin-ack` 加**可选 `clocks` 计数**（累计收到的 penguin-clock 条数，OnAck 有则追加进 drift 日志；C1 实现，60 Hz 档桌面实收帧率由此可测）；
+  10. **拆 3 个 commit**：C1 内核频率 / C2 面板手感 / C3 文档口径，不合并，每个独立可编译可部署。
+- **M22 契约已前置定形**（M25 只定形状、不实现；方案 §4）：`penguin-clock` 加 `clockHz` 字段；M22 预留可选字段 `bands/energy/beat/audioIndex/audioPending`；边车 `POST /v1/audio/analyse {…,fps}`（`fps` = 内核请求时的 `ClockHz`，不再写死 25）、`GET /v1/audio/analysis` 回 `fps`；**缓存行 `audio_analysis.fps` 与当前 `clock_hz` 不符即作废重析**（默认 25→30，M22 落地时旧缓存自然失效、无迁移）；**`penguin.lyric/1` 契约不升版本**，新字段都是可选加字段，老渲染器忽略即可。
+- **验收脚本骨架已就绪、未执行**：`E:\tools\media-test\m25\run.mjs` 与 `E:\tools\media-test\m25\m25-drive.js`（**按 M30 惯例留在仓库外**，不进仓库；仅 `node --check` 语法解析过，连 `--dry` 都没跑）。正式执行安排在 M25 C2 落地、build.cmd 部署之后。
+- **M24 债务登记**：`core/llm.mjs` L27 的 SYSTEM 提示词硬编码「内核每 25 Hz」，与 M25 后的实际 `clock_hz`（默认 30，可配 25/50/60）不符；失真窗口横跨 **M25→M22→M23**，直到 M24 外置模板用 `{{clockHz}}` 注入实际值才消除。归 **M24** 修（llm.mjs 是 M24/M29 互斥文件，M25 不伸手），且 **M25 的 C3 commit 时必须同步写进 `HANDOFF.md` 的 M24 条目**，别让它跨模块丢失。
+- **M30 首轮验收（如实记录）**：`E:\tools\media-test\m30\acceptance-run.log` 尾部 **`12 FAILURE(S) (47/59)`**——大头是 E5「找到面板窗口（标题「企鹅壁纸」）」定位失败，连锁 E6 / F1~F6；另有 B2（置顶关时歌词仍可见）、C7（重启后歌词仍浮在记事本上）两条真判据失败。**另一线程的工程师正在排查返工，最终结论未定**（此处既不定论 M30 已损坏，也不定论已修复）。
+- **开工前置条件（顺序不可换）**：M30 返工通过验收 → **7 个文件一次 commit**（6 个跟踪文件改动 + 新文件 `src/LyricOverlay.cs`）→ `git status --short` 干净 → M25 才在干净基线上按 **C1→C2→C3** 开工。M30 若继续返工，M25 继续等（`MainWindow.cs`/`app.js` 互斥），**不开并行线**。
+
+### 2.8 M26 · 设置页 UI 重排 —— ✅ 已交付（`e2a6215`，2026-11-17）
+
+音源脚本改两行卡片（名字 + 平台徽标，右侧运行状态，操作收进「…」）；右侧详情改 key-value 表；层级/按钮/窄窗（1080×680）适配；`—` 空值都给解释；移除是 danger 且有确认说明。**注意**：AI 区块在 M16 已经重排过，这一轮只动音源卡片、右侧信息与整体层级。
+**验收**：`E:/tools/media-test/m26/run.mjs` **58/58**、两张截图（`m26/settings-1360.png`、`m26/settings-1080.png`），3 个脚本（含 68 字超长名、6 平台）一个都没溢出、Tab 顺序就是文档顺序、开关与 lx list 行为不变。逐条日志见 `PLAN.md` 的 M26 行与 `README.md` 的验证表。
+**实际做法与规划的差别**：操作没有收进「…」，而是留在每张卡片第二行（开关 + 「移除」）——两个动作本来就少，藏起来反而多点一次；「移除」用 danger 色并在 `?` 里写明「只是挪进 `removed\`，不删文件」。
+**旧版**：v1 §6.3（行 654–672）。
+
+### 2.9 M29 · 情绪画像 + 两段式生成（2–3 天）
+
+Pass 1（`core/mood.mjs`）出 `{label, valence, arousal, palette[], sections[{name,start,end,intensity}], motifs[]}` → 进 `library.json` 的条目（可显示、可手改、可「重新分析」）→ Pass 2 带画像写渲染器（提示词要求把 `palette` 色值与 `sections` 强度真用上）。没有音频时由 Pass 1 按歌词估并写明依据；Pass 1 坏 JSON 走启发式（`mood: fallback heuristic`）；`llm_mood_pass=0` 回单段。
+**验收**：假模型断言 Pass 2 的 user message 含 `palette/sections/motifs/label`；悲/燃两首 fixture 的 `arousal` 差 > 0.4、色相差 > 60°；同一首歌主歌 vs 副歌截图强度明显不同；`llm_mood_pass=0` 只发一次请求；5 首主观记录进 `PLAN.md`。
+**回滚**：`llm_mood_pass=0`、`llm_prompt=animation-v1`；`mood` 只是条目字段，删掉不影响播放。
+**旧版**：v1 §6.6（行 712–776）。
+
+### 2.10 M30 · 歌词动画层置顶（1.5–2 天，新增）
+
+**要什么**：桌面上的歌词动画能**浮到所有窗口之上**（像歌词悬浮窗），开关就在面板上，点一下开、再点一下关，重启记得。`ini lyric_topmost=1`。
+
+**为什么现在做不了**：歌词层是壁纸页面的一部分（网页壁纸直接注入；视频/图片由 `Lyrics.cs` 包成同页的临时页），而 `Surface` 被 `SetParent` 进 WorkerW —— 它天生在桌面图标下面，任何窗口都能盖住。
+
+**做法**：
+1. 新 `src/LyricOverlay.cs`：一个 `WindowStyle=None` + `AllowsTransparency=true` + `Topmost=true` + `ShowInTaskbar=false` 的窗口，里面一个 WebView2 只承载歌词页；四边贴工作区，每屏一个（先做"所有屏同层"）。
+2. `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`：**点击穿透**，不然它会挡住桌面图标和游戏鼠标。
+3. 时钟与文档复用现成的：内核已经在推 `lyricDoc` 与 `musicTick`，置顶层按 `t = 位置 + offset` 自己插值（和桌面层、播放页同一套），不再开一条时钟。
+4. **同一时刻只有一层在画词**：置顶层开着时桌面层停止画歌词（省一份 GPU、避免重影），关掉立刻交还桌面层——这条最容易漏。
+5. **让路**：全屏独占程序在跑时（复用 `pauseFullscreen` 的检测）置顶层隐藏、退出后回来；**面板自己在前台时也临时隐藏**（用户 2026-11-18 定：面板 `Activated` → `Hide()`，`Deactivated` → `Show()`，不压在面板下面；面板在托盘时保持隐藏）。
+6. 开关落盘 ini `lyric_topmost`，入口三处同一个值：面板「设置 → 歌词」一颗开关（和「桌面歌词」并列）、托盘菜单一项、`--no-lyric-topmost` 临时关。
+7. 说明文案：这是"悬浮在所有窗口上的歌词"，不跟随桌面、不参与壁纸切换、背景透明。
+
+**验收**（`E:/tools/media-test/m30/run.mjs`）：点一下 → 歌词盖住浏览器仍可见、桌面壁纸不重载、音乐不断；再点 → 回到图标下面；重启后状态保持；开着置顶时桌面/任务栏点击照常（点击穿透）、鼠标划过不挡；全屏独占程序起来时自动隐藏、退出自动回来；两个 WebView2 同时跑 CPU 无明显上涨（桌面那份停止画词）；两张截图（置顶前/后）+ 日志 `lyric: overlay on/off`。
+
+**回滚**：`lyric_topmost=0` 且不建窗口，等于没有这个功能。
+**旧版**：无（新需求，不在 v1 里）。
+
+---
+
+## 3. 里程碑与顺序（更新）
+
+| # | 模块 | 工期 | 依赖 | 一句话产出 | 回滚 |
+| --- | --- | --- | --- | --- | --- |
+| M30 | 歌词动画层置顶（按钮开关） | 1.5–2 天 | — | `LyricOverlay` 置顶覆盖层、点击穿透、单层画词、ini `lyric_topmost` | `lyric_topmost=0` |
+| M25 | 下发频率 + 播放条 | 1.5–2 天 | M22（`fps` 跟 `clock_hz`） | `clock_hz=30`、`music_tick_ms=250`、rAF 插值、`transform` | `clock_hz=25`、`music_tick_ms=1000` |
+| M22 | 音频分析 + 同频分发 | 2–3 天 | M21（已做） | `core/audio.mjs` + `audio_analysis` + `penguin-clock` 带音频 | `audio_reactive=0` / `--no-audio` |
+| M23 | 分析驱动自动风格（可选） | 1 天 | M22 M17 | BPM/能量挑默认模板与强度 | 纯增量 |
+| M24 | 提示词外置 + 重试 | 1 天 | M22（音频摘要可选） | `assets\prompts\lyric-animation.md`、性能预算、失败重试一次 | `llm_prompt=animation-v1` |
+| M29 | 情绪画像 + 两段式 | 2–3 天 | M24 M22 M17 | Pass 1 出画像进库、Pass 2 带画像写渲染器 | `llm_mood_pass=0` |
+| M20 | 预览图与维护（可选） | 1 天 | M18（已交付） | 沙盒截图缩略图、索引自愈 | 纯增量 |
+
+**剩余约 8–12 天**（M16.5、M19、M18、M26 已落地并验收；加上 M30 的 1.5–2 天；只做必做项 ≈ 7–10 天；M20/M23 可选）。
+
+**只开一条线时的顺序**（M16.5、M19、M18、M26 已完成）：**M30（歌词层置顶，用户点名要的下一个，动 `src/` 新文件 + 面板一处开关）→ M25（手感，改动小、体感明显）→ M22（音频，最重的一块）→ M23 → M24（提示词外置）→ M29（情绪，建立在 M24/M22 上）→ M20**。
+
+**当前进展（2026-11-18）**：**M30 首轮验收未过（47/59，12 条失败）**——E5 面板窗口定位失败连锁 E6/F1~F6，另有 B2/C7 两条真判据失败；另一线程的工程师正在返工排查，最终结论未定。**M25 准备完成、编码冻结**：实施方案 `docs/M25-plan.md` 已落盘入库，10 项设计决策定稿、M22 契约前置定形，验收骨架 `E:\tools\media-test\m25\` 就绪但未执行（详见 §2.7）。**顺序不变、不开并行线**：等 M30 返工通过验收、7 个文件一次 commit、工作区干净，M25 才按 C1→C2→C3 开工；M30 不入库，M25 不动手。M24 新增一条频率口径债务（`core/llm.mjs` L27「每 25 Hz」与实际 `clock_hz` 不符，见 §2.7 债务登记，M25 C3 commit 时同步进 HANDOFF.md）。另：**Magpie 连接实测档案已补进 §0.4**（网关 `http://127.0.0.1:3425/v1`、ini 配置键、模型 id 写法 `<provider>/<model>`、Essential 档并发约束、已知坑与只读自检命令）；当前部署仍直连 DeepSeek，切换步骤与「密钥不入库」纪律见该节。
+
+**互斥提醒**（同一时间只开一条动同一批文件的线）：`src/MainWindow.cs`（M22/M25/M29/M30）、`core/llm.mjs`（M24/M29）、`ui/app.js` + `ui/style.css`（M29）；M22 与 M25 都碰 `Music.cs`/`Sources.cs`，连着做一个人收尾。
+
+---
+
+## 4. 已经不需要再讨论的事
+
+- **§14 六个拍板项已按推荐值落地**：DPAPI 密钥；精确绑定优先、歌名只做兜底；无专属动画回内置（不自动烧 token）；视频编码不支持只报错不转码；场景只跳过不删条目；情绪两段式默认开（`llm_mood_pass=1`）。
+- **M27/M28 已完成**，README 的壁纸类型表已去场景、补了「视频编码支持哪些」。
+- **旧版 §13 的 "本机没有 E 盘" 已过时**：现在源码 `E:\deepseekworkspace\penguin-wall2`、部署 `E:\penguin-wall2`、测试资产 `E:\tools\media-test`（`m8/ini.mjs` 提供 `shieldIni()`/`shieldLlm()`）。
+- **代码风格约束照旧**：`build.cmd` 用 .NET Framework 的 `csc` 14.8，**只支持 C# 5**（不用 `$"…"`、`?.`、`out var`、元组、`using` 声明、`raw[6..]`；JSON 用 `System.Web.Script.Serialization`）。另外记住：`LlmConfig`/`SecretVault` 里有 `File` 属性，静态文件调用要写 `System.IO.File.*`。
+
+## 5. 每个模块的固定动作
+
+1. 写代码 → `node --test core/test/`（新增项必须先在单测里跑通）；
+2. `cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；
+3. 真程序验收（假接口 + 面板驱动 + 日志/截图断言），测试目录 `E:\tools\media-test\mNN`；
+4. 同步 `README.md`、`PLAN.md`（模块行 + 证据 + 回滚）、相关记忆文件；
+5. 单独 commit，`git status --short` 干净后再进下一个模块。
