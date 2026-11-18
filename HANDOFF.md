@@ -1,0 +1,359 @@
+# 企鹅壁纸 2 · 交接文档（HANDOFF）
+
+> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
+>
+> 读完想接着干，先看第 5 节（待办）。要跑起来，看第 6 节。
+
+---
+
+## 1. 项目目标与当前完成度
+
+### 1.1 这个项目是什么
+
+Windows 桌面动态壁纸（Wallpaper Engine 的轻量替代）：**一个真正的控制面板 + 一个只管渲染的内核**。
+
+- 面板是 WebView2 里的 HTML/CSS（React 之类的框架一个都没用，手写 DOM），承载库 / 播放列表 / 音乐 / 正在播放 / 动画库 / 设置六个视图。
+- 内核每块屏一个 `HwndSource`，`SetParent` 进 Explorer 的 `WorkerW`，画面在桌面**图标下面**。
+- 直接读本机 Wallpaper Engine 库（Steam 创意工坊 `431960` + 自建工程），图片 / 视频 / 网页壁纸能放，`.pkg` 场景只放预览。
+- 音乐中枢：Node 边车（`core/`）跑 LX 音源脚本取歌址 → 流代理 → `MediaPlayer` 出声；歌词解析成统一文档画到桌面和面板上；可以让大模型照着一首歌的歌词写一版歌词动画。
+
+当前版本号只是提交历史里的里程碑编号（M0 → M26），没有语义化版本。**发布包**是"把 `E:\penguin-wall2` 整个文件夹压一下"，没有安装包、没有自动更新。
+
+### 1.2 已经能用的（真机验过，有日志与截图）
+
+| 能力 | 状态 | 证据在哪 |
+| --- | --- | --- |
+| 挂桌面（Win11 26H1 新布局：WorkerW 是 Progman 的子窗口） | ✅ | `attach: new layout, WorkerW child of Progman = …`、`adopt: ok` |
+| 图片 / 视频 / 网页 / WE 工坊 / 自建工程 | ✅ | 库扫描日志、右侧实时预览 |
+| 视频两条解码路（Chromium → Media Foundation）+ 原因卡 | ✅ | `m28/run.mjs` 42/42 |
+| 参数系统（`wallpaper.json` → 面板旋钮 → 页面收值） | ✅ | 内置「参数演示 · 极光」壁纸 |
+| 播放列表（顺序 / 随机 / 间隔 / 面板关着也换） | ✅ | `playlist: rotating to …` |
+| 托盘 + 媒体键（独占，可关） | ✅ | m8 日志 |
+| LX 音源脚本（程序自己的 `lx\*.js`，沙箱 vm 里跑） | ✅ | `m10/run.mjs` 37/37 |
+| 音乐页：五平台搜索、播放、队列、歌单、喜欢、十份排行榜 | ✅ | `m16/player.mjs`、`m15/playlists.mjs` |
+| 桌面歌词 + 播放页整份歌词（点一句跳那句） | ✅ | `m11/lyrics-on.mjs` 10/10 |
+| 自定义歌词渲染器（`penguin.lyric/1`，改完存盘自动重读） | ✅ | m10、m17 |
+| 动画库（一首歌一份动画：绑定 / 默认 / 改名 / 移除 / 导入 / 整理） | ✅ | `m18/run.mjs` 82/82 |
+| AI 写一版动画（服务商 / 模型 / DPAPI 密钥 / Magpie 中转） | ✅ | `m14`、`m16b` 43/43、`m16.5` 43/43 |
+| AI 写的动画按歌入库（同名重写、同内容复用、非当前歌只入库） | ✅ | `m19/run.mjs` 49/49 |
+| 设置页重排（两行卡片的音源脚本、键值两列的预览、窄窗适配） | ✅ | `m26/run.mjs` 58/58 |
+
+**当前基线**：单测 `node --test core/test/` **38/38**；`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；上面那些 `E:/tools/media-test/mNN/run.mjs` **全部 ALL PASS**。
+
+### 1.3 半成品与已知缺口
+
+- **音频可视化没有实时频谱**：`MediaPlayer` 交不出 PCM（见第 3 节 D6）。目前只有两套替代：离线算好的频谱（示范壁纸「音频反应粒子」）和"只用词时间"的节拍层（M21）。
+- **WPF 解码的视频（mkv/avi/wmv）上还没有歌词**：透明覆盖层实验做通了（`PLAN.md` 的 M3b），但没接到播放链上。
+- **`.pkg` 场景壁纸**：只放作者随包的 `preview.gif/jpg`，不是真渲染。
+- **多屏只有一个策略**："所有屏幕同一张壁纸"，没有按屏分设、没有电池策略。
+- **验收脚本不在仓库里**：全部在开发机的 `E:/tools/media-test/mNN/`。**这是交接最大的风险**，见第 5 节第 0 项。
+- 场景（`.pkg`）之外还有一批未实现的规划项，见第 5 节。
+
+---
+
+## 2. 架构与关键文件说明
+
+### 2.1 进程与目录
+
+```
+penguin-wall.exe            ← 主进程（WPF，.NET Framework 4.8，C# 5 语法）
+ ├── 面板窗口（MainWindow）  ← WebView2 加载 ui/runtime-*.html（由 ui/index.html 复制而来）
+ ├── 每屏一个 Surface      ← HwndSource，SetParent 到 WorkerW，画面在图标下面
+ ├── 托盘（TrayIcon）+ 媒体键（Hotkeys，RegisterHotKey）
+ └── Node 边车（core/index.mjs）  ← 由 Core.cs 拉起，端口/token 写在 data\core.json
+      └── 每支 LX 音源脚本一个 vm 子上下文（lx.mjs + lx-host.mjs）
+```
+
+数据全部在**程序旁边**，不在 `%LOCALAPPDATA%`：
+
+```
+<exe>\penguin-wall.ini     设置（fps、暂停策略、窗口尺寸、当前壁纸、lyric_layer、lyrics、folders …）
+<exe>\data\core.db         边车的 node:sqlite（meta / track / playlist / playlist_track / lyric / saved_playlist / favorite / state 八张表）
+<exe>\data\core.json       边车连接信息（port / token / pid，每轮新 token）
+<exe>\data\llm.json        AI 服务商档案（**不含密钥**）
+<exe>\data\llm-keys.dat    密钥库（PWKEY1 + DPAPI 密文）
+<exe>\data\penguin-wall.ini.bak-*   旧 ini 迁移时的回滚备份（**里面可能含明文 llm_key**，别删、别打印）
+<exe>\lx\                  音源脚本（*.js 启用，*.js.off 停用，removed\ 是"已移除"）
+<exe>\lyric\               歌词动画（*.js）+ library.json 索引 + removed\
+<exe>\wallpapers\          内置壁纸
+```
+
+### 2.2 源码文件职责（`src/`，C# 5）
+
+| 文件 | 职责 | 改它之前要知道 |
+| --- | --- | --- |
+| `Program.cs` | 入口、单实例互斥（`Global\PenguinWall2.SingleInstance`）、命令行参数、截图/自测 | 截图类参数是测试的唯一入口，别删 |
+| `MainWindow.cs` | 面板窗口（WebView2 宿住）+ **全部 `cmd` 协议分发** + 状态推送 | 最大的一个文件（近 3000 行）；`SendState()` 是全量重推，面板靠它重渲染 |
+| `Engine.cs` | 每屏一块表面、库、播放列表、暂停策略、守夜定时器、当前壁纸 | `Start()` 里 `Options.File ?? Config.Get("current")` 决定开机放哪张 |
+| `Surface.cs` | 一块屏的渲染窗口（HwndSource）、页面要置顶时抬到图标之上 | 透明/置顶相关的坑都在这里 |
+| `DesktopHost.cs` | 找 WorkerW、SetParent、把失败原因翻译成人话 | Win11 26H1 的布局与旧版不同（见第 4 节 H1） |
+| `Sources.cs` | 图片 / 视频 / 网页 / 兜底渐变；注入给网页的鼠标 bridge 与参数通道 | 网页壁纸静音的硬约束在这里 |
+| `Pointer.cs` | 全局光标轮询 → 鼠标位置/按键送进页面 | 只有鼠标，没有键盘/滚轮 |
+| `Library.cs` | 扫目录、解析 `project.json`、找 Steam 工坊与工程 | 子文件夹没有 `project.json` 就扫不出来 |
+| `MediaProbe.cs` | ffprobe 读编码/分辨率/时长/容器，按 路径+大小+mtime 缓存 | 视频"能不能播"的判据 |
+| `Music.cs` | 单实例 `MediaPlayer`：出声与时钟真值 | 只认一个实例，换歌是换 `MediaPlayer.Source` |
+| `Lyrics.cs` | 选歌词渲染器、把视频/图片包成带歌词的临时页、占位歌词文档 | 渲染器按 mtime 重读 |
+| `LyricLibrary.cs` | 动画库：`library.json`、命名去重、按歌解析、绑定/默认/改名/移除/导入 | 头部注释 `// @penguin-layer name=…` 是身份 |
+| `LlmConfig.cs` | 服务商/模型/密钥档案、预设目录、旧 ini 迁移 | 迁移只在 `llm.json` **不存在**时发生 |
+| `SecretVault.cs` | `data\llm-keys.dat`（PWKEY1 + DPAPI） | 换个 Windows 账户/机器就解不开，面板会让人重填 |
+| `Core.cs` | Node 边车守护：拉起、1 Hz 探活、1→2→4→8→16→30 秒退避重启 | 壁纸被强杀时 node 靠 stdin EOF 自己退出 |
+| `LxScripts.cs` | 面板那套"文件操作即全部操作"（add / off / remove / list） | 只改文件，不碰边车数据库 |
+| `SongKey.cs` | 「同一首歌」归一化（换源守卫与动画库共用） | 改这里同时影响换源与按歌匹配 |
+| `Relocate.cs` | 检测"自己在低完整性目录里"，并找出应该运行的那一份部署副本 | 低完整性进程既 SetParent 不了、也起不了正常副本，只能告诉用户跑哪个 |
+| `Settings.cs` `Playlist.cs` `Properties.cs` `Thumbs.cs` `Icons.cs` `TrayIcon.cs` `Hotkeys.cs` `Interop.cs` `Log.cs` `Options.cs` | ini 读写与开机自启 / 轮换顺序 / `wallpaper.json` 旋钮 / 预览图 data URI / 运行时画图标 / 托盘 / `RegisterHotKey` / Win32+DWM / 日志 / 命令行参数 | 见 README 的文件表 |
+
+### 2.3 边车（`core/`，纯 ESM，**不需要 npm install**）
+
+`index.mjs`（启动/退出）→ `api.mjs`（HTTP 路由 + token 校验）→ 各功能模块：
+
+- `lx.mjs` + `lx-host.mjs`：读 `lx\*.js`，一支脚本一个 vm 子上下文（只给 lx API + 少量标准对象，**没有 require/process/fetch/fs**）。
+- `resolve.mjs`：DNS。先问系统，答案是 `0.0.0.0`/`::` 才去 `dns.alidns.com`（DoH，只换地址、SNI 不变），IPv4 优先。
+- `proxy.mjs`：给 `MediaPlayer` 的流代理（Range/206、UA/Referer、上游不认 Range 自己切片）。
+- `fallback.mjs`：MF 解不了的（ogg 等）用 ffmpeg 转 16-bit WAV，带缓存。
+- `lyric.mjs`：LRC / 增强 LRC / WebVTT / QQ 逐字 → 统一 `LyricDoc`（逐行源自动合成逐字）。
+- `lyric-api.mjs`：音源自己不给词时问平台接口（网易/QQ，免 key）。
+- `search.mjs` / `charts.mjs` / `playlists.mjs` / `store.mjs`：五平台搜索、十份榜单、歌单解析与入库、sqlite。
+- `llm.mjs`：拼提示词（歌词文档 + 参考渲染器全文 + 歌名 + 额外要求）、OpenAI 兼容 fetch、去围栏、语法检查；另有 `/v1/llm/models`、`/v1/llm/test`。
+- `test/`：`node --test` 的 38 项纯逻辑测试。
+
+### 2.4 面板（`ui/`）
+
+- `index.html`：标题栏 + 左导航 + 主区 `#content` + 右栏 `#side`（预览详情）。
+- `app.js`：单文件、ES5 风格（`var` + `function`），六个视图的渲染函数 + 事件委托（`data-view` / `data-card` / `data-cmd` / `data-lx` / `data-lyb` …）。**所有后端交互都是 `postMessage({cmd:…})`**。
+- `style.css`：深色主题；变量在 `:root`；`.app` 是三列栅格（88px / 1fr / 404px，窄窗 336px）。
+- `llm-models.js`：模型名过滤纯函数，面板与单测共用。
+
+**协议**：前端 → `{cmd:…}`，后端 → `{type:state|status|thumb|musicState|musicTick|musicSearch|…}`。完整清单见 `README.md` 的「面板 ↔ 内核协议」。
+
+### 2.5 测试资产（**不在仓库里**）
+
+```
+E:/tools/media-test/
+  m3b m4 m5 m5b m6 m6b m7 m8 m9 m10 m11 m12 m13 m14 m15 m16 m16.5 m16b m18 m19 m26 m28/
+  m17/                动画库与节拍层：m17-selftest.mjs（自检）、m17-app.mjs、m21.mjs、m27.mjs
+  release/            发布打包与下载页
+  每个 mNN 里：run.mjs（断言）+ *-drive.js（面板驱动）+ 日志 + 截图 + 必要的 fixture
+```
+
+套路写在 `README.md` 的验证表与 `PLAN.md` 的模块行里；**怎么用**见第 6.4 节。
+
+---
+
+## 3. 技术决策及原因
+
+> 格式：**决定** → 为什么 → 试过什么不行。
+
+**D1. 面板用 WebView2 + 手写 HTML，不用 WPF 控件、不上框架**
+WPF 画这种卡片墙太费事；WebView2 与 WE 用 CEF 是同一个思路。不上 React 是因为构建链要 npm + 打包，而这个项目刻意做到"**不需要 npm install**"（边车只用 node 内置模块）。
+
+**D2. C# 5 + 系统自带 `csc.exe`，不用 .NET SDK**
+开发机没有 .NET SDK，只有 `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`（14.8，C# 5）。所以：
+- **不能用** `$"…"` 插值、`?.`、`out var`、元组、自动属性初始化器、`async/await` 语法糖之外的新东西；JSON 用 `System.Web.Script.Serialization`。
+- 装 SDK 是可行的，但会引入"机器相关"的构建依赖；现状是"任何一台 Windows 都能编"。
+- 代价：字符串拼接到处是 `+`，别看着别扭就"顺手现代化"，那会直接编不过。
+
+**D3. 画面在图标**下面**：SetParent 进 WorkerW**
+这是"真桌面壁纸"的唯一稳妥做法。`Surface` 用 `HwndSource` 建窗口再 SetParent。**目录必须在普通位置**（低完整性会 SetParent 失败，见 H1）。低完整性进程也没法让外壳帮忙拉起正常副本（`ShellExecute`/`explorer.exe <path>` 都被 UIPI 拦且不报错，都实测过），所以 `bin\` 里那份只做一件事：弹窗告诉你该运行哪个文件。
+
+**D4. 网页壁纸永远静音，声音只能从 `Music.cs` 出**
+网页里一旦允许出声，多屏会叠、暂停策略对不上、和 `MediaPlayer` 抢设备。所以：**页面静音，`MediaPlayer` 单实例出声并当时钟真值**，页面通过 `penguin-clock` 对齐时间（`t = 位置 + offset`）。
+
+**D5. 音源脚本只在程序自己的 `lx\` 里，不读 LX 的 `user_api.json`**
+LX 的 `user_api.json` 是"脚本管理器"的产物，读它要兼容两种格式、还要处理用户改过的状态，且与 LX 同时运行时两边都占平台。M11 起**只认 `lx\*.js`**：一个脚本一个文件，停用 = 改名 `.js.off`，移除 = 挪进 `removed\`（**永不删文件**——脚本里常带卡密）。
+
+**D6. 没有实时频谱，因为 `MediaPlayer` 交不出 PCM**
+试过 `MediaPlayer` 的各种回调，拿不到 PCM；要真频谱只有 WASAPI 环回采集（另一条管线，未做）或离线分析。
+
+**D7. 视频有两条解码路，都失败才显示原因卡**
+本机 **Media Foundation 不解 VP9/AV1**，而 **WebView2(Chromium) 不解 mkv**。所以视频先交给页面（Chromium），失败再交系统解码器（WPF `MediaElement`），两条都不行就画一张"原因卡"写明 hresult / 缺解码器，**不能黑屏**。判断"这条能不能解"靠 `MediaProbe.cs` 的 ffprobe 结果。
+
+**D8. 流代理必须支持 Range**
+`MediaPlayer` 拖进度要 206；上游不认 Range 时自己切片（`proxy.mjs`）。没有这条，拖进度会卡死或重头放。
+
+**D9. DNS 只在自己的结果被污染时才走 DoH**
+星海那套 CDN 的域名在本机被 DNS 污染（系统解析给 `0.0.0.0`）。**不是整套走代理，而是"只换地址、SNI 不变"**：先问系统，只有答案是 `0.0.0.0`/`::` 才去 `dns.alidns.com`，并且 IPv4 优先（这台机器 IPv6 半残，走 IPv6 必超时）。
+
+**D10. 密钥进 DPAPI，ini 里只留非机密项**
+`llm_key` 迁进 `data\llm-keys.dat`（`PWKEY1` + DPAPI），ini 里的那一行删掉，迁之前把整个 ini 备份成 `data\penguin-wall.ini.bak-<时间>`。**备份里含明文 `llm_key`**——这是刻意的，用来回滚；但也意味着它**不能进 git、不能贴日志、不能打印**。
+
+**D11. 歌词动画"一首歌一份"，文件名就是歌名**
+M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引 `lyric\library.json`。优先级：绑定 > 歌名 > 默认 > 内置。AI 生成的也走同一条路（M19）：同内容复用、同一首歌重写自己那份、给别的歌写只入库不动桌面。
+
+**D12. 不做 `scene.json`（WE 场景的转换格式）**
+试过解析 WE 的场景（`.pkg`），那是着色器 + 粒子管线，重写成本远超收益。现在扫描时直接跳过并写一行日志（M27）。
+
+**D13. 测试用"真程序 + 真边车 + 截图"，不用单元测试冒充**
+面板/边车这类东西，单测只能测纯函数（38 项）。真正的验收是 `E:/tools/media-test/mNN/run.mjs`：起真 exe、用 `--eval-file` 注入驱动、看日志与截图。**代价是慢**（一套 1–4 分钟），所以只在提交前跑。
+
+---
+
+## 4. 踩过的坑与已知 bug
+
+### 4.1 环境坑（这台开发机）
+
+- **H1. 源码目录带 Low IL → SetParent 返回 5**。`E:\deepseekworkspace` 有 `Low Mandatory Level` 标签，在它下面编译/运行的 exe 也是 Low IL，而 explorer 是 Medium IL，UIPI 拒绝跨进程 SetParent（日志 `adopt: SetParent refused, err=5`）。**对策**：`build.cmd` 把产物部署到普通目录（默认 `E:\penguin-wall2`，可用 `PENGUIN_DEPLOY` 覆盖），**跑部署那份，不要跑 `bin\`**。
+- **H2. Win11 26H1 的桌面布局变了**：壁纸层是 **Progman 的子 WorkerW**，不是早年那个"兄弟 WorkerW"。找 0x052C 的老办法在这台机器上会让 WorkerW **越清越多**（每个 explorer 重启都多一层）。现在的做法见 `DesktopHost.cs`，日志有 `attach: new layout, WorkerW child of Progman = …`。
+- **H3. bash 是 Cygwin 精简 dash**：没有 `sleep`/`seq`/`which`；`rm -rf` 被策略拒（用 node 的 `fs.rmSync` 代替）；python heredoc 不可靠（改用 `write_file` 写 `.mjs` 再 `node` 跑）。
+- **H4. 换行符混着用**：`src/*.cs`、`core/api.mjs` 是 **CRLF**；`ui/*`、`README.md`、`PLAN.md`、`docs/*.md`、`src/LyricLibrary.cs` 是 **LF**。批量打补丁时先归一化再写回，否则 git diff 会变成整个文件。
+- **H5. 单实例互斥**：`Global\PenguinWall2.SingleInstance`。用户自己开着实例时，`build.cmd` 覆盖 exe 会 `DEPLOY FAILED`（`bin\` 仍然是好的），起第二个进程会被互斥挡住。**不要杀用户的进程**，让他托盘退出。
+
+### 4.2 构建与部署坑
+
+- **H6. 改 `ui/` 必须重新 `build.cmd`**：`ui/app.js` 等是 build 时**拷到部署目录**的，只改源码跑的还是旧面板。
+- **H7. `csc` 是 C# 5**：一句 `$"{x}"` 就让整个构建挂掉，错误信息还不在第一行。`out var`、`?.`、元组同理。
+- **H8. 部署偶尔 `DEPLOY FAILED` 但 `bin\` 是好的**：说明 exe 或某个 dll 被占用。日志里的 `BUILD OK` 才是编译成功的判据。
+
+### 4.3 运行时坑
+
+- **H9. 面板会自己重载一次**（整页 DOM 空约 1 秒，随后 bootstrap 再问一遍歌单/榜单）。所有面板驱动必须"等界面到位再断言"，不能靠固定延时。
+- **H10. 媒体键是独占的**：`RegisterHotKey` 一旦接管，网易云/Spotify 就拿不到播放键。所以做成了可关（ini `media_keys=0`）。
+- **H11. 退出 = 桌面恢复静态壁纸**：壁纸层是主进程的子窗口，进程一退就没了。所以"关面板"不等于"退出"（关面板 = 收进托盘）。
+- **H12. QQ 音源的取流被上游拦**：后端回 `upstream 403 人机验证`；LX 里 `music_url` 的 tx 行全是 kwplay 链接、改源表 0 行。**这是脚本后端的问题**，面板会把原话提示出来，并自动换源（只认同名的那首，见 H13）。
+- **H13. 换源只认"同一首歌"**：顺序播放时一首失败绝不能悄悄换成另一首。归一化（去空格标点、去掉"Live 版"之类）后必须完全一样，否则不放并提示"取不到地址"。
+
+### 4.4 测试坑（会浪费你一天的那些）
+
+- **H14. `--ui-shot` 拍完约 1.2 秒就 `Shutdown()`**：截图必须是驱动脚本的**最后一步**，之后的东西一律不执行。
+- **H15. `shieldLlm()` 收尾可能吃 EPERM**（程序刚退出、文件还被握着），表现为 `data\llm-keys.dat` 里只剩测试密钥——**用户的 key 被覆盖了**。恢复脚本：`E:/tools/media-test/m26/restore-llm-key.mjs`（走程序自己的 ini 迁移路，不打印密钥）。每跑一次带 `shieldLlm` 的用例前后都看一眼 `llm-keys.dat` 的字节数。
+- **H16. `data\penguin-wall.ini.bak-*` 会干扰 m16b**：那条断言读 `backupFiles[0]`，用户真机留下的**真密钥备份**排在前面就 FAIL。跑前把它挪出 `data\`，跑完放回（别删，那是回滚用的）。
+- **H17. 库目录要整体当 fixture**：`lyric\*.js` 与 `library.json*` 挪进 `mNN/fixture/` 再跑，否则老条目会抢戏（`Rebuild()` 按文件头重建绑定）。
+- **H18. 驱动脚本是独立 IIFE，helper 不共享**：漏一个 `until()` 就是 `ReferenceError`，现象只是"日志里少了 probe 行"，看起来像"面板没这个开关"。写完先确认 `wait/until/send/post` 都在自己文件里。
+- **H19. `data-lx-toggle` 的值是文件名**：停用/启用时在 `x.js` 与 `x.js.off` 之间变；列表还按"启用优先"重排。驱动里要用前缀选择器 `[data-lx-toggle^="名字"]`，别按位置点。
+
+### 4.5 已知未修复
+
+1. **WPF 解码的视频上没有歌词**（mkv/avi/wmv）——实验通了没接链。
+2. **本地视频没有 `preview.jpg` 时只能显示占位图**（选中后右侧仍能实时播放）。
+3. **网页壁纸拿不到键盘/滚轮/触控**，只有鼠标位置与三键。
+4. **多屏同一张壁纸**，没有按屏分设。
+5. **工坊只读**：不下载、不订阅。
+6. **场景 `.pkg` 只放预览**。
+7. **换音源时边车要重启 2–5 秒**，这段时间搜索/取址会短暂报"边车正在重启"。
+
+---
+
+## 5. 下一步待办清单
+
+> 顺序是"性价比 × 依赖"，不是用户催的程度。每项都写清"做到什么程度算完成"。
+> 前 6 项来自 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`（v2.5），第 0 项是这次交接新增的；第 1 项在规划里编号 **M30**（§2.10），也是本次交接新增。
+
+**0.（最高优先级，与功能无关）把验收脚本纳入仓库**
+现在 `E:/tools/media-test/mNN/` 是交接的最大单点风险：换台机器就全没了，而"这些脚本跑通"是目前唯一的验收标准。
+*完成标准*：仓库里出现 `tests/`（或 `media-test/`），至少包含 `m10 m14 m16b m18 m19 m26 m28` 的 `run.mjs` + 驱动 + 生成 fixture 的代码；`README` 里写清"先 `build.cmd`，再 `node tests/mNN/run.mjs`"；其中依赖本机绝对路径的（`E:/tools/ffmpeg`、`E:/penguin-wall2`）改成可配置。
+
+**1. M30 · 歌词动画层置顶（新增需求，按钮开关）** —— 规划 §2.10 与本文件 5.1 都有详细计划，两处一致。**用户明确要的下一件事。**
+
+**2. M25 · 下发频率 + 播放条**（1.5–2 天）
+`clock_hz` 默认 30、`music_tick_ms` 默认 250、面板进度条改 rAF 插值 + `transform: scaleX()`（不触发重排）。
+*完成标准*：10 秒内 `musicTick` ≈ 40 条；进度条与真实位置误差 < 50 ms；DevTools 一帧 < 2 ms；30/60 Hz 各跑一次；1 Hz 与 4 Hz+插值两张截图对比。回滚：`clock_hz=25`、`music_tick_ms=1000`。
+
+**3. M22 · 音频分析 + 同频分发**（2–3 天，最重的一块）
+`core/audio.mjs` + `audio_analysis` + `penguin-clock` 带音频（`ffmpeg` 分析或 WASAPI 环回，二选一，先做 ffmpeg 离线那路）。
+*完成标准*：同一份分析结果同时喂"桌面层"与"面板"；开关 `audio_reactive=0` / `--no-audio` 能整块关掉；对一首真歌跑出频段包络并与截图对齐。
+
+**4. M23 · 分析驱动自动风格（可选，1 天）**
+BPM/能量 → 挑默认模板与强度。纯增量。
+
+**5. M24 · 提示词外置 + 重试**（1 天）
+`assets\prompts\lyric-animation.md` 外置、性能预算、失败重试一次。
+*完成标准*：改 md 就改提示词（不改代码）；`llm_prompt=animation-v1` 回滚到内置。
+
+**6. M29 · 情绪画像 + 两段式生成**（2–3 天）
+Pass 1 出 `{label, valence, arousal, palette[], sections[], motifs[]}` 进 `library.json`；Pass 2 带画像写渲染器。
+*完成标准*：假模型断言 Pass 2 的 user message 含 `palette/sections/motifs/label`；悲/燃两首 fixture 的 `arousal` 差 > 0.4、色相差 > 60°；`llm_mood_pass=0` 可关。
+
+**7. M20 · 预览图与维护（可选，1 天）**
+沙盒截图缩略图（隐藏 WebView2 + 沙盒页截 PNG）、索引自愈。纯增量。
+
+### 5.1 「歌词动画层置顶」计划（本次新增）
+
+> 规划文件 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md` 已升到 **v2.5**，编号 **M30**（§2.10），内容与本小节一致；**那份规划不在仓库里**（跟 `E:/tools/media-test` 一样只在开发机上），所以这里留一份完整版，别只依赖它。
+
+**需求**：桌面上的歌词动画层可以**浮到所有窗口之上**（像歌词悬浮窗），并且这是**面板上的一个按钮/开关**，随时能开能关，重启后记得。
+
+**现状**：歌词层是壁纸页面的一部分（网页壁纸直接注入页面；视频/图片由 `Lyrics.cs` 包成同页的临时页），而壁纸窗口 `Surface` 被 SetParent 到 WorkerW → **永远在桌面图标下面**，任何窗口都能盖住它。
+
+**做法（建议，实现前先确认这两条）**：
+
+1. **新建一个置顶窗口**（`LyricOverlay.cs`）：`WindowStyle=None` + `AllowsTransparency=true` + `Topmost=true` + `ShowInTaskbar=false`，里面一个 WebView2 只承载歌词页；四边贴住屏幕工作区，每屏一个（先做"所有屏同一个"）。
+2. **点击穿透**：窗口加 `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`，否则它会挡住桌面图标点击和游戏鼠标。指针位置不需要转发给置顶层（歌词动画不依赖鼠标）。
+3. **时钟与文档复用现成的**：内核已经在推 `lyricDoc` 与 `musicTick`；置顶层按 `t = 位置 + offset` 自己插值（和桌面层、播放页同一套算法），**不要**再开一条时钟。
+4. **同一时刻只有一层在画词**：置顶层开着时，**桌面层停止画歌词**（避免两份 GPU 开销与视觉重影），关掉开关立刻交还给桌面层。这条是实现里最容易漏的点，也是性能上唯一的正解。
+5. **让路规则**：全屏独占程序在跑时（复用 `pauseFullscreen` 的检测）置顶层必须隐藏，否则会挡住游戏；面板自己在前台时，置顶层要么压在面板下面、要么临时隐藏（**二选一，实现时问用户**）。
+6. **开关落盘**：ini `lyric_topmost=1`，面板「设置 → 歌词」一颗开关（和「桌面歌词」那颗并列）+ 托盘菜单一项 + `--no-lyric-topmost` 临时关。这三处改的是同一个值。
+7. **说明文案**：置顶层是"悬浮在所有窗口上的歌词"，不跟随桌面、不参与壁纸切换、没有背景（透明）。
+
+**完成标准**：
+- 面板上那颗按钮点一下 → 歌词立刻浮到最上层（盖住浏览器也看得见），再点一下 → 回到桌面图标下面，期间桌面壁纸不重载、音乐不断；
+- 重启程序后状态保持（ini 记住了）；
+- 开着置顶时在任务栏/桌面上的点击**照常生效**（点击穿透），鼠标划过去不挡；
+- 全屏独占程序启动时置顶层自动隐藏、退出后自动回来；
+- 两个 WebView2 同时跑时 CPU 没有明显上涨（桌面上那份停止画词）；
+- 验收脚本：`E:/tools/media-test/m30/run.mjs`（真程序 + 两张截图：置顶前后各一张 + 日志里 `lyric: overlay on/off`），回归全部既有 mNN。
+
+**预计**：1.5–2 天（新窗口 + 穿透 + 单层切换 + 开关三处 + 验收）。回滚：`lyric_topmost=0` 且不建窗口，等于没有这个功能。
+
+---
+
+## 6. 本地运行指南
+
+### 6.1 依赖
+
+| 东西 | 要求 | 这台机器上是 |
+| --- | --- | --- |
+| Windows | 10/11 x64（本机 Win11 26H1） | ✅ |
+| .NET Framework | 4.8（只要 `csc.exe` + WPF 程序集，**不需要 SDK**） | ✅ `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319` |
+| WebView2 Runtime | 系统一般已带 | ✅ |
+| Node | **≥ 22.5**（边车用 `node:sqlite`） | `E:\nodejs\node.exe`（v26.13.0） |
+| ffmpeg/ffprobe | 视频探测与 ogg 转码 | `E:\tools\ffmpeg\bin\`（ini `ffmpeg_path` 可指） |
+| 普通目录 | **exe 必须在非低完整性目录** | `E:\penguin-wall2` |
+
+### 6.2 一次跑起来
+
+```bat
+git clone <gitee 上的私有仓库地址>   :: 仓库是 lzjisyyds/penguin-wall（私有）
+cd penguin-wall
+cmd //c build.cmd          :: 编到 bin\ 并部署到 %PENGUIN_DEPLOY%（默认 E:\penguin-wall2）
+E:\penguin-wall2\penguin-wall.exe
+```
+
+- 首次启动会自己建 `wallpapers\`、`penguin-wall.ini`、`data\`。
+- 找不到 node 时只会写一行日志（壁纸照常工作，音乐/歌词/AI 那几个功能不可用）；ini 里 `core_node=<node.exe 路径>` 指定，`--no-core` 或 `core_enabled=0` 整块关掉。
+- 关机/重启后想自动挂：面板「开机自动启动」（写 `HKCU\…\Run`，以 `--tray` 静默启动）。
+
+### 6.3 配置文件与开关
+
+`penguin-wall.ini`（在 exe 旁边）里常用的：`fps`、`pause_fullscreen`、`pause_maximized`、`window_width/height`、`current`、`folders`（分号分隔）、`lyrics`、`lyric_layer`、`lyric_library`、`media_keys`、`core_enabled`、`core_node`、`ffmpeg_path`。命令行参数见 `README.md` 的表格（截图/自测类参数是测试的唯一入口）。
+
+### 6.4 验证
+
+```bat
+:: 纯逻辑单测（38 项，秒级）
+node --test core/test/
+
+:: 端到端（真程序 + 真边车 + 截图），脚本在 E:/tools/media-test/
+node E:/tools/media-test/m26/run.mjs      :: 设置页与右侧预览
+node E:/tools/media-test/m10/run.mjs      :: 音源脚本 + 歌词渲染器
+node E:/tools/media-test/m28/run.mjs      :: 视频两条解码路
+```
+
+跑之前：`tasklist /FI "IMAGENAME eq penguin-wall.exe"` 确认没有实例在跑；`data\penguin-wall.ini.bak-*` 是否要先挪走（见 H16）；跑完确认 `lx\`、`lyric\`、`data\` 没有测试残留。
+
+### 6.5 发布
+
+`git push` 后打一个包（`E:/tools/media-test/release/` 里有脚本与下载页模板）：
+`bin\` 里的 `penguin-wall.exe` + dll + `ui\` + `core\` + `assets\` + `docs\` + `wallpapers\` + `README.md`。
+`data\`、`lx\`、`lyric\`、`penguin-wall.ini` **不打包**（用户自己的东西；`ini` 里可能有个人路径）。
+
+---
+
+## 7. 约束清单（请勿推翻）
+
+1. **C# 5 语法**，不要引入 SDK 依赖（D2）。
+2. **不需要 npm install**：边车只用 node 内置模块（`node:sqlite` 就是为此）。
+3. **数据全在 exe 旁边**，不写 `%LOCALAPPDATA%`。
+4. **不读 LX 的 `user_api.json`**，只认 `lx\*.js`。
+5. **永不删用户的文件**：停用是改名、移除是挪进 `removed\`。
+6. **不打印、不提交、不贴日志里任何密钥**；`data\penguin-wall.ini.bak-*` 里有明文 `llm_key`。
+7. **画面在图标下面**是产品语义，置顶只用于歌词覆盖层这种明确开关的东西。
+8. **每次只动一个模块、单独 commit、单独验收**（M0–M26 都是这么过来的）。验收证据要能被人复核：断言数 / 日志行 / 截图路径 / 单测数写进 commit 消息（也写进 `PLAN.md` 的模块行），提交前把相关 mNN 与 `node --test core/test/` 跑一遍，**没跑过的不要写成"已验证"**。
