@@ -238,35 +238,39 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 ## 5. 下一步待办清单
 
 > 顺序是"性价比 × 依赖"，不是用户催的程度。每项都写清"做到什么程度算完成"。
-> 前 6 项来自 `docs/upgrade-plan.md`（v2.6，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库），第 0 项是这次交接新增的；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付。
+> 功能项来自 `docs/upgrade-plan.md`（v2.8，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库）；第 0 项现有正式编号 **M32**（v2.8 §2.12，**已排入计划，位于最前**）；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付；**M31**（v2.8 §2.11）从候选转必做，插在 M25 前。
 
-**0.（最高优先级，与功能无关）把验收脚本纳入仓库**
+**0. M32 · 验收资产入库（止损，最高优先级，与功能无关；工期 0.5 天）—— 已排入计划，位于最前（`docs/upgrade-plan.md` v2.8 §2.12）**
 现在 `E:/tools/media-test/mNN/` 是交接的最大单点风险：换台机器就全没了，而"这些脚本跑通"是目前唯一的验收标准。
 *完成标准*：仓库里出现 `tests/`（或 `media-test/`），至少包含 `m10 m14 m16b m18 m19 m26 m28` 的 `run.mjs` + 驱动 + 生成 fixture 的代码；`README` 里写清"先 `build.cmd`，再 `node tests/mNN/run.mjs`"；其中依赖本机绝对路径的（`E:/tools/ffmpeg`、`E:/penguin-wall2`）改成可配置。
 
 **1. M30 · 歌词动画层置顶 —— ✅ 已交付（2026-11-19）**
-验收 `E:/tools/media-test/m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`），实现要点、spike 结论、截图与回归数字见 `PLAN.md` 的 M30 行；原计划保留在 5.1。**未验证四项（别写成已验证）**：① 真点开始菜单（E2b/E3b）② 锁屏让路 ③ 托盘菜单勾选态（验收跑 `--no-tray`）④ 多屏每屏一层（本机单屏）。回滚：`lyric_topmost=0` 且不建窗口 = 等于没有这个功能；`git revert` 单个提交。下一件事是 M25。
+验收 `E:/tools/media-test/m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`），实现要点、spike 结论、截图与回归数字见 `PLAN.md` 的 M30 行；原计划保留在 5.1。**未验证四项（别写成已验证）**：① 真点开始菜单（E2b/E3b）② 锁屏让路 ③ 托盘菜单勾选态（验收跑 `--no-tray`）④ 多屏每屏一层（本机单屏）。回滚：`lyric_topmost=0` 且不建窗口 = 等于没有这个功能；`git revert` 单个提交。接下来按顺序是 M32（验收资产入库）→ M31（Magpie 原生适配）→ M25。
 
-**2. M25 · 下发频率 + 播放条**（1.5–2 天）
+**2. M31 · Magpie 原生适配**（约 0.5–1 天粗估）
+预设 magpie 空 key 直接可用（不再绕 custom）、面板占位符端口纠正（8080 → 3425）、`llm_timeout` 默认值与超时重试策略定档。三条缺口的现状 / 为什么是产品缺陷 / 完成标准 / 回滚见 `docs/upgrade-plan.md` §2.11（v2.8 从候选转必做，已排定：M32 之后、M25 之前）。
+*完成标准*：选预设「Magpie 聚合中转」+ 本机网关地址（`http://127.0.0.1:3425/v1`）+ 空 key，生成与测试都直接通过（假接口单测 + 真程序 GUI 实跑，不能沿用边车直调结论）；占位符与实际默认端口一致（3425）或改中性示例并注明；超时默认重新定档并写明依据，超时是否触发换模型重试有明确决策与证据。回滚：`keyRequired:true` / `llm_timeout=180` / 原占位符。
+
+**3. M25 · 下发频率 + 播放条**（1.5–2 天）
 `clock_hz` 默认 30、`music_tick_ms` 默认 250、面板进度条改 rAF 插值 + `transform: scaleX()`（不触发重排）。
 *完成标准*：10 秒内 `musicTick` ≈ 40 条；进度条与真实位置误差 < 50 ms；DevTools 一帧 < 2 ms；30/60 Hz 各跑一次；1 Hz 与 4 Hz+插值两张截图对比。回滚：`clock_hz=25`、`music_tick_ms=1000`。
 
-**3. M22 · 音频分析 + 同频分发**（2–3 天，最重的一块）
+**4. M22 · 音频分析 + 同频分发**（2–3 天，最重的一块）
 `core/audio.mjs` + `audio_analysis` + `penguin-clock` 带音频（`ffmpeg` 分析或 WASAPI 环回，二选一，先做 ffmpeg 离线那路）。
 *完成标准*：同一份分析结果同时喂"桌面层"与"面板"；开关 `audio_reactive=0` / `--no-audio` 能整块关掉；对一首真歌跑出频段包络并与截图对齐。
 
-**4. M23 · 分析驱动自动风格（可选，1 天）**
+**5. M23 · 分析驱动自动风格（可选，1 天）**
 BPM/能量 → 挑默认模板与强度。纯增量。
 
-**5. M24 · 提示词外置 + 重试**（1 天）
+**6. M24 · 提示词外置 + 重试**（1 天）
 `assets\prompts\lyric-animation.md` 外置、性能预算、失败重试一次。
 *完成标准*：改 md 就改提示词（不改代码）；`llm_prompt=animation-v1` 回滚到内置。
 
-**6. M29 · 情绪画像 + 两段式生成**（2–3 天）
+**7. M29 · 情绪画像 + 两段式生成**（2–3 天）
 Pass 1 出 `{label, valence, arousal, palette[], sections[], motifs[]}` 进 `library.json`；Pass 2 带画像写渲染器。
 *完成标准*：假模型断言 Pass 2 的 user message 含 `palette/sections/motifs/label`；悲/燃两首 fixture 的 `arousal` 差 > 0.4、色相差 > 60°；`llm_mood_pass=0` 可关。
 
-**7. M20 · 预览图与维护（可选，1 天）**
+**8. M20 · 预览图与维护（可选，1 天）**
 沙盒截图缩略图（隐藏 WebView2 + 沙盒页截 PNG）、索引自愈。纯增量。
 
 ### 5.1 「歌词动画层置顶」计划（已交付，保留原计划）
