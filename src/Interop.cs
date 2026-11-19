@@ -36,6 +36,8 @@ namespace PenguinWall
         public const int WS_POPUP = unchecked((int)0x80000000);
         public const int WS_EX_NOACTIVATE = 0x08000000;
         public const int WS_EX_TOOLWINDOW = 0x00000080;
+        /// <summary>Click-through: the window never receives mouse input (M30 overlay).</summary>
+        public const int WS_EX_TRANSPARENT = 0x00000020;
         public const int WS_CAPTION = 0x00C00000;
         public const int WS_OVERLAPPEDWINDOW = 0x00CF0000;
 
@@ -154,7 +156,10 @@ namespace PenguinWall
         [DllImport("user32.dll")]
         public static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
 
-        [DllImport("shcore.dll")]
+        // shell32, NOT shcore: shcore has no such export, the marshaler threw
+        // EntryPointNotFoundException and NotificationState() silently returned -1,
+        // so fullscreen/lock-screen yielding never fired (M30 acceptance found this).
+        [DllImport("shell32.dll")]
         public static extern int SHQueryUserNotificationState(out int state);
 
         [DllImport("user32.dll")]

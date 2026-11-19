@@ -13,6 +13,7 @@ namespace PenguinWall
         private readonly WF.ToolStripMenuItem _next = new WF.ToolStripMenuItem("下一首");
         private readonly WF.ToolStripMenuItem _now = new WF.ToolStripMenuItem("还没有在放");
         private readonly WF.ToolStripMenuItem _pause;
+        private readonly WF.ToolStripMenuItem _lyricTop = new WF.ToolStripMenuItem("歌词置顶");
 
         public TrayIcon(Engine engine, MainWindow window, Action quit)
         {
@@ -51,6 +52,10 @@ namespace PenguinWall
             next.Click += delegate { engine.Next(); };
             menu.Items.Add(next);
 
+            _lyricTop.CheckOnClick = true;
+            _lyricTop.Click += delegate { window.ToggleLyricTopmost("tray"); };
+            menu.Items.Add(_lyricTop);
+
             menu.Items.Add(new WF.ToolStripSeparator());
 
             WF.ToolStripMenuItem folder = new WF.ToolStripMenuItem("打开壁纸文件夹");
@@ -80,10 +85,11 @@ namespace PenguinWall
                 string text = "企鹅壁纸 · " + state;
                 _icon.Text = text.Length > 63 ? text.Substring(0, 63) : text;
                 _pause.Text = engine.UserPaused ? "继续渲染" : "暂停渲染";
+                _lyricTop.Checked = engine.LyricTopmost;
             };
             Refresh();
 
-            Log.Write("tray: menu ready (打开控制面板 / 音乐 4 项 / 渲染 2 项 / 文件夹 / 退出)");
+            Log.Write("tray: menu ready (打开控制面板 / 音乐 4 项 / 渲染 3 项 / 文件夹 / 退出)");
         }
 
         /// <summary>Labels follow the player: now playing, play-or-pause, and the queue arrows.</summary>

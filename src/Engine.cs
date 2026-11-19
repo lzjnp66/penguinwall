@@ -36,6 +36,12 @@ namespace PenguinWall
         /// <summary>Knobs of the current wallpaper (wallpaper.json) and the values in force.</summary>
         private WallpaperProperties _properties = new WallpaperProperties();
         private Dictionary<string, object> _propValues = new Dictionary<string, object>();
+        /// <summary>M30: the topmost lyric layer, null while the switch is off.</summary>
+        private LyricOverlay _overlay;
+        /// <summary>The panel window is in the foreground: the overlay hides while it is.</summary>
+        private bool _panelActive;
+        /// <summary>True while the desktop layer hands its lyrics to the overlay (single layer).</summary>
+        private bool _desktopPaused;
 
         public Engine(Dispatcher dispatcher, Settings config, Options options)
         {
@@ -83,6 +89,8 @@ namespace PenguinWall
         private void OnMusicTick(double positionMs, bool playing, double durationMs)
         {
             foreach (Surface surface in _surfaces) surface.SetClock(positionMs, playing, durationMs);
+            // The overlay follows the SAME clock - no second timer, no extra /v1/lyric ask.
+            if (_overlay != null) _overlay.SetClock(positionMs, playing, durationMs);
         }
 
         public event Action Changed;          // library / selection / playlist changed
@@ -103,6 +111,10 @@ namespace PenguinWall
         private string _appliedLayer = "";
         /// <summary>命令行 --lyric-layer 钉住了渲染器：动画库不许抢。</summary>
         private bool _layerPinned;
+        /// <summary>M30: the topmost lyric layer is live (the panel/tray switch reads this).</summary>
+        public bool LyricTopmost { get { return _overlay != null; } }
+        /// <summary>The renderer both lyric layers use ("" = built-in).</summary>
+        public string AppliedLayer { get { return _appliedLayer; } }
         /// <summary>Set by Start() when the wallpaper saved in the ini was a Wallpaper Engine
         /// scene. Scenes are no longer scanned, so a playable one is picked instead and the panel
         /// explains the switch once (it clears this after showing the toast).</summary>
@@ -189,6 +201,17 @@ namespace PenguinWall
             {
                 UserPaused = true;
                 foreach (Surface s in _surfaces) s.Suspend("user");
+            }
+            // M30: the ini remembers the topmost switch; --no-lyric-topmost only silences
+            // this run and never writes the ini.
+            if (!Options.NoLyricTopmost && Config.GetBool("lyric_topmost", false))
+            {
+                Log.Write("lyric: overlay restored");
+                _overlay = new LyricOverlay();
+                if (_lyricDoc != null) _overlay.SetDoc(_lyricDoc);
+                RefreshOverlay();
+                SyncLyricDocToSurfaces();
+                RaiseStatus();
             }
             _housekeeping.Start();
             _cursor.Start();
@@ -441,11 +464,91 @@ namespace PenguinWall
                 if (source != null) source.Failed = OnSourceFailed;
                 surface.Load(source);
             }
-            // A page that was just created has no document yet: hand it what we already have.
-            if (_lyricDoc != null)
-                foreach (Surface surface in _surfaces) surface.SetLyric(_lyricDoc);
+            // A page that was just created has no document yet: hand it what we already have
+            // (or an empty one while the topmost overlay owns the lyrics).
+            SyncLyricDocToSurfaces();
             if (_properties.Any)
                 foreach (Surface surface in _surfaces) surface.SetProperties(_propValues);
+            // The overlay follows the same renderer as the desktop layer, so a song change
+            // (SelectLyricLayer -> ApplyAll) swaps it here too.
+            RefreshOverlay();
+        }
+
+        // ---------------------------------------------------------------- topmost lyric layer (M30)
+
+        /// <summary>
+        /// The panel/tray switch. Writes ini `lyric_topmost`, then builds or tears down the
+        /// overlay. The desktop pages are NOT rebuilt here - that would reload the wallpaper
+        /// and interrupt the music; they just receive an empty document instead.
+        /// </summary>
+        public void SetLyricTopmost(bool on)
+        {
+            Config.Set("lyric_topmost", on);
+            Config.Save();
+            if (on && _overlay == null)
+            {
+                Log.Write("lyric: overlay on");
+                _overlay = new LyricOverlay();
+                // A song may already be playing: seed the document so NavigationCompleted
+                // has something to hand the fresh page (the next ApplyLyricDoc would only
+                // come with the next song).
+                if (_lyricDoc != null) _overlay.SetDoc(_lyricDoc);
+            }
+            else if (!on && _overlay != null)
+            {
+                _overlay.Dispose();
+                _overlay = null;
+                Log.Write("lyric: overlay off");
+            }
+            RefreshOverlay();
+            SyncLyricDocToSurfaces();
+            Changed();
+            RaiseStatus();
+        }
+
+        /// <summary>The panel took or left the foreground; the overlay hides while it is there.</summary>
+        public void SetPanelActive(bool active)
+        {
+            if (_panelActive == active) return;
+            _panelActive = active;
+            RefreshOverlay();
+        }
+
+        /// <summary>
+        /// Keeps the overlay on the desktop layer's renderer and decides whether it may show:
+        /// never while the panel is in the foreground, never while rendering is suspended
+        /// (fullscreen game / lock screen - the same NotificationState the surfaces follow).
+        /// </summary>
+        private void RefreshOverlay()
+        {
+            if (_overlay == null) return;
+            _overlay.SetRenderer(Lyrics.Script(_appliedLayer));
+            bool visible = !_panelActive && !_suspended;
+            string why = _panelActive ? "panel active" : SuspendReason;
+            _overlay.SetVisible(visible, why);
+        }
+
+        /// <summary>
+        /// Only one layer paints lyrics at a time. While the overlay is live the desktop
+        /// surfaces get an empty document (the renderer clears its canvas) instead of a page
+        /// rebuild; the moment it is gone they receive the real document again.
+        /// </summary>
+        private void SyncLyricDocToSurfaces()
+        {
+            bool paused = _overlay != null;
+            if (paused != _desktopPaused)
+            {
+                _desktopPaused = paused;
+                Log.Write(paused ? "lyric: desktop layer paused (overlay on)" : "lyric: desktop layer resumed");
+            }
+            if (paused)
+            {
+                foreach (Surface surface in _surfaces) surface.SetLyric(EmptyLyric());
+            }
+            else if (_lyricDoc != null)
+            {
+                foreach (Surface surface in _surfaces) surface.SetLyric(_lyricDoc);
+            }
         }
 
         // ---------------------------------------------------------------- properties
@@ -577,7 +680,8 @@ namespace PenguinWall
 
             Log.Write("lyric: doc " + lines + " lines, " + words + " words, " + translated
                       + " translated, format=" + format);
-            foreach (Surface surface in _surfaces) surface.SetLyric(doc);
+            if (_overlay != null) _overlay.SetDoc(doc);
+            SyncLyricDocToSurfaces();
         }
 
         /// <summary>The document the pages are drawing right now (null until the first song).</summary>
@@ -923,6 +1027,9 @@ namespace PenguinWall
                 // 不写 "renderer ->"：那行表示"页面重建过"，关掉桌面歌词时什么都没重建。
                 Log.Write("lyric: renderer saved -> " + label + " (" + (why ?? "")
                           + ", desktop lyrics are off, nothing is rebuilt)");
+                // The topmost layer is independent of the desktop lyrics switch: it still
+                // has to follow the song's renderer even when no page is rebuilt (M30).
+                RefreshOverlay();
                 return;
             }
             Log.Write("lyric: renderer -> " + label + " (" + (why ?? "") + ")");
@@ -1047,6 +1154,8 @@ namespace PenguinWall
                         if (surface.Suspended) surface.Resume();
                     }
                 }
+                // The overlay yields to the same fullscreen / lock-screen conditions.
+                RefreshOverlay();
                 RaiseStatus();
             }
         }
@@ -1154,6 +1263,11 @@ namespace PenguinWall
             _thumbs.Stop();
             if (Core != null) Core.Dispose();
             if (Music != null) Music.Dispose();
+            if (_overlay != null)
+            {
+                _overlay.Dispose();
+                _overlay = null;
+            }
             CloseSurfaces();
             if (_host != IntPtr.Zero)
             {

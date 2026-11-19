@@ -136,6 +136,9 @@ namespace PenguinWall
                 InitializeWebView();
             };
             Closing += OnClosing;
+            // M30: the topmost lyric layer hides while the panel is in the foreground.
+            Activated += delegate { _engine.SetPanelActive(true); };
+            Deactivated += delegate { _engine.SetPanelActive(false); };
             SizeChanged += delegate { ScheduleSaveBounds(); };
             StateChanged += delegate { ScheduleSaveBounds(); };
 
@@ -172,6 +175,7 @@ namespace PenguinWall
             e.Cancel = true;
             SaveBounds();
             Hide();
+            _engine.SetPanelActive(false);
         }
 
         /// <summary>Remembers the panel size between runs - dragging resizes fire a lot of
@@ -688,6 +692,11 @@ namespace PenguinWall
                     Toast(_engine.LyricsEnabled
                         ? "桌面歌词：开（正在放的歌会马上补上歌词）"
                         : "桌面歌词：关（壁纸页面不再注入歌词层）", "info");
+                    break;
+
+                case "lyricTopmost":
+                    _engine.SetLyricTopmost(Bool(message, "value"));
+                    NotifyLyricTopmost();
                     break;
 
                 case "lyricRenderer":
@@ -2906,6 +2915,7 @@ namespace PenguinWall
                 ? _hotkeys.Enabled
                 : (!_options.NoMediaKeys && _engine.Config.GetBool("media_keys", true));
             settings["lyrics"] = _engine.LyricsEnabled;
+            settings["lyricTopmost"] = _engine.LyricTopmost;
             settings["lyric"] = LyricPayload();
 
             Dictionary<string, object> state = new Dictionary<string, object>();
@@ -3016,6 +3026,27 @@ namespace PenguinWall
             music.Toggle();
             Log.Write("music: " + origin + " " + (music.Playing ? "resume" : "pause"));
             SendMusicState();
+        }
+
+        /// <summary>The topmost lyric switch from the tray; the panel's setting goes through
+        /// the same Engine method, so all entries always agree.</summary>
+        public void ToggleLyricTopmost(string from)
+        {
+            bool on = !_engine.LyricTopmost;
+            Log.Write("ui: lyricTopmost " + from + " -> " + on);
+            _engine.SetLyricTopmost(on);
+            NotifyLyricTopmost();
+            SendState();
+            SendStatus();
+        }
+
+        /// <summary>Turning it on must say the layer hides while the panel is in front,
+        /// or the user clicks the switch and thinks nothing happened.</summary>
+        private void NotifyLyricTopmost()
+        {
+            Toast(_engine.LyricTopmost
+                ? "歌词置顶：开（悬浮在所有窗口之上；面板在前台时不显示，切到别的窗口才看得到）"
+                : "歌词置顶：关（歌词回到桌面壁纸层）", "info");
         }
 
         public void NextTrack(string origin)

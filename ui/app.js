@@ -31,7 +31,7 @@
     current: null,
     paused: false,
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
-    settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true,
+    settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true, lyricTopmost: false,
                 lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false,
                          ai: { base: "", model: "", keySet: false, hint: "", busy: false, status: "" } } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
@@ -703,6 +703,11 @@
       "</div>";
 
     html += '<div class="section">' + sectionHead("歌词", "叠在壁纸上的那一层。") +
+      '<div class="row"><div class="info"><b>歌词置顶</b><span>把歌词动画悬浮到所有窗口之上，像歌词悬浮窗。</span>' +
+        moreHtml("悬浮在所有窗口之上、背景透明、不跟随壁纸切换。面板在前台时不显示，切到别的窗口才看得到；" +
+          "全屏程序或锁屏时自动让路。开着时桌面壁纸层不再画词，关掉立刻交还。") +
+        "</div>" +
+      '<div class="ctl">' + switchHtml("setLyricTopmost", S.settings.lyricTopmost) + "</div></div>" +
       '<div class="row"><div class="info"><b>歌词渲染器</b><span>动画由一段 .js 决定，换完立刻生效。</span>' +
         moreHtml("内置的那份是淡入淡出的标准做法；想换效果就选一个自己的文件。" +
           "换完立刻重建表面重新注入，不用重启壁纸。") +
@@ -763,6 +768,8 @@
     if (autostart) autostart.onchange = function () { send({ cmd: "setting", key: "autostart", value: autostart.checked }); };
     var mediaKeys = $("setMediaKeys");
     if (mediaKeys) mediaKeys.onchange = function () { send({ cmd: "setting", key: "mediaKeys", value: mediaKeys.checked }); };
+    var lyricTopmost = $("setLyricTopmost");
+    if (lyricTopmost) lyricTopmost.onchange = function () { send({ cmd: "setting", key: "lyricTopmost", value: lyricTopmost.checked }); };
     var lyricRenderer = $("setLyricRenderer");
     if (lyricRenderer) {
       lyricRenderer.onchange = function () {
@@ -1404,6 +1411,14 @@
       "</div>" +
       '<span class="lb-sep"></span>' +
       '<div class="lb-group">' +
+        '<span class="lb-title">歌词置顶</span>' +
+        '<span class="lb-hint">' + (S.settings.lyricTopmost
+          ? "悬浮在所有窗口之上；面板在前台时不显示，切到别的窗口才看得到"
+          : "已关闭：歌词只在桌面壁纸层") + "</span>" +
+        switchHtml("setLyricTopmost", S.settings.lyricTopmost) +
+      "</div>" +
+      '<span class="lb-sep"></span>' +
+      '<div class="lb-group">' +
         '<span class="lb-title">AI 歌词动画</span>' +
         '<span class="lb-hint">' + esc(ai.busy
           ? "正在生成…（一般 20–90 秒）"
@@ -1557,6 +1572,12 @@
     if (lyricsSwitch) {
       lyricsSwitch.onchange = function () {
         send({ cmd: "setting", key: "lyrics", value: lyricsSwitch.checked });
+      };
+    }
+    var lyricTopmost = $("setLyricTopmost");
+    if (lyricTopmost) {
+      lyricTopmost.onchange = function () {
+        send({ cmd: "setting", key: "lyricTopmost", value: lyricTopmost.checked });
       };
     }
     bindBar();

@@ -1,6 +1,6 @@
-# 企鹅壁纸 2 · 升级规划 v2.5（2026-11-17 更新：M26 已交付；新增 M30 歌词动画层置顶。2026-11-18 补记：M25 准备定稿——实施方案入库、10 项决策拍板、M22 契约前置，编码冻结等 M30 入库；M30 首轮验收 47/59 未过、返工中。2026-11-18 再补记：计划全文移入仓库 `docs/upgrade-plan.md`（原仓库外路径留指针 stub），新增 §0.4 Magpie 连接实测档案）
+# 企鹅壁纸 2 · 升级规划 v2.6（2026-11-19 更新：**M30 歌词动画层置顶已交付**——验收 ALL PASS (58/58)，7 个产品文件 + 4 份文档一次 commit，M25 编码冻结解除；剩余顺序 M25 → M22 → M23 → M24 → M29 → M20。历史补记：2026-11-17 v2.5 M26 已交付、新增 M30；2026-11-18 M25 准备定稿——实施方案入库、10 项决策拍板、M22 契约前置；M30 首轮验收 47/59 未过、返工（已于 2026-11-19 通过）；计划全文移入仓库 `docs/upgrade-plan.md`（原仓库外路径留指针 stub），新增 §0.4 Magpie 连接实测档案）
 
-**基线**：commit `e2a6215`（M26 已完成）。源码 `E:\deepseekworkspace\penguin-wall2`，部署 `E:\penguin-wall2`，测试资产 `E:\tools\media-test`。当前单测 `node --test core/test/` **38/38**，`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`，动画库面板验收 `m18/run.mjs` **82/82**、设置页与右侧预览验收 `m26/run.mjs` **58/58**。
+**基线**：commit `39cdfed`（升级计划 v2.5 入库；M30 的 7 个产品文件随本次 `M30:` 提交入库）。源码 `E:\deepseekworkspace\penguin-wall2`，部署 `E:\penguin-wall2`，测试资产 `E:\tools\media-test`。当前单测 `node --test core/test/*.test.mjs` **38/38**，`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`，动画库面板验收 `m18/run.mjs` **82/82**、设置页与右侧预览验收 `m26/run.mjs` **58/58**、歌词层置顶验收 `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`）。
 
 **这份文档和旧版的区别**：旧版（同目录 `upgrade-plan-v1-archived.md`，89616 字节，2026-11-18 一并移入仓库）里已经做完的部分压成 §0.1 的一行表，不再占篇幅；**没做的按现在的代码重写**（旧版对已完成模块的描述已经不成立）；Magpie 已在 M16.5 落地、AI 按歌生成入库已在 M19 落地、面板动画库视图已在 M18 落地、设置页重排已在 M26 落地（都见 §0.1）。
 
@@ -24,6 +24,7 @@
 | M19 | AI 写的动画按歌入库：存成 `lyric\歌名.js`、同内容复用、重写自己那份、给别的歌写只入库不打断桌面、面板「重写这一份」 | `82f3a1d` | `m19/run.mjs` 49/49、单测 38/38、m14/m16b/m16.5 全绿 | `lyric_library=0` 回到时间戳文件；删 `library.json` 只是按文件头重扫 |
 | M18 | 面板「动画库」页：列表/搜索/详情、绑定与解绑、设默认与取消默认、改名（文件跟着改）、移除（进 `removed\`）、导入、整理索引、正在播放页那行「这首歌的动画」 | `1333817` | `m18/run.mjs` 82/82、单测 38/38、m19 49/49、m14/m16b/m16.5 全绿、m17 自检 ALL OK | 面板只是 `library*` 命令的调用方，删视图即回；数据格式没动 |
 | M26 | 设置页重排：音源脚本两行卡片、右侧预览 key-value、状态徽标、统一分区头与「?」、按钮/开关/焦点/窄窗 | `e2a6215` | `m26/run.mjs` 58/58（1360×860 与 1080×680 各一次真程序 + 截图）、单测 38/38、m10 37/37、m18 82/82、m19 49/49、m14/m16b/m16.5/m17/m28 全绿 | `git revert` 这一个提交：只动三份前端文件的渲染与样式，命令与数据格式没变 |
+| M30 | 歌词动画层置顶：`LyricOverlay` 透明分层窗口 + `WebView2CompositionControl`、点击穿透（`WS_EX_TRANSPARENT`）、全屏/面板让路、单层画词（桌面层收空文档）、面板/托盘/`--no-lyric-topmost` 三处入口、ini `lyric_topmost` | 本次 `M30:` 提交（7 个产品文件 + 4 份文档，短哈希见 `git log`） | `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`；E2 真敲 384/384 uniq=48、E3 真双击 UIA 选区含点击 y、F2/F3/F4 全屏让路音乐不断）、单测 38/38、m10 37/37、m18 82/82、m19 49/49、m26 58/58、m28 42/42；**未验证四项**：真点开始菜单（E2b/E3b）、锁屏让路、托盘勾选态（`--no-tray`）、多屏每屏一层（本机单屏） | `lyric_topmost=0` 且不建窗口 = 等于没有这个功能；`git revert` 单个提交 |
 
 ### 0.2 还没做的，以及现在代码里的真实状态
 
@@ -34,7 +35,6 @@
 | 没有分析驱动的自动风格 | 没专属动画就回内置 | BPM/能量 → 挑默认模板与强度 | **M23**（可选） |
 | 提示词写死在边车里 | `core/llm.mjs` 的 `SYSTEM` 是 10 条散文规则；`buildMessages()` 只喂歌词文档 + 参考渲染器 + hint；`checkScript()` 只查语法与 4 个契约标记 | 外置成带版本的 `assets\prompts\lyric-animation.md`、音频摘要、性能预算、语法/契约失败自动重试一次、`llm_prompt` 切版本 | **M24** |
 | 下发频率 1 Hz，播放条整秒跳 | `Music.cs` 的定时器 1 s 一次 `musicTick`；`updateProgress()` 直接按百分比摆 | `clock_hz` 默认 30、`music_tick_ms` 默认 250、面板 rAF 插值、进度条改 `transform` | **M25** |
-| 歌词被窗口盖住 | 歌词层是壁纸页面的一部分（`SetParent` 到 WorkerW），**永远在桌面图标下面**，开个浏览器就看不见了 | 置顶覆盖层窗口（Topmost + 点击穿透）＋面板一颗开关＋全屏让路 | **M30** |
 | 头像/风格不贴歌 | 单段生成，提示词里没有情绪、没有段落 | 情绪画像（Pass 1）+ 两段式（Pass 2），画像进 `library.json`、可手改 | **M29** |
 
 ### 0.3 可以直接复用的东西（别再重造）
@@ -179,13 +179,13 @@ curl http://127.0.0.1:3425/v1/models  :: 本机回环模型列表，无需 key
 **验收**：假模型断言提示词含音频字段说明/降级/性能预算；一次语法错触发重试并最终落盘；`llm_prompt=animation-v1` 回内置；日志无 key。
 **旧版**：v1 §6.1（行 617–636）。
 
-### 2.7 M25 · 下发频率 + 播放条（1.5–2 天）—— 准备完成、编码冻结（2026-11-18）
+### 2.7 M25 · 下发频率 + 播放条（1.5–2 天）—— 准备完成；编码冻结已解除（2026-11-19，M30 已入库）
 
 `clock_hz` 默认 30（`Music.cs` 定时器 = `1000/clock_hz`）、`music_tick_ms` 默认 250、面板 `updateProgress()` 改 rAF 插值 + 进度条用 `transform: scaleX()`（不触发重排）；拖动/暂停/换歌不出现回跳。
 **验收**：10 s 内 `musicTick` ≈ 40；进度条与真实位置误差 < 50 ms；DevTools 一帧 < 2 ms；30/60 Hz 各跑一次；截图对比 1 Hz 与 4 Hz+插值。
 **旧版**：v1 §6.2（行 637–653）。
 
-**本轮进展（2026-11-18）：M25 已进入「准备完成、编码冻结」状态，等 M30 入库后才开工。**
+**本轮进展（2026-11-19）：M30 已入库（验收 ALL PASS 58/58），M25 编码冻结解除，可在干净基线上按 C1→C2→C3 开工。**（2026-11-18 定稿的准备内容原样有效，如下。）
 
 - **实施方案已落盘并入库**：仓库 `docs/M25-plan.md`——函数/行号级现状盘点、逐文件改动清单、与 M30 未提交改动的重叠矩阵与衔接顺序、`fps`/`clock_hz`/`music_tick_ms` 三键契约（渲染帧率/时钟消息频率/面板推送间隔，互不混用）、M22 接口形状预留、commit 划分（C1/C2/C3）、回归风险与纪律清单。文中行号以当前工作区（含 M30 未提交改动）为准，M30 commit 后按函数名重新定位。
 - **10 项设计决策已定稿**（2026-11-18，李先生授权 Alma 拍板；逐条理由见方案 §8）：
@@ -202,8 +202,8 @@ curl http://127.0.0.1:3425/v1/models  :: 本机回环模型列表，无需 key
 - **M22 契约已前置定形**（M25 只定形状、不实现；方案 §4）：`penguin-clock` 加 `clockHz` 字段；M22 预留可选字段 `bands/energy/beat/audioIndex/audioPending`；边车 `POST /v1/audio/analyse {…,fps}`（`fps` = 内核请求时的 `ClockHz`，不再写死 25）、`GET /v1/audio/analysis` 回 `fps`；**缓存行 `audio_analysis.fps` 与当前 `clock_hz` 不符即作废重析**（默认 25→30，M22 落地时旧缓存自然失效、无迁移）；**`penguin.lyric/1` 契约不升版本**，新字段都是可选加字段，老渲染器忽略即可。
 - **验收脚本骨架已就绪、未执行**：`E:\tools\media-test\m25\run.mjs` 与 `E:\tools\media-test\m25\m25-drive.js`（**按 M30 惯例留在仓库外**，不进仓库；仅 `node --check` 语法解析过，连 `--dry` 都没跑）。正式执行安排在 M25 C2 落地、build.cmd 部署之后。
 - **M24 债务登记**：`core/llm.mjs` L27 的 SYSTEM 提示词硬编码「内核每 25 Hz」，与 M25 后的实际 `clock_hz`（默认 30，可配 25/50/60）不符；失真窗口横跨 **M25→M22→M23**，直到 M24 外置模板用 `{{clockHz}}` 注入实际值才消除。归 **M24** 修（llm.mjs 是 M24/M29 互斥文件，M25 不伸手），且 **M25 的 C3 commit 时必须同步写进 `HANDOFF.md` 的 M24 条目**，别让它跨模块丢失。
-- **M30 首轮验收（如实记录）**：`E:\tools\media-test\m30\acceptance-run.log` 尾部 **`12 FAILURE(S) (47/59)`**——大头是 E5「找到面板窗口（标题「企鹅壁纸」）」定位失败，连锁 E6 / F1~F6；另有 B2（置顶关时歌词仍可见）、C7（重启后歌词仍浮在记事本上）两条真判据失败。**另一线程的工程师正在排查返工，最终结论未定**（此处既不定论 M30 已损坏，也不定论已修复）。
-- **开工前置条件（顺序不可换）**：M30 返工通过验收 → **7 个文件一次 commit**（6 个跟踪文件改动 + 新文件 `src/LyricOverlay.cs`）→ `git status --short` 干净 → M25 才在干净基线上按 **C1→C2→C3** 开工。M30 若继续返工，M25 继续等（`MainWindow.cs`/`app.js` 互斥），**不开并行线**。
+- **M30 验收（如实记录，含首轮）**：首轮 `E:\tools\media-test\m30\acceptance-run.log` 尾部 **`12 FAILURE(S) (47/59)`**——大头是 E5「找到面板窗口（标题「企鹅壁纸」）」定位失败，连锁 E6 / F1~F6；另有 B2（置顶关时歌词仍可见）、C7（重启后歌词仍浮在记事本上）两条真判据失败。**返工后于 2026-11-19 通过：`m30/run.mjs` ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`）；过程中修的两个真问题（`_shown` 初值早退、Win11 26H2 开始菜单并入 `SearchHost` 的断言假阴性）见 `PLAN.md` M30 行与 `HANDOFF.md` H20/H21；真点开始菜单（E2b/E3b）、锁屏让路、托盘勾选态、多屏每屏一层四项**未验证**。
+- **开工前置条件（2026-11-19 已全部满足）**：M30 返工通过验收 ✅ → **7 个文件一次 commit**（6 个跟踪文件改动 + 新文件 `src/LyricOverlay.cs`，随本次 `M30:` 提交）✅ → 工作区干净 ✅ → M25 在干净基线上按 **C1→C2→C3** 开工。仍**不开并行线**（`MainWindow.cs`/`app.js` 互斥）。
 
 ### 2.8 M26 · 设置页 UI 重排 —— ✅ 已交付（`e2a6215`，2026-11-17）
 
@@ -219,7 +219,9 @@ Pass 1（`core/mood.mjs`）出 `{label, valence, arousal, palette[], sections[{n
 **回滚**：`llm_mood_pass=0`、`llm_prompt=animation-v1`；`mood` 只是条目字段，删掉不影响播放。
 **旧版**：v1 §6.6（行 712–776）。
 
-### 2.10 M30 · 歌词动画层置顶（1.5–2 天，新增）
+### 2.10 M30 · 歌词动画层置顶 —— ✅ 已交付（2026-11-19，验收 ALL PASS 58/58）
+
+**交付了什么**：新 `src/LyricOverlay.cs`（每屏一个 `AllowsTransparency=true` + `Topmost` 分层窗口，承载 `WebView2CompositionControl`，`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` 点击穿透，实测 `lyric: overlay styles=0x080800A8`）；`Engine.SetLyricTopmost` 写 ini `lyric_topmost`、建/拆覆盖层不重建桌面页面；让路 = 面板前台（`Activated/Deactivated`）+ 全屏/锁屏（与 Surface 同一套 NotificationState，顺带修了 `SHQueryUserNotificationState` DllImport 错指 shcore 的老 bug）；单层画词 = 桌面 surface 收空文档（`lyric: desktop layer paused/resumed`）；时钟/文档/渲染器与桌面层同一份；面板设置页 + 音乐页横条 + 托盘勾选 + `--no-lyric-topmost` 三处入口同一个值。**spike 结论**（`m30/spike/`）：composition 与普通 windowed 控件都能真透出别的窗口（下层纯色 (255,0,170) 铺满、黑 0.000%），`DwmExtendFrameIntoClientArea(-1)` 40.87% 黑块排除，选 composition。验收 `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`），证据数字、截图、回归与**未验证四项**（真点开始菜单 E2b/E3b、锁屏让路、托盘勾选态、多屏每屏一层）见 `PLAN.md` M30 行。以下保留原计划。
 
 **要什么**：桌面上的歌词动画能**浮到所有窗口之上**（像歌词悬浮窗），开关就在面板上，点一下开、再点一下关，重启记得。`ini lyric_topmost=1`。
 
@@ -245,7 +247,6 @@ Pass 1（`core/mood.mjs`）出 `{label, valence, arousal, palette[], sections[{n
 
 | # | 模块 | 工期 | 依赖 | 一句话产出 | 回滚 |
 | --- | --- | --- | --- | --- | --- |
-| M30 | 歌词动画层置顶（按钮开关） | 1.5–2 天 | — | `LyricOverlay` 置顶覆盖层、点击穿透、单层画词、ini `lyric_topmost` | `lyric_topmost=0` |
 | M25 | 下发频率 + 播放条 | 1.5–2 天 | M22（`fps` 跟 `clock_hz`） | `clock_hz=30`、`music_tick_ms=250`、rAF 插值、`transform` | `clock_hz=25`、`music_tick_ms=1000` |
 | M22 | 音频分析 + 同频分发 | 2–3 天 | M21（已做） | `core/audio.mjs` + `audio_analysis` + `penguin-clock` 带音频 | `audio_reactive=0` / `--no-audio` |
 | M23 | 分析驱动自动风格（可选） | 1 天 | M22 M17 | BPM/能量挑默认模板与强度 | 纯增量 |
@@ -253,13 +254,13 @@ Pass 1（`core/mood.mjs`）出 `{label, valence, arousal, palette[], sections[{n
 | M29 | 情绪画像 + 两段式 | 2–3 天 | M24 M22 M17 | Pass 1 出画像进库、Pass 2 带画像写渲染器 | `llm_mood_pass=0` |
 | M20 | 预览图与维护（可选） | 1 天 | M18（已交付） | 沙盒截图缩略图、索引自愈 | 纯增量 |
 
-**剩余约 8–12 天**（M16.5、M19、M18、M26 已落地并验收；加上 M30 的 1.5–2 天；只做必做项 ≈ 7–10 天；M20/M23 可选）。
+**剩余约 8.5–11 天**（M16.5、M19、M18、M26、M30 已落地并验收；只做必做项 M25+M22+M24+M29 ≈ **6.5–9 天**；M20/M23 可选、各 1 天）。
 
-**只开一条线时的顺序**（M16.5、M19、M18、M26 已完成）：**M30（歌词层置顶，用户点名要的下一个，动 `src/` 新文件 + 面板一处开关）→ M25（手感，改动小、体感明显）→ M22（音频，最重的一块）→ M23 → M24（提示词外置）→ M29（情绪，建立在 M24/M22 上）→ M20**。
+**只开一条线时的顺序**（M16.5、M19、M18、M26、M30 已完成）：**M25（手感，改动小、体感明显）→ M22（音频，最重的一块）→ M23 → M24（提示词外置）→ M29（情绪，建立在 M24/M22 上）→ M20**。
 
-**当前进展（2026-11-18）**：**M30 首轮验收未过（47/59，12 条失败）**——E5 面板窗口定位失败连锁 E6/F1~F6，另有 B2/C7 两条真判据失败；另一线程的工程师正在返工排查，最终结论未定。**M25 准备完成、编码冻结**：实施方案 `docs/M25-plan.md` 已落盘入库，10 项设计决策定稿、M22 契约前置定形，验收骨架 `E:\tools\media-test\m25\` 就绪但未执行（详见 §2.7）。**顺序不变、不开并行线**：等 M30 返工通过验收、7 个文件一次 commit、工作区干净，M25 才按 C1→C2→C3 开工；M30 不入库，M25 不动手。M24 新增一条频率口径债务（`core/llm.mjs` L27「每 25 Hz」与实际 `clock_hz` 不符，见 §2.7 债务登记，M25 C3 commit 时同步进 HANDOFF.md）。另：**Magpie 连接实测档案已补进 §0.4**（网关 `http://127.0.0.1:3425/v1`、ini 配置键、模型 id 写法 `<provider>/<model>`、Essential 档并发约束、已知坑与只读自检命令）；当前部署仍直连 DeepSeek，切换步骤与「密钥不入库」纪律见该节。
+**当前进展（2026-11-19）**：**M30 已交付**——返工后验收 `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`；首轮 47/59 的经过见 §2.7），7 个产品文件 + 4 份文档一次 commit；未验证四项（真点开始菜单 E2b/E3b、锁屏让路、托盘勾选态、多屏每屏一层）如实记在 `PLAN.md` M30 行。**M25 编码冻结解除**：实施方案 `docs/M25-plan.md` 已落盘入库，10 项设计决策定稿、M22 契约前置定形，验收骨架 `E:\tools\media-test\m25\` 就绪但未执行（详见 §2.7）；在干净基线上按 C1→C2→C3 开工，**不开并行线**。M24 有一条频率口径债务（`core/llm.mjs` L27「每 25 Hz」与实际 `clock_hz` 不符，见 §2.7 债务登记，M25 C3 commit 时同步进 HANDOFF.md）。另：**Magpie 连接实测档案在 §0.4**（网关 `http://127.0.0.1:3425/v1`、ini 配置键、模型 id 写法 `<provider>/<model>`、Essential 档并发约束、已知坑与只读自检命令）；当前部署仍直连 DeepSeek，切换步骤与「密钥不入库」纪律见该节。
 
-**互斥提醒**（同一时间只开一条动同一批文件的线）：`src/MainWindow.cs`（M22/M25/M29/M30）、`core/llm.mjs`（M24/M29）、`ui/app.js` + `ui/style.css`（M29）；M22 与 M25 都碰 `Music.cs`/`Sources.cs`，连着做一个人收尾。
+**互斥提醒**（同一时间只开一条动同一批文件的线）：`src/MainWindow.cs`（M22/M25/M29）、`core/llm.mjs`（M24/M29）、`ui/app.js` + `ui/style.css`（M29）；M22 与 M25 都碰 `Music.cs`/`Sources.cs`，连着做一个人收尾。
 
 ---
 

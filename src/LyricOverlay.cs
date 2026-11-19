@@ -1,0 +1,325 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using WF = System.Windows.Forms;
+
+namespace PenguinWall
+{
+    /// <summary>
+    /// M30: the lyric layer lifted above every window. One layered WPF window per screen
+    /// (AllowsTransparency + Topmost), each hosting a WebView2CompositionControl. The M30
+    /// spike proved this is the combination that shows OTHER windows through the transparent
+    /// pixels: the composition control draws into the WPF visual tree with no child HWND
+    /// (a windowed WebView2 is a child HWND and ignores the layered alpha, and
+    /// DwmExtendFrameIntoClientArea went 40% black). All screens share one layer for now.
+    ///
+    /// The page is an empty transparent document with the SAME renderer the desktop layer
+    /// uses (Lyrics.Script), inlined into one NavigateToString - never
+    /// AddScriptToExecuteOnDocumentCreatedAsync, which would stack a second renderer on
+    /// every song change and paint two canvases over each other. Clock and document arrive
+    /// over the existing penguin-clock / penguin-lyric messages; the renderer builds its own
+    /// canvas and connects itself, so no bridge is needed here.
+    /// </summary>
+    internal sealed class LyricOverlay : IDisposable
+    {
+        private readonly List<LyricOverlayWindow> _windows = new List<LyricOverlayWindow>();
+        // The constructor Show()s every window once so Loaded can fire (WebView2 warms up
+        // even while the panel is in front). That physical show is NOT an engine decision:
+        // _shown only tracks SetVisible's last verdict, and the first verdict must always
+        // apply - otherwise an overlay created while the panel is away early-returns on
+        // visible == _shown and never logs "overlay shown" (M30 B5).
+        private bool _shown;
+        private bool _decided;
+        private bool _disposed;
+
+        public LyricOverlay()
+        {
+            try
+            {
+                foreach (WF.Screen screen in WF.Screen.AllScreens)
+                {
+                    LyricOverlayWindow window = new LyricOverlayWindow(screen);
+                    _windows.Add(window);
+                    // Show once so SourceInitialized (styles) and Loaded (WebView2) run even
+                    // while the panel is in front; SetVisible hides it again right after.
+                    window.Show();
+                }
+            }
+            catch (Exception)
+            {
+                // Never leave half of the screens covered by windows we cannot manage.
+                foreach (LyricOverlayWindow window in _windows) window.Dispose();
+                _windows.Clear();
+                throw;
+            }
+        }
+
+        /// <summary>Same renderer text as the desktop layer; unchanged text does nothing.</summary>
+        public void SetRenderer(string script)
+        {
+            foreach (LyricOverlayWindow window in _windows) window.SetRenderer(script);
+        }
+
+        public void SetDoc(Dictionary<string, object> doc)
+        {
+            foreach (LyricOverlayWindow window in _windows) window.SetDoc(doc);
+        }
+
+        /// <summary>Called from the engine's existing music tick - no second clock.</summary>
+        public void SetClock(double positionMs, bool playing, double durationMs)
+        {
+            foreach (LyricOverlayWindow window in _windows) window.SetClock(positionMs, playing, durationMs);
+        }
+
+        /// <summary>Hide()/Show(), never opacity: a hidden overlay must not keep painting.</summary>
+        public void SetVisible(bool visible, string why)
+        {
+            if (_disposed || (_decided && visible == _shown)) return;
+            _decided = true;
+            _shown = visible;
+            foreach (LyricOverlayWindow window in _windows) window.SetShown(visible);
+            Log.Write(visible ? "lyric: overlay shown" : "lyric: overlay hidden (" + why + ")");
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            foreach (LyricOverlayWindow window in _windows) window.Dispose();
+            _windows.Clear();
+        }
+    }
+
+    /// <summary>One screen's overlay window. Everything runs on the WPF dispatcher thread.</summary>
+    internal sealed class LyricOverlayWindow : Window
+    {
+        private readonly WF.Screen _screen;
+        private readonly WebView2CompositionControl _view;
+        private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
+
+        private string _renderer;       // the text the current page was built from
+        private bool _initialising;
+        private bool _ready;            // CoreWebView2 is up
+        private bool _pageReady;        // a navigation finished: the renderer is listening
+        private bool _shown = true;
+        private Dictionary<string, object> _doc;
+        private double _positionMs;
+        private bool _playing;
+        private double _durationMs;
+
+        public LyricOverlayWindow(WF.Screen screen)
+        {
+            _screen = screen;
+            Title = "PenguinWallLyricOverlay";
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+
+            _view = new WebView2CompositionControl();
+            _view.DefaultBackgroundColor = System.Drawing.Color.Transparent;
+            Grid root = new Grid();
+            root.Children.Add(_view);
+            Content = root;
+
+            SourceInitialized += OnSourceInitialized;
+            // Hide()/Show() can raise Loaded again; Initialise guards itself.
+            Loaded += delegate { Initialise(); };
+        }
+
+        private void OnSourceInitialized(object sender, EventArgs e)
+        {
+            // WPF's Left/Top/Width/Height are DIPs while Screen.Bounds is pixels (this machine
+            // runs at 125%): handing pixels to WPF directly would misplace the window.
+            HwndSource source = PresentationSource.FromVisual(this) as HwndSource;
+            double sx = source != null && source.CompositionTarget != null
+                ? source.CompositionTarget.TransformToDevice.M11 : 1.0;
+            double sy = source != null && source.CompositionTarget != null
+                ? source.CompositionTarget.TransformToDevice.M22 : 1.0;
+            if (sx <= 0) sx = 1.0;
+            if (sy <= 0) sy = 1.0;
+            System.Drawing.Rectangle b = _screen.Bounds;
+            Left = b.X / sx;
+            Top = b.Y / sy;
+            Width = b.Width / sx;
+            Height = b.Height / sy;
+
+            // Click-through: the overlay must never eat a click meant for the window below.
+            // Native.SetWindowLong is the 32-bit flavour (Interop.cs has no SetWindowLongPtr);
+            // that is safe here because WS_EX_TRANSPARENT / NOACTIVATE / TOOLWINDOW all live
+            // in the low 32 bits of GWL_EXSTYLE - no pointer-sized value is involved.
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            int ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
+            Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE,
+                ex | Native.WS_EX_TRANSPARENT | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW);
+            int read = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
+            Log.Write("lyric: overlay styles=0x" + read.ToString("X8", CultureInfo.InvariantCulture));
+        }
+
+        private async void Initialise()
+        {
+            if (_initialising) return;
+            _initialising = true;
+            try
+            {
+                // Same pin as WebWallpaper.Initialise: without it every await inside WebView2
+                // would resume on the thread pool, where it refuses to touch its controller.
+                if (!(System.Threading.SynchronizationContext.Current
+                      is System.Windows.Threading.DispatcherSynchronizationContext))
+                {
+                    System.Threading.SynchronizationContext.SetSynchronizationContext(
+                        new System.Windows.Threading.DispatcherSynchronizationContext(_view.Dispatcher));
+                }
+                // The SAME environment as the desktop pages (same webview2-data folder, same
+                // flags): a second set of options would be refused with "different options".
+                CoreWebView2Environment environment = await WebWallpaper.Environment();
+                await _view.EnsureCoreWebView2Async(environment);
+
+                CoreWebView2Settings settings = _view.CoreWebView2.Settings;
+                settings.AreDefaultContextMenusEnabled = false;
+                settings.AreDevToolsEnabled = false;
+                settings.IsStatusBarEnabled = false;
+                settings.IsZoomControlEnabled = false;
+                settings.IsBuiltInErrorPageEnabled = false;
+                settings.AreBrowserAcceleratorKeysEnabled = false;
+
+                _view.CoreWebView2.ProcessFailed += delegate(object s, CoreWebView2ProcessFailedEventArgs e)
+                {
+                    Log.Write("lyric: overlay process failed (" + e.ProcessFailedKind + ")");
+                };
+                _view.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
+                _ready = true;
+                Navigate();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("lyric: overlay cannot start WebView2: " + ex);
+            }
+        }
+
+        /// <summary>Swaps the renderer only when the text really changed (song change, edit).</summary>
+        public void SetRenderer(string script)
+        {
+            string text = script ?? "";
+            if (text == _renderer) return;
+            _renderer = text;
+            if (_ready) Navigate();
+        }
+
+        /// <summary>
+        /// One self-contained document per renderer. A literal "</script" inside the renderer
+        /// would close the inline tag early, so it is escaped to "<\/script" (the same string
+        /// to JavaScript, a different byte sequence to the HTML parser).
+        /// </summary>
+        private void Navigate()
+        {
+            _pageReady = false;
+            string renderer = Regex.Replace(_renderer ?? "", "</script", "<\\/script", RegexOptions.IgnoreCase);
+            string html = "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><style>"
+                + "html,body{margin:0;height:100%;background:transparent;overflow:hidden}"
+                + "</style></head><body><script>" + renderer + "</script></body></html>";
+            try
+            {
+                _view.CoreWebView2.NavigateToString(html);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("lyric: overlay navigate failed: " + ex.Message);
+            }
+        }
+
+        /// <summary>The page is up: hand it the document and the latest clock sample.</summary>
+        private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
+        {
+            if (!e.IsSuccess)
+            {
+                Log.Write("lyric: overlay page failed to load (" + e.WebErrorStatus + ")");
+                return;
+            }
+            _pageReady = true;
+            SendDoc();
+            PostClock();
+            Log.Write("lyric: overlay page ready");
+        }
+
+        public void SetDoc(Dictionary<string, object> doc)
+        {
+            _doc = doc;
+            if (_pageReady) SendDoc();
+        }
+
+        public void SetClock(double positionMs, bool playing, double durationMs)
+        {
+            _positionMs = positionMs;
+            _playing = playing;
+            _durationMs = durationMs;
+            if (_pageReady) PostClock();
+        }
+
+        public void SetShown(bool shown)
+        {
+            if (_shown == shown) return;
+            _shown = shown;
+            // Hide()/Show() the window only. Collapsing the composition control itself was
+            // tried and breaks it: collapsed while the core initialises, it never presents
+            // again after becoming visible (M30 smoke: pure backdrop, zero lyric pixels).
+            // A hidden layered window presents nothing; the page keeps its rAF loop while
+            // hidden, the accepted cost of not touching the renderer or the protocol.
+            if (shown) Show();
+            else Hide();
+        }
+
+        // Message shapes are exactly WebWallpaper's (Sources.cs): the renderer cannot tell
+        // whether it lives on the desktop or up here.
+        private void SendDoc()
+        {
+            if (_doc == null) return;
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "penguin-lyric";
+            message["doc"] = _doc;
+            Post(message);
+        }
+
+        private void PostClock()
+        {
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "penguin-clock";
+            message["positionMs"] = Math.Round(_positionMs, 1);
+            message["playing"] = _playing;
+            message["durationMs"] = Math.Round(_durationMs, 1);
+            Post(message);
+        }
+
+        private void Post(Dictionary<string, object> payload)
+        {
+            try
+            {
+                _view.CoreWebView2.PostWebMessageAsJson(_json.Serialize(payload));
+            }
+            catch (Exception ex)
+            {
+                Log.Write("lyric: overlay post failed: " + ex.Message);
+            }
+        }
+
+        public void Dispose()
+        {
+            try { Close(); }
+            catch (Exception) { }
+            try { _view.Dispose(); }
+            catch (Exception) { }
+        }
+    }
+}

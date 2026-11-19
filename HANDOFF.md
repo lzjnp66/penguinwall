@@ -1,6 +1,6 @@
 # 企鹅壁纸 2 · 交接文档（HANDOFF）
 
-> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
+> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
 >
 > 读完想接着干，先看第 5 节（待办）。要跑起来，看第 6 节。
 
@@ -17,7 +17,7 @@ Windows 桌面动态壁纸（Wallpaper Engine 的轻量替代）：**一个真�
 - 直接读本机 Wallpaper Engine 库（Steam 创意工坊 `431960` + 自建工程），图片 / 视频 / 网页壁纸能放，`.pkg` 场景只放预览。
 - 音乐中枢：Node 边车（`core/`）跑 LX 音源脚本取歌址 → 流代理 → `MediaPlayer` 出声；歌词解析成统一文档画到桌面和面板上；可以让大模型照着一首歌的歌词写一版歌词动画。
 
-当前版本号只是提交历史里的里程碑编号（M0 → M26），没有语义化版本。**发布包**是"把 `E:\penguin-wall2` 整个文件夹压一下"，没有安装包、没有自动更新。
+当前版本号只是提交历史里的里程碑编号（M0 → M30），没有语义化版本。**发布包**是"把 `E:\penguin-wall2` 整个文件夹压一下"，没有安装包、没有自动更新。
 
 ### 1.2 已经能用的（真机验过，有日志与截图）
 
@@ -37,6 +37,7 @@ Windows 桌面动态壁纸（Wallpaper Engine 的轻量替代）：**一个真�
 | AI 写一版动画（服务商 / 模型 / DPAPI 密钥 / Magpie 中转） | ✅ | `m14`、`m16b` 43/43、`m16.5` 43/43 |
 | AI 写的动画按歌入库（同名重写、同内容复用、非当前歌只入库） | ✅ | `m19/run.mjs` 49/49 |
 | 设置页重排（两行卡片的音源脚本、键值两列的预览、窄窗适配） | ✅ | `m26/run.mjs` 58/58 |
+| 歌词层置顶（透明悬浮层、点击穿透、全屏/面板让路、单层画词、ini `lyric_topmost` 记住） | ✅ | `m30/run.mjs` **ALL PASS (58/58)**，日志 `m30/acceptance-run-m30fix4.log`；未验证四项见 §5 第 1 项 |
 
 **当前基线**：单测 `node --test core/test/` **38/38**；`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；上面那些 `E:/tools/media-test/mNN/run.mjs` **全部 ALL PASS**。
 
@@ -219,6 +220,8 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 - **H17. 库目录要整体当 fixture**：`lyric\*.js` 与 `library.json*` 挪进 `mNN/fixture/` 再跑，否则老条目会抢戏（`Rebuild()` 按文件头重建绑定）。
 - **H18. 驱动脚本是独立 IIFE，helper 不共享**：漏一个 `until()` 就是 `ReferenceError`，现象只是"日志里少了 probe 行"，看起来像"面板没这个开关"。写完先确认 `wait/until/send/post` 都在自己文件里。
 - **H19. `data-lx-toggle` 的值是文件名**：停用/启用时在 `x.js` 与 `x.js.off` 之间变；列表还按"启用优先"重排。驱动里要用前缀选择器 `[data-lx-toggle^="名字"]`，别按位置点。
+- **H20. 置顶层的「物理 Show」不是「显示决策」（M30 产品 bug，已修）**：`LyricOverlay` 构造期为焐热 WebView2 会把每屏窗口物理 `Show()` 一次（`Loaded` 才会触发），`_shown` 初值 `true` 把这次物理显示当成了引擎的显示决策——首次 `SetVisible(true)` 因 `visible == _shown` 早退，**窗口显示着但 `lyric: overlay shown` 决策日志永不打**，验收看起来像功能没生效。修法：加 `_decided` 标志，首次决策必定生效（`src/LyricOverlay.cs`）。教训：窗口的物理可见性与引擎的显示决策是两个状态，别共用一个 bool。
+- **H21. Win11 26H2 的开始菜单已并入 `SearchHost`（M30 验收假阴性）**：build 26300 上 `StartMenuExperienceHost` 进程还在但**没有窗口**，开始菜单的真窗口属于 `SearchHost`——认进程名的旧断言在本构建永远失败，看起来像"覆盖层挡住了开始菜单"，其实是断言找错了进程。教训：**shell 宿主进程名不是稳定判据**，判窗口/前台，别认进程名。真点开始菜单（E2b/E3b）目前列为未验证项。
 
 ### 4.5 已知未修复
 
@@ -235,13 +238,14 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 ## 5. 下一步待办清单
 
 > 顺序是"性价比 × 依赖"，不是用户催的程度。每项都写清"做到什么程度算完成"。
-> 前 6 项来自 `docs/upgrade-plan.md`（v2.5，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库），第 0 项是这次交接新增的；第 1 项在规划里编号 **M30**（§2.10），也是本次交接新增。
+> 前 6 项来自 `docs/upgrade-plan.md`（v2.6，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库），第 0 项是这次交接新增的；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付。
 
 **0.（最高优先级，与功能无关）把验收脚本纳入仓库**
 现在 `E:/tools/media-test/mNN/` 是交接的最大单点风险：换台机器就全没了，而"这些脚本跑通"是目前唯一的验收标准。
 *完成标准*：仓库里出现 `tests/`（或 `media-test/`），至少包含 `m10 m14 m16b m18 m19 m26 m28` 的 `run.mjs` + 驱动 + 生成 fixture 的代码；`README` 里写清"先 `build.cmd`，再 `node tests/mNN/run.mjs`"；其中依赖本机绝对路径的（`E:/tools/ffmpeg`、`E:/penguin-wall2`）改成可配置。
 
-**1. M30 · 歌词动画层置顶（新增需求，按钮开关）** —— 规划 §2.10 与本文件 5.1 都有详细计划，两处一致。**用户明确要的下一件事。**
+**1. M30 · 歌词动画层置顶 —— ✅ 已交付（2026-11-19）**
+验收 `E:/tools/media-test/m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`），实现要点、spike 结论、截图与回归数字见 `PLAN.md` 的 M30 行；原计划保留在 5.1。**未验证四项（别写成已验证）**：① 真点开始菜单（E2b/E3b）② 锁屏让路 ③ 托盘菜单勾选态（验收跑 `--no-tray`）④ 多屏每屏一层（本机单屏）。回滚：`lyric_topmost=0` 且不建窗口 = 等于没有这个功能；`git revert` 单个提交。下一件事是 M25。
 
 **2. M25 · 下发频率 + 播放条**（1.5–2 天）
 `clock_hz` 默认 30、`music_tick_ms` 默认 250、面板进度条改 rAF 插值 + `transform: scaleX()`（不触发重排）。
@@ -265,8 +269,10 @@ Pass 1 出 `{label, valence, arousal, palette[], sections[], motifs[]}` 进 `lib
 **7. M20 · 预览图与维护（可选，1 天）**
 沙盒截图缩略图（隐藏 WebView2 + 沙盒页截 PNG）、索引自愈。纯增量。
 
-### 5.1 「歌词动画层置顶」计划（本次新增）
+### 5.1 「歌词动画层置顶」计划（已交付，保留原计划）
 
+> **✅ M30 已交付（2026-11-19，验收 ALL PASS 58/58）**，本小节保留为原计划。实现与计划的两处差别：① 控件按 spike 结论选 `WebView2CompositionControl`（`E:/tools/media-test/m30/spike/`：composition 与普通 windowed 都能真透出别的窗口——下层纯色 (255,0,170) 铺满、黑 0.000%；`DwmExtendFrameIntoClientArea(-1)` 40.87% 黑块，排除）；② 「单层画词」用「桌面 surface 收空文档」实现，不重建页面（壁纸不重载、音乐不断）。证据与未验证项见 `PLAN.md` M30 行与本文件 §5 第 1 项。
+>
 > 规划文件已移入仓库 **`docs/upgrade-plan.md`**（2026-11-18；原仓库外路径 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md` 只留一行指针 stub），版本 **v2.5**，编号 **M30**（§2.10），内容与本小节一致；完整规划以仓库里那份为准（含 §0.4 Magpie 连接实测档案），本小节留摘要便于快速交接。
 
 **需求**：桌面上的歌词动画层可以**浮到所有窗口之上**（像歌词悬浮窗），并且这是**面板上的一个按钮/开关**，随时能开能关，重启后记得。
@@ -323,7 +329,7 @@ E:\penguin-wall2\penguin-wall.exe
 
 ### 6.3 配置文件与开关
 
-`penguin-wall.ini`（在 exe 旁边）里常用的：`fps`、`pause_fullscreen`、`pause_maximized`、`window_width/height`、`current`、`folders`（分号分隔）、`lyrics`、`lyric_layer`、`lyric_library`、`media_keys`、`core_enabled`、`core_node`、`ffmpeg_path`。命令行参数见 `README.md` 的表格（截图/自测类参数是测试的唯一入口）。
+`penguin-wall.ini`（在 exe 旁边）里常用的：`fps`、`pause_fullscreen`、`pause_maximized`、`window_width/height`、`current`、`folders`（分号分隔）、`lyrics`、`lyric_topmost`（M30 置顶歌词层，面板/托盘开关写它，`--no-lyric-topmost` 只关本次运行不写 ini）、`lyric_layer`、`lyric_library`、`media_keys`、`core_enabled`、`core_node`、`ffmpeg_path`。命令行参数见 `README.md` 的表格（截图/自测类参数是测试的唯一入口）。
 
 ### 6.4 验证
 

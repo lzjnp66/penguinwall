@@ -33,6 +33,8 @@ namespace PenguinWall
         public bool Lyrics;
         /// <summary>Hard off for this run (the ini switch in the panel writes `lyrics=`).</summary>
         public bool NoLyrics;
+        /// <summary>Hard off for this run's topmost lyric layer (ini `lyric_topmost=` is untouched).</summary>
+        public bool NoLyricTopmost;
         /// <summary>Our own lyric renderer instead of assets\lyric\lyric-layer.js (relative = next to the exe).</summary>
         public string LyricLayer;
         /// <summary>DevTools screenshot of the lyric page, written after a few seconds.</summary>
@@ -71,6 +73,7 @@ namespace PenguinWall
                 else if (a == "--lyric-demo") o.LyricDemo = true;
                 else if (a == "--lyrics") o.Lyrics = true;
                 else if (a == "--no-lyrics") o.NoLyrics = true;
+                else if (a == "--no-lyric-topmost") o.NoLyricTopmost = true;
                 else if (a == "--lyric-layer" && i + 1 < args.Length) o.LyricLayer = args[++i];
                 else if (a == "--lyric-shot" && i + 1 < args.Length) o.LyricShot = args[++i];
                 else if (a == "--snapshot" && i + 1 < args.Length) o.Snapshot = args[++i];
