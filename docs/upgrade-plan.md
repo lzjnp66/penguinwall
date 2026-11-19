@@ -2,7 +2,7 @@
 
 **基线**：commit `39cdfed`（升级计划 v2.5 入库；M30 的 7 个产品文件随本次 `M30:` 提交入库）。源码 `E:\deepseekworkspace\penguin-wall2`，部署 `E:\penguin-wall2`，测试资产 `E:\tools\media-test`。当前单测 `node --test core/test/*.test.mjs` **38/38**，`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`，动画库面板验收 `m18/run.mjs` **82/82**、设置页与右侧预览验收 `m26/run.mjs` **58/58**、歌词层置顶验收 `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`）。
 
-**这份文档和旧版的区别**：旧版（同目录 `upgrade-plan-v1-archived.md`，89616 字节，2026-11-18 一并移入仓库）里已经做完的部分压成 §0.1 的一行表，不再占篇幅；**没做的按现在的代码重写**（旧版对已完成模块的描述已经不成立）；Magpie 已在 M16.5 落地、AI 按歌生成入库已在 M19 落地、面板动画库视图已在 M18 落地、设置页重排已在 M26 落地（都见 §0.1）。
+**这份文档和旧版的区别**：旧版（`upgrade-plan-v1-archived.md`，89616 字节，2026-11-18 一并移入仓库；文档整理时已从工作区删除，原文取回：`git show 6708cd4:docs/upgrade-plan-v1-archived.md`，下文所有「v1 §X / 行号」引用均对该历史版本有效）里已经做完的部分压成 §0.1 的一行表，不再占篇幅；**没做的按现在的代码重写**（旧版对已完成模块的描述已经不成立）；Magpie 已在 M16.5 落地、AI 按歌生成入库已在 M19 落地、面板动画库视图已在 M18 落地、设置页重排已在 M26 落地（都见 §0.1）。
 
 **规矩没变**：一次只做一个模块、单独 commit、单独验收；每模块提交前三件套 = `node --test core/test/` 全绿 + `build.cmd` 成功 + 真程序跑一遍。更细的伪代码/字段表仍留在旧版，正文里用「v1 §X / 行号」指过去。
 
