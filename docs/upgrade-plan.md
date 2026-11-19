@@ -1,8 +1,8 @@
-# 企鹅壁纸 2 · 升级规划 v2.6（2026-11-19 更新：**M30 歌词动画层置顶已交付**——验收 ALL PASS (58/58)，7 个产品文件 + 4 份文档一次 commit，M25 编码冻结解除；剩余顺序 M25 → M22 → M23 → M24 → M29 → M20。历史补记：2026-11-17 v2.5 M26 已交付、新增 M30；2026-11-18 M25 准备定稿——实施方案入库、10 项决策拍板、M22 契约前置；M30 首轮验收 47/59 未过、返工（已于 2026-11-19 通过）；计划全文移入仓库 `docs/upgrade-plan.md`（原仓库外路径留指针 stub），新增 §0.4 Magpie 连接实测档案）
+# 企鹅壁纸 2 · 升级规划 v2.6（2026-11-19 更新：**M30 歌词动画层置顶已交付**——验收 ALL PASS (58/58)，7 个产品文件 + 4 份文档一次 commit，M25 编码冻结解除；剩余顺序 M25 → M22 → M23 → M24 → M29 → M20。历史补记：2026-11-17 v2.5 M26 已交付、新增 M30；2026-11-18 M25 准备定稿——实施方案入库、10 项决策拍板、M22 契约前置；M30 首轮验收 47/59 未过、返工（已于 2026-11-19 通过）；计划全文移入仓库 `docs/upgrade-plan.md`（原仓库外路径已废弃），新增 §0.4 Magpie 连接实测档案）
 
-**基线**：commit `39cdfed`（升级计划 v2.5 入库；M30 的 7 个产品文件随本次 `M30:` 提交入库）。源码 `E:\deepseekworkspace\penguin-wall2`，部署 `E:\penguin-wall2`，测试资产 `E:\tools\media-test`。当前单测 `node --test core/test/*.test.mjs` **38/38**，`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`，动画库面板验收 `m18/run.mjs` **82/82**、设置页与右侧预览验收 `m26/run.mjs` **58/58**、歌词层置顶验收 `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`）。
+**基线**：commit `0a6406d`（升级计划 v2.5 入库；M30 的 7 个产品文件随本次 `M30:` 提交入库）。源码 `E:\deepseekworkspace\penguin-wall2`，部署 `E:\penguin-wall2`，测试资产 `E:\tools\media-test`。当前单测 `node --test core/test/*.test.mjs` **38/38**，`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`，动画库面板验收 `m18/run.mjs` **82/82**、设置页与右侧预览验收 `m26/run.mjs` **58/58**、歌词层置顶验收 `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`）。
 
-**这份文档和旧版的区别**：旧版（`upgrade-plan-v1-archived.md`，89616 字节，2026-11-18 一并移入仓库；文档整理时已从工作区删除，原文取回：`git show 6708cd4:docs/upgrade-plan-v1-archived.md`，下文所有「v1 §X / 行号」引用均对该历史版本有效）里已经做完的部分压成 §0.1 的一行表，不再占篇幅；**没做的按现在的代码重写**（旧版对已完成模块的描述已经不成立）；Magpie 已在 M16.5 落地、AI 按歌生成入库已在 M19 落地、面板动画库视图已在 M18 落地、设置页重排已在 M26 落地（都见 §0.1）。
+**这份文档和旧版的区别**：旧版（`upgrade-plan-v1-archived.md`，89616 字节，2026-11-18 一并移入仓库；文档整理时已从工作区删除，原文取回：`git show 61b2b43:docs/upgrade-plan-v1-archived.md`，下文所有「v1 §X / 行号」引用均对该历史版本有效）里已经做完的部分压成 §0.1 的一行表，不再占篇幅；**没做的按现在的代码重写**（旧版对已完成模块的描述已经不成立）；Magpie 已在 M16.5 落地、AI 按歌生成入库已在 M19 落地、面板动画库视图已在 M18 落地、设置页重排已在 M26 落地（都见 §0.1）。
 
 **规矩没变**：一次只做一个模块、单独 commit、单独验收；每模块提交前三件套 = `node --test core/test/` 全绿 + `build.cmd` 成功 + 真程序跑一遍。更细的伪代码/字段表仍留在旧版，正文里用「v1 §X / 行号」指过去。
 
@@ -14,16 +14,16 @@
 
 | # | 内容 | commit | 验收 | 回滚 |
 | --- | --- | --- | --- | --- |
-| M15.5 | `PENGUIN_DEPLOY` 可覆盖；`.gitignore` 加 `data/`、`lyric/` | `22a60de` | `build.cmd` → `BUILD OK` + `DEPLOYED` | 无 |
-| M27 | 不再扫描 WE 场景（`.pkg`），当前是场景时启动回退 | `d4e973e` | `m17/m27.mjs` 20/20 | 恢复扫描分支 |
-| M21 | 节拍层：只用词时间做脉冲/呼吸，`window.penguinLyric.beat()` | `5683e9e` | `m17/m21.mjs` 14/14 | 换回旧渲染器 |
-| M17 | 动画库内核 + 按歌匹配（`lyric\library.json`） | `6e6e17c` | `m17/m17-selftest.mjs` 17/17、`m17/m17-app.mjs` 21/21 | `lyric_library=0` |
-| M28 | 视频壁纸：编码探测 + 两条解码路 + 原因卡 | `25473f5` | `m28/run.mjs` 42/42 | 探测只读，无开关 |
-| M16 | AI 服务商/模型可选 + 密钥 DPAPI + 旧 ini 迁移 | `494152a` | `m16b/run.mjs` 43/43 | 删 `data\llm.json`、`data\llm-keys.dat`，从 `data\penguin-wall.ini.bak-*` 抄回 `llm_key=` |
-| M16.5 | Magpie 聚合中转：预设 + 模型搜索 + 中转错误说人话 + 换模型重试一次 | `065aa01` | `m16.5/run.mjs` 43/43、单测 38/38 | 删预设条目与 `data\llm.json` 里的 magpie 档案；`llm_magpie_retry=0` |
-| M19 | AI 写的动画按歌入库：存成 `lyric\歌名.js`、同内容复用、重写自己那份、给别的歌写只入库不打断桌面、面板「重写这一份」 | `82f3a1d` | `m19/run.mjs` 49/49、单测 38/38、m14/m16b/m16.5 全绿 | `lyric_library=0` 回到时间戳文件；删 `library.json` 只是按文件头重扫 |
-| M18 | 面板「动画库」页：列表/搜索/详情、绑定与解绑、设默认与取消默认、改名（文件跟着改）、移除（进 `removed\`）、导入、整理索引、正在播放页那行「这首歌的动画」 | `1333817` | `m18/run.mjs` 82/82、单测 38/38、m19 49/49、m14/m16b/m16.5 全绿、m17 自检 ALL OK | 面板只是 `library*` 命令的调用方，删视图即回；数据格式没动 |
-| M26 | 设置页重排：音源脚本两行卡片、右侧预览 key-value、状态徽标、统一分区头与「?」、按钮/开关/焦点/窄窗 | `e2a6215` | `m26/run.mjs` 58/58（1360×860 与 1080×680 各一次真程序 + 截图）、单测 38/38、m10 37/37、m18 82/82、m19 49/49、m14/m16b/m16.5/m17/m28 全绿 | `git revert` 这一个提交：只动三份前端文件的渲染与样式，命令与数据格式没变 |
+| M15.5 | `PENGUIN_DEPLOY` 可覆盖；`.gitignore` 加 `data/`、`lyric/` | `9f4c61a` | `build.cmd` → `BUILD OK` + `DEPLOYED` | 无 |
+| M27 | 不再扫描 WE 场景（`.pkg`），当前是场景时启动回退 | `b2ed4b8` | `m17/m27.mjs` 20/20 | 恢复扫描分支 |
+| M21 | 节拍层：只用词时间做脉冲/呼吸，`window.penguinLyric.beat()` | `d3a3ca5` | `m17/m21.mjs` 14/14 | 换回旧渲染器 |
+| M17 | 动画库内核 + 按歌匹配（`lyric\library.json`） | `3ffcc40` | `m17/m17-selftest.mjs` 17/17、`m17/m17-app.mjs` 21/21 | `lyric_library=0` |
+| M28 | 视频壁纸：编码探测 + 两条解码路 + 原因卡 | `4ce242d` | `m28/run.mjs` 42/42 | 探测只读，无开关 |
+| M16 | AI 服务商/模型可选 + 密钥 DPAPI + 旧 ini 迁移 | `8432731` | `m16b/run.mjs` 43/43 | 删 `data\llm.json`、`data\llm-keys.dat`，从 `data\penguin-wall.ini.bak-*` 抄回 `llm_key=` |
+| M16.5 | Magpie 聚合中转：预设 + 模型搜索 + 中转错误说人话 + 换模型重试一次 | `8dcaa1d` | `m16.5/run.mjs` 43/43、单测 38/38 | 删预设条目与 `data\llm.json` 里的 magpie 档案；`llm_magpie_retry=0` |
+| M19 | AI 写的动画按歌入库：存成 `lyric\歌名.js`、同内容复用、重写自己那份、给别的歌写只入库不打断桌面、面板「重写这一份」 | `31ec3de` | `m19/run.mjs` 49/49、单测 38/38、m14/m16b/m16.5 全绿 | `lyric_library=0` 回到时间戳文件；删 `library.json` 只是按文件头重扫 |
+| M18 | 面板「动画库」页：列表/搜索/详情、绑定与解绑、设默认与取消默认、改名（文件跟着改）、移除（进 `removed\`）、导入、整理索引、正在播放页那行「这首歌的动画」 | `c07e678` | `m18/run.mjs` 82/82、单测 38/38、m19 49/49、m14/m16b/m16.5 全绿、m17 自检 ALL OK | 面板只是 `library*` 命令的调用方，删视图即回；数据格式没动 |
+| M26 | 设置页重排：音源脚本两行卡片、右侧预览 key-value、状态徽标、统一分区头与「?」、按钮/开关/焦点/窄窗 | `b463686` | `m26/run.mjs` 58/58（1360×860 与 1080×680 各一次真程序 + 截图）、单测 38/38、m10 37/37、m18 82/82、m19 49/49、m14/m16b/m16.5/m17/m28 全绿 | `git revert` 这一个提交：只动三份前端文件的渲染与样式，命令与数据格式没变 |
 | M30 | 歌词动画层置顶：`LyricOverlay` 透明分层窗口 + `WebView2CompositionControl`、点击穿透（`WS_EX_TRANSPARENT`）、全屏/面板让路、单层画词（桌面层收空文档）、面板/托盘/`--no-lyric-topmost` 三处入口、ini `lyric_topmost` | 本次 `M30:` 提交（7 个产品文件 + 4 份文档，短哈希见 `git log`） | `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`；E2 真敲 384/384 uniq=48、E3 真双击 UIA 选区含点击 y、F2/F3/F4 全屏让路音乐不断）、单测 38/38、m10 37/37、m18 82/82、m19 49/49、m26 58/58、m28 42/42；**未验证四项**：真点开始菜单（E2b/E3b）、锁屏让路、托盘勾选态（`--no-tray`）、多屏每屏一层（本机单屏） | `lyric_topmost=0` 且不建窗口 = 等于没有这个功能；`git revert` 单个提交 |
 
 ### 0.2 还没做的，以及现在代码里的真实状态
@@ -48,7 +48,7 @@
 
 ### 0.4 Magpie 连接实测档案（M16 / M16.5，2026-11-18 核实）
 
-**结论先说**：M16（`494152a`）与 M16.5（`065aa01`）都已交付并验收（见 §0.1）。但**当前部署仍直连 DeepSeek，没有走 Magpie**——只读核对 `E:\penguin-wall2\data\llm.json`（2026-11-18）：`active:"legacy"`、`base:"https://api.deepseek.com/v1"`、`model:"deepseek-chat"`，文件里没有 magpie 档案。Magpie 预设在目录里 `base` 故意留空（`assets\llm-providers.json`，自建网关的地址只有用户知道），等人在面板里填；新装机器默认仍选第一个有地址的目录项（DeepSeek）。**别因为看见预设就以为已经接上了。**
+**结论先说**：M16（`8432731`）与 M16.5（`8dcaa1d`）都已交付并验收（见 §0.1）。但**当前部署仍直连 DeepSeek，没有走 Magpie**——只读核对 `E:\penguin-wall2\data\llm.json`（2026-11-18）：`active:"legacy"`、`base:"https://api.deepseek.com/v1"`、`model:"deepseek-chat"`，文件里没有 magpie 档案。Magpie 预设在目录里 `base` 故意留空（`assets\llm-providers.json`，自建网关的地址只有用户知道），等人在面板里填；新装机器默认仍选第一个有地址的目录项（DeepSeek）。**别因为看见预设就以为已经接上了。**
 
 **壁纸边车实际怎么连**（M16/M16.5 链路，代码核实）：
 
@@ -140,7 +140,7 @@ curl http://127.0.0.1:3425/v1/models  :: 本机回环模型列表，无需 key
 
 ## 2. 剩下的模块（细节在旧版里，这里给要点与行号）
 
-### 2.1 M18 · 面板动画库视图 —— ✅ 已交付（`1333817`，2026-11-17）
+### 2.1 M18 · 面板动画库视图 —— ✅ 已交付（`c07e678`，2026-11-17）
 
 **交付了什么**：`ui\index.html` 左栏「音乐」「设置」之间多一颗「动画库」；`ui\app.js` 的 `VIEW_META` 加 `lyrics` 一页——左列每份动画一行（文件名 + 来源·模型·绑了几首·大小 + 「当前 / 默认 / 文件不在了」角标），右边详情（文件、歌名、来源、大小与时间、`sha256`/`scriptSha256` 前 12、`contract`、`style`、正在放**怎么匹配上的**、默认是不是它、绑定的歌一颗颗可点掉）；搜索框按文件名/歌名/歌手/模型/绑定过滤，提示语随视图在「搜索壁纸…」与「搜索动画（文件名/歌名/绑定）…」之间换。命令全部落地：`libraryBind{id,trackKey?}`（不带 = 正在播放这首）、`libraryUnbind{id,trackKey}`、`libraryDefault{id}`（空 id = 清默认）、`libraryRename{id,name}`、`libraryRemove{id}`、`libraryImport{path?}`（不给 path 才弹对话框，测试走这条）、`libraryRebuild`、`libraryOpenFolder`，每个都回推 `SendState()` 并先写一行 `library: …` 日志；`AfterLibraryChange()` 顺手 `SyncLyricLibrary(_now)`，所以正在放的那首当场换层、别的歌不动。正在播放页那行「这首歌的动画 X.js（按绑定）」+「为这首歌写一版」+「换个默认」也在（`lyricOwnBar()`）。`PayloadForPanel` 补推 `hint/contract/sha256/scriptSha256/updatedAt`。
 
@@ -149,7 +149,7 @@ curl http://127.0.0.1:3425/v1/models  :: 本机回环模型列表，无需 key
 **验收**：`E:/tools/media-test/m18/run.mjs` **82/82**、3 张截图（列表 / 设成默认 / 移除之后），逐条日志见 `PLAN.md` 的 M18 行与 `README.md` 的验证表。回滚：只动 `ui/` + 新增命令，删视图即回。
 **旧版**：v1 §4.7（行 431–468）、§4.10 第 3–6 条（行 495–505）。
 
-### 2.2 M19 · AI 按歌生成入库 —— ✅ 已交付（`82f3a1d`，2026-11-17）
+### 2.2 M19 · AI 按歌生成入库 —— ✅ 已交付（`31ec3de`，2026-11-17）
 
 落盘改成 `lyric\歌名.js` + `// @penguin-layer` 头；同内容 `FindByScriptHash` 复用并补绑；同一首歌重写自己那份（`FindRegenerable` 会跳过索引里文件已没了的老条目）；不在同歌时只入库（`llm: stored … not playing`）；「重新生成」走 `/v1/lyric` 取词。证据与回滚见 §0.1 的 M19 行、`PLAN.md` 的 M19 行、`E:/tools/media-test/m19/run.mjs`（49/49）。
 
@@ -205,7 +205,7 @@ curl http://127.0.0.1:3425/v1/models  :: 本机回环模型列表，无需 key
 - **M30 验收（如实记录，含首轮）**：首轮 `E:\tools\media-test\m30\acceptance-run.log` 尾部 **`12 FAILURE(S) (47/59)`**——大头是 E5「找到面板窗口（标题「企鹅壁纸」）」定位失败，连锁 E6 / F1~F6；另有 B2（置顶关时歌词仍可见）、C7（重启后歌词仍浮在记事本上）两条真判据失败。**返工后于 2026-11-19 通过：`m30/run.mjs` ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`）；过程中修的两个真问题（`_shown` 初值早退、Win11 26H2 开始菜单并入 `SearchHost` 的断言假阴性）见 `PLAN.md` M30 行与 `HANDOFF.md` H20/H21；真点开始菜单（E2b/E3b）、锁屏让路、托盘勾选态、多屏每屏一层四项**未验证**。
 - **开工前置条件（2026-11-19 已全部满足）**：M30 返工通过验收 ✅ → **7 个文件一次 commit**（6 个跟踪文件改动 + 新文件 `src/LyricOverlay.cs`，随本次 `M30:` 提交）✅ → 工作区干净 ✅ → M25 在干净基线上按 **C1→C2→C3** 开工。仍**不开并行线**（`MainWindow.cs`/`app.js` 互斥）。
 
-### 2.8 M26 · 设置页 UI 重排 —— ✅ 已交付（`e2a6215`，2026-11-17）
+### 2.8 M26 · 设置页 UI 重排 —— ✅ 已交付（`b463686`，2026-11-17）
 
 音源脚本改两行卡片（名字 + 平台徽标，右侧运行状态，操作收进「…」）；右侧详情改 key-value 表；层级/按钮/窄窗（1080×680）适配；`—` 空值都给解释；移除是 danger 且有确认说明。**注意**：AI 区块在 M16 已经重排过，这一轮只动音源卡片、右侧信息与整体层级。
 **验收**：`E:/tools/media-test/m26/run.mjs` **58/58**、两张截图（`m26/settings-1360.png`、`m26/settings-1080.png`），3 个脚本（含 68 字超长名、6 平台）一个都没溢出、Tab 顺序就是文档顺序、开关与 lx list 行为不变。逐条日志见 `PLAN.md` 的 M26 行与 `README.md` 的验证表。

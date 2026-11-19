@@ -3,7 +3,7 @@
 > 写于 M30 已落地但**未 commit**期间。本文档只做规划，不含任何已落地的实现改动。
 > **背景更新（2026-11-18 晚）**：M30 验收首轮**已跑完且失败**——`E:\tools\media-test\m30\acceptance-run.log` 尾部 `12 FAILURE(S) (47/59)`。失败大头是 E5「找到面板窗口（标题「企鹅壁纸」）」定位失败，连锁 E6 / F1~F6；另有 B2（置顶关时歌词仍可见）、C7（重启后歌词仍浮在记事本上）两条真判据失败。**另一线程的工程师正在排查 M30**（m30 目录是他的现场，只读）。M25 编码继续冻结；本次只把 §8 决策定稿、并让验收脚本骨架与定稿对齐。
 > 依据：`docs/upgrade-plan.md`（v2.5，§2.7 / §1 G12 / §3；原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库）、
-> `docs/upgrade-plan-v1-archived.md`（v1 §6.2，行 637–653；§5.2/5.5/5.6 音频契约；行 983–1000 伪代码；原仓库外归档件同日移入；文档整理时已删除，原文取回：`git show 6708cd4:docs/upgrade-plan-v1-archived.md`）、
+> `docs/upgrade-plan-v1-archived.md`（v1 §6.2，行 637–653；§5.2/5.5/5.6 音频契约；行 983–1000 伪代码；原仓库外归档件同日移入；文档整理时已删除，原文取回：`git show 61b2b43:docs/upgrade-plan-v1-archived.md`）、
 > 仓库 `HANDOFF.md` §5 第 2 项、`PLAN.md` 进度表后的路线句（PLAN 已拆分，不再按行号定位）。
 > 文中行号以**当前工作区（含 M30 未提交改动）**为准；M30 commit 后可能漂移，动手时按函数名重新定位。
 

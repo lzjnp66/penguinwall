@@ -273,7 +273,7 @@ Pass 1 出 `{label, valence, arousal, palette[], sections[], motifs[]}` 进 `lib
 
 > **✅ M30 已交付（2026-11-19，验收 ALL PASS 58/58）**，本小节保留为原计划。实现与计划的两处差别：① 控件按 spike 结论选 `WebView2CompositionControl`（`E:/tools/media-test/m30/spike/`：composition 与普通 windowed 都能真透出别的窗口——下层纯色 (255,0,170) 铺满、黑 0.000%；`DwmExtendFrameIntoClientArea(-1)` 40.87% 黑块，排除）；② 「单层画词」用「桌面 surface 收空文档」实现，不重建页面（壁纸不重载、音乐不断）。证据与未验证项见 `PLAN.md` M30 行与本文件 §5 第 1 项。
 >
-> 规划文件已移入仓库 **`docs/upgrade-plan.md`**（2026-11-18；原仓库外路径 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md` 只留一行指针 stub），版本 **v2.5**，编号 **M30**（§2.10），内容与本小节一致；完整规划以仓库里那份为准（含 §0.4 Magpie 连接实测档案），本小节留摘要便于快速交接。
+> 规划文件已移入仓库 **`docs/upgrade-plan.md`**（2026-11-18；原仓库外路径 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md` 已废弃），版本 **v2.5**，编号 **M30**（§2.10），内容与本小节一致；完整规划以仓库里那份为准（含 §0.4 Magpie 连接实测档案），本小节留摘要便于快速交接。
 
 **需求**：桌面上的歌词动画层可以**浮到所有窗口之上**（像歌词悬浮窗），并且这是**面板上的一个按钮/开关**，随时能开能关，重启后记得。
 

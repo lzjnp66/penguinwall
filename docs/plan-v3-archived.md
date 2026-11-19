@@ -9,7 +9,7 @@
 # 音乐中枢接入企鹅壁纸 2 · 计划书 v3（分模块执行）
 
 **日期**：2026-11-14
-**基线**：`penguin-wall2` @ `d9a8ee6`（源码 `E:\deepseekworkspace\penguin-wall2`，部署副本 `E:\penguin-wall2`）
+**基线**：`penguin-wall2` @ `7013095`（源码 `E:\deepseekworkspace\penguin-wall2`，部署副本 `E:\penguin-wall2`）
 **v3 变更**：不做 `scene.json`（v2 已定）；本轮改为**模块化推进**——一次只做一个模块，做完先验收再进下一个。每个模块产出一次 commit，可单独回滚。
 
 ## 0. 需求定调（你这次说的两条）
