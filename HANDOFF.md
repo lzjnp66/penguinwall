@@ -1,6 +1,6 @@
 # 企鹅壁纸 2 · 交接文档（HANDOFF）
 
-> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
+> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项；2026-11-20 补记 M32（验收资产入库）交付，见 §1.2、§2.5、§5 第 0 项、§6.4。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
 >
 > 读完想接着干，先看第 5 节（待办）。要跑起来，看第 6 节。
 
@@ -38,8 +38,9 @@ Windows 桌面动态壁纸（Wallpaper Engine 的轻量替代）：**一个真�
 | AI 写的动画按歌入库（同名重写、同内容复用、非当前歌只入库） | ✅ | `m19/run.mjs` 49/49 |
 | 设置页重排（两行卡片的音源脚本、键值两列的预览、窄窗适配） | ✅ | `m26/run.mjs` 58/58 |
 | 歌词层置顶（透明悬浮层、点击穿透、全屏/面板让路、单层画词、ini `lyric_topmost` 记住） | ✅ | `m30/run.mjs` **ALL PASS (58/58)**，日志 `m30/acceptance-run-m30fix4.log`；未验证四项见 §5 第 1 项 |
+| 验收资产入库（八套验收脚本进仓库 `tests/`，路径配置化 + fixture 现造，用户资产与密钥零入库） | ✅ | M32 入库轮真跑：`tests/m28/run.mjs` **ALL PASS (42/42)** + `tests/m16b/run.mjs` **ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`）；其余六套只做配置化与静态检查，前置见 `tests/README.md` 与 §5 第 0 项 |
 
-**当前基线**：单测 `node --test core/test/` **38/38**；`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；上面那些 `E:/tools/media-test/mNN/run.mjs` **全部 ALL PASS**。
+**当前基线**：单测 `node --test core/test/` **38/38**；`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；上面那些 mNN 验收 **全部 ALL PASS**（M32 起脚本以仓库 `tests/` 为准，历史原件在 `E:/tools/media-test/`，见 §2.5）。
 
 ### 1.3 半成品与已知缺口
 
@@ -47,7 +48,7 @@ Windows 桌面动态壁纸（Wallpaper Engine 的轻量替代）：**一个真�
 - **WPF 解码的视频（mkv/avi/wmv）上还没有歌词**：透明覆盖层实验做通了（`PLAN.md` 的 M3b），但没接到播放链上。
 - **`.pkg` 场景壁纸**：只放作者随包的 `preview.gif/jpg`，不是真渲染。
 - **多屏只有一个策略**："所有屏幕同一张壁纸"，没有按屏分设、没有电池策略。
-- **验收脚本不在仓库里**：全部在开发机的 `E:/tools/media-test/mNN/`。**这是交接最大的风险**，见第 5 节第 0 项。
+- **验收脚本已入库（M32，2026-11-20，`a0285b1`）**：曾经的「交接最大单点风险」已解除——仓库 `tests/` 为准（八套），开发机 `E:/tools/media-test/` 是历史原件（回退底牌，清理待定），见第 5 节第 0 项与 §2.5。未入库的套件（m3b–m9、m11–m13、m15、m16、m16.5、m17 等）仍只在开发机上。
 - 场景（`.pkg`）之外还有一批未实现的规划项，见第 5 节。
 
 ---
@@ -126,17 +127,33 @@ penguin-wall.exe            ← 主进程（WPF，.NET Framework 4.8，C# 5 语�
 
 **协议**：前端 → `{cmd:…}`，后端 → `{type:state|status|thumb|musicState|musicTick|musicSearch|…}`。完整清单见 `README.md` 的「面板 ↔ 内核协议」。
 
-### 2.5 测试资产（**不在仓库里**）
+### 2.5 测试资产（**仓库内 `tests/` 为准**，M32 起）
+
+M32（2026-11-20，`a0285b1`）把八套验收脚本搬进了仓库，**往后以仓库 `tests/` 为准，新模块的验收脚本直接写进 `tests/mNN/`，不再留仓库外**：
+
+```
+tests/
+  README.md           各套前置条件、环境变量覆盖表、fixture 现造方法
+  lib/                env.mjs（8 个环境变量：PENGUIN_DEPLOY/PENGUIN_FFMPEG/PENGUIN_NODE/PENGUIN_CSC/
+                      PENGUIN_MEDIA_TEST/PENGUIN_BIG_VIDEO/PENGUIN_LX_SOURCE/PENGUIN_LLM_BAK，带本机默认值）
+                      ini.mjs（shieldIni/shieldLlm + 新增 shieldDataBaks）、restore-llm-key.mjs、
+                      lx-source.mjs（音源脚本自备检测）、make-media.mjs（fixture 现造）
+  m10 m14 m16b m18 m19 m26 m28 m30/   八套：run.mjs（断言）+ *-drive.js（面板驱动）+ fixture 生成代码
+                      日志/截图产物进 out/（gitignored）；大二进制 fixture 不入库，脚本现造
+```
+
+开发机 `E:/tools/media-test/` 是**历史原件**（M32 只复制不移动，全部保留未动，作回退底牌，清理待定）：
 
 ```
 E:/tools/media-test/
   m3b m4 m5 m5b m6 m6b m7 m8 m9 m10 m11 m12 m13 m14 m15 m16 m16.5 m16b m18 m19 m26 m28/
   m17/                动画库与节拍层：m17-selftest.mjs（自检）、m17-app.mjs、m21.mjs、m27.mjs
+  m25/                M25 验收骨架（未执行；M25 开工时按新规则搬进仓库 tests/m25/）
+  m30/                M30 验收原件与 spike
   release/            发布打包与下载页
-  每个 mNN 里：run.mjs（断言）+ *-drive.js（面板驱动）+ 日志 + 截图 + 必要的 fixture
 ```
 
-套路写在 `README.md` 的验证表与 `PLAN.md` 的模块行里；**怎么用**见第 6.4 节。
+未入库的套件（m3b–m9、m11–m13、m15、m16、m16.5、m17 等）仍只在开发机上。套路写在 `README.md` 的验证表与 `PLAN.md` 的模块行里；**怎么用**见第 6.4 节与 `tests/README.md`。
 
 ---
 
@@ -215,7 +232,7 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 ### 4.4 测试坑（会浪费你一天的那些）
 
 - **H14. `--ui-shot` 拍完约 1.2 秒就 `Shutdown()`**：截图必须是驱动脚本的**最后一步**，之后的东西一律不执行。
-- **H15. `shieldLlm()` 收尾可能吃 EPERM**（程序刚退出、文件还被握着），表现为 `data\llm-keys.dat` 里只剩测试密钥——**用户的 key 被覆盖了**。恢复脚本：`E:/tools/media-test/m26/restore-llm-key.mjs`（走程序自己的 ini 迁移路，不打印密钥）。每跑一次带 `shieldLlm` 的用例前后都看一眼 `llm-keys.dat` 的字节数。
+- **H15. `shieldLlm()` 收尾可能吃 EPERM**（程序刚退出、文件还被握着），表现为 `data\llm-keys.dat` 里只剩测试密钥——**用户的 key 被覆盖了**。恢复脚本：`tests/lib/restore-llm-key.mjs`（M32 起入库；历史原件 `E:/tools/media-test/m26/restore-llm-key.mjs`，走程序自己的 ini 迁移路，不打印密钥）。每跑一次带 `shieldLlm` 的用例前后都看一眼 `llm-keys.dat` 的字节数。
 - **H16. `data\penguin-wall.ini.bak-*` 会干扰 m16b**：那条断言读 `backupFiles[0]`，用户真机留下的**真密钥备份**排在前面就 FAIL。跑前把它挪出 `data\`，跑完放回（别删，那是回滚用的）。
 - **H17. 库目录要整体当 fixture**：`lyric\*.js` 与 `library.json*` 挪进 `mNN/fixture/` 再跑，否则老条目会抢戏（`Rebuild()` 按文件头重建绑定）。
 - **H18. 驱动脚本是独立 IIFE，helper 不共享**：漏一个 `until()` 就是 `ReferenceError`，现象只是"日志里少了 probe 行"，看起来像"面板没这个开关"。写完先确认 `wait/until/send/post` 都在自己文件里。
@@ -238,14 +255,13 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 ## 5. 下一步待办清单
 
 > 顺序是"性价比 × 依赖"，不是用户催的程度。每项都写清"做到什么程度算完成"。
-> 功能项来自 `docs/upgrade-plan.md`（v2.8，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库）；第 0 项现有正式编号 **M32**（v2.8 §2.12，**已排入计划，位于最前**）；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付；**M31**（v2.8 §2.11）从候选转必做，插在 M25 前。
+> 功能项来自 `docs/upgrade-plan.md`（v2.9，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库）；第 0 项 **M32**（§2.12）已于 2026-11-20 交付；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付；**M31**（§2.11）从候选转必做，插在 M25 前，**现在是下一位**。
 
-**0. M32 · 验收资产入库（止损，最高优先级，与功能无关；工期 0.5 天）—— 已排入计划，位于最前（`docs/upgrade-plan.md` v2.8 §2.12）**
-现在 `E:/tools/media-test/mNN/` 是交接的最大单点风险：换台机器就全没了，而"这些脚本跑通"是目前唯一的验收标准。
-*完成标准*：仓库里出现 `tests/`（或 `media-test/`），至少包含 `m10 m14 m16b m18 m19 m26 m28` 的 `run.mjs` + 驱动 + 生成 fixture 的代码；`README` 里写清"先 `build.cmd`，再 `node tests/mNN/run.mjs`"；其中依赖本机绝对路径的（`E:/tools/ffmpeg`、`E:/penguin-wall2`）改成可配置。
+**0. M32 · 验收资产入库 —— ✅ 已交付（2026-11-20，`a0285b1`；`docs/upgrade-plan.md` v2.9 §2.12）**
+曾经的「交接最大单点风险」已解除：commit `a0285b1`（38 files changed, 6209 insertions(+)，产品代码零改动），八套验收脚本（m10 m14 m16b m18 m19 m26 m28 m30，含建议纳入的 m30）进仓库 `tests/`，`tests/README.md` 写清跑法与前置，`tests/lib/env.mjs` 统一读 8 个环境变量并给本机默认值（`PENGUIN_DEPLOY`/`PENGUIN_FFMPEG` 等），大 fixture 现造（`tests/m28/make-fixtures.mjs` 补上 `f-vp9.mkv`，字节与原件一致）。入库轮真跑两套自包含：**m28 ALL PASS (42/42)**、**m16b ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`）；其余六套只做配置化与静态检查（m30 `node --check`/ps1 解析/`--dry` 全过），前置条件见 `tests/README.md`，**未真跑的不写已验证**。用户资产与密钥零入库（真密钥内存比对 36 个入库文件零命中），`llm-keys.dat` 284 → 284，现场无残留。**`E:\tools\media-test\` 原件仍在（只复制不移动），作为回退底牌，清理待定**。**贯穿规则已生效**：往后新模块的验收脚本直接进 `tests/mNN/`，不再留仓库外。回滚：删 `tests/` 即可，纯增量。
 
 **1. M30 · 歌词动画层置顶 —— ✅ 已交付（2026-11-19）**
-验收 `E:/tools/media-test/m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`），实现要点、spike 结论、截图与回归数字见 `PLAN.md` 的 M30 行；原计划保留在 5.1。**未验证四项（别写成已验证）**：① 真点开始菜单（E2b/E3b）② 锁屏让路 ③ 托盘菜单勾选态（验收跑 `--no-tray`）④ 多屏每屏一层（本机单屏）。回滚：`lyric_topmost=0` 且不建窗口 = 等于没有这个功能；`git revert` 单个提交。接下来按顺序是 M32（验收资产入库）→ M31（Magpie 原生适配）→ M25。
+验收 `E:/tools/media-test/m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`），实现要点、spike 结论、截图与回归数字见 `PLAN.md` 的 M30 行；原计划保留在 5.1。**未验证四项（别写成已验证）**：① 真点开始菜单（E2b/E3b）② 锁屏让路 ③ 托盘菜单勾选态（验收跑 `--no-tray`）④ 多屏每屏一层（本机单屏）。回滚：`lyric_topmost=0` 且不建窗口 = 等于没有这个功能；`git revert` 单个提交。接下来按顺序是 M31（Magpie 原生适配）→ M25（M32 已于 2026-11-20 交付）。
 
 **2. M31 · Magpie 原生适配**（约 0.5–1 天粗估）
 预设 magpie 空 key 直接可用（不再绕 custom）、面板占位符端口纠正（8080 → 3425）、`llm_timeout` 默认值与超时重试策略定档。三条缺口的现状 / 为什么是产品缺陷 / 完成标准 / 回滚见 `docs/upgrade-plan.md` §2.11（v2.8 从候选转必做，已排定：M32 之后、M25 之前）。
@@ -341,13 +357,17 @@ E:\penguin-wall2\penguin-wall.exe
 :: 纯逻辑单测（38 项，秒级）
 node --test core/test/
 
-:: 端到端（真程序 + 真边车 + 截图），脚本在 E:/tools/media-test/
-node E:/tools/media-test/m26/run.mjs      :: 设置页与右侧预览
-node E:/tools/media-test/m10/run.mjs      :: 音源脚本 + 歌词渲染器
-node E:/tools/media-test/m28/run.mjs      :: 视频两条解码路
+:: 端到端（真程序 + 真边车 + 截图），M32 起脚本在仓库 tests/，先 build.cmd 再跑：
+node tests/m16b/run.mjs         :: AI 服务商/密钥（自包含：假 OpenAI 接口，不依赖音乐/网络/音源脚本）
+node tests/m28/run.mjs          :: 视频两条解码路（需 ffmpeg，fixture 缺了自动现造）
+node tests/m26/run.mjs          :: 设置页与右侧预览（需使用者自备音源脚本）
+node tests/m10/run.mjs          :: 音源脚本 + 歌词渲染器（需使用者自备音源脚本）
+node tests/m30/run.mjs --dry    :: 歌词置顶静态自检（完整跑需音源脚本 + 网络 + ffmpeg + 约 5 分钟无人抢前台的桌面）
 ```
 
-跑之前：`tasklist /FI "IMAGENAME eq penguin-wall.exe"` 确认没有实例在跑；`data\penguin-wall.ini.bak-*` 是否要先挪走（见 H16）；跑完确认 `lx\`、`lyric\`、`data\` 没有测试残留。
+各套前置条件、8 个环境变量覆盖表（`PENGUIN_DEPLOY`/`PENGUIN_FFMPEG`/`PENGUIN_NODE`/`PENGUIN_CSC`/`PENGUIN_MEDIA_TEST`/`PENGUIN_BIG_VIDEO`/`PENGUIN_LX_SOURCE`/`PENGUIN_LLM_BAK`）与 fixture 现造方法，全在 **`tests/README.md`**。历史原件仍在 `E:/tools/media-test/`（回退底牌，清理待定），未入库套件（m17 自检等）从那儿跑。
+
+跑之前：`tasklist /FI "IMAGENAME eq penguin-wall.exe"` 确认没有实例在跑；`data\penguin-wall.ini.bak-*` 是否要先挪走（见 H16；`tests/lib/ini.mjs` 的 `shieldDataBaks()` 已做这层防护）；跑完确认 `lx\`、`lyric\`、`data\` 没有测试残留、`llm-keys.dat` 字节数与跑前一致（见 H15）。
 
 ### 6.5 发布
 

@@ -1,6 +1,6 @@
-# 企鹅壁纸 2 · 升级规划 v2.8（2026-11-19 补记：**里程碑重排**——① 新增 §2.12 **M32 · 验收资产入库（止损，最高优先级，0.5 天）**：给 `HANDOFF.md` §5 第 0 项一个正式编号，排在最前——仓库里目前一个测试都没有，唯一验收标准全押在开发机 `E:\tools\media-test\` 上；② **M31 Magpie 原生适配从候选转为必做**（§2.11），位于 M32 之后、M25 之前——现在部署走的是手配的 custom 绕法，预设那条死路没修，重置配置或换机器就会把人拦在门外；M25 是性能优化，晚一天不影响用。新顺序 **M32 → M31 → M25 → M22 → M23 → M24 → M29 → M20**；必做合计 **7.5–10.5 天**，含可选（M23/M20 各 1 天）**9.5–12.5 天**；新增贯穿规则：**M32 落地后，往后所有模块的验收脚本直接写进仓库 `tests/mNN/`，不再留 `E:\tools\media-test\`**（§2.12 完成标准、§5 固定动作）。历史补记：v2.7（2026-11-19）Magpie 适配写入计划——§0.4 档案按 2026-11-19 实测刷新（部署已经走 Magpie 本地网关、不再直连 DeepSeek；magpie 0.1.4461；penguin 插件已注册登录；验证口径=网关 curl + 边车脚本直调、GUI 未实跑；ini 实况纠正并追加 llm_timeout=300），新增 §2.11 M31 三条缺口（当时为候选/待定位，本轮转必做并排定）；v2.6（2026-11-19）**M30 歌词动画层置顶已交付**——验收 ALL PASS (58/58)，7 个产品文件 + 4 份文档一次 commit，M25 编码冻结解除（当时的剩余顺序以 M25 打头，已被本轮重排取代）；2026-11-17 v2.5 M26 已交付、新增 M30；2026-11-18 M25 准备定稿——实施方案入库、10 项决策拍板、M22 契约前置；M30 首轮验收 47/59 未过、返工（已于 2026-11-19 通过）；计划全文移入仓库 `docs/upgrade-plan.md`（原仓库外路径已废弃），新增 §0.4 Magpie 连接实测档案）
+# 企鹅壁纸 2 · 升级规划 v2.9（2026-11-20 补记：**M32 已交付**——commit `a0285b1`（普通 push `e6009c9..a0285b1`，38 files changed, 6209 insertions(+)，产品代码零改动），八套验收脚本（m10 m14 m16b m18 m19 m26 m28 m30）进仓库 `tests/`，路径配置化（`tests/lib/env.mjs` 统一读 8 个环境变量并给本机默认值）、大 fixture 现造、用户资产与密钥零入库；本轮真跑两套自包含：**m28 ALL PASS (42/42)**、**m16b ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`），其余六套只做配置化与静态检查、前置条件与证据见 §2.12 交付摘要与 `PLAN.md` M32 行（未真跑的不写已验证）；**贯穿规则已生效**：往后所有模块的验收脚本直接写进仓库 `tests/mNN/`，不再留 `E:\tools\media-test\`（原件全部保留作回退底牌，清理待定）；剩余顺序 **M31 → M25 → M22 → M23 → M24 → M29 → M20**，必做合计 **7–10 天**、含可选 **9–12 天**（§3 已重算）。历史补记：v2.8（2026-11-19）**里程碑重排**——① 新增 §2.12 **M32 · 验收资产入库（止损，最高优先级，0.5 天）**：给 `HANDOFF.md` §5 第 0 项一个正式编号，排在最前——仓库里目前一个测试都没有，唯一验收标准全押在开发机 `E:\tools\media-test\` 上；② **M31 Magpie 原生适配从候选转为必做**（§2.11），位于 M32 之后、M25 之前——现在部署走的是手配的 custom 绕法，预设那条死路没修，重置配置或换机器就会把人拦在门外；M25 是性能优化，晚一天不影响用。新顺序 **M32 → M31 → M25 → M22 → M23 → M24 → M29 → M20**；必做合计 **7.5–10.5 天**，含可选（M23/M20 各 1 天）**9.5–12.5 天**；新增贯穿规则：**M32 落地后，往后所有模块的验收脚本直接写进仓库 `tests/mNN/`，不再留 `E:\tools\media-test\`**（§2.12 完成标准、§5 固定动作）。v2.7（2026-11-19）Magpie 适配写入计划——§0.4 档案按 2026-11-19 实测刷新（部署已经走 Magpie 本地网关、不再直连 DeepSeek；magpie 0.1.4461；penguin 插件已注册登录；验证口径=网关 curl + 边车脚本直调、GUI 未实跑；ini 实况纠正并追加 llm_timeout=300），新增 §2.11 M31 三条缺口（当时为候选/待定位，本轮转必做并排定）；v2.6（2026-11-19）**M30 歌词动画层置顶已交付**——验收 ALL PASS (58/58)，7 个产品文件 + 4 份文档一次 commit，M25 编码冻结解除（当时的剩余顺序以 M25 打头，已被本轮重排取代）；2026-11-17 v2.5 M26 已交付、新增 M30；2026-11-18 M25 准备定稿——实施方案入库、10 项决策拍板、M22 契约前置；M30 首轮验收 47/59 未过、返工（已于 2026-11-19 通过）；计划全文移入仓库 `docs/upgrade-plan.md`（原仓库外路径已废弃），新增 §0.4 Magpie 连接实测档案）
 
-**基线**：commit `0a6406d`（升级计划 v2.5 入库；M30 的 7 个产品文件随 `61b2b43` 的 `M30:` 提交入库）。源码 `E:\deepseekworkspace\penguin-wall2`，部署 `E:\penguin-wall2`，测试资产 `E:\tools\media-test`。当前单测 `node --test core/test/*.test.mjs` **38/38**，`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`，动画库面板验收 `m18/run.mjs` **82/82**、设置页与右侧预览验收 `m26/run.mjs` **58/58**、歌词层置顶验收 `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`）。
+**基线**：commit `0a6406d`（升级计划 v2.5 入库；M30 的 7 个产品文件随 `61b2b43` 的 `M30:` 提交入库；M32 的验收资产随 `a0285b1` 的 `M32:` 提交入库）。源码 `E:\deepseekworkspace\penguin-wall2`，部署 `E:\penguin-wall2`，测试资产以仓库 `tests/` 为准（M32 起），开发机 `E:\tools\media-test` 是历史原件（保留作回退底牌，清理待定）。当前单测 `node --test core/test/*.test.mjs` **38/38**，`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`，动画库面板验收 `m18/run.mjs` **82/82**、设置页与右侧预览验收 `m26/run.mjs` **58/58**、歌词层置顶验收 `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`）。
 
 **这份文档和旧版的区别**：旧版（`upgrade-plan-v1-archived.md`，89616 字节，2026-11-18 一并移入仓库；文档整理时已从工作区删除，原文取回：`git show 61b2b43:docs/upgrade-plan-v1-archived.md`，下文所有「v1 §X / 行号」引用均对该历史版本有效）里已经做完的部分压成 §0.1 的一行表，不再占篇幅；**没做的按现在的代码重写**（旧版对已完成模块的描述已经不成立）；Magpie 已在 M16.5 落地、AI 按歌生成入库已在 M19 落地、面板动画库视图已在 M18 落地、设置页重排已在 M26 落地（都见 §0.1）。
 
@@ -25,6 +25,7 @@
 | M18 | 面板「动画库」页：列表/搜索/详情、绑定与解绑、设默认与取消默认、改名（文件跟着改）、移除（进 `removed\`）、导入、整理索引、正在播放页那行「这首歌的动画」 | `c07e678` | `m18/run.mjs` 82/82、单测 38/38、m19 49/49、m14/m16b/m16.5 全绿、m17 自检 ALL OK | 面板只是 `library*` 命令的调用方，删视图即回；数据格式没动 |
 | M26 | 设置页重排：音源脚本两行卡片、右侧预览 key-value、状态徽标、统一分区头与「?」、按钮/开关/焦点/窄窗 | `b463686` | `m26/run.mjs` 58/58（1360×860 与 1080×680 各一次真程序 + 截图）、单测 38/38、m10 37/37、m18 82/82、m19 49/49、m14/m16b/m16.5/m17/m28 全绿 | `git revert` 这一个提交：只动三份前端文件的渲染与样式，命令与数据格式没变 |
 | M30 | 歌词动画层置顶：`LyricOverlay` 透明分层窗口 + `WebView2CompositionControl`、点击穿透（`WS_EX_TRANSPARENT`）、全屏/面板让路、单层画词（桌面层收空文档）、面板/托盘/`--no-lyric-topmost` 三处入口、ini `lyric_topmost` | `61b2b43`（`M30:` 提交，7 个产品文件 + 4 份文档一次入库） | `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`；E2 真敲 384/384 uniq=48、E3 真双击 UIA 选区含点击 y、F2/F3/F4 全屏让路音乐不断）、单测 38/38、m10 37/37、m18 82/82、m19 49/49、m26 58/58、m28 42/42；**未验证四项**：真点开始菜单（E2b/E3b）、锁屏让路、托盘勾选态（`--no-tray`）、多屏每屏一层（本机单屏） | `lyric_topmost=0` 且不建窗口 = 等于没有这个功能；`git revert` 单个提交 |
+| M32 | 验收资产入库（止损）：八套验收脚本（m10 m14 m16b m18 m19 m26 m28 m30）进仓库 `tests/`，`tests/lib/` 共享库（`env.mjs`/`ini.mjs` 含新增 `shieldDataBaks()`/`restore-llm-key.mjs`/`lx-source.mjs`/`make-media.mjs`），8 个环境变量路径配置化，大 fixture 现造（m28 补 `f-vp9.mkv`，字节与原件一致），用户资产与密钥零入库 | `a0285b1`（38 files changed, 6209 insertions(+)，产品代码零改动） | 真跑两套自包含：`tests/m28/run.mjs` **ALL PASS (42/42)**、`tests/m16b/run.mjs` **ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`）；其余六套只做配置化与静态检查（m30 `node --check` 30 个 js/mjs、两份 ps1 `Parser::ParseFile`、`--dry` 全过），前置条件见 §2.12 交付摘要，**未真跑的不写已验证** | 删 `tests/`（纯增量，不碰产品代码） |
 
 ### 0.2 还没做的，以及现在代码里的真实状态
 
@@ -37,7 +38,6 @@
 | 下发频率 1 Hz，播放条整秒跳 | `Music.cs` 的定时器 1 s 一次 `musicTick`；`updateProgress()` 直接按百分比摆 | `clock_hz` 默认 30、`music_tick_ms` 默认 250、面板 rAF 插值、进度条改 `transform` | **M25** |
 | 头像/风格不贴歌 | 单段生成，提示词里没有情绪、没有段落 | 情绪画像（Pass 1）+ 两段式（Pass 2），画像进 `library.json`、可手改 | **M29** |
 | Magpie 只能绕 custom，预设是死路 | 预设 magpie `keyRequired:true` + base 空，空 key 拦死生成/测试；占位符端口 8080 ≠ 实际 3425；`llm_timeout` 默认 180 贴线且超时不重试（本机 ini 已手改 300） | 预设免 key 直接可用、占位符纠正、超时默认与重试策略定档 | **M31**（见 §2.11） |
-| 验收资产全在仓库外（交接最大单点风险） | 全部验收脚本/驱动/fixture 在开发机 `E:\tools\media-test\`（约 145MB），**仓库里一个测试都没有**；唯一验收标准就是「这些脚本跑通」 | 仓库 `tests/`（至少 m10 m14 m16b m18 m19 m26 m28，建议含 m30）、README 跑法、绝对路径可配置、大 fixture 现造 | **M32**（止损，最高优先级，见 §2.12） |
 
 ### 0.3 可以直接复用的东西（别再重造）
 
@@ -45,7 +45,7 @@
 - **边车三件套**：`/v1/llm/models`、`/v1/llm/test`、`/v1/llm/animation`，错误都走 `upstreamError()`（401/403/404/429 有人话）。
 - **动画库内核**：`Resolve()` 的优先级（绑定 → 歌名 → 默认 → 内置）已经过 38 项自测，面板只要调命令。
 - **媒体工具**：`MediaProbe`（ffprobe，按 路径+大小+mtime 缓存）、`core/fallback.mjs`（ffmpeg 已在用，路径由 `core/index.mjs` 给）。
-- **测试骨架**：`m8/ini.mjs` 的 `shieldIni()`/`shieldLlm()`、`m16b/run.mjs`（假 OpenAI 接口 + 面板驱动 + 落盘断言）、`m17/m17-selftest.mjs`（纯内核逻辑）。新模块复制一份就是现成的 harness。
+- **测试骨架（M32 起以仓库 `tests/` 为准）**：`tests/lib/`（`env.mjs` 路径配置、`ini.mjs` 的 `shieldIni()`/`shieldLlm()`/`shieldDataBaks()`、`lx-source.mjs`、`make-media.mjs`、`restore-llm-key.mjs`）、`tests/m16b/run.mjs`（假 OpenAI 接口 + 面板驱动 + 落盘断言）、`tests/m18/run.mjs`（面板驱动骨架，见下条）。新模块复制一份就是现成的 harness，直接进 `tests/mNN/`。历史原件在开发机 `E:\tools\media-test\`（`m8/ini.mjs`、`m17/m17-selftest.mjs` 等未入库套件仍在那儿）。
 - **面板驱动骨架（M18 起）**：`m18/run.mjs` 里有三样以后每个动面板的模块都用得上的东西——只读 DOM 的采证函数（`probe()` 把行数/详情/角标/按钮一次性打进日志）、`ready(file, needPlay)` 这种「等界面到位再动手、返回 false 就重试」的门（面板偶尔会自己重载一次，靠固定延时必漏）、以及「把 `lyric\` 整个目录挪进 `fixture\`、跑完原样放回」的隔离（`Rebuild()` 会按文件头重建绑定，不挪干净的话老条目会抢戏）。M26/M29 直接抄。
 
 ### 0.4 Magpie 连接实测档案（M16 / M16.5，2026-11-18 核实；2026-11-19 实测刷新）
@@ -272,9 +272,22 @@ Pass 1（`core/mood.mjs`）出 `{label, valence, arousal, palette[], sections[{n
 
 **验收骨架建议**：抄 `m16b/run.mjs`（假 OpenAI 接口 + 面板驱动 + 落盘断言），补「预设 magpie + 空 key 生成/测试通过」「超时触发（或明确不触发）换模型重试」「占位符文案」断言；真程序按 §5 固定动作跑。**验证口径提醒**：§0.4 的 2026-11-19 验证只到边车脚本直调（GUI 未实跑），M31 验收必须含 GUI 实跑，不能沿用那次结论。
 
-### 2.12 M32 · 验收资产入库（止损，最高优先级，0.5 天）
+### 2.12 M32 · 验收资产入库 —— ✅ 已交付（`a0285b1`，2026-11-20；原计划：止损，最高优先级，0.5 天）
 
-**现状**：全部验收资产在开发机 `E:\tools\media-test\`（约 145MB），**仓库里一个测试都没有**；而这个项目唯一的验收标准就是「这些脚本跑通」——M30 的 ALL PASS (58/58)、六套回归全绿（单测 38/38 + m10/m18/m19/m26/m28）全靠它们。`HANDOFF.md` §5 第 0 项早就标了「交接最大单点风险」，但因为没编号所以永远排不上队，从写下到现在一直没做。本轮给它正式编号 **M32**，排在最前。
+**交付了什么**：commit `a0285b1`（完整 `a0285b16e9c0912abbc398cf36f5ce509ca04266`），普通 push `e6009c9..a0285b1`，**38 files changed, 6209 insertions(+)**，**产品代码零改动**。仓库 `tests/` = `README.md`（各套前置、环境变量覆盖表、fixture 现造方法）+ `lib/`（`env.mjs` / `ini.mjs`（含新增 `shieldDataBaks()`）/ `restore-llm-key.mjs` / `lx-source.mjs` / `make-media.mjs`）+ **m10 m14 m16b m18 m19 m26 m28 m30 八套**（入库 36 个 tests 文件；「建议纳入」的 m30 也进了，含 UIA 取证工具链 `win.mjs`/`win-server.ps1`/`px.mjs`）。
+
+- **真跑两套自包含**：`node tests/m28/run.mjs` **ALL PASS (42/42)**（日志 `tests/m28/out/acceptance-run-m32.log`）、`node tests/m16b/run.mjs` **ALL PASS (43/43)**（日志 `tests/m16b/out/acceptance-run-m32.log`）。m16b 关键 PASS 原文：`PASS data\llm-keys.dat starts with PWKEY1 [300 bytes]`、`PASS llm_key is gone from penguin-wall.ini`、`PASS the panel key never reached the log`、`PASS the local request sent no Authorization header`。
+- **未真跑六套及前置（别写成已验证）**：m10/m26 要使用者自备音源脚本；m14/m18/m19 要部署 `lx\` + 网络；m30 要音源脚本 + 网络 + ffmpeg + 约 5 分钟无人抢前台的桌面（csc 可选，缺则 F 组 SKIP）。m30 静态检查全过：`node --check` 30 个 js/mjs、两份 ps1 `Parser::ParseFile`、`node tests/m30/run.mjs --dry`。
+- **路径配置化**：`tests/lib/env.mjs` 统一读 8 个环境变量并给本机默认值——`PENGUIN_DEPLOY`(E:/penguin-wall2)、`PENGUIN_FFMPEG`(E:/tools/ffmpeg)、`PENGUIN_NODE`、`PENGUIN_CSC`、`PENGUIN_MEDIA_TEST`、`PENGUIN_BIG_VIDEO`、`PENGUIN_LX_SOURCE`、`PENGUIN_LLM_BAK`；换机器改环境变量即可。
+- **fixture 现造**：`tests/m28/make-fixtures.mjs` 补上原来漏掉的 `f-vp9.mkv`；造出的字节与原件一致（a-h264 57670、g-broken 17301、b-hevc8 63723、c-hevc10 65198、d-vp9 77022、e-av1 38917、f-vp9.mkv 77090）；大二进制不入库。
+- **过程中修的测试 bug（测试侧修法，产品未改）**：`--file` 必须传**反斜杠**路径，否则 `Engine.Find()` 按库条目 Id 精确匹配不上会退回默认壁纸，导致 m28 大视频两条断言假失败（首跑 40/42 → 修后 42/42）。
+- **安全自查**：`lx\*.js`（含卡密）、`data\llm-keys.dat`/`llm.json`、`ini` 及 `.bak-*`、用户 `lyric\`/壁纸/真实截图**零入库**；`.gitignore` 加 `tests/**/out/`、`tests/**/backup/`、`tests/**/*.log` 与兜底 `tests/**/fixture/*.js`、`tests/**/*music-source*.js`，`git check-ignore` 双向验证（9 条产物全挡、20 条代码全放行）；独立复核：从用户备份取真密钥在内存比对 36 个入库文件**零命中**，禁类扩展名文件 0 个。
+- **现场**：`llm-keys.dat` **284 → 284**（期间 300 字节测试密文由 `putBack` 自动还原）；用户备份 `penguin-wall.ini.bak-20261117-205133` 原位；ini 无 `lyric_topmost`；`E:\tools\media-test\` **原件全部保留未动**（只复制不移动，作回退底牌，清理待定）；无残留进程。
+- **贯穿规则已生效**：往后所有模块的验收脚本直接写进仓库 `tests/mNN/`，不再留 `E:\tools\media-test\`（本节完成标准最后一条与 §5 固定动作第 3 步）。
+
+**回滚**：删 `tests/` 即可，纯增量。以下保留原计划。
+
+**现状（立项时，已被交付取代）**：全部验收资产在开发机 `E:\tools\media-test\`（约 145MB），**仓库里一个测试都没有**；而这个项目唯一的验收标准就是「这些脚本跑通」——M30 的 ALL PASS (58/58)、六套回归全绿（单测 38/38 + m10/m18/m19/m26/m28）全靠它们。`HANDOFF.md` §5 第 0 项早就标了「交接最大单点风险」，但因为没编号所以永远排不上队，从写下到现在一直没做。本轮给它正式编号 **M32**，排在最前。
 
 **为什么现在必须做**：换机器或这块盘出事，整个项目的质量基线就没了——所有「ALL PASS」都变成无法复核的历史文字。今天刚重写过 git 历史、逐字节保住证据链，真正的命根子却躺在 git 外面。0.5 天止损，先于一切功能模块。
 
@@ -295,7 +308,7 @@ Pass 1（`core/mood.mjs`）出 `{label, valence, arousal, palette[], sections[{n
 
 | # | 模块 | 工期 | 依赖 | 一句话产出 | 回滚 |
 | --- | --- | --- | --- | --- | --- |
-| M32 | 验收资产入库（止损，最高优先级） | 0.5 天 | 无（纯增量，只动 `tests/` 与 README，不碰产品代码） | 仓库 `tests/`（至少 m10 m14 m16b m18 m19 m26 m28，建议含 m30）、README 跑法、绝对路径可配置、大 fixture 现造（§2.12） | 删 `tests/` |
+| M32 | 验收资产入库（止损）—— ✅ 已交付（`a0285b1`，2026-11-20） | 0.5 天（已发生，不计入剩余） | 无（纯增量，只动 `tests/` 与 README，不碰产品代码） | 仓库 `tests/` 八套（m10 m14 m16b m18 m19 m26 m28 m30）、README 跑法、绝对路径可配置、大 fixture 现造（§2.12 交付摘要） | 删 `tests/` |
 | M31 | Magpie 原生适配 | 约 0.5–1 天（粗估） | M16/M16.5（已交付）；互斥：llm.mjs（M24/M29）、MainWindow.cs（M22/M25/M29） | 预设 magpie 空 key 直接可用、占位符端口纠正、超时默认与重试策略定档（§2.11） | `keyRequired:true` / `llm_timeout=180` / 原占位符 |
 | M25 | 下发频率 + 播放条 | 1.5–2 天 | M22（`fps` 跟 `clock_hz`） | `clock_hz=30`、`music_tick_ms=250`、rAF 插值、`transform` | `clock_hz=25`、`music_tick_ms=1000` |
 | M22 | 音频分析 + 同频分发 | 2–3 天 | M21（已做） | `core/audio.mjs` + `audio_analysis` + `penguin-clock` 带音频 | `audio_reactive=0` / `--no-audio` |
@@ -304,13 +317,13 @@ Pass 1（`core/mood.mjs`）出 `{label, valence, arousal, palette[], sections[{n
 | M29 | 情绪画像 + 两段式 | 2–3 天 | M24 M22 M17 | Pass 1 出画像进库、Pass 2 带画像写渲染器 | `llm_mood_pass=0` |
 | M20 | 预览图与维护（可选） | 1 天 | M18（已交付） | 沙盒截图缩略图、索引自愈 | 纯增量 |
 
-**剩余含可选约 9.5–12.5 天**（M16.5、M19、M18、M26、M30 已落地并验收）。**必做 = M32 0.5 + M31 0.5–1 + M25 1.5–2 + M22 2–3 + M24 1 + M29 2–3 = 7.5–10.5 天**（下限 0.5+0.5+1.5+2+1+2 = 7.5；上限 0.5+1+2+3+1+3 = 10.5。M31 工期仍为粗估，但已计入必做合计，不再单列）；M23/M20 仍可选、各 1 天 → **含可选 9.5–12.5 天**。
+**剩余含可选约 9–12 天**（M16.5、M19、M18、M26、M30、M32 已落地并验收）。**必做 = M31 0.5–1 + M25 1.5–2 + M22 2–3 + M24 1 + M29 2–3 = 7–10 天**（下限 0.5+1.5+2+1+2 = 7；上限 1+2+3+1+3 = 10。M32 的 0.5 天已发生，从剩余中去掉；M31 工期仍为粗估，但已计入必做合计，不再单列）；M23/M20 仍可选、各 1 天 → **含可选 9–12 天**（下限 7+1+1 = 9；上限 10+1+1 = 12）。
 
-**只开一条线时的顺序**（M16.5、M19、M18、M26、M30 已完成）：**M32（验收资产入库，止损）→ M31（Magpie 原生适配）→ M25（手感，改动小、体感明显）→ M22（音频，最重的一块）→ M23 → M24（提示词外置）→ M29（情绪，建立在 M24/M22 上）→ M20**。本次重排的两条理由：① **M32 止损**——唯一验收标准全押在仓库外的开发机 `E:\tools\media-test\` 上，换机器或盘出事质量基线就没了，0.5 天先把命根子搬进 git；② **M31 修的是正在用的绕法**——部署现在走手配的 custom 绕法，预设那条死路没修，重置配置或换机器就会把人拦在门外；M25 是性能优化，晚一天不影响用。
+**只开一条线时的顺序**（M16.5、M19、M18、M26、M30、M32 已完成）：**M31（Magpie 原生适配）→ M25（手感，改动小、体感明显）→ M22（音频，最重的一块）→ M23 → M24（提示词外置）→ M29（情绪，建立在 M24/M22 上）→ M20**。排序的两条理由：① **M32 止损已完成**（2026-11-20，`a0285b1`）——唯一验收标准的命根子已搬进 git，质量基线不再押在开发机那块盘上，贯穿规则同步生效；② **M31 修的是正在用的绕法**——部署现在走手配的 custom 绕法，预设那条死路没修，重置配置或换机器就会把人拦在门外；M25 是性能优化，晚一天不影响用。
 
-**当前进展（2026-11-19，v2.8 重排）**：**本轮重排：M32 立项（§2.12，验收资产入库，止损，0.5 天，排最前），M31 从候选转必做（M32 之后、M25 之前），新顺序 M32 → M31 → M25 → M22 → M23 → M24 → M29 → M20**。**M30 已交付**——返工后验收 `m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`；首轮 47/59 的经过见 §2.7），7 个产品文件 + 4 份文档一次 commit；未验证四项（真点开始菜单 E2b/E3b、锁屏让路、托盘勾选态、多屏每屏一层）如实记在 `PLAN.md` M30 行。**M25 编码冻结解除**：实施方案 `docs/M25-plan.md` 已落盘入库，10 项设计决策定稿、M22 契约前置定形，验收骨架 `E:\tools\media-test\m25\` 就绪但未执行（详见 §2.7）；**M25 不再是下一位：按 v2.8 新顺序先做 M32（0.5 天）与 M31（约 0.5–1 天粗估），再在干净基线上按 C1→C2→C3 开工 M25**，**不开并行线**；M25 验收脚本开工时按 §2.12 新规则搬进仓库 `tests/m25/`（`docs/M25-plan.md` 的老惯例文字本轮不改）。M24 有一条频率口径债务（`core/llm.mjs` L27「每 25 Hz」与实际 `clock_hz` 不符，见 §2.7 债务登记，M25 C3 commit 时同步进 HANDOFF.md）。另：**Magpie 连接实测档案在 §0.4（2026-11-19 已刷新）**——**部署已经走 Magpie 本地网关**（custom 档案、`http://127.0.0.1:3425/v1`、模型 `bailian-token-plan/qwen3.8-flash`，不再直连 DeepSeek，legacy 可切回）；magpie 0.1.4461、penguin 插件已注册登录（网关共 6 模型）；验证口径 = 网关 curl + 边车脚本直调，**GUI 未实跑**；ini 已追加 `llm_timeout=300`。**「预设 Magpie 原生适配」M31（§2.11）已从候选转为必做**：预设死路 / 占位符端口 / 超时默认三条缺口，**已排定：M32 之后、M25 之前**——它修的是正在用的 custom 绕法，重置配置或换机器就会把人拦在门外；模型 id 写法 `<provider>/<model>`、Essential 档并发约束、已知坑与「密钥不入库」纪律仍见 §0.4。
+**当前进展（2026-11-20，v2.9）**：**M32 已交付**——commit `a0285b1`（普通 push `e6009c9..a0285b1`，38 files changed, 6209 insertions(+)，产品代码零改动），八套验收脚本（m10 m14 m16b m18 m19 m26 m28 m30）进仓库 `tests/`，路径配置化（8 个环境变量）、大 fixture 现造、用户资产与密钥零入库；本轮真跑两套自包含：**m28 ALL PASS (42/42)**、**m16b ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`），其余六套只做配置化与静态检查（前置条件、测试 bug 修法与安全自查见 §2.12 交付摘要与 `PLAN.md` M32 行，**未真跑的不写已验证**）。**贯穿规则已生效**：往后所有模块的验收脚本直接写进仓库 `tests/mNN/`，不再留 `E:\tools\media-test\`（原件全部保留作回退底牌，清理待定）。**剩余顺序 M31 → M25 → M22 → M23 → M24 → M29 → M20**，必做 **7–10 天**、含可选 **9–12 天**（本节上方已重算）。**下一位 M31（§2.11，约 0.5–1 天粗估）**：预设死路 / 占位符端口 / 超时默认三条缺口——它修的是正在用的 custom 绕法，重置配置或换机器就会把人拦在门外；验收必须含 GUI 实跑，不能沿用边车直调结论。**M30 已交付**（`61b2b43`，验收 ALL PASS 58/58，日志 `m30/acceptance-run-m30fix4.log`；首轮 47/59 的经过见 §2.7；未验证四项——真点开始菜单 E2b/E3b、锁屏让路、托盘勾选态、多屏每屏一层——如实记在 `PLAN.md` M30 行）。**M25 编码冻结已解除**：实施方案 `docs/M25-plan.md` 已落盘入库，10 项设计决策定稿、M22 契约前置定形，验收骨架 `E:\tools\media-test\m25\` 就绪但未执行（详见 §2.7）；M31 之后在干净基线上按 **C1→C2→C3** 开工，**不开并行线**；M25 验收脚本开工时按已生效的新规则搬进仓库 `tests/m25/`（`docs/M25-plan.md` 的老惯例文字不改）。M24 有一条频率口径债务（`core/llm.mjs` L27「每 25 Hz」与实际 `clock_hz` 不符，见 §2.7 债务登记，M25 C3 commit 时同步进 HANDOFF.md）。另：**Magpie 连接实测档案在 §0.4（2026-11-19 已刷新）**——**部署已经走 Magpie 本地网关**（custom 档案、`http://127.0.0.1:3425/v1`、模型 `bailian-token-plan/qwen3.8-flash`，不再直连 DeepSeek，legacy 可切回）；magpie 0.1.4461、penguin 插件已注册登录（网关共 6 模型）；验证口径 = 网关 curl + 边车脚本直调，**GUI 未实跑**；ini 已追加 `llm_timeout=300`。模型 id 写法 `<provider>/<model>`、Essential 档并发约束、已知坑与「密钥不入库」纪律仍见 §0.4。
 
-**互斥提醒**（同一时间只开一条动同一批文件的线）：`src/MainWindow.cs`（M31/M22/M25/M29）、`core/llm.mjs`（M31/M24/M29）、`ui/app.js` + `ui/style.css`（M29）；M22 与 M25 都碰 `Music.cs`/`Sources.cs`，连着做一个人收尾。**M32 只动 `tests/` 与 README，不碰产品代码，与任何模块都不冲突；M31 碰 `core/llm.mjs` 与 `MainWindow.cs`，排在 M25 前正好避开并行。**
+**互斥提醒**（同一时间只开一条动同一批文件的线）：`src/MainWindow.cs`（M31/M22/M25/M29）、`core/llm.mjs`（M31/M24/M29）、`ui/app.js` + `ui/style.css`（M29）；M22 与 M25 都碰 `Music.cs`/`Sources.cs`，连着做一个人收尾。**M32 已交付（纯增量，产品代码零改动）；M31 碰 `core/llm.mjs` 与 `MainWindow.cs`，排在 M25 前正好避开并行。**
 
 ---
 
@@ -325,6 +338,6 @@ Pass 1（`core/mood.mjs`）出 `{label, valence, arousal, palette[], sections[{n
 
 1. 写代码 → `node --test core/test/`（新增项必须先在单测里跑通）；
 2. `cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；
-3. 真程序验收（假接口 + 面板驱动 + 日志/截图断言），测试目录 `E:\tools\media-test\mNN`；**M32 落地后，往后所有模块的验收脚本直接写进仓库 `tests/mNN/`，不再留 `E:\tools\media-test\`（§2.12 贯穿规则）**；
+3. 真程序验收（假接口 + 面板驱动 + 日志/截图断言），测试目录**仓库 `tests/mNN/`**；**贯穿规则已生效（M32 已落地，2026-11-20，`a0285b1`）：往后所有模块的验收脚本直接写进仓库 `tests/mNN/`，不再留 `E:\tools\media-test\`（§2.12）；开发机原件保留作历史档案与回退底牌**；
 4. 同步 `README.md`、`PLAN.md`（模块行 + 证据 + 回滚）、相关记忆文件；
 5. 单独 commit，`git status --short` 干净后再进下一个模块。
