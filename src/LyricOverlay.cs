@@ -79,6 +79,12 @@ namespace PenguinWall
             foreach (LyricOverlayWindow window in _windows) window.SetClock(positionMs, playing, durationMs);
         }
 
+        /// <summary>M25: both lyric layers eat the same clock, so both carry the same clockHz.</summary>
+        public void SetClockHz(int hz)
+        {
+            foreach (LyricOverlayWindow window in _windows) window.SetClockHz(hz);
+        }
+
         /// <summary>Hide()/Show(), never opacity: a hidden overlay must not keep painting.</summary>
         public void SetVisible(bool visible, string why)
         {
@@ -114,6 +120,7 @@ namespace PenguinWall
         private double _positionMs;
         private bool _playing;
         private double _durationMs;
+        private int _clockHz = 30;      // M25: nominal rate, handed over by the engine
 
         public LyricOverlayWindow(WF.Screen screen)
         {
@@ -268,6 +275,11 @@ namespace PenguinWall
             if (_pageReady) PostClock();
         }
 
+        public void SetClockHz(int hz)
+        {
+            _clockHz = hz;
+        }
+
         public void SetShown(bool shown)
         {
             if (_shown == shown) return;
@@ -299,6 +311,7 @@ namespace PenguinWall
             message["positionMs"] = Math.Round(_positionMs, 1);
             message["playing"] = _playing;
             message["durationMs"] = Math.Round(_durationMs, 1);
+            message["clockHz"] = _clockHz;   // M25: same shape as WebWallpaper.PostClock
             Post(message);
         }
 

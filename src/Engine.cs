@@ -54,6 +54,8 @@ namespace PenguinWall
             Fps = config.GetInt("fps", options.Fps);
             if (Fps < 12) Fps = 12;
             if (Fps > 144) Fps = 144;
+            // M25: clock message rate, a different knob from the render fps above (plan §4.1).
+            ClockHz = NormalizeClockHz(config.GetInt("clock_hz", 30));
 
             PauseOnFullscreen = config.GetBool("pause_fullscreen", true);
             PauseOnMaximized = config.GetBool("pause_maximized", false);
@@ -84,6 +86,19 @@ namespace PenguinWall
             // One audio player for the whole app: it is the clock every wallpaper layer follows.
             Music = new MusicEngine(dispatcher, config);
             Music.Tick += OnMusicTick;
+            Music.SetClockHz(ClockHz);
+            Log.Write("music: clock_hz=" + ClockHz);
+        }
+
+        /// <summary>
+        /// M25 (§8.1): clock_hz only accepts 25/30/50/60; anything else falls back to the default
+        /// 30 with a warn that names both the rejected value and the fallback.
+        /// </summary>
+        private static int NormalizeClockHz(int raw)
+        {
+            if (raw == 25 || raw == 30 || raw == 50 || raw == 60) return raw;
+            Log.Write("music: warn clock_hz=" + raw + " not in whitelist 25/30/50/60, falling back to 30");
+            return 30;
         }
 
         private void OnMusicTick(double positionMs, bool playing, double durationMs)
@@ -136,6 +151,8 @@ namespace PenguinWall
         public string AttachError { get { return DesktopHost.LastError; } }
         public int SurfaceCount { get { return _surfaces.Count; } }
         public int Fps { get; private set; }
+        /// <summary>M25: nominal clock message rate (ini clock_hz), independent of the render Fps.</summary>
+        public int ClockHz { get; private set; }
         public bool LyricsEnabled;
         public bool PauseOnFullscreen;
         public bool PauseOnMaximized;
@@ -208,6 +225,7 @@ namespace PenguinWall
             {
                 Log.Write("lyric: overlay restored");
                 _overlay = new LyricOverlay();
+                _overlay.SetClockHz(ClockHz);
                 if (_lyricDoc != null) _overlay.SetDoc(_lyricDoc);
                 RefreshOverlay();
                 SyncLyricDocToSurfaces();
@@ -462,6 +480,7 @@ namespace PenguinWall
             {
                 WallpaperSource source = BuildSource(surface, item);
                 if (source != null) source.Failed = OnSourceFailed;
+                if (source != null) source.ClockHz = ClockHz;   // M25: penguin-clock carries it
                 surface.Load(source);
             }
             // A page that was just created has no document yet: hand it what we already have
@@ -489,6 +508,7 @@ namespace PenguinWall
             {
                 Log.Write("lyric: overlay on");
                 _overlay = new LyricOverlay();
+                _overlay.SetClockHz(ClockHz);
                 // A song may already be playing: seed the document so NavigationCompleted
                 // has something to hand the fresh page (the next ApplyLyricDoc would only
                 // come with the next song).
@@ -949,6 +969,25 @@ namespace PenguinWall
             Config.Save();
             // Frame rate is applied by the sources; reload so it takes effect immediately.
             ApplyAll();
+            Changed();
+        }
+
+        /// <summary>
+        /// M25: change the clock message rate at runtime. Unlike SetFps this never rebuilds a
+        /// surface (no ApplyAll): only the music timer, the sources' clockHz field and the
+        /// overlay change, so the wallpaper keeps drawing and the music never interrupts.
+        /// </summary>
+        public void SetClockHz(int hz)
+        {
+            hz = NormalizeClockHz(hz);
+            if (hz == ClockHz) return;
+            ClockHz = hz;
+            Config.Set("clock_hz", hz);
+            Config.Save();
+            Music.SetClockHz(hz);
+            foreach (Surface surface in _surfaces) surface.SetClockHz(hz);
+            if (_overlay != null) _overlay.SetClockHz(hz);
+            Log.Write("music: clock_hz=" + hz);
             Changed();
         }
 

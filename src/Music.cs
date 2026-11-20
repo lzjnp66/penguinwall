@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -14,8 +16,20 @@ namespace PenguinWall
     internal sealed class MusicEngine : IDisposable
     {
         private readonly MediaPlayer _player = new MediaPlayer();
-        private readonly DispatcherTimer _timer;
+        private readonly Dispatcher _dispatcher;
         private readonly bool _pauseOnLock;
+
+        // M25: the clock is a high-resolution waitable timer on its own thread, NOT a
+        // DispatcherTimer. Measured on Windows 11 24H2: WM_TIMER (which DispatcherTimer rides)
+        // is quantised to the 15.625 ms system interrupt and timeBeginPeriod no longer lifts it -
+        // a "30 Hz" DispatcherTimer pumped 21.3 Hz, "60 Hz" pumped ~30 Hz (clean-process probe,
+        // no app load). CreateWaitableTimerExW with HIGH_RESOLUTION keeps 1000/clock_hz honest
+        // (probe: 33.28 ms / 17.26 ms) without any global timer-resolution side effect. The thread
+        // only signals; Pump itself still runs on the dispatcher thread via BeginInvoke.
+        private IntPtr _clockTimer;
+        private Thread _clockThread;
+        private volatile bool _clockRunning;
+        private int _pumpQueued;         // Interlocked: never pile pumps up when the dispatcher stalls
 
         private string _target;          // what the user (or the panel) asked for - what logs show
         private string _address;         // what MediaPlayer was actually given (may be loopback)
@@ -26,15 +40,13 @@ namespace PenguinWall
         private bool _userPaused;
         private bool _policyPaused;
         private int _ticks;
+        private int _hz = 25;            // nominal clock rate; Engine hands the ini value over (M25)
         private double _volume = 0.8;
 
         public MusicEngine(Dispatcher dispatcher, Settings config)
         {
+            _dispatcher = dispatcher;
             _pauseOnLock = config.GetBool("music_pause_on_lock", true);
-
-            _timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
-            _timer.Interval = TimeSpan.FromMilliseconds(40);
-            _timer.Tick += delegate { Pump(); };
 
             _player.MediaOpened += delegate
             {
@@ -70,7 +82,7 @@ namespace PenguinWall
             _player.MediaEnded += delegate
             {
                 Log.Write("music: ended " + _target);
-                _timer.Stop();
+                StopClock();
                 if (Ended != null) Ended();
             };
 
@@ -112,6 +124,88 @@ namespace PenguinWall
             get { return (int)Math.Round(_volume * 100); }
         }
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr CreateWaitableTimerExW(IntPtr attributes, IntPtr name, uint flags, uint access);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetWaitableTimer(IntPtr handle, ref long dueTime, int period,
+            IntPtr completionRoutine, IntPtr argToCompletionRoutine, bool resume);
+        [DllImport("kernel32.dll")]
+        private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+        [DllImport("kernel32.dll")]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        private const uint TimerHighResolution = 0x2;   // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (Win10 1803+)
+        private const uint TimerAllAccess = 0x1F0003;
+
+        private void StartClock()
+        {
+            if (_clockRunning) return;
+            if (_clockTimer == IntPtr.Zero)
+            {
+                _clockTimer = CreateWaitableTimerExW(IntPtr.Zero, IntPtr.Zero, TimerHighResolution, TimerAllAccess);
+                if (_clockTimer == IntPtr.Zero)   // pre-1803: a plain waitable timer still beats WM_TIMER
+                    _clockTimer = CreateWaitableTimerExW(IntPtr.Zero, IntPtr.Zero, 0, TimerAllAccess);
+                if (_clockTimer == IntPtr.Zero)
+                {
+                    Log.Write("music: cannot create clock timer, err=" + Marshal.GetLastWin32Error());
+                    return;
+                }
+            }
+            ArmClock();
+            _clockRunning = true;
+            _clockThread = new Thread(ClockLoop);
+            _clockThread.IsBackground = true;
+            _clockThread.Name = "PenguinMusicClock";
+            _clockThread.Start();
+        }
+
+        /// <summary>(Re)arms the periodic signal at the current _hz; safe from any thread.</summary>
+        private void ArmClock()
+        {
+            long due = -10000;   // first signal 1 ms from now (relative, 100 ns units)
+            // Truncate, don't round: the signal period is whole ms, and the BeginInvoke hop to
+            // the dispatcher adds ~1-2 ms per tick. Rounding 16.67 up to 17 capped 60 Hz at
+            // 58.8 before latency (measured ~55); 16 ms + latency lands on ~60.
+            int period = (int)(1000.0 / _hz);
+            if (period < 1) period = 1;
+            if (!SetWaitableTimer(_clockTimer, ref due, period, IntPtr.Zero, IntPtr.Zero, false))
+                Log.Write("music: cannot arm clock timer, err=" + Marshal.GetLastWin32Error());
+        }
+
+        private void StopClock()
+        {
+            _clockRunning = false;
+            Thread thread = _clockThread;
+            // The loop notices the flag within its 100 ms wait timeout; it never waits on the
+            // dispatcher synchronously (BeginInvoke is async), so joining here cannot deadlock.
+            if (thread != null && thread.IsAlive) thread.Join(500);
+            _clockThread = null;
+        }
+
+        private void ClockLoop()
+        {
+            while (_clockRunning)
+            {
+                WaitForSingleObject(_clockTimer, 100);
+                if (!_clockRunning) break;
+                // One pump in flight at most: a stalled dispatcher must not grow an unbounded queue.
+                if (Interlocked.CompareExchange(ref _pumpQueued, 1, 0) == 0)
+                    _dispatcher.BeginInvoke(DispatcherPriority.Normal, (Action)Pump);
+            }
+        }
+
+        /// <summary>
+        /// M25: the clock message rate (ini clock_hz, whitelist checked by the engine). Only the
+        /// signal period and the log modulus change - the player itself is never touched, so a
+        /// rate switch cannot interrupt the music.
+        /// </summary>
+        public void SetClockHz(int hz)
+        {
+            if (hz <= 0) return;
+            _hz = hz;
+            if (_clockRunning && _clockTimer != IntPtr.Zero) ArmClock();
+        }
+
         public void SetVolume(int percent)
         {
             if (percent < 0) percent = 0;
@@ -146,7 +240,7 @@ namespace PenguinWall
             {
                 _pending = pathOrUrl;
                 _pendingAt = DateTime.UtcNow;
-                if (!_timer.IsEnabled) _timer.Start();
+                StartClock();
                 TryStartPending(autoplay);
                 return;
             }
@@ -199,7 +293,7 @@ namespace PenguinWall
                 return;
             }
             if (autoplay) Play();
-            if (!_timer.IsEnabled) _timer.Start();
+            StartClock();
             Log.Write("music: open " + _target);
         }
 
@@ -215,7 +309,7 @@ namespace PenguinWall
             _policyPaused = false;
             if (_target == null) return;
             try { _player.Play(); } catch (Exception ex) { Log.Write("music: play failed: " + ex.Message); }
-            if (!_timer.IsEnabled) _timer.Start();
+            StartClock();
         }
 
         public void Pause()
@@ -268,6 +362,7 @@ namespace PenguinWall
 
         private void Pump()
         {
+            Interlocked.Exchange(ref _pumpQueued, 0);
             if (_pending != null)
             {
                 TryStartPending(!_userPaused);
@@ -280,7 +375,7 @@ namespace PenguinWall
                 catch (Exception ex) { Log.Write("music: tick handler failed: " + ex.Message); }
             }
             _ticks++;
-            if (_ticks % 25 == 0)   // 40 ms * 25 = 1 s of log, not 25 lines per second
+            if (_ticks % _hz == 0)   // one line per second at any clock_hz, not one per tick
             {
                 Log.Write(string.Format(CultureInfo.InvariantCulture,
                     "music: tick position={0:hh\\:mm\\:ss\\.ff} playing={1}", _player.Position, Playing));
@@ -289,7 +384,7 @@ namespace PenguinWall
 
         private void Close()
         {
-            _timer.Stop();
+            StopClock();
             _pending = null;
             try
             {
@@ -303,6 +398,11 @@ namespace PenguinWall
         public void Dispose()
         {
             Close();
+            if (_clockTimer != IntPtr.Zero)
+            {
+                CloseHandle(_clockTimer);
+                _clockTimer = IntPtr.Zero;
+            }
             try { _player.Close(); } catch (Exception) { }
         }
     }

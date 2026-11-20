@@ -674,6 +674,16 @@ namespace PenguinWall
                     _engine.SetFps(Int(message, "value"));
                     break;
 
+                // M25: ini-only knobs (no settings-page UI, plan §8.2); the protocol exists for
+                // diagnostics and for a runtime change without a restart.
+                case "clockHz":
+                    _engine.SetClockHz(Int(message, "value"));
+                    break;
+
+                case "musicTickMs":
+                    SetMusicTickMs(Int(message, "value"));
+                    break;
+
                 case "pauseFullscreen":
                     _engine.SetPauseRules(Bool(message, "value"), _engine.PauseOnMaximized);
                     break;
@@ -1723,7 +1733,8 @@ namespace PenguinWall
             Send(payload);
         }
 
-        /// <summary>1 Hz while the page is up: position and play state only, never a full redraw.</summary>
+        /// <summary>Every music_tick_ms (default 250 ms) while the page is up: position and play
+        /// state only, never a full redraw. The panel interpolates between ticks (M25 C2).</summary>
         private void SendMusicTick()
         {
             if (!_uiReady) return;
@@ -1733,17 +1744,44 @@ namespace PenguinWall
             tick["positionMs"] = music.PositionMs;
             tick["durationMs"] = music.DurationMs;
             tick["playing"] = music.Playing;
+            tick["clockHz"] = _engine.ClockHz;   // M25: diagnostics only; the panel never derives its rate from it
             Send(tick);
+        }
+
+        /// <summary>M25 (§8.3): ini music_tick_ms, default 250, clamped to 100..1000 (1000 = the old 1 Hz).</summary>
+        private int PanelTickMs()
+        {
+            int ms = _engine.Config.GetInt("music_tick_ms", 250);
+            if (ms < 100) ms = 100;
+            if (ms > 1000) ms = 1000;
+            return ms;
+        }
+
+        private void SetMusicTickMs(int ms)
+        {
+            if (ms < 100) ms = 100;
+            if (ms > 1000) ms = 1000;
+            _engine.Config.Set("music_tick_ms", ms);
+            _engine.Config.Save();
+            if (_musicTimer != null) _musicTimer.Interval = TimeSpan.FromMilliseconds(ms);
+            Log.Write("music: panel tick_ms=" + ms);
         }
 
         private void StartMusicTimer()
         {
             if (_musicTimer != null) return;
+            int ms = PanelTickMs();
+            // M25: Normal priority. DispatcherTimer (WM_TIMER) is quantised to the 15.625 ms
+            // system interrupt on Win11 24H2: the default 250 ms and the rollback 1000 ms are
+            // exact multiples, so they stay honest; only the 100 ms tuning end rounds to
+            // 109.4 ms (~9 Hz, measured 90 ticks/10 s). The high-rate clock lives in MusicEngine
+            // on a high-resolution waitable timer instead.
             _musicTimer = new System.Windows.Threading.DispatcherTimer(
-                System.Windows.Threading.DispatcherPriority.Background, Dispatcher);
-            _musicTimer.Interval = TimeSpan.FromSeconds(1);
+                System.Windows.Threading.DispatcherPriority.Normal, Dispatcher);
+            _musicTimer.Interval = TimeSpan.FromMilliseconds(ms);
             _musicTimer.Tick += delegate { SendMusicTick(); };
             _musicTimer.Start();
+            Log.Write("music: panel tick_ms=" + ms);
         }
 
         private void AddFolder()
@@ -2926,6 +2964,8 @@ namespace PenguinWall
 
             Dictionary<string, object> settings = new Dictionary<string, object>();
             settings["fps"] = _engine.Fps;
+            settings["clockHz"] = _engine.ClockHz;       // M25: diagnostics, not on the settings page (§8.2)
+            settings["musicTickMs"] = PanelTickMs();
             settings["pauseFullscreen"] = _engine.PauseOnFullscreen;
             settings["pauseMaximized"] = _engine.PauseOnMaximized;
             settings["autostart"] = Settings.AutostartEnabled();

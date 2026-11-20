@@ -174,6 +174,12 @@ namespace PenguinWall
             _content.SetClock(positionMs, playing, durationMs);
         }
 
+        /// <summary>M25: nominal clock rate for the page's clockHz field; no rebuild, no reload.</summary>
+        public void SetClockHz(int hz)
+        {
+            if (_content != null) _content.ClockHz = hz;
+        }
+
         /// <summary>Hands the parsed lyric document to whatever this screen is showing.</summary>
         public void SetLyric(System.Collections.Generic.Dictionary<string, object> doc)
         {

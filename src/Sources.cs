@@ -51,6 +51,18 @@ namespace PenguinWall
         {
         }
 
+        /// <summary>
+        /// M25: nominal clock message rate (ini clock_hz), assigned by the engine when the source
+        /// is built and on SetClockHz. Lyric-aware pages get it as the clockHz field so they never
+        /// have to guess the rate; other sources ignore it.
+        /// </summary>
+        private int _clockHz = 30;
+        public int ClockHz
+        {
+            get { return _clockHz; }
+            set { _clockHz = value; }
+        }
+
         /// <summary>The lyric document to draw. Sources without a lyric layer ignore it.</summary>
         public virtual void SetLyric(Dictionary<string, object> doc)
         {
@@ -609,7 +621,7 @@ namespace PenguinWall
             Post(message);
         }
 
-        /// <summary>Called from the engine's music tick: 25 messages a second, one per surface.</summary>
+        /// <summary>Called from the engine's music tick: clock_hz messages a second (default 30), one per surface.</summary>
         public override void SetClock(double positionMs, bool playing, double durationMs)
         {
             _positionMs = positionMs;
@@ -627,6 +639,7 @@ namespace PenguinWall
             message["positionMs"] = Math.Round(_positionMs, 1);
             message["playing"] = _playing;
             message["durationMs"] = Math.Round(_durationMs, 1);
+            message["clockHz"] = ClockHz;   // M25: the page never guesses the rate (additive, old renderers ignore it)
             Post(message);
         }
 
@@ -714,12 +727,19 @@ namespace PenguinWall
             _acks++;
             if (_acks <= 3 || _acks % 5 == 0)
             {
+                // M25 (§8.9): optional clocks = how many penguin-clock messages the page has
+                // received in total. Appended only when the renderer sends it (old renderers
+                // don't); the acceptance reads the delta to measure the desktop's real rate.
+                string clocks = "";
+                object rawClocks;
+                if (message.TryGetValue("clocks", out rawClocks) && rawClocks != null)
+                    clocks = " clocks=" + Convert.ToString(rawClocks, CultureInfo.InvariantCulture);
                 Log.Write(string.Format(CultureInfo.InvariantCulture,
                     "music: page drift={0:+0;-0;0}ms (page={1:0}ms clock={2:0}ms playing={3} max={4:+0;-0;0}ms"
-                    + " index={5} lines={6} first={7} last={8} offset={9})",
+                    + " index={5} lines={6} first={7} last={8} offset={9}{10})",
                     drift, pageMs, clockMs, _playing, _maxDrift,
                     Str(message, "index"), Str(message, "lines"), Str(message, "first"),
-                    Str(message, "last"), Str(message, "offsetMs")));
+                    Str(message, "last"), Str(message, "offsetMs"), clocks));
             }
         }
 
