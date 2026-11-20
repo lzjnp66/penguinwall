@@ -504,7 +504,9 @@
     var all = (ai.provider && ai.provider.models) || [];
     if (!all.length) return "";
     var matched = llmModelsMatching(query);
-    if (!query) {
+    // 命中数 == 总数（含「完整模型 id = 已选中」，规则在 llm-models.js）时用「共 N 个」
+    // 那套措辞——选中一个模型后不该显示「匹配 6 / 6」这种怪话（m33）。
+    if (!query || matched.length === all.length) {
       return matched.length > LLM_MODELS_SHOWN
         ? "共 " + all.length + " 个模型，先列前 " + LLM_MODELS_SHOWN + " 个——在模型格里继续输入可以缩小范围"
         : "共 " + all.length + " 个模型";

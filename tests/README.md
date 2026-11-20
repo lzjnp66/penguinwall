@@ -12,6 +12,7 @@ M32 把七套历史验收（m10 / m14 / m16b / m18 / m19 / m26 / m28）与 m30 �
 ```bat
 build.cmd                       :: 先构建并部署到 PENGUIN_DEPLOY（默认 E:\penguin-wall2）
 node tests\m31\run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 + 真网关 smoke，约 7 分钟含 300 秒真超时）
+node tests\m33\run.mjs          :: m33 Bug1：模型下拉选中后仍列全部（假接口 6 模型 + GUI 面板驱动，约 1 分钟，不烧 token）
 node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须保全 llm.json 档案（沙箱+假密钥，约 1 分钟）
 node tests\m16b\run.mjs         :: 再跑某一套验收（自包含的那套，随时可跑）
 node tests\m28\run.mjs          :: 编码矩阵（fixture 缺了自动现造）
@@ -34,6 +35,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `m10` | 音源脚本管理 + 歌词渲染器注入 | 部署就绪；**使用者自备音源脚本**（`findLxSource`，缺则整套 SKIP）。不放歌，网络非硬前置 | 否（要音源脚本） |
 | `m14` | AI 写动画整条链（假 OpenAI 接口） | 部署就绪；**部署 `lx\` 已装可用音源脚本 + 网络**（真放 `wy:347230` 取词）；LLM 接口是 127.0.0.1 假接口，不用真密钥 | 否 |
 | `m31` | Magpie 原生适配（预设空 key 双路通、占位符 3425、超时默认 300/钳 600、超时不重试且文案人话） | 部署就绪；**GUI 三跑要网络 + 部署 `lx\` 音源脚本**（`--music-lx wy:347230` 取词，与 m16b 同路）；真网关 smoke 要本机 Magpie 网关在 3425（缺则如实 SKIP）；LLM 是 127.0.0.1 假接口，不用真密钥；约 7 分钟（含 300 秒真超时等待，不烧 token）；**真生成不跑** | 否（GUI 要网络取词） |
+| `m33` | bug 修复验收：`run.mjs` 模型下拉选中后仍列全部（Bug1，H23） | 部署就绪即可。假接口造 6 个模型 + GUI 面板驱动，**不需要网络/音源、不跑真生成、零 token**；约 1 分钟 | **是** |
 | `m16b` | AI 服务商/模型/DPAPI 密钥迁移 | 部署就绪即可。假接口只打 127.0.0.1，断言不依赖音乐/网络/音源脚本；`LEGACY_KEY`/`PANEL_KEY` 是测试自造假密钥（fixture，可入库） | **是** |
 | `m18` | 动画库页（导入/绑定/默认/改名/整理） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**（真放 `wy:347230` / `wy:186016`） | 否 |
 | `m19` | AI 生成按歌命名/去重/重新生成 | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |
@@ -124,6 +126,13 @@ node tests\lib\restore-llm-key.selftest.mjs
 | restore-llm-key 档案保全回归 | **ALL PASS 27/27**（两遍还原各 10 项 + shieldLlm 常规路径 6 项 + 真部署未碰 2 项等；DPAPI 解出假密钥、双档案逐字段不变、active=magpie 不变、连跑两遍幂等；真部署 `llm-keys.dat` 284→284 只 stat） | `tests/out/restore-selftest/pass1.log` / `pass2.log` |
 | 用户 Magpie 配置恢复（一次性操作，非套件） | **ALL PASS 20/20**：走面板命令选 M31 预设 magpie + 填 base/model、key 留空；`llm.json` magpie+legacy 双档案、active=magpie；面板「测试连接」`可用（1270 ms）`、边车 `test()` verified=true（706ms）；密钥库 284→284 零触碰、ini 逐字节还原、ini.bak-*/lx/lyric 原位、无残留进程；**真生成未跑**。恢复前备份 `E:\_history-safety\llm.json.before-restore-20261120.bak` | `tests/m31/out/restore-magpie-run.log` / `restore-magpie.log` |
 | m16b（回归） | **ALL PASS 43/43**（本轮真跑，验证 `shieldLlm` 加固不破坏既有用例；跑后 `llm-keys.dat` 284、用户 `llm.json` 仍 magpie+legacy active=magpie、ini 无 `lyric_topmost`、无残留进程） | `tests/m16b/out/acceptance-run-m31fix.log` |
+
+**m33 轮（2026-11-20，两个 bug 修复，各自单独 commit）：**
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| m33 Bug1（`run.mjs`） | **ALL PASS 27/27**（静态 2 + 纯函数直调 7 + GUI 真程序面板驱动 13 + 现场完整性 5）：选中完整 id 后 datalist 仍全部 6 条、小字「共 6 个模型」；部分词仍收窄「匹配 2 / 6」；直接切另一个完整 id / 大写完整 id 都成；全程无「匹配 1 / 6」「匹配 6 / 6」；只问 /models 无生成调用。`llm-keys.dat` 284→284，用户 `llm.json`/ini 逐字节还原。首轮 25/27：两条 FAIL 是驱动侧「打字中」误发 change（半截词被提交成模型名并进列表），改只发 input 后全绿，产品未因验收改动 | `tests/m33/out/acceptance-run-m33-bug1.log` |
+| core 单测（Bug1 轮） | **39/39**（`node --test core/test/*.test.mjs`，+1：完整 id=已选中返回全列表） | 本轮真跑 |
 
 **未真跑清单（前置不具备或本轮未安排，不写已验证）：**
 
