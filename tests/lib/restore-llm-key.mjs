@@ -5,6 +5,13 @@
 //   ini 里放回 bak 那份的 llm_base / llm_model / llm_key → 启动一次 → 程序把 key 加密进
 //   data\llm-keys.dat、删掉 ini 里的 llm_key、写下 legacy 档案。
 // 全程不打印任何密钥（只打印键名与字节数）。
+//
+// H22（数据丢失修复）：M16 迁移路径会**重建整个 llm.json**——只写 legacy 一个档案，
+// 用户原有的非 legacy 档案（如 Magpie）与 active 选择会被一并抹掉（2026-11-19 用户
+// 的 Magpie custom 档案就是这样丢的）。现在迁移前把 llm.json 原样快照，迁移完成后
+// 把快照里的 profiles/active 合并回去（快照优先）：**只让密钥库被修复，档案一个不动**。
+// 迁移没成功时把快照原样放回，失败的还原不许顺手抹配置。
+// 回归自测：node tests/lib/restore-llm-key.selftest.mjs（沙箱部署 + 假密钥，不碰用户数据）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -79,12 +86,48 @@ await wait(1500);
 const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '';
 const iniAfter = fs.readFileSync(iniPath, 'utf8');
 const migrated = /llm: moved the key from penguin-wall\.ini into data\\llm-keys\.dat/.test(log);
+
+// 4.5) H22：档案保全。第 1 步已把迁移前的 llm.json 原样快照在 keep/ 里；迁移产物只有
+//      legacy 一个档案，这里把快照的 profiles/active 合并回去（快照优先，档案一个不动），
+//      只留下迁移修好的密钥库。迁移没成功就把快照原样放回——失败的还原不许抹配置。
+const snapshot = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(keep, 'llm.json'), 'utf8')); }
+  catch (error) { return null; }   // 迁移前本来就没有 llm.json（或读不了）：无档案可保全
+})();
+const stamp = () => {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' '
+    + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+};
+let mergeFailed = false;
+if (snapshot && snapshot.profiles) {
+  if (migrated && fs.existsSync(llmJson)) {
+    try {
+      const fresh = JSON.parse(fs.readFileSync(llmJson, 'utf8'));
+      fresh.profiles = Object.assign({}, fresh.profiles, snapshot.profiles);
+      if (snapshot.active) fresh.active = snapshot.active;
+      fresh.savedAt = stamp();
+      fs.writeFileSync(llmJson, JSON.stringify(fresh), 'utf8');
+      console.log('profiles preserved from the pre-restore snapshot: '
+        + Object.keys(snapshot.profiles).join(',') + ' (active=' + snapshot.active + ')');
+    } catch (error) {
+      mergeFailed = true;
+      console.log('FAIL cannot merge the snapshot profiles back: ' + error.message);
+    }
+  } else {
+    fs.copyFileSync(path.join(keep, 'llm.json'), llmJson);
+    console.log('migration did not complete; the snapshot llm.json was put back untouched');
+  }
+}
+
 const profile = (() => {
   try { return JSON.parse(fs.readFileSync(llmJson, 'utf8')); } catch (error) { return null; }
 })();
 console.log('log says the key moved: ' + migrated);
 console.log('ini has llm_key=' + /^llm_key=/m.test(iniAfter));
 console.log('llm.json active=' + (profile ? profile.active : '(missing)'));
+console.log('llm.json profiles=' + (profile && profile.profiles ? Object.keys(profile.profiles).join(',') : '(none)'));
 console.log('llm-keys.dat bytes=' + (fs.existsSync(vault) ? fs.statSync(vault).size : 0));
 console.log('llm keys in ini: ' + keysOf(iniAfter).filter((k) => /^llm_/.test(k)).join(','));
 
@@ -96,7 +139,16 @@ for (const name of fs.readdirSync(dataDir)) {
   console.log('removed the migration backup it just made: ' + name);
 }
 
-const ok = migrated && !/^llm_key=/m.test(iniAfter) && profile && profile.active === 'legacy'
+// 档案保全断言：快照里的每个档案逐字段还在、active 不变；没有快照时才按老路断言 legacy。
+const preserved = !mergeFailed && (!snapshot || !snapshot.profiles || (profile && profile.profiles
+  && profile.active === snapshot.active
+  && Object.keys(snapshot.profiles).every((id) => profile.profiles[id]
+    && JSON.stringify(profile.profiles[id]) === JSON.stringify(snapshot.profiles[id]))));
+const activeOk = snapshot && snapshot.profiles
+  ? !!profile && profile.active === snapshot.active
+  : !!profile && profile.active === 'legacy';
+const ok = migrated && !/^llm_key=/m.test(iniAfter) && profile && preserved && activeOk
   && fs.existsSync(vault) && fs.statSync(vault).size > 100;
+console.log('profiles/active preserved: ' + preserved);
 console.log(ok ? 'RESTORED' : 'NOT RESTORED');
 process.exit(ok ? 0 : 1);

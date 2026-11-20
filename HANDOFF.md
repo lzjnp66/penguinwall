@@ -1,6 +1,6 @@
 # 企鹅壁纸 2 · 交接文档（HANDOFF）
 
-> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项；2026-11-20 补记 M32（验收资产入库）交付，见 §1.2、§2.5、§5 第 0 项、§6.4；同日补记 M31（Magpie 原生适配）交付，见 §1.2、§5 第 2 项、§6.3。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
+> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项；2026-11-20 补记 M32（验收资产入库）交付，见 §1.2、§2.5、§5 第 0 项、§6.4；同日补记 M31（Magpie 原生适配）交付，见 §1.2、§5 第 2 项、§6.3；同日再补记 M31 收尾修复（`restore-llm-key.mjs` 档案保全 H22、`shieldLlm` 加固、用户 Magpie 配置按预设恢复），见 §4 H22、§4.5 第 8/9 条。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
 >
 > 读完想接着干，先看第 5 节（待办）。要跑起来，看第 6 节。
 
@@ -233,13 +233,14 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 ### 4.4 测试坑（会浪费你一天的那些）
 
 - **H14. `--ui-shot` 拍完约 1.2 秒就 `Shutdown()`**：截图必须是驱动脚本的**最后一步**，之后的东西一律不执行。
-- **H15. `shieldLlm()` 收尾可能吃 EPERM**（程序刚退出、文件还被握着），表现为 `data\llm-keys.dat` 里只剩测试密钥——**用户的 key 被覆盖了**。恢复脚本：`tests/lib/restore-llm-key.mjs`（M32 起入库；历史原件 `E:/tools/media-test/m26/restore-llm-key.mjs`，走程序自己的 ini 迁移路，不打印密钥）。每跑一次带 `shieldLlm` 的用例前后都看一眼 `llm-keys.dat` 的字节数。
+- **H15. `shieldLlm()` 收尾可能吃 EPERM**（程序刚退出、文件还被握着），表现为 `data\llm-keys.dat` 里只剩测试密钥——**用户的 key 被覆盖了**。恢复脚本：`tests/lib/restore-llm-key.mjs`（M32 起入库；历史原件 `E:/tools/media-test/m26/restore-llm-key.mjs`，走程序自己的 ini 迁移路，不打印密钥；**H22 起档案保全，不再抹 `llm.json`，`shieldLlm` 本身也已加固**）。每跑一次带 `shieldLlm` 的用例前后都看一眼 `llm-keys.dat` 的字节数。
 - **H16. `data\penguin-wall.ini.bak-*` 会干扰 m16b**：那条断言读 `backupFiles[0]`，用户真机留下的**真密钥备份**排在前面就 FAIL。跑前把它挪出 `data\`，跑完放回（别删，那是回滚用的）。
 - **H17. 库目录要整体当 fixture**：`lyric\*.js` 与 `library.json*` 挪进 `mNN/fixture/` 再跑，否则老条目会抢戏（`Rebuild()` 按文件头重建绑定）。
 - **H18. 驱动脚本是独立 IIFE，helper 不共享**：漏一个 `until()` 就是 `ReferenceError`，现象只是"日志里少了 probe 行"，看起来像"面板没这个开关"。写完先确认 `wait/until/send/post` 都在自己文件里。
 - **H19. `data-lx-toggle` 的值是文件名**：停用/启用时在 `x.js` 与 `x.js.off` 之间变；列表还按"启用优先"重排。驱动里要用前缀选择器 `[data-lx-toggle^="名字"]`，别按位置点。
 - **H20. 置顶层的「物理 Show」不是「显示决策」（M30 产品 bug，已修）**：`LyricOverlay` 构造期为焐热 WebView2 会把每屏窗口物理 `Show()` 一次（`Loaded` 才会触发），`_shown` 初值 `true` 把这次物理显示当成了引擎的显示决策——首次 `SetVisible(true)` 因 `visible == _shown` 早退，**窗口显示着但 `lyric: overlay shown` 决策日志永不打**，验收看起来像功能没生效。修法：加 `_decided` 标志，首次决策必定生效（`src/LyricOverlay.cs`）。教训：窗口的物理可见性与引擎的显示决策是两个状态，别共用一个 bool。
 - **H21. Win11 26H2 的开始菜单已并入 `SearchHost`（M30 验收假阴性）**：build 26300 上 `StartMenuExperienceHost` 进程还在但**没有窗口**，开始菜单的真窗口属于 `SearchHost`——认进程名的旧断言在本构建永远失败，看起来像"覆盖层挡住了开始菜单"，其实是断言找错了进程。教训：**shell 宿主进程名不是稳定判据**，判窗口/前台，别认进程名。真点开始菜单（E2b/E3b）目前列为未验证项。
+- **H22. `restore-llm-key.mjs` 走 M16 迁移路径会重建 `llm.json`、抹掉非 legacy 档案（测试工具数据丢失 bug，已修）**：M30 收尾还原密钥时，这个工具让程序自己走 ini→vault 迁移，而迁移路径会**重建整个 `llm.json`**（只写 legacy 一个档案）——密钥回来了，用户的 Magpie custom 档案与 active 选择被一并抹掉（2026-11-19 事故，2026-11-20 收尾轮独立核实：部署只剩 legacy，`savedAt 2026-11-19 21:25:04`；`E:\_rename-safety\llm.json.bak` 是切换前的，也没有 custom）。**修法**：迁移前把 `llm.json` 原样快照，迁移完成后把快照的 profiles/active 合并回去（快照优先）——**只让密钥库被修复，档案一个不动**；迁移没成功就把快照原样放回，失败的还原不许顺手抹配置。回归用例 `tests/lib/restore-llm-key.selftest.mjs`（沙箱部署 + 假密钥：legacy+magpie 双档案、active 不变、逐字段核对、DPAPI 解出假密钥证明密钥库正确还原、连跑两遍幂等，**ALL PASS 27/27**）。连带加固 `shieldLlm()`（同事故的另一半）：挪走前读不出原件**当场抛错**（旧版记 `saved=null` 继续跑，收尾会把用户原件当「本来就没有」删掉）；收尾写回重试 6 次 + 逐字节校验，仍失败落 `.rescue` 救援副本并大声 FAIL，`restore()` 返回布尔。教训：**「走程序自己的路径」不等于「只改你想改的那份」**——迁移路径的副作用面要整个审一遍。另：沙箱 exe 不能放 `E:\workspace` 下（Low IL 自检拒跑，H1），自测把沙箱放系统临时目录、全绿自动清走。
 
 ### 4.5 已知未修复
 
@@ -250,7 +251,8 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 5. **工坊只读**：不下载、不订阅。
 6. **场景 `.pkg` 只放预览**。
 7. **换音源时边车要重启 2–5 秒**，这段时间搜索/取址会短暂报"边车正在重启"。
-8. **流媒体上游 5XX 时边车崩溃重启**（M31 验收 B 组实测触发，非 M31 引入，未修）：网易 CDN 回 5XX（或连接超时后重试撞 5XX）时，`core/fallback.mjs` 的 ffmpeg 兜底转码抛 unhandled rejection，`core/index.mjs` 的兜底处理器 `exit(1)` → 内核 1 秒后重启边车，**把挂着的 LLM 请求一起打死**（面板报「边车没有响应（ready）」）。M31 第三轮验收 B 组在 ~227s 被它打断；第四轮按已定方案在测试侧缓解——生成开始后经面板 `{cmd:'music',action:'toggle'}` 暂停音乐、跑完恢复，避开 300 秒等待里的流媒体读取（见 `tests/m31/run.mjs` B 段注释）。**产品侧未修**：修法方向是给 fallback 转码的 Promise 接 catch（失败只报「这首放不了」并跳过，不该杀整个边车），归后续单独一轮；连带地，`tests/lib/restore-llm-key.mjs` 走 M16 迁移路径会重建 `data\llm.json`（抹掉用户现有档案，本轮现场核实用户 Magpie custom 档案即被历史测试工具如此抹掉，现只剩 legacy），**用完必须把用户 llm.json 还原回去**，工具本身的 bug 也归后续单独一轮修。
+8. **流媒体上游 5XX 时边车崩溃重启**（M31 验收 B 组实测触发，非 M31 引入，未修）：网易 CDN 回 5XX（或连接超时后重试撞 5XX）时，`core/fallback.mjs` 的 ffmpeg 兜底转码抛 unhandled rejection，`core/index.mjs` 的兜底处理器 `exit(1)` → 内核 1 秒后重启边车，**把挂着的 LLM 请求一起打死**（面板报「边车没有响应（ready）」）。M31 第三轮验收 B 组在 ~227s 被它打断；第四轮按已定方案在测试侧缓解——生成开始后经面板 `{cmd:'music',action:'toggle'}` 暂停音乐、跑完恢复，避开 300 秒等待里的流媒体读取（见 `tests/m31/run.mjs` B 段注释）。**产品侧未修**：修法方向是给 fallback 转码的 Promise 接 catch（失败只报「这首放不了」并跳过，不该杀整个边车），归后续单独一轮；连带发现的 `tests/lib/restore-llm-key.mjs` 重建 `data\llm.json` 抹档案问题**已于 2026-11-20 收尾轮修复**（H22：快照合并保全 profiles/active + 回归自测 27/27；`shieldLlm()` 同步加固）；用户被抹掉的 Magpie 配置已按 M31 预设路线经面板命令恢复（magpie+legacy 双档案、active=magpie、key 留空，面板「测试连接」可用、边车 `test()` verified=true；恢复前备份 `E:\_history-safety\llm.json.before-restore-20261120.bak`，密钥库 284→284 零触碰）。
+9. **M16 迁移不校验密钥库写成功就删 ini 密钥**（`src/LlmConfig.cs` `MigrateFromIni` → `SecretVault.Save`，2026-11-20 收尾轮审查发现，**产品侧未修**）：`SecretVault.Save` 把写失败（EPERM/磁盘满等）吞掉只 log，`MigrateFromIni` 随后无条件 `_ini.Remove("llm_key")`——vault 写失败时密钥只剩刚建的 ini.bak 里那份明文，面板显示「没密钥」，容易被误当丢密钥。修法方向：`Save` 返回成败（或写后校验文件存在 + magic），成功才删 ini 密钥。本轮产品代码冻结（M31 刚验收）不动它，归后续单独一轮。测试工具侧已能兜住：还原脚本以「vault 文件存在且 >100 字节」断言，写失败会报 NOT RESTORED 而非假成功。
 
 ---
 

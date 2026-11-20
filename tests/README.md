@@ -12,6 +12,7 @@ M32 把七套历史验收（m10 / m14 / m16b / m18 / m19 / m26 / m28）与 m30 �
 ```bat
 build.cmd                       :: 先构建并部署到 PENGUIN_DEPLOY（默认 E:\penguin-wall2）
 node tests\m31\run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 + 真网关 smoke，约 7 分钟含 300 秒真超时）
+node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须保全 llm.json 档案（沙箱+假密钥，约 1 分钟）
 node tests\m16b\run.mjs         :: 再跑某一套验收（自包含的那套，随时可跑）
 node tests\m28\run.mjs          :: 编码矩阵（fixture 缺了自动现造）
 node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不起程序）
@@ -21,7 +22,8 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 - 跑前确认用户自己的实例已托盘退出：脚本会 `tasklist` 检查，**绝不杀用户进程**。
 - 每套都是「备份 → 临时改 → 跑 → 原样放回」：ini / lx\ / lyric\ / data\llm* 全程shield，
   `data\llm-keys.dat` 只 stat 字节数不读内容（用户那份 284 字节），被覆盖就用
-  `tests/lib/restore-llm-key.mjs` 还原；自起的进程（测试程序/记事本/白底窗/win 服务）自己关。
+  `tests/lib/restore-llm-key.mjs` 还原（**H22 起档案保全：只修密钥库，`llm.json` 的
+  profiles/active 不动**）；自起的进程（测试程序/记事本/白底窗/win 服务）自己关。
 - 日志、截图、临时 fixture、运行时生成的驱动一律进 `tests/mNN/out/`（.gitignore 挡掉）；
   要入库的静态驱动与 fixture 生成代码留在套件目录。
 
@@ -75,10 +77,29 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | 文件 | 作用 |
 | --- | --- |
 | `env.mjs` | 路径配置统一入口（上表所有变量）；`suiteDir`/`outDir` 套件目录约定 |
-| `ini.mjs` | `shieldIni()` ini 备份还原；`shieldLlm()` 密钥文件挪开/放回；`shieldDataBaks()`（H16）把用户真密钥备份挪出 `data\` 跑完放回（幂等，不删不读不打印） |
-| `restore-llm-key.mjs` | 用户密钥库被测试覆盖时，走程序自己的 M16 迁移路径还原（`PENGUIN_LLM_BAK` 优先/否则最旧带 `llm_key` 的备份；全程不打印密钥） |
+| `ini.mjs` | `shieldIni()` ini 备份还原；`shieldLlm()` 密钥文件挪开/放回（**H22 加固**：读不出原件当场抛错、写回重试 6 次+逐字节校验、仍失败落 `.rescue` 救援副本并大声 FAIL，`restore()` 返回布尔）；`shieldDataBaks()`（H16）把用户真密钥备份挪出 `data\` 跑完放回（幂等，不删不读不打印） |
+| `restore-llm-key.mjs` | 用户密钥库被测试覆盖时，走程序自己的 M16 迁移路径还原（`PENGUIN_LLM_BAK` 优先/否则最旧带 `llm_key` 的备份；全程不打印密钥）。**H22 起档案保全**：迁移前快照 `llm.json`、迁移后合并回 profiles/active（快照优先），迁移失败把快照原样放回 |
+| `restore-llm-key.selftest.mjs` | H22 回归自测（见下节）：沙箱部署 + 假密钥复现整条还原流程，断言双档案都在、active 不变、密钥库正确还原 |
 | `lx-source.mjs` | `findLxSource()` 音源脚本自备检测（见上） |
 | `make-media.mjs` | 通用音视频 fixture 现造器 |
+
+## H22 回归：restore-llm-key 档案保全（怎么跑）
+
+```bat
+node tests\lib\restore-llm-key.selftest.mjs
+```
+
+- **验什么**：造一个含 legacy + magpie 两个档案、`active=magpie` 的 `llm.json`，外加
+  「被测试覆盖」的假密钥库与带假 `llm_key` 的 ini 备份，跑 `restore-llm-key.mjs` 整条
+  还原流程，断言：**两个档案都还在且逐字段不变、active 不变、ini 密钥被程序收走、
+  密钥库被正确还原**（DPAPI 解出来就是那把假密钥）、连跑两遍结果一致（可重复跑），
+  外加 `shieldLlm()` 挪走/放回逐字节一致。全程假数据/假密钥，**绝不碰用户真密钥**。
+- **前置**：部署就绪（沙箱 exe 从 `PENGUIN_DEPLOY` 复制，默认 `E:/penguin-wall2`）；
+  用户自己的实例已托盘退出（单实例互斥，脚本会核验+重试，绝不杀用户进程）。约 1 分钟。
+- **沙箱在哪**：系统临时目录（`os.tmpdir()`）——**不能放 `E:\workspace` 下**，源码目录
+  带 Low IL 标签，程序自检拒绝运行（H1）。日志在 `tests/out/restore-selftest/`
+  （gitignored）；沙箱全绿自动清走，失败保留供检查。
+- **用户真部署**：只 stat 密钥库字节数 + 哈希 `llm.json`，核对「未被碰过」，不读密钥内容。
 
 ## 真跑记录（M32 入库轮）
 
@@ -95,6 +116,14 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | core 单测（回归） | **38/38**（`node --test core/test/*.test.mjs`，4 个测试文件，fail 0） | `tests/m31/out/regression-core-unit.log` |
 | m16b（回归） | **ALL PASS 43/43**（本轮真跑核实，非沿用 M32 数字） | `tests/m16b/out/acceptance-run-m31.log` |
 | m28（回归） | **ALL PASS 42/42**（本轮真跑核实，含自备大视频第 8 例；非沿用 M32 数字） | `tests/m28/out/acceptance-run-m31.log` |
+
+**M31 收尾修复轮（2026-11-20，`fix:` 提交，H22）：**
+
+| 项目 | 结果 | 日志 |
+| --- | --- | --- |
+| restore-llm-key 档案保全回归 | **ALL PASS 27/27**（两遍还原各 10 项 + shieldLlm 常规路径 6 项 + 真部署未碰 2 项等；DPAPI 解出假密钥、双档案逐字段不变、active=magpie 不变、连跑两遍幂等；真部署 `llm-keys.dat` 284→284 只 stat） | `tests/out/restore-selftest/pass1.log` / `pass2.log` |
+| 用户 Magpie 配置恢复（一次性操作，非套件） | **ALL PASS 20/20**：走面板命令选 M31 预设 magpie + 填 base/model、key 留空；`llm.json` magpie+legacy 双档案、active=magpie；面板「测试连接」`可用（1270 ms）`、边车 `test()` verified=true（706ms）；密钥库 284→284 零触碰、ini 逐字节还原、ini.bak-*/lx/lyric 原位、无残留进程；**真生成未跑**。恢复前备份 `E:\_history-safety\llm.json.before-restore-20261120.bak` | `tests/m31/out/restore-magpie-run.log` / `restore-magpie.log` |
+| m16b（回归） | **ALL PASS 43/43**（本轮真跑，验证 `shieldLlm` 加固不破坏既有用例；跑后 `llm-keys.dat` 284、用户 `llm.json` 仍 magpie+legacy active=magpie、ini 无 `lyric_topmost`、无残留进程） | `tests/m16b/out/acceptance-run-m31fix.log` |
 
 **未真跑清单（前置不具备或本轮未安排，不写已验证）：**
 
