@@ -20,3 +20,13 @@ lyric/
 # （用 .shots/* 而非 .shots/：目录级忽略会让下面的 ! 例外失效）
 .shots/*
 !.shots/panel-video.png
+
+# 验收产物（M32 起验收入库 tests/）：日志/截图/临时 fixture/运行时生成的驱动/隔离备份
+# 一律进各套 out/，不入库。要入库的静态驱动与 fixture 生成代码留在套件目录，不受影响。
+tests/**/out/
+tests/**/backup/
+tests/**/*.log
+# 兜底：音源脚本常带卡密，一个字节不许入库——就算误放进套件目录也挡掉
+# （fixture 生成代码是 *.mjs，在套件根目录；m30/fixture/ 只放说明，不放 .js）
+tests/**/fixture/*.js
+tests/**/*music-source*.js

@@ -350,6 +350,23 @@ build.cmd
 
 ---
 
+## 验收跑法（tests/）
+
+验收脚本已入库（M32）：**往后所有模块的验收脚本直接写进 `tests/mNN/`，不再留 `E:\tools\media-test\`**（历史原件保留作档案）。跑法：
+
+```bat
+build.cmd                       :: 先构建并部署（只跑部署副本，不跑 bin\）
+node tests\m16b\run.mjs         :: 自包含的一套：假 OpenAI 接口，不依赖音乐/网络/音源脚本
+node tests\m28\run.mjs          :: 编码矩阵：需要 ffmpeg，fixture 缺了自动现造
+node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自备音源脚本 + 网络）
+```
+
+- 各套前置条件（哪些要 ffmpeg、哪些要使用者自备音源脚本、哪些要网络、哪些自包含）、环境变量覆盖表（`PENGUIN_DEPLOY` / `PENGUIN_FFMPEG` / `PENGUIN_LX_SOURCE` 等）、fixture 现造方法，全在 **[`tests/README.md`](tests/README.md)**。
+- 音源脚本常带卡密、用户密钥/壁纸/AI 动画含隐私，**一律不入库**；需要音源的套件运行时自备检测，缺了如实 SKIP。日志/截图等产物进 `tests/mNN/out/`（gitignored）。
+- M32 入库轮真跑：**m28 ALL PASS 42/42**、**m16b ALL PASS 43/43**（`llm-keys.dat` 跑前跑后均 284 字节，用户资产原样放回）；其余套件该轮只做配置化与静态检查，未真跑的不写已验证。
+
+---
+
 ## 命令行参数
 
 日常双击即可，下面是调试和自测用的：
