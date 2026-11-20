@@ -60,10 +60,18 @@ namespace PenguinWall
             return "…" + key.Substring(key.Length - 4);
         }
 
-        public void Set(string id, string key)
+        /// <summary>Store (or drop, when key is empty) one key. Returns whether the vault was
+        /// actually written to disk: callers that would delete another copy of the key (the ini
+        /// migration) MUST check this, or a failed write loses the key for good (m33, HANDOFF
+        /// §4.5 item 9). On failure the in-memory map is rolled back so the panel never claims
+        /// "saved" for something that is not on disk.</summary>
+        public bool Set(string id, string key)
         {
-            if (string.IsNullOrEmpty(id)) return;
+            if (string.IsNullOrEmpty(id)) return false;
             EnsureLoaded();
+            string previous;
+            bool had = _keys.TryGetValue(id, out previous);
+            bool reentryBefore = NeedsReentry;
             if (string.IsNullOrEmpty(key))
             {
                 _keys.Remove(id);
@@ -73,14 +81,23 @@ namespace PenguinWall
                 _keys[id] = key.Trim();
             }
             NeedsReentry = false;
-            Save();
+            if (Save()) return true;
+            if (had) _keys[id] = previous; else _keys.Remove(id);
+            NeedsReentry = reentryBefore;
+            return false;
         }
 
-        public void Clear(string id)
+        /// <summary>Drop one key. Returns whether the change reached the disk (see Set).</summary>
+        public bool Clear(string id)
         {
-            if (string.IsNullOrEmpty(id)) return;
+            if (string.IsNullOrEmpty(id)) return false;
             EnsureLoaded();
-            if (_keys.Remove(id)) Save();
+            string previous;
+            if (!_keys.TryGetValue(id, out previous)) return true;   // nothing to drop
+            _keys.Remove(id);
+            if (Save()) return true;
+            _keys[id] = previous;
+            return false;
         }
 
         // ---------------------------------------------------------------- disk
@@ -130,8 +147,12 @@ namespace PenguinWall
             }
         }
 
-        private void Save()
+        /// <summary>Write the whole vault. Returns false when the disk write failed (disk full,
+        /// file in use, permissions...) - never swallow it: the caller may be about to delete the
+        /// only other copy of the key. The log says the result and the reason, never the key.</summary>
+        private bool Save()
         {
+            string temp = _file + ".tmp";
             try
             {
                 string folder = Path.GetDirectoryName(_file);
@@ -147,7 +168,6 @@ namespace PenguinWall
                 Array.Copy(magic, 0, output, 0, magic.Length);
                 Array.Copy(cipher, 0, output, magic.Length, cipher.Length);
 
-                string temp = _file + ".tmp";
                 System.IO.File.WriteAllBytes(temp, output);
                 if (System.IO.File.Exists(_file))
                 {
@@ -164,10 +184,15 @@ namespace PenguinWall
                 }
                 catch (Exception) { }
                 Log.Write("llm: " + _keys.Count + " key(s) saved to " + _file);
+                return true;
             }
             catch (Exception ex)
             {
+                // Result + reason only, never the key content. The caller decides what to keep.
                 Log.Write("llm: cannot write " + _file + ": " + ex.Message);
+                try { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
+                catch (Exception) { }   // leftover temp is cosmetic; the failure is already reported
+                return false;
             }
         }
     }

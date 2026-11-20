@@ -603,6 +603,8 @@
       (ai.status ? '<span class="warn-line">' + esc(ai.status) + "</span>" : "") +
       (ai.note ? '<span class="llm-note">' + esc(ai.note) + "</span>" : "") +
       (ai.keyReentry ? '<span class="warn-line">密钥解不开了（换了 Windows 账户或机器）：重新填一次就好</span>' : "") +
+      // m33：ini→密钥库迁移因写失败而暂停时，内核把原因推过来——ini 里的密钥还在，别静默。
+      (ai.migrationError ? '<span class="warn-line">' + esc(ai.migrationError) + "</span>" : "") +
       "</div>" +
       '<div class="ctl col">' +
         '<button class="btn primary" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +

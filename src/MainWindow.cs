@@ -547,10 +547,19 @@ namespace PenguinWall
                     break;
 
                 case "llmKeyClear":
-                    _llm.ClearKey(_llm.Active);
-                    _llmNote = "密钥已清除（" + _llm.Describe() + "），下次生成前要重新填";
-                    Log.Write("llm: key cleared for " + _llm.Active);
-                    Toast(_llmNote, "info");
+                    if (_llm.ClearKey(_llm.Active))
+                    {
+                        _llmNote = "密钥已清除（" + _llm.Describe() + "），下次生成前要重新填";
+                        Log.Write("llm: key cleared for " + _llm.Active);
+                        Toast(_llmNote, "info");
+                    }
+                    else
+                    {
+                        // m33：密钥库写失败时不许假装「已清除」——密钥其实还在盘上。
+                        _llmNote = "密钥没删掉：密钥库写不进去（原因见日志），密钥还在";
+                        Log.Write("llm: key clear failed for " + _llm.Active + " (vault write failed)");
+                        Toast(_llmNote, "warn");
+                    }
                     SendState();
                     break;
 
@@ -1982,7 +1991,13 @@ namespace PenguinWall
 
             if (baseUrl.Length > 0) _llm.SetBase(id, baseUrl);
             if (model.Length > 0) _llm.SetModel(id, model);
-            if (key.Length > 0) _llm.SetKey(id, key);
+            // m33：密钥库写失败要当面说清（此前 Save 吞失败，面板照样显示「已保存」）。
+            if (key.Length > 0 && !_llm.SetKey(id, key))
+            {
+                _llmNote = "密钥没保存上：data\\llm-keys.dat 写不进去（磁盘满 / 文件被占用 / 权限，原因见日志）。"
+                    + "这次输入没有被记住，修好后再存一次";
+                Toast(_llmNote, "warn");
+            }
             // 音乐页那个按钮只发 {cmd:"lyricAi"}：没有 hint 键就保留 ini 里原来那句。
             if (message.ContainsKey("hint"))
             {

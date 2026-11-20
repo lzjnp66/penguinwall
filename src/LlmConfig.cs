@@ -60,6 +60,10 @@ namespace PenguinWall
         public SecretVault Vault { get { return _vault; } }
         public string Active { get { return _active; } }
 
+        /// <summary>One human sentence for the panel when the ini migration could not finish
+        /// (vault write failed). Null when everything is fine. Never contains a key.</summary>
+        public string MigrationError { get; private set; }
+
         private LlmConfig(Settings ini)
         {
             _ini = ini;
@@ -206,8 +210,10 @@ namespace PenguinWall
 
         /// <summary>
         /// The one-time move out of the ini: copy the ini for rollback, import the key, delete it
-        /// from the ini. Runs only when the JSON does not exist yet, so it can never clobber a
-        /// profile list the user already made.
+        /// from the ini - but ONLY after the vault confirmed the write (m33): a failed vault write
+        /// keeps the ini untouched and retries on the next start, so the only plain copy of the
+        /// key is never deleted on a guess. Runs only when the JSON does not exist yet, so it can
+        /// never clobber a profile list the user already made.
         /// </summary>
         private void MigrateFromIni()
         {
@@ -219,9 +225,10 @@ namespace PenguinWall
 
             if (_profiles.Count == 0 && hasOld && !System.IO.File.Exists(File))
             {
+                string backup = null;
                 try
                 {
-                    string backup = Path.Combine(CoreSidecar.Folder(), "penguin-wall.ini.bak-"
+                    backup = Path.Combine(CoreSidecar.Folder(), "penguin-wall.ini.bak-"
                         + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
                     if (System.IO.File.Exists(_ini.Path))
                     {
@@ -235,17 +242,40 @@ namespace PenguinWall
                     profile.Model = string.IsNullOrEmpty(model) ? null : model;
                     _profiles[profile.Id] = profile;
                     _active = LegacyId;
+                    bool keySaved = true;
                     if (!string.IsNullOrEmpty(key))
                     {
-                        _vault.Set(LegacyId, key);
-                        Log.Write("llm: moved the key from penguin-wall.ini into data\\llm-keys.dat");
+                        keySaved = _vault.Set(LegacyId, key);
+                        if (keySaved)
+                            Log.Write("llm: moved the key from penguin-wall.ini into data\\llm-keys.dat");
                     }
-                    _ini.Remove("llm_key");
-                    _ini.Save();
-                    Save();
-                    Log.Write("llm: migrated the old AI settings into " + File
-                              + " (ini backup: " + backup + ")");
-                    return;
+                    if (!keySaved)
+                    {
+                        // m33 (HANDOFF §4.5 item 9): the vault write failed (disk full / file in
+                        // use / permissions). The ini still holds the ONLY plain copy of the key,
+                        // so keep the ini exactly as it is, write no llm.json, and let the next
+                        // start retry. Deleting llm_key here would lose the key for good.
+                        _profiles.Remove(profile.Id);
+                        _active = null;
+                        MigrationError = "旧的 AI 设置没迁移成：密钥库 data\\llm-keys.dat 写不进去"
+                            + "（磁盘满 / 文件被占用 / 权限，原因见日志）。penguin-wall.ini 里的 llm_key 已原样保留，"
+                            + "修好后重启会自动再试。";
+                        Log.Write("llm: migration paused - the key vault could not be written;"
+                                  + " penguin-wall.ini keeps llm_key untouched, will retry on next start");
+                        // The backup is a copy of the still-intact ini: redundant, and it holds
+                        // the plain key. Drop it; the ini itself is the rollback copy now.
+                        try { if (backup != null && System.IO.File.Exists(backup)) System.IO.File.Delete(backup); }
+                        catch (Exception) { }
+                    }
+                    else
+                    {
+                        _ini.Remove("llm_key");
+                        _ini.Save();
+                        Save();
+                        Log.Write("llm: migrated the old AI settings into " + File
+                                  + " (ini backup: " + backup + ")");
+                        return;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -352,14 +382,16 @@ namespace PenguinWall
             return _vault.Get(Profile(id).Id);
         }
 
-        public void SetKey(string id, string key)
+        /// <summary>False when the vault write failed - the panel must say so, not "已保存".</summary>
+        public bool SetKey(string id, string key)
         {
-            _vault.Set(Profile(id).Id, key);
+            return _vault.Set(Profile(id).Id, key);
         }
 
-        public void ClearKey(string id)
+        /// <summary>False when the vault write failed - the key is still there.</summary>
+        public bool ClearKey(string id)
         {
-            _vault.Clear(Profile(id).Id);
+            return _vault.Clear(Profile(id).Id);
         }
 
         public void Use(string id)
@@ -482,6 +514,7 @@ namespace PenguinWall
             payload["provider"] = current;
             payload["providers"] = providers.ToArray();
             payload["keyReentry"] = _vault.NeedsReentry;
+            payload["migrationError"] = MigrationError;
             payload["keysFile"] = _vault.File;
             payload["configFile"] = File;
             return payload;
