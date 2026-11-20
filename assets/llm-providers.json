@@ -1,5 +1,5 @@
 [
-  { "id": "magpie", "name": "Magpie 聚合中转", "base": "", "keyRequired": true,
+  { "id": "magpie", "name": "Magpie 聚合中转", "base": "", "keyRequired": false,
     "models": [], "note": "一个密钥 · 多个上游" },
   { "id": "deepseek", "name": "DeepSeek", "base": "https://api.deepseek.com/v1",
     "keyRequired": true, "models": ["deepseek-chat", "deepseek-reasoner"] },

@@ -1,6 +1,6 @@
 # 企鹅壁纸 2 · 交接文档（HANDOFF）
 
-> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项；2026-11-20 补记 M32（验收资产入库）交付，见 §1.2、§2.5、§5 第 0 项、§6.4。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
+> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项；2026-11-20 补记 M32（验收资产入库）交付，见 §1.2、§2.5、§5 第 0 项、§6.4；同日补记 M31（Magpie 原生适配）交付，见 §1.2、§5 第 2 项、§6.3。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
 >
 > 读完想接着干，先看第 5 节（待办）。要跑起来，看第 6 节。
 
@@ -38,6 +38,7 @@ Windows 桌面动态壁纸（Wallpaper Engine 的轻量替代）：**一个真�
 | AI 写的动画按歌入库（同名重写、同内容复用、非当前歌只入库） | ✅ | `m19/run.mjs` 49/49 |
 | 设置页重排（两行卡片的音源脚本、键值两列的预览、窄窗适配） | ✅ | `m26/run.mjs` 58/58 |
 | 歌词层置顶（透明悬浮层、点击穿透、全屏/面板让路、单层画词、ini `lyric_topmost` 记住） | ✅ | `m30/run.mjs` **ALL PASS (58/58)**，日志 `m30/acceptance-run-m30fix4.log`；未验证四项见 §5 第 1 项 |
+| Magpie 原生适配（预设 magpie 空 key 直接可用、占位符 3425、超时默认 300/上限 600、超时不重试且文案人话） | ✅ | `tests/m31/run.mjs` **ALL PASS (48/48)**（日志 `tests/m31/out/acceptance-run-m31.log`）：GUI 真程序预设空 key「测试连接」+「AI 写动画」双通、429 换模型重试对照组、300 秒真超时生成只发一发不重试、真网关 `test()` 895ms verified=true；真生成（174s+ 烧 token）未跑如实标注；回归单测 38/38、m16b 43/43、m28 42/42 |
 | 验收资产入库（八套验收脚本进仓库 `tests/`，路径配置化 + fixture 现造，用户资产与密钥零入库） | ✅ | M32 入库轮真跑：`tests/m28/run.mjs` **ALL PASS (42/42)** + `tests/m16b/run.mjs` **ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`）；其余六套只做配置化与静态检查，前置见 `tests/README.md` 与 §5 第 0 项 |
 
 **当前基线**：单测 `node --test core/test/` **38/38**；`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；上面那些 mNN 验收 **全部 ALL PASS**（M32 起脚本以仓库 `tests/` 为准，历史原件在 `E:/tools/media-test/`，见 §2.5）。
@@ -249,13 +250,14 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 5. **工坊只读**：不下载、不订阅。
 6. **场景 `.pkg` 只放预览**。
 7. **换音源时边车要重启 2–5 秒**，这段时间搜索/取址会短暂报"边车正在重启"。
+8. **流媒体上游 5XX 时边车崩溃重启**（M31 验收 B 组实测触发，非 M31 引入，未修）：网易 CDN 回 5XX（或连接超时后重试撞 5XX）时，`core/fallback.mjs` 的 ffmpeg 兜底转码抛 unhandled rejection，`core/index.mjs` 的兜底处理器 `exit(1)` → 内核 1 秒后重启边车，**把挂着的 LLM 请求一起打死**（面板报「边车没有响应（ready）」）。M31 第三轮验收 B 组在 ~227s 被它打断；第四轮按已定方案在测试侧缓解——生成开始后经面板 `{cmd:'music',action:'toggle'}` 暂停音乐、跑完恢复，避开 300 秒等待里的流媒体读取（见 `tests/m31/run.mjs` B 段注释）。**产品侧未修**：修法方向是给 fallback 转码的 Promise 接 catch（失败只报「这首放不了」并跳过，不该杀整个边车），归后续单独一轮；连带地，`tests/lib/restore-llm-key.mjs` 走 M16 迁移路径会重建 `data\llm.json`（抹掉用户现有档案，本轮现场核实用户 Magpie custom 档案即被历史测试工具如此抹掉，现只剩 legacy），**用完必须把用户 llm.json 还原回去**，工具本身的 bug 也归后续单独一轮修。
 
 ---
 
 ## 5. 下一步待办清单
 
 > 顺序是"性价比 × 依赖"，不是用户催的程度。每项都写清"做到什么程度算完成"。
-> 功能项来自 `docs/upgrade-plan.md`（v2.9，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库）；第 0 项 **M32**（§2.12）已于 2026-11-20 交付；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付；**M31**（§2.11）从候选转必做，插在 M25 前，**现在是下一位**。
+> 功能项来自 `docs/upgrade-plan.md`（v2.9，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库）；第 0 项 **M32**（§2.12）已于 2026-11-20 交付；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付；**M31**（§2.11）已于 2026-11-20 交付（本次 `M31:` 提交），**现在下一位是 M25**。
 
 **0. M32 · 验收资产入库 —— ✅ 已交付（2026-11-20，`a0285b1`；`docs/upgrade-plan.md` v2.9 §2.12）**
 曾经的「交接最大单点风险」已解除：commit `a0285b1`（38 files changed, 6209 insertions(+)，产品代码零改动），八套验收脚本（m10 m14 m16b m18 m19 m26 m28 m30，含建议纳入的 m30）进仓库 `tests/`，`tests/README.md` 写清跑法与前置，`tests/lib/env.mjs` 统一读 8 个环境变量并给本机默认值（`PENGUIN_DEPLOY`/`PENGUIN_FFMPEG` 等），大 fixture 现造（`tests/m28/make-fixtures.mjs` 补上 `f-vp9.mkv`，字节与原件一致）。入库轮真跑两套自包含：**m28 ALL PASS (42/42)**、**m16b ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`）；其余六套只做配置化与静态检查（m30 `node --check`/ps1 解析/`--dry` 全过），前置条件见 `tests/README.md`，**未真跑的不写已验证**。用户资产与密钥零入库（真密钥内存比对 36 个入库文件零命中），`llm-keys.dat` 284 → 284，现场无残留。**`E:\tools\media-test\` 原件仍在（只复制不移动），作为回退底牌，清理待定**。**贯穿规则已生效**：往后新模块的验收脚本直接进 `tests/mNN/`，不再留仓库外。回滚：删 `tests/` 即可，纯增量。
@@ -263,9 +265,8 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 **1. M30 · 歌词动画层置顶 —— ✅ 已交付（2026-11-19）**
 验收 `E:/tools/media-test/m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`），实现要点、spike 结论、截图与回归数字见 `PLAN.md` 的 M30 行；原计划保留在 5.1。**未验证四项（别写成已验证）**：① 真点开始菜单（E2b/E3b）② 锁屏让路 ③ 托盘菜单勾选态（验收跑 `--no-tray`）④ 多屏每屏一层（本机单屏）。回滚：`lyric_topmost=0` 且不建窗口 = 等于没有这个功能；`git revert` 单个提交。接下来按顺序是 M31（Magpie 原生适配）→ M25（M32 已于 2026-11-20 交付）。
 
-**2. M31 · Magpie 原生适配**（约 0.5–1 天粗估）
-预设 magpie 空 key 直接可用（不再绕 custom）、面板占位符端口纠正（8080 → 3425）、`llm_timeout` 默认值与超时重试策略定档。三条缺口的现状 / 为什么是产品缺陷 / 完成标准 / 回滚见 `docs/upgrade-plan.md` §2.11（v2.8 从候选转必做，已排定：M32 之后、M25 之前）。
-*完成标准*：选预设「Magpie 聚合中转」+ 本机网关地址（`http://127.0.0.1:3425/v1`）+ 空 key，生成与测试都直接通过（假接口单测 + 真程序 GUI 实跑，不能沿用边车直调结论）；占位符与实际默认端口一致（3425）或改中性示例并注明；超时默认重新定档并写明依据，超时是否触发换模型重试有明确决策与证据。回滚：`keyRequired:true` / `llm_timeout=180` / 原占位符。
+**2. M31 · Magpie 原生适配 —— ✅ 已交付（2026-11-20，本次 `M31:` 提交；`docs/upgrade-plan.md` v3.0 §2.11）**
+三条缺口全修：① 预设 magpie `keyRequired:false`（`assets/llm-providers.json` + `LlmConfig` 内置兜底表**两处同步**，复用 ollama/lmstudio 免 key 通道，base 仍留空由用户填）——选预设 + 填网关地址 + 空 key，「测试连接」与「AI 写动画」GUI 实跑双通，不必绕 custom；② 占位符与空 base Toast 端口 8080→3425，加注「以你网关实际端口为准」；③ `llm_timeout` 默认 180→300（锚：qwen3.8-flash 实测单次 174.6s，约 1.7 倍余量）、边车钳制上限 300→600、内核动画等待从固定 240s 改「边车超时 + 60s 宽限」（`Core.cs`）；**超时不纳入自动换模型重试**（手动单次动作 / 上游可能已耗 token / Essential 档 2~3 并发 / 换慢模型照样超时），文案改人话 + 建议（调大 llm_timeout 或换更快的模型）。验收 `tests/m31/run.mjs` **ALL PASS (48/48)**（新规则首次适用：脚本直接进仓库；含 300 秒真超时用例证明生成只发一发、无 `llm: retry`，429 对照组证明重试机制本身是好的；B 组生成开始后经面板 toggle 暂停音乐、跑完恢复，避开既有边车崩溃 bug（§4.5 第 8 条，非 M31 引入、未修）；真网关 `test()` smoke 895ms；**真生成未跑如实标注**）；回归单测 38/38、m16b 43/43、m28 42/42，m10/m18/m19/m26/m30 未跑（前置见 `tests/README.md`）。回滚：magpie 两处改回 `keyRequired:true` / `llm_timeout=180`（ini 与代码默认）/ 钳制上限回 300 / 原占位符 8080。接下来按顺序是 **M25**。
 
 **3. M25 · 下发频率 + 播放条**（1.5–2 天）
 `clock_hz` 默认 30、`music_tick_ms` 默认 250、面板进度条改 rAF 插值 + `transform: scaleX()`（不触发重排）。
@@ -349,7 +350,7 @@ E:\penguin-wall2\penguin-wall.exe
 
 ### 6.3 配置文件与开关
 
-`penguin-wall.ini`（在 exe 旁边）里常用的：`fps`、`pause_fullscreen`、`pause_maximized`、`window_width/height`、`current`、`folders`（分号分隔）、`lyrics`、`lyric_topmost`（M30 置顶歌词层，面板/托盘开关写它，`--no-lyric-topmost` 只关本次运行不写 ini）、`lyric_layer`、`lyric_library`、`media_keys`、`core_enabled`、`core_node`、`ffmpeg_path`。命令行参数见 `README.md` 的表格（截图/自测类参数是测试的唯一入口）。
+`penguin-wall.ini`（在 exe 旁边）里常用的：`fps`、`pause_fullscreen`、`pause_maximized`、`window_width/height`、`current`、`folders`（分号分隔）、`lyrics`、`lyric_topmost`（M30 置顶歌词层，面板/托盘开关写它，`--no-lyric-topmost` 只关本次运行不写 ini）、`lyric_layer`、`lyric_library`、`media_keys`、`core_enabled`、`core_node`、`ffmpeg_path`、`llm_timeout`（秒，M31 起默认 300、边车钳 5..600；超时不自动换模型重试，文案会建议调大它或换更快的模型）。命令行参数见 `README.md` 的表格（截图/自测类参数是测试的唯一入口）。
 
 ### 6.4 验证
 
@@ -358,6 +359,7 @@ E:\penguin-wall2\penguin-wall.exe
 node --test core/test/
 
 :: 端到端（真程序 + 真边车 + 截图），M32 起脚本在仓库 tests/，先 build.cmd 再跑：
+node tests/m31/run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 + 真网关 smoke；GUI 要网络取词，约 7 分钟含 300 秒真超时）
 node tests/m16b/run.mjs         :: AI 服务商/密钥（自包含：假 OpenAI 接口，不依赖音乐/网络/音源脚本）
 node tests/m28/run.mjs          :: 视频两条解码路（需 ffmpeg，fixture 缺了自动现造）
 node tests/m26/run.mjs          :: 设置页与右侧预览（需使用者自备音源脚本）

@@ -133,14 +133,17 @@ namespace PenguinWall
                         if (model is string && ((string)model).Length > 0) provider.Models.Add((string)model);
                 // An empty base is allowed on purpose: a self-hosted gateway (M16.5 Magpie) has an
                 // address only the user knows, so the entry ships as a placeholder to fill in.
+                // M31: magpie is keyRequired:false like ollama/lmstudio - a local gateway in
+                // keyless-trust mode needs only a base; a token can still be given and is sent.
                 if (!string.IsNullOrEmpty(provider.Id)) list.Add(provider);
             }
             return list;
         }
 
-        /// <summary>Only used when assets\llm-providers.json is missing (a hand-assembled folder).</summary>
+        /// <summary>Only used when assets\llm-providers.json is missing (a hand-assembled folder).
+        /// Keep in sync with that file (M31 flipped magpie to keyRequired:false in both).</summary>
         private const string BuiltInProviders = @"[
-  { ""id"": ""magpie"", ""name"": ""Magpie 聚合中转"", ""base"": """", ""keyRequired"": true,
+  { ""id"": ""magpie"", ""name"": ""Magpie 聚合中转"", ""base"": """", ""keyRequired"": false,
     ""models"": [], ""note"": ""一个密钥 · 多个上游"" },
   { ""id"": ""deepseek"", ""name"": ""DeepSeek"", ""base"": ""https://api.deepseek.com/v1"",
     ""keyRequired"": true, ""models"": [""deepseek-chat"", ""deepseek-reasoner""] },

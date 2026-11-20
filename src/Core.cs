@@ -29,8 +29,10 @@ namespace PenguinWall
         private const int LxReadySeconds = 20;
         /// <summary>The sidecar itself gives an ask 25 s; this has to outlast that.</summary>
         private const int LxTimeoutMs = 32000;
-        /// <summary>Writing a script takes a model a while; the sidecar cuts itself off at 180 s.</summary>
-        private const int AnimationTimeoutMs = 240000;
+        /// <summary>M31: grace on top of the sidecar's own llm_timeout (clamped 5..600 s,
+        /// default 300 s), so the kernel never hangs up before the sidecar's answer or its
+        /// own timeout error arrives.</summary>
+        private const int AnimationGraceMs = 60000;
 
         private readonly Settings _config;
         private readonly Thread _thread;
@@ -526,8 +528,18 @@ namespace PenguinWall
                 string error = null;
                 Dictionary<string, object> result = null;
                 string body;
-                // Longer than the sidecar's own 180 s, so a model that answers late still arrives.
-                int status = Post("/v1/llm/animation", payload, AnimationTimeoutMs, out body);
+                // M31: wait the sidecar's own timeout (the request's timeoutMs, clamped to
+                // 5..600 s exactly like core/llm.mjs) plus a minute of grace. The old fixed
+                // 240 s would have cut off the new 300 s default before the sidecar spoke.
+                int sidecarMs = 300000;
+                object timeoutRaw;
+                if (request != null && request.TryGetValue("timeoutMs", out timeoutRaw) && timeoutRaw is int)
+                {
+                    sidecarMs = (int)timeoutRaw;
+                    if (sidecarMs < 5000) sidecarMs = 5000;
+                    if (sidecarMs > 600000) sidecarMs = 600000;
+                }
+                int status = Post("/v1/llm/animation", payload, sidecarMs + AnimationGraceMs, out body);
                 if (status == 200)
                 {
                     result = Json(body);

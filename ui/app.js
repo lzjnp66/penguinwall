@@ -569,15 +569,16 @@
     var keyRequired = provider.keyRequired !== false;
     var magpie = provider.id === "magpie";
     // 自建中转没有统一地址（Magpie 就是这种）：留空，格子里给个样子照着填。
-    var baseHint = magpie ? "http://127.0.0.1:8080/v1（填你的 Magpie 地址）" : "https://api.deepseek.com/v1";
+    // M31：示例端口改成本机实测的 3425（原来写 8080，照抄即连不上），并注明以实际端口为准。
+    var baseHint = magpie ? "http://127.0.0.1:3425/v1（示例，以你网关实际端口为准）" : "https://api.deepseek.com/v1";
     var keyHint = keySet
       ? ("已保存 " + (provider.keyMasked || "") + "，留空不改")
-      : (magpie ? "Magpie 的 token"
+      : (magpie ? "Magpie 的 token（网关免 key 时可留空）"
         : (keyRequired ? "sk-…（DPAPI 加密存在 data\\llm-keys.dat）" : "本地接口可以留空"));
     return '<div class="row"><div class="info"><b>AI 写动画</b><span>' +
         "把这首歌的歌词和现在这份渲染器一起发给大模型（任何 OpenAI 兼容接口），它写回来的脚本存成 " +
         "lyric\\歌名.js 并立刻换上：同一首歌再点一次是重新写它自己那份，放别的歌时不会互相顶掉。" +
-        "用 Magpie 这类聚合中转时，接口填中转地址、密钥填中转的 token——上游的 key 都放在中转里，这里只存一把。" +
+        "用 Magpie 这类聚合中转时，接口填中转地址、密钥填中转的 token（本地网关免 key 时可留空）——上游的 key 都放在中转里，这里只存一把。" +
         "密钥用 Windows 的 DPAPI 加密，只存在这台机器这个账户的 data\\llm-keys.dat 里，" +
         "不进日志，也不会回到这个页面。</span>" +
       '<div class="llm-provider">' +

@@ -2031,7 +2031,7 @@ namespace PenguinWall
             if (baseUrl.Length == 0)
             {
                 Toast(profile.Id == "magpie"
-                    ? "还没填 Magpie 的地址，长这样：http://127.0.0.1:8080/v1（设置 → 歌词 → AI 写动画 → 接口）"
+                    ? "还没填 Magpie 的地址，长这样：http://127.0.0.1:3425/v1（示例，以你网关实际端口为准；设置 → 歌词 → AI 写动画 → 接口）"
                     : "还没填接口地址：设置 → 歌词 → AI 写动画 → 接口", "warn");
                 return;
             }
@@ -2097,7 +2097,10 @@ namespace PenguinWall
             request["referenceName"] = Path.GetFileName(referencePath);
             request["maxTokens"] = _engine.Config.GetInt("llm_tokens", 8000);
             request["temperature"] = _engine.Config.GetInt("llm_temperature100", 80) / 100.0;
-            request["timeoutMs"] = _engine.Config.GetInt("llm_timeout", 180) * 1000;
+            // M31 定档：默认 180→300 秒。qwen3.8-flash 实测单次 174.6s（reasoning 9710 tokens，
+            // 2026-11-19），180 贴线；300 约 1.7 倍余量。边车钳制 5..600 秒（core/llm.mjs 同步），
+            // 内核等待 = 这个值 + 60 秒宽限（Core.cs），不会先于边车挂断。
+            request["timeoutMs"] = _engine.Config.GetInt("llm_timeout", 300) * 1000;
 
             _generatingTrack = track;
             _llmBusy = true;

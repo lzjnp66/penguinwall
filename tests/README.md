@@ -11,6 +11,7 @@ M32 把七套历史验收（m10 / m14 / m16b / m18 / m19 / m26 / m28）与 m30 �
 
 ```bat
 build.cmd                       :: 先构建并部署到 PENGUIN_DEPLOY（默认 E:\penguin-wall2）
+node tests\m31\run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 + 真网关 smoke，约 7 分钟含 300 秒真超时）
 node tests\m16b\run.mjs         :: 再跑某一套验收（自包含的那套，随时可跑）
 node tests\m28\run.mjs          :: 编码矩阵（fixture 缺了自动现造）
 node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不起程序）
@@ -30,6 +31,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | --- | --- | --- | --- |
 | `m10` | 音源脚本管理 + 歌词渲染器注入 | 部署就绪；**使用者自备音源脚本**（`findLxSource`，缺则整套 SKIP）。不放歌，网络非硬前置 | 否（要音源脚本） |
 | `m14` | AI 写动画整条链（假 OpenAI 接口） | 部署就绪；**部署 `lx\` 已装可用音源脚本 + 网络**（真放 `wy:347230` 取词）；LLM 接口是 127.0.0.1 假接口，不用真密钥 | 否 |
+| `m31` | Magpie 原生适配（预设空 key 双路通、占位符 3425、超时默认 300/钳 600、超时不重试且文案人话） | 部署就绪；**GUI 三跑要网络 + 部署 `lx\` 音源脚本**（`--music-lx wy:347230` 取词，与 m16b 同路）；真网关 smoke 要本机 Magpie 网关在 3425（缺则如实 SKIP）；LLM 是 127.0.0.1 假接口，不用真密钥；约 7 分钟（含 300 秒真超时等待，不烧 token）；**真生成不跑** | 否（GUI 要网络取词） |
 | `m16b` | AI 服务商/模型/DPAPI 密钥迁移 | 部署就绪即可。假接口只打 127.0.0.1，断言不依赖音乐/网络/音源脚本；`LEGACY_KEY`/`PANEL_KEY` 是测试自造假密钥（fixture，可入库） | **是** |
 | `m18` | 动画库页（导入/绑定/默认/改名/整理） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**（真放 `wy:347230` / `wy:186016`） | 否 |
 | `m19` | AI 生成按歌命名/去重/重新生成 | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |
@@ -84,6 +86,15 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | --- | --- | --- |
 | m28 | **ALL PASS 42/42**（fixture 八份现造；本机有自备大视频，第 8 例真跑） | `tests/m28/out/acceptance-run-m32.log` |
 | m16b | **ALL PASS 43/43**；`llm-keys.dat` 跑前跑后均 284 字节，用户备份原样放回 | `tests/m16b/out/acceptance-run-m32.log` |
+
+**M31 轮（2026-11-20，新规则首次适用：验收直接进 `tests/m31/`）：**
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| m31 | **ALL PASS 48/48**（静态 7 + 边车直调 12 + 真网关 smoke 2 + GUI 三跑 23 + 现场完整性 4）；真网关 `test()` 895ms verified=true；`llm-keys.dat` 284→284，用户 `llm.json`/ini 逐字节还原；**真生成（174s+ 烧 token）未跑如实标注**；四轮定稿：首轮 45/48（测试侧断言）、第二轮 39/48（假接口撞 fetch 禁连端口 6666，已修）、第三轮 45/48（B 组 ~227s 被既有边车崩溃 bug 打断：流媒体上游 5XX → fallback.mjs ffmpeg 兜底 unhandled rejection → exit(1) 重启，非 M31 引入、未修，见 HANDOFF §4.5 第 8 条）、第四轮 48/48（B 组生成开始后经面板 toggle 暂停音乐避开崩溃、跑完恢复；详见 upgrade-plan §2.11 过程记录） | `tests/m31/out/acceptance-run-m31.log` |
+| core 单测（回归） | **38/38**（`node --test core/test/*.test.mjs`，4 个测试文件，fail 0） | `tests/m31/out/regression-core-unit.log` |
+| m16b（回归） | **ALL PASS 43/43**（本轮真跑核实，非沿用 M32 数字） | `tests/m16b/out/acceptance-run-m31.log` |
+| m28（回归） | **ALL PASS 42/42**（本轮真跑核实，含自备大视频第 8 例；非沿用 M32 数字） | `tests/m28/out/acceptance-run-m31.log` |
 
 **未真跑清单（前置不具备或本轮未安排，不写已验证）：**
 

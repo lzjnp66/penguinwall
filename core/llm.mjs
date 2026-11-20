@@ -158,7 +158,7 @@ function authHeaders(key) {
   return trimmed ? { authorization: 'Bearer ' + trimmed } : {};
 }
 
-/** base 必填；keyRequired === false 时允许没有 key（本地接口）。 */
+/** base 必填；keyRequired === false 时允许没有 key（本地接口；M31 起 magpie 预设也走这条免 key 通道）。 */
 function needBaseAndKey(request) {
   const keyRequired = !(request && request.keyRequired === false);
   const key = String((request && (request.key || request.apiKey)) || '').trim();
@@ -204,7 +204,16 @@ export function createLlm({ log }) {
       body = await response.text();
     } catch (error) {
       if (error && error.name === 'AbortError') {
-        throw new Error('模型接口 ' + (timeoutMs / 1000).toFixed(0) + ' 秒没回话（' + endpoint + '）');
+        // M31 决策：超时**不纳入** M16.5 的自动换模型重试（retryable 恒 false）——
+        // 这是手动单次动作；超时时上游可能已经消耗了 token；Essential 档只有 2~3 个
+        // 并发名额，重试会挤占别的任务；换另一个慢模型多半照样超时。给出路的只有文案：
+        // 调大 llm_timeout（上限 600 秒）或换更快的模型。
+        const timeout = new Error('这个模型想了 ' + (timeoutMs / 1000).toFixed(0) + ' 秒还没写完（'
+          + endpoint + '）。可以在 penguin-wall.ini 里调大 llm_timeout（最高 600 秒），或换个更快的模型');
+        timeout.kind = 'timeout';
+        timeout.code = 'timeout';
+        timeout.retryable = false;
+        throw timeout;
       }
       const reason = (error && (error.cause && error.cause.message)) || (error && error.message) || error;
       throw new Error('连不上模型接口 ' + endpoint + '：' + reason);
@@ -268,7 +277,10 @@ export function createLlm({ log }) {
       messages: buildMessages(request),
       maxTokens: clampInt(request.maxTokens, 256, 32000, 8000),
       temperature: clampNumber(request.temperature, 0, 2, 0.8),
-      timeoutMs: clampInt(request.timeoutMs, 5000, 300000, 180000),
+      // M31 定档：默认 180→300 秒——qwen3.8-flash 实测单次 174.6s（reasoning 9710 tokens，
+      // 2026-11-19），180 贴线，300 约 1.7 倍余量；上限 300→600 给更重的推理模型留空间。
+      // 下限 5 秒不动。内核侧（MainWindow 默认 / Core.cs 等待）与这里同步。
+      timeoutMs: clampInt(request.timeoutMs, 5000, 600000, 300000),
     };
     const models = Array.isArray(request.models) ? request.models : [];
     const retryEnabled = request.retry !== false;
