@@ -31,7 +31,7 @@
     current: null,
     paused: false,
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
-    settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true, lyricTopmost: false,
+    settings: { fps: 30, clockHz: 30, musicTickMs: 250, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true, lyricTopmost: false,
                 lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false,
                          ai: { base: "", model: "", keySet: false, hint: "", busy: false, status: "" } } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
@@ -1064,6 +1064,12 @@
   var musicSearching = false;
   var musicNote = "";
   var musicDragging = false;
+  // M25 §5.1：tick 只给基准，帧率交给 rAF 插值（和桌面歌词层同一套算法）。
+  var tickBase = { pos: 0, at: 0, playing: false, seen: false };
+  var seekHold = null;         // seek 后在途的旧位置 tick 不许重定基准（§5.4 不回跳）
+  var rafId = 0;               // 播放条 rAF 循环；0 = 没在跑（离开视图/隐藏时自停）
+  var barWidth = 0;            // 条宽在 render/resize 时缓存，rAF 每帧不 gBCR
+  var lastTimeBucket = -1;     // 时间文字 ≤10 Hz：floor(pos/100) 变了才写
   var volumeTimer = null;
   var musicSource = "wy";      // which platform the next search asks
   var musicPlatforms = [];     // [{source,label}] as the sidecar lists them; empty until it answers
@@ -1298,7 +1304,7 @@
     if (!box) return;
     var lines = lyricsOf();
     if (!lines.length) return;
-    var index = activeLyricIndex(lines, S.music.positionMs);
+    var index = activeLyricIndex(lines, interpPos());   // 和播放条吃同一条插值位置（§5.1）
     if (!force && index === lyricShown) return;
     lyricShown = index;
     var nodes = box.querySelectorAll(".lline");
@@ -1327,6 +1333,7 @@
   function seekMs(ms) {
     if (!isFinite(ms) || ms < 0) return;
     S.music.positionMs = ms;
+    snapTo(ms);   // 发 seek 的同时基准吸附到目标（§5.4：等内核期间不回跳）
     send({ cmd: "music", action: "seek", positionMs: Math.round(ms) });
     updateProgress();
     updateLyrics();
@@ -1649,6 +1656,8 @@
   function bindBar() {
     var bar = $("mBar");
     if (!bar) return;
+    barWidth = bar.getBoundingClientRect().width;   // 缓存条宽：rAF 每帧不量布局（§5.2）
+    lastTimeBucket = -1;                            // 整页重画后时间文字重新对齐一次
     function ratioAt(event) {
       var rect = bar.getBoundingClientRect();
       var ratio = (event.clientX - rect.left) / Math.max(1, rect.width);
@@ -1668,40 +1677,89 @@
       musicDragging = false;
       var ms = Math.round(ratioAt(event) * musicDuration());
       S.music.positionMs = ms;
+      snapTo(ms);   // 松手瞬间基准吸附到目标，等内核 tick 期间不回跳（§5.4）
       send({ cmd: "music", action: "seek", positionMs: ms });
       updateProgress();
     };
   }
 
-  function paintBar(ratio) {
-    var fill = $("mFill");
-    var knob = $("mKnob");
-    if (fill) fill.style.width = Math.round(ratio * 100) + "%";
-    if (knob) knob.style.left = Math.round(ratio * 100) + "%";
-    var now = $("mNow");
-    if (now) now.textContent = timeText(Math.round(ratio * musicDuration()));
+  function nowMs() {
+    return (window.performance && performance.now) ? performance.now() : Date.now();
   }
 
-  /** Only the bits that move: called on every 1 Hz tick, never re-renders the page. */
+  /** 插值位置：playing 时基准 + 本地流逝，暂停冻结在权威位置（§5.1，和桌面层同一套）。 */
+  function interpPos() {
+    if (!tickBase.seen) return 0;
+    var pos = tickBase.playing ? tickBase.pos + (nowMs() - tickBase.at) : tickBase.pos;
+    var duration = musicDuration();
+    if (pos < 0) pos = 0;
+    if (duration > 0 && pos > duration) pos = duration;
+    return pos;
+  }
+
+  function setTickBase(positionMs, playing) {
+    tickBase.pos = positionMs || 0;
+    tickBase.at = nowMs();
+    tickBase.playing = !!playing;
+    tickBase.seen = true;
+  }
+
+  /** seek / 松手：立即吸附到目标；内核确认（state 或靠近目标的 tick）前旧位置 tick 不算数。 */
+  function snapTo(ms) {
+    setTickBase(ms, S.music.playing);
+    seekHold = { target: ms, until: nowMs() + 3000 };
+  }
+
+  /** 唯一画条函数（rAF 与拖动共用）：只写 transform，零重排；时间文字 ≤10 Hz。 */
+  function paintPosition(posMs) {
+    var fill = $("mFill");
+    if (!fill) return;
+    var duration = musicDuration();
+    var ratio = duration > 0 ? Math.min(1, Math.max(0, posMs / duration)) : 0;
+    ratio = Math.round(ratio * 1e6) / 1e6;   // 定点小数，别写出科学计数法
+    fill.style.transform = "scaleX(" + ratio + ")";
+    var knob = $("mKnob");
+    if (knob) knob.style.transform = "translateX(" + Math.round(ratio * barWidth) + "px)";
+    var bucket = Math.floor(posMs / 100);
+    if (bucket !== lastTimeBucket) {
+      lastTimeBucket = bucket;
+      var now = $("mNow");
+      if (now) now.textContent = timeText(posMs);
+    }
+  }
+
+  /** 播放条 rAF 循环：离开 music/player 或页面隐藏就自停（rafId=0），tick 到达再唤起。 */
+  function progressLoop() {
+    rafId = 0;
+    if (document.hidden || (view !== "music" && view !== "player") || !$("mFill")) return;
+    if (!musicDragging) paintPosition(interpPos());   // 拖动期间 rAF 不画（§5.4）
+    updateLyrics();
+    // 每帧经全局 requestAnimationFrame 重新请求：验收驱动包一层量回调内 JS 耗时（§8.6）。
+    rafId = requestAnimationFrame(progressLoop);
+  }
+
+  function ensureProgressLoop() {
+    if (rafId) return;
+    if (document.hidden || (view !== "music" && view !== "player") || !$("mFill")) return;
+    rafId = requestAnimationFrame(progressLoop);
+  }
+
+  /** 拖动中也走同一支画笔：ratio 换算成位置交给 paintPosition。 */
+  function paintBar(ratio) {
+    paintPosition(ratio * musicDuration());
+  }
+
+  /** 非位置职责（总时长、播放钮图标）+ 立即对齐一次；位置归 rAF 插值循环（M25）。 */
   function updateProgress() {
     if (view !== "music" && view !== "player") return;
     var fill = $("mFill");
     if (!fill) return;   // some other view is on screen
-    var duration = musicDuration();
-    var position = S.music.positionMs || 0;
-    var ratio = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
-
-    if (!musicDragging) {
-      fill.style.width = Math.round(ratio * 100) + "%";
-      var knob = $("mKnob");
-      if (knob) knob.style.left = Math.round(ratio * 100) + "%";
-      var now = $("mNow");
-      if (now) now.textContent = timeText(position);
-    }
+    if (!musicDragging) paintPosition(interpPos());
     var dur = $("mDur");
-    if (dur) dur.textContent = timeText(duration);
+    if (dur) dur.textContent = timeText(musicDuration());
     var toggle = $("mToggle");
     if (toggle) toggle.innerHTML = toggleIcon();
+    ensureProgressLoop();
   }
 
   function applyMusicState(message) {
@@ -1720,6 +1778,15 @@
       core: !!message.core,
       queueLabel: message.queueLabel || ""
     };
+    // 权威快照（换歌/暂停/seek 确认）：基准立即吸附（§5.4）。唯一例外：seek 刚发出、
+    // 内核 Seek 后立刻回的快照可能还带旧位置（播放器 seek 未落地）——同歌且离目标远就
+    // 保持吸附在目标，等靠近目标的权威消息；换歌无条件清保护，新歌基准说了算。
+    var sameTrack = trackKey(S.music.track) === previous && S.music.index === previousIndex;
+    if (!(seekHold && sameTrack && nowMs() < seekHold.until
+        && Math.abs(S.music.positionMs - seekHold.target) > 1500)) {
+      seekHold = null;
+      setTickBase(S.music.positionMs, S.music.playing);
+    }
     if (trackKey(S.music.track) !== previous) {
       musicDragging = false;
       log("ui: music track " + trackKey(S.music.track) + " " + (S.music.track ? S.music.track.name : ""));
@@ -1739,11 +1806,18 @@
   }
 
   function applyMusicTick(tick) {
-    S.music.positionMs = tick.positionMs || 0;
+    var pos = tick.positionMs || 0;
+    if (seekHold && nowMs() < seekHold.until && Math.abs(pos - seekHold.target) > 1500) {
+      // seek 之后还在途的旧位置 tick：不重定基准、不摆位置（§5.4 不回跳）。
+      if (tick.durationMs) S.music.durationMs = tick.durationMs;
+      return;
+    }
+    seekHold = null;
+    S.music.positionMs = pos;
     if (tick.durationMs) S.music.durationMs = tick.durationMs;
     S.music.playing = !!tick.playing;
-    updateProgress();
-    updateLyrics();
+    setTickBase(pos, S.music.playing);   // tick 只给基准，位置交给 rAF 插值（§5.1）
+    ensureProgressLoop();
   }
 
   function applyMusicSearch(message) {
@@ -2075,7 +2149,12 @@
     S.settings = state.settings || S.settings;
     S.status = state.status || S.status;
     S.folders = state.folders || [];
-    if (state.music) S.music = state.music;
+    if (state.music) {
+      S.music = state.music;
+      // 整页快照也是权威消息（H9 重载后第一份）：基准吸附，别从 0 插值。
+      seekHold = null;
+      setTickBase(S.music.positionMs, S.music.playing);
+    }
     if (state.properties) S.properties = state.properties;
     if (state.lx) S.lx = state.lx;
 
@@ -2499,6 +2578,18 @@
   titlebar.addEventListener("dblclick", function (event) {
     if (event.target.closest("[data-win]")) return;
     send({ cmd: "maximize" });
+  });
+
+  // 窗口尺寸变了才重新量条宽（rAF 每帧不 gBCR，§5.2）；顺手对齐一次。
+  window.addEventListener("resize", function () {
+    var bar = $("mBar");
+    if (bar) barWidth = bar.getBoundingClientRect().width;
+    if (!musicDragging) paintPosition(interpPos());
+  });
+
+  // 页面藏起来时 rAF 自停；露出来再唤起（tick 到达也会唤起，双保险）。
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) ensureProgressLoop();
   });
 
   // ------------------------------------------------------------------ boot

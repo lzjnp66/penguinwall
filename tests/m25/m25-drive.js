@@ -1,9 +1,12 @@
 // M25 面板驱动（--eval-file 注入，启动后 4s 执行）。独立 IIFE，helper 自带（H18）。
-// 由 E:/tools/media-test/m25/m25-drive.js 骨架搬入仓库（原件保留不动），按 C1 落地状态适配：
-//   - C1 只有内核频率：面板仍是旧 width 渲染（4 Hz 跳），err95/paint95 只记录、不判定（A4/A5 属 C2）；
-//   - D 交互组（拖动/暂停/seek/换歌不回跳）属 C2，INTERACT 门先关着，代码保留给 C2 开；
-//   - 回报线加 clockHz/tickMs（state.settings 协议字段）与 tickHz（musicTick.clockHz 字段），
-//     C1 靠它们 live 验证 §4.3 的两个新增字段。
+// 由 E:/tools/media-test/m25/m25-drive.js 骨架搬入仓库（原件保留不动），C2 起判据全开：
+//   - 面板已是 rAF 插值 + transform:scaleX：err95（面板侧插值误差，§8.5）与 paint95
+//     （rAF 回调内 JS 耗时，§8.6）是硬判据（A4/A5）；
+//   - D 交互组（拖动/暂停/seek/换歌不回跳，§5.4）由 INTERACT 门控制：run.mjs 给 D 跑
+//     生成带 `window.__M25_INTERACT=true;` 前缀的变体（out/，不入库）。A 跑不开交互——
+//     交互里的 seek 会在 music: tick 日志里造出合法的位置倒退，A6 连续性断言只吃无交互的跑；
+//   - 回报线带 clockHz/tickMs（state.settings 协议字段）与 tickHz（musicTick.clockHz 字段），
+//     live 验证 §4.3 的两个新增字段。
 //
 // 职责（契约见 docs/M25-plan.md §4/§5/§7 与 run.mjs 头注）：
 //   1. 等音乐页到位（H9：面板会自己重载一次，step 返回 false 隔 0.9s 重试，上限 40 次）；
@@ -17,9 +20,11 @@
 //   4. tag 从 state.settings 推断：clockHz=60 → hz60；musicTickMs=1000 → rollback；否则 default。
 //      state 在面板 ready 时（驱动注入前）已发过一轮，驱动重发一次 {cmd:'ready'} 再取
 //      （内核侧幂等：StartMusicTimer 有 null 门，其余只是重发快照）；
-//   5. 时间预算：eval@4s + 就位≤3s + 测量10s ≈ 17s，--seconds 给到 26..28 足够。
+//   5. 时间预算：eval@4s + 就位≤3s + 测量10s ≈ 17s（A/B/C 跑 --seconds 22..28）；
+//      D 跑再加交互 ≈8..18s（换歌取址是异步的，等落地最多 10s），--seconds 给 44。
 (function () {
-  var INTERACT = false;   // C1：D 组属 C2（面板 rAF 插值落地后开）
+  // D 组开关：run.mjs 的 D 跑用带 `window.__M25_INTERACT=true;` 前缀的变体注入（out/ 现造）。
+  var INTERACT = !!window.__M25_INTERACT;
 
   var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   var post = function (o) { try { window.chrome.webview.postMessage(JSON.stringify(o)); } catch (e) { } };
@@ -77,7 +82,7 @@
     return 'default';
   }
 
-  // 画出的位置：C2 之后读 transform:scaleX；C1 兼容旧 width%（量到的是旧行为，如实回报不判定）。
+  // 画出的位置：C2 读 transform:scaleX（width% 回落只兼容未重编的旧副本，量到旧行为会如实暴露）。
   function paintedRatio() {
     var fill = $('mFill');
     if (!fill) return null;
@@ -196,15 +201,20 @@
       out.seek = { back: backs(samples, 250), target: Math.round(target), n: samples.length };
     }
 
-    // D4 换歌：下一首（按钮 id 落地 C2 时确认；找不到如实回报 null）。
-    var next = $('mNext') || document.querySelector('[data-cmd="musicNext"]');
+    // D4 换歌：下一首（播放页/音乐页的 transport 按钮 data-music="next"；单曲队列手动 next
+    // 会绕回同一首从头放，位置同样归零）。取址是异步的（H9：等落地再采样，不靠固定延时）：
+    // 落地前旧歌还在放、位置继续前进是内核真相，不算回跳；落地后不得被旧歌在途 tick 拉回。
+    var next = document.querySelector('[data-music="next"]');
     if (next) {
       var oldPos = paintedMs() || 0;
       next.click();
-      await wait(600);
+      var landed = await until(function () {
+        var p = paintedMs();
+        return p !== null && p < oldPos - 2000;
+      }, 10000);
       samples = await samplePainted(1500);
       var pulledBack = samples.filter(function (s) { return s.pos > oldPos + 2000; }).length;
-      out.next = { back: pulledBack, reset: samples.length > 0 && samples[0].pos < oldPos, n: samples.length };
+      out.next = { back: pulledBack, reset: !!landed && samples.length > 0 && samples[0].pos < oldPos, n: samples.length };
     }
     return out;
   }

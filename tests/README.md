@@ -13,7 +13,7 @@ M32 把七套历史验收（m10 / m14 / m16b / m18 / m19 / m26 / m28）与 m30 �
 build.cmd                       :: 先构建并部署到 PENGUIN_DEPLOY（默认 E:\penguin-wall2）
 node tests\m31\run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 + 真网关 smoke，约 7 分钟含 300 秒真超时）
 node tests\m33\run.mjs          :: m33 Bug1：模型下拉选中后仍列全部（假接口 6 模型 + GUI 面板驱动，约 1 分钟，不烧 token）
-node tests\m25\run.mjs          :: M25 C1：内核下发频率（clock_hz 白名单/回落 warn、music_tick_ms clamp、10s musicTick≈40、clockHz/clocks 协议字段、老渲染器兼容；约 4 分钟，要网络+音源脚本）
+node tests\m25\run.mjs          :: M25 C1+C2：内核下发频率 + 面板手感（clock_hz 白名单/回落 warn、music_tick_ms clamp、10s musicTick≈40、clockHz/clocks 协议字段、老渲染器兼容；A4 插值误差 p95<50ms、A5 rAF 回调 JS p95<2ms、D1-D4 交互不回跳、E 默认档 vs 回滚档截图〔保守对照：插值仍开〕；约 6 分钟，要网络+音源脚本）
 node tests\m25\run.mjs --dry    :: m25 静态自检（不动用户目录、不起程序）
 node tests\m33\vault-fault.mjs  :: m33 Bug2：vault 写失败时迁移不删 ini 密钥（沙箱+假密钥+只读注入，约 1.5 分钟，可重复跑）
 node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须保全 llm.json 档案（沙箱+假密钥，约 1 分钟）
@@ -39,7 +39,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `m14` | AI 写动画整条链（假 OpenAI 接口） | 部署就绪；**部署 `lx\` 已装可用音源脚本 + 网络**（真放 `wy:347230` 取词）；LLM 接口是 127.0.0.1 假接口，不用真密钥 | 否 |
 | `m31` | Magpie 原生适配（预设空 key 双路通、占位符 3425、超时默认 300/钳 600、超时不重试且文案人话） | 部署就绪；**GUI 三跑要网络 + 部署 `lx\` 音源脚本**（`--music-lx wy:347230` 取词，与 m16b 同路）；真网关 smoke 要本机 Magpie 网关在 3425（缺则如实 SKIP）；LLM 是 127.0.0.1 假接口，不用真密钥；约 7 分钟（含 300 秒真超时等待，不烧 token）；**真生成不跑** | 否（GUI 要网络取词） |
 | `m33` | 两个 bug 修复验收：`run.mjs` 模型下拉选中后仍列全部（Bug1，H23）；`vault-fault.mjs` 密钥库写失败时迁移不删 ini 密钥（Bug2，§4.5 第 9 条） | 部署就绪即可。`run.mjs`：假接口造 6 个模型 + GUI 面板驱动，**不需要网络/音源、不跑真生成、零 token**，约 1 分钟；`vault-fault.mjs`：沙箱部署（系统临时目录，H1）+ 一眼假的测试密钥 + 只读 `llm-keys.dat` 注入写失败，**绝不碰用户真密钥**（真部署只 stat/哈希核对），要 powershell（DPAPI 解沙箱假密钥库），约 1.5 分钟，可重复跑 | **是** |
-| `m25` | M25 下发频率 + 播放条（当前覆盖 **C1 内核频率**：`clock_hz` 白名单 25/30/50/60 默认 30、非法回落 warn；`music_tick_ms` 默认 250 clamp 100..1000；10s `musicTick`≈40；`penguin-clock`/`musicTick` 带 `clockHz`、ack 可选 `clocks` 透传；老渲染器兼容；30/60Hz 各跑一次 + 回滚档 25/1000）。面板手感 A4/A5/D 组与 E 截图对比属 **C2**，如实 SKIP；F CPU 增量无自动化口径 SKIP | 部署就绪；**使用者自备音源脚本 + 网络**（`--music-lx wy:347230` 真放歌取词）；约 4 分钟；档位全走 shieldIni 临时 ini（无 CLI 覆盖，§8.8） | 否（要音源脚本+网络） |
+| `m25` | M25 下发频率 + 播放条（**C1 内核频率 + C2 面板手感**：`clock_hz` 白名单 25/30/50/60 默认 30、非法回落 warn；`music_tick_ms` 默认 250 clamp 100..1000；10s `musicTick`≈40；`penguin-clock`/`musicTick` 带 `clockHz`、ack 可选 `clocks` 透传；老渲染器兼容；30/60Hz 各跑一次 + 回滚档 25/1000）。**C2 判据真跑**：A4 面板侧插值误差 p95<50ms（§8.5）、A5 rAF 回调内 JS 耗时 p95<2ms（§8.6）、D1-D4 交互不回跳（§5.4，单独 D 跑开 INTERACT 门）、E 默认档 vs 回滚档截图（§8.7 **保守对照：回滚档插值仍开**，不加 debug 键）；F CPU 增量无自动化口径 SKIP | 部署就绪；**使用者自备音源脚本 + 网络**（`--music-lx wy:347230` 真放歌取词）；约 6 分钟；档位全走 shieldIni 临时 ini（无 CLI 覆盖，§8.8） | 否（要音源脚本+网络） |
 | `m16b` | AI 服务商/模型/DPAPI 密钥迁移 | 部署就绪即可。假接口只打 127.0.0.1，断言不依赖音乐/网络/音源脚本；`LEGACY_KEY`/`PANEL_KEY` 是测试自造假密钥（fixture，可入库） | **是** |
 | `m18` | 动画库页（导入/绑定/默认/改名/整理） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**（真放 `wy:347230` / `wy:186016`） | 否 |
 | `m19` | AI 生成按歌命名/去重/重新生成 | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |

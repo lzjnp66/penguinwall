@@ -1,13 +1,14 @@
-// M25 验收 · C1（内核下发频率）。由 E:/tools/media-test/m25/run.mjs 骨架搬入仓库
+// M25 验收 · C2（面板手感；C1 内核频率判据全保留）。由 E:/tools/media-test/m25/run.mjs 骨架搬入仓库
 // （原件保留不动，作回退），复用 tests/lib/（env.mjs / ini.mjs / lx-source.mjs），
 // 产物进 tests/m25/out/（gitignored）。
 //
-// ★ 本轮范围（docs/M25-plan.md §6 C1）：只验内核频率与协议字段——
-//   clock_hz 白名单 25/30/50/60 默认 30、非法回落 warn（§8.1）；music_tick_ms 默认 250
-//   clamp 100..1000（§8.3）；10s musicTick≈40；penguin-clock/musicTick 带 clockHz；
-//   penguin-ack 可选 clocks 透传（§8.9）；老渲染器不受影响；music: tick 1s 口径不变（§9.1）。
-//   面板手感（A4 插值误差 / A5 rAF 耗时 / D 交互不回跳 / E 截图对比）属 C2，本轮如实 SKIP。
-//   F CPU 增量无可靠自动化口径，照 m30 纪律 SKIP(未验证)。
+// ★ 本轮范围（docs/M25-plan.md §6 C2，C1 判据全保留）：内核频率与协议字段之外，
+//   面板手感判据真跑——A4 面板侧插值误差 p95<50ms（§8.5）、A5 rAF 回调内 JS 耗时
+//   p95<2ms（§8.6，包全局 rAF 量）、D1..D4 交互不回跳（§5.4：拖动/暂停/seek/换歌，
+//   单独的 D 跑开 INTERACT 门——交互 seek 会在 music: tick 日志造出合法倒退，
+//   A6 连续性只吃无交互的 A 跑）、E 默认档 vs 回滚档截图（§8.7 保守对照：回滚档
+//   clock_hz=25/music_tick_ms=1000，插值仍然开着，真实差异被低估而非高估）。
+//   30/60Hz 各跑一次（A/B 组同判据）。F CPU 增量无可靠自动化口径，照 m30 纪律 SKIP(未验证)。
 //
 // 档位全部走 shieldIni 临时 ini（§8.8 已定稿：无 CLI 覆盖）：默认 30/250、60Hz、
 // 回滚 25/1000、非法 42/50 与 7/5000（回落+clamp）、老渲染器档、clockHz 探针档 ×2。
@@ -73,7 +74,7 @@ const dry = process.argv.includes('--dry');
 const src = findLxSource(out);
 
 function preflight() {
-  if (!fs.existsSync(exe)) throw new Fatal('找不到 ' + exe + '（先 build.cmd 部署 C1）');
+  if (!fs.existsSync(exe)) throw new Fatal('找不到 ' + exe + '（先 build.cmd 部署 C2）');
   if (!fs.existsSync(drive)) throw new Fatal('找不到驱动 ' + drive);
   if (!fs.existsSync(sampleLayer)) throw new Fatal('找不到老渲染器样本 ' + sampleLayer);
   if (!src) throw new Fatal('缺前置：' + LX_PREP);
@@ -88,8 +89,9 @@ if (dry) {
     execFileSync(process.execPath, ['--check', path.join(root, f)], { stdio: 'inherit' });
     console.log('syntax OK: ' + f);
   }
-  console.log('计划：S 静态 → W 热身 → A 默认 30/250 → B 60Hz → C 回滚 25/1000 → G 非法回落/clamp ×2'
-    + ' → H 老渲染器 → I clockHz 探针 30/60 → 现场完整性；A4/A5/D/E 属 C2，F 无自动化口径，均如实 SKIP');
+  console.log('计划：S 静态 → W 热身 → A 默认 30/250（A4/A5 真判 + E 默认档截图）→ D 交互（INTERACT 变体）'
+    + ' → B 60Hz → C 回滚 25/1000（E 保守对照截图）→ G 非法回落/clamp ×2'
+    + ' → H 老渲染器 → I clockHz 探针 30/60 → E 截图核验 → 现场完整性；F 无自动化口径，如实 SKIP');
   process.exit(0);
 }
 
@@ -196,6 +198,18 @@ function parseReport(text, tag) {
   };
 }
 
+// 驱动交互回报：ui: m25 interact drag={…} pause={…} seek={…} next={…}（D 跑才有）。
+function parseInteract(text) {
+  const l = line(text, /ui: m25 interact[^\n]*/);
+  if (!l) return null;
+  const grab = (k) => {
+    const m = l.match(new RegExp(k + '=(\\{[^}]*\\}|null)'));
+    if (!m || m[1] === 'null') return null;
+    try { return JSON.parse(m[1]); } catch (e) { return null; }
+  };
+  return { drag: grab('drag'), pause: grab('pause'), seek: grab('seek'), next: grab('next'), raw: l };
+}
+
 // ---------------------------------------------------------------- 隔离（照 m30/m31）
 const ini = shieldIni();
 
@@ -284,11 +298,19 @@ async function main() {
   check(/tick\["clockHz"\] = _engine\.ClockHz;/.test(mainSrc)
     && /settings\["clockHz"\] = _engine\.ClockHz;/.test(mainSrc)
     && /settings\["musicTickMs"\] = PanelTickMs\(\);/.test(mainSrc)
-    && !/clockHz/.test(appSrc),
-    'S5 musicTick/SendState 带新字段；设置页未暴露（ui/app.js 无 clockHz，§8.2）');
+    && /clockHz: 30, musicTickMs: 250/.test(appSrc)
+    && !/key: "clockHz"|key: "musicTickMs"|setClockHz|setMusicTickMs/.test(appSrc),
+    'S5 musicTick/SendState 带新字段；S.settings 默认 clockHz:30/musicTickMs:250，设置页未暴露（§8.2 ini-only）');
   check(/_ticks % _hz == 0/.test(musicSrc) && !/_ticks % 25/.test(musicSrc)
     && /内核每 25 Hz/.test(llmSrc),
     'S6 Pump 日志模数随 hz（1s 一条）；core/llm.mjs「每 25 Hz」M24 债务本轮未动（§8.4）');
+  const cssSrc = read(path.join(repoRoot, 'ui/style.css'));
+  check(/transform: scaleX\(0\)/.test(cssSrc) && /transform-origin: left center/.test(cssSrc)
+    && /will-change: transform/.test(cssSrc)
+    && /function interpPos\(\)/.test(appSrc) && /function paintPosition\(posMs\)/.test(appSrc)
+    && /rafId = requestAnimationFrame\(progressLoop\)/.test(appSrc)
+    && !/getBoundingClientRect/.test(line(appSrc, /function progressLoop[\s\S]*?\n  }/)),
+    'S7 C2 静态：bar 走 transform（scaleX/translateX）、rAF 每帧经全局 rAF 重新请求、循环内不量布局（§5.2/§5.3）');
 
   if (!networkOk) {
     skip('W/A/B/C/G/H/I 全部 GUI 组', '网络不可达，wy:347230 取不了词/放不了歌');
@@ -319,16 +341,25 @@ async function main() {
   check(/lyric: doc \d+ lines/.test(wLog), 'W1 热身有词可看（lyric: doc … lines）', line(wLog, /lyric: doc[^\n]*/));
 
   // ------------------------------------------------------------ A 默认档：clock_hz=30 / music_tick_ms=250
+  // E 默认档截图顺路拍：--desktop-shot 固定 8s（测量窗内，正在放）；--ui-shot-at 22 排在
+  // 驱动测量完之后（H14：拍完 1.2s Shutdown，是最后一步；驱动 ~15s 已 done，留足重试余量）。
   console.log('\n---- A) 默认档 30Hz / 250ms ----');
-  const aLog = await run('default', MUSIC.concat(['--eval-file', drive, '--seconds', '28']), 28);
+  const shotDefaultUi = path.join(out, 'e-default-ui.png');
+  const shotDefaultDesktop = path.join(out, 'e-default-desktop.png');
+  const aLog = await run('default', MUSIC.concat(['--eval-file', drive,
+    '--desktop-shot', shotDefaultDesktop,
+    '--ui-shot', shotDefaultUi, '--ui-shot-at', '22', '--seconds', '28']), 28);
   check(/music: clock_hz=30/.test(aLog), 'A1 启动日志 music: clock_hz=30', line(aLog, /music: clock_hz=[^\n]*/));
   check(/music: panel tick_ms=250/.test(aLog), 'A2 启动日志 music: panel tick_ms=250', line(aLog, /music: panel tick_ms=[^\n]*/));
   const repA = parseReport(aLog, 'default');
   check(repA !== null && repA.ticks >= 36 && repA.ticks <= 44,
     'A3 10s musicTick ≈ 40（36..44，250ms）', repA ? repA.raw : '驱动未回报');
-  skip('A4 进度条插值误差 p95 < 50ms（面板侧，§8.5）', 'C2 未落地：面板仍是旧 width 渲染，判据属 C2');
-  skip('A5 rAF 回调内 JS 耗时 p95 < 2ms（§8.6）', 'C2 未落地：面板 rAF 插值循环属 C2');
-  if (repA) console.log('note: C1 记录项（不判定）err95=' + repA.err95 + 'ms paint95=' + repA.paint95 + 'ms fresh=' + repA.fresh + 'ms');
+  check(repA !== null && repA.err95 < 50,
+    'A4 进度条插值误差 p95 < 50ms（面板侧：|画出位置−(最新tick+本地流逝)|，§8.5）',
+    repA ? 'err95=' + repA.err95 + 'ms errMax=' + repA.errMax + 'ms fresh=' + repA.fresh + 'ms' : '驱动未回报');
+  check(repA !== null && repA.paint95 < 2,
+    'A5 rAF 回调内 JS 耗时 p95 < 2ms（包全局 rAF 量，§8.6；全帧耗时不作判据）',
+    repA ? 'paint95=' + repA.paint95 + 'ms paintMax=' + repA.paintMax + 'ms' : '驱动未回报');
   const aCont = tickContinuity(aLog);
   check(aCont.n >= 8 && aCont.maxGap <= 3500 && aCont.back === 0,
     'A6 music: tick 1s 口径连续、位置不回退（回归 §9.1）', JSON.stringify(aCont));
@@ -339,10 +370,27 @@ async function main() {
     'A8 SendState.settings 带 clockHz=30 / musicTickMs=250（§4.3 协议）', repA ? 'clockHz=' + repA.clockHz + ' tickMs=' + repA.tickMs : '驱动未回报');
   check(repA !== null && repA.tickHz === 30,
     'A9 musicTick 带 clockHz=30（§4.3 诊断字段）', repA ? 'tickHz=' + repA.tickHz : '驱动未回报');
-  skip('D1 拖动进度条无回跳', 'C2 未落地：交互组属 C2（驱动 INTERACT 门关闭）');
-  skip('D2 暂停后画出的位置冻结', 'C2 未落地：同上');
-  skip('D3 seek 后立即吸附、无回跳', 'C2 未落地：同上');
-  skip('D4 换歌后位置归零吸附、无旧歌回拉', 'C2 未落地：同上');
+
+  // ------------------------------------------------------------ D 交互不回跳（§5.4，INTERACT 变体单独跑）
+  // 交互里的 seek 会在 music: tick 日志造出合法的位置倒退，所以不混进 A 跑（A6 要干净）。
+  console.log('\n---- D) 交互不回跳（拖动/暂停/seek/换歌） ----');
+  const driveInteract = path.join(out, 'm25-drive-interact.js');
+  fs.writeFileSync(driveInteract, 'window.__M25_INTERACT = true;\n' + read(drive), 'utf8');
+  const dLog = await run('interact', MUSIC.concat(['--eval-file', driveInteract, '--seconds', '44']), 44);
+  const it = parseInteract(dLog);
+  check(it !== null && it.drag !== null && it.drag.n > 0 && it.drag.back === 0,
+    'D1 拖动进度条无回跳（松手基准吸附，1.5s 内无退回拖动前区域，§5.4-1）',
+    it ? JSON.stringify(it.drag) : '驱动未回报 interact');
+  check(it !== null && it.pause !== null && it.pause.frozen === true,
+    'D2 暂停后画出的位置冻结（1.2s 极差 < 50ms，§5.4-2）',
+    it ? JSON.stringify(it.pause) : '驱动未回报 interact');
+  check(it !== null && it.seek !== null && it.seek.n > 0 && it.seek.back === 0,
+    'D3 seek 后立即吸附、无回跳（落点后 >250ms 倒退 = 0）',
+    it ? JSON.stringify(it.seek) : '驱动未回报 interact');
+  check(it !== null && it.next !== null && it.next.reset === true && it.next.back === 0,
+    'D4 换歌后位置归零吸附、无旧歌在途 tick 回拉（§5.4-3）',
+    it ? JSON.stringify(it.next) : '驱动未回报 interact');
+  check(!/music: failed|tick handler failed|js error/.test(dLog), 'D5 交互全程无报错');
 
   // ------------------------------------------------------------ B 60Hz 档（面板推送仍 250ms，两者解耦）
   console.log('\n---- B) 60Hz 档 ----');
@@ -360,12 +408,21 @@ async function main() {
     'B4 60Hz 播放不卡（tick 连续、无 failed）', JSON.stringify(bCont));
   check(repB !== null && repB.tickHz === 60 && repB.clockHz === 60,
     'B5 60Hz 档 musicTick.clockHz / settings.clockHz 都是 60', repB ? 'tickHz=' + repB.tickHz + ' clockHz=' + repB.clockHz : '驱动未回报');
+  check(repB !== null && repB.err95 < 50 && repB.paint95 < 2,
+    'B6 60Hz 档插值误差/回调耗时同判据（30/60Hz 各跑一次，§1.1）',
+    repB ? 'err95=' + repB.err95 + 'ms paint95=' + repB.paint95 + 'ms' : '驱动未回报');
 
   // ------------------------------------------------------------ C 回滚档：clock_hz=25 / music_tick_ms=1000（旧行为）
+  // E 对照截图顺路拍（§8.7 保守对照：插值仍然开着，只把基准更新降到 1Hz——不加 debug 键，
+  // 真实差异被低估而非高估，报告如实注明）。--ui-shot-at 19 在驱动测量完（~15s）之后。
   console.log('\n---- C) 回滚档 25Hz / 1000ms ----');
   ini.ensure('clock_hz', '25');
   ini.ensure('music_tick_ms', '1000');
-  const cLog = await run('rollback', MUSIC.concat(['--eval-file', drive, '--seconds', '26']), 26);
+  const shotRollbackUi = path.join(out, 'e-rollback-ui.png');
+  const shotRollbackDesktop = path.join(out, 'e-rollback-desktop.png');
+  const cLog = await run('rollback', MUSIC.concat(['--eval-file', drive,
+    '--desktop-shot', shotRollbackDesktop,
+    '--ui-shot', shotRollbackUi, '--ui-shot-at', '19', '--seconds', '24']), 24);
   check(/music: clock_hz=25/.test(cLog), 'C1 回滚档启动日志 music: clock_hz=25', line(cLog, /music: clock_hz=[^\n]*/));
   const repC = parseReport(cLog, 'rollback');
   check(repC !== null && repC.ticks >= 8 && repC.ticks <= 12,
@@ -374,6 +431,20 @@ async function main() {
   const cRate = clocksRate(cLog);
   check(cRate !== null && cRate.span >= 8 && cRate.rate >= 22.5 && cRate.rate <= 27.5,
     'C4 回滚档桌面页实收 ≈25Hz（clocks 斜率 22.5..27.5）', cRate ? JSON.stringify(cRate) : 'drift 日志无 clocks 字段');
+  check(repC !== null && repC.err95 < 50,
+    'C5 回滚档插值仍开（1Hz 基准下误差仍 p95<50ms——E 对照是保守对照，§8.7）',
+    repC ? 'err95=' + repC.err95 + 'ms fresh=' + repC.fresh + 'ms' : '驱动未回报');
+
+  // ------------------------------------------------------------ E 截图对比（§8.7 保守对照）
+  console.log('\n---- E) 截图对比（默认档 vs 回滚档；回滚档插值仍开，保守对照） ----');
+  const shotOk = (f) => fs.existsSync(f) && fs.statSync(f).size > 20 * 1024;
+  const kb = (f) => (fs.existsSync(f) ? Math.round(fs.statSync(f).size / 1024) + 'KB' : '(missing)');
+  check(shotOk(shotDefaultUi), 'E1 默认档面板截图（30Hz/250ms + rAF 插值）> 20KB', shotDefaultUi + ' ' + kb(shotDefaultUi));
+  check(shotOk(shotRollbackUi), 'E2 回滚档面板截图（25Hz/1000ms，插值仍开）> 20KB', shotRollbackUi + ' ' + kb(shotRollbackUi));
+  check(shotOk(shotDefaultDesktop), 'E3 默认档桌面截图 > 20KB', shotDefaultDesktop + ' ' + kb(shotDefaultDesktop));
+  check(shotOk(shotRollbackDesktop), 'E4 回滚档桌面截图 > 20KB', shotRollbackDesktop + ' ' + kb(shotRollbackDesktop));
+  console.log('note: E 对照口径（§8.7）——回滚档只降基准更新频率（clock_hz=25/music_tick_ms=1000），'
+    + '面板插值仍然开着，不是「关掉插值的对比」；真实差异被低估而非高估，视觉对比留人工。');
 
   // ------------------------------------------------------------ G 非法值：白名单回落 warn + clamp
   console.log('\n---- G) 非法值回落 / clamp ----');
@@ -429,8 +500,7 @@ async function main() {
   check(i60Rate !== null && i60Rate.span >= 8 && i60Rate.rate >= 54 && i60Rate.rate <= 66,
     'I4 探针档桌面实收 ≈60Hz', i60Rate ? JSON.stringify(i60Rate) : '无 clocks');
 
-  // ------------------------------------------------------------ E / F：C2 与无自动化口径的，如实标注
-  skip('E1/E2 默认档 vs 回滚档截图对比（§8.7 保守对照）', 'C2 未落地：插值画面属 C2，本轮截图无对比意义');
+  // ------------------------------------------------------------ F：无自动化口径的，如实标注
   skip('F CPU 增量（30/60Hz 对比）', '无可靠自动化口径——人工性能监视器对比，或批准 typeperf 采样方案');
 }
 
