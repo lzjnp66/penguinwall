@@ -13,7 +13,7 @@ M32 把七套历史验收（m10 / m14 / m16b / m18 / m19 / m26 / m28）与 m30 �
 build.cmd                       :: 先构建并部署到 PENGUIN_DEPLOY（默认 E:\penguin-wall2）
 node tests\m31\run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 + 真网关 smoke，约 7 分钟含 300 秒真超时）
 node tests\m33\run.mjs          :: m33 Bug1：模型下拉选中后仍列全部（假接口 6 模型 + GUI 面板驱动，约 1 分钟，不烧 token）
-node tests\m25\run.mjs          :: M25 C1+C2：内核下发频率 + 面板手感（clock_hz 白名单/回落 warn、music_tick_ms clamp、10s musicTick≈40、clockHz/clocks 协议字段、老渲染器兼容；A4 插值误差 p95<50ms、A5 rAF 回调 JS p95<2ms、D1-D4 交互不回跳、E 默认档 vs 回滚档截图〔保守对照：插值仍开〕；约 6 分钟，要网络+音源脚本）
+node tests\m25\run.mjs          :: M25 C1+C2：内核下发频率 + 面板手感（已交付，最终 ALL PASS 57/57、F CPU 增量 1 SKIP；clock_hz 白名单/回落 warn、music_tick_ms clamp、10s musicTick≈40、clockHz/clocks 协议字段、老渲染器兼容；A4 插值误差 p95<50ms、A5 rAF 回调 JS p95<2ms、D1-D4 交互不回跳、E 默认档 vs 回滚档截图〔保守对照：插值仍开〕；约 6 分钟，要网络+音源脚本）
 node tests\m25\run.mjs --dry    :: m25 静态自检（不动用户目录、不起程序）
 node tests\m33\vault-fault.mjs  :: m33 Bug2：vault 写失败时迁移不删 ini 密钥（沙箱+假密钥+只读注入，约 1.5 分钟，可重复跑）
 node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须保全 llm.json 档案（沙箱+假密钥，约 1 分钟）
@@ -39,7 +39,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `m14` | AI 写动画整条链（假 OpenAI 接口） | 部署就绪；**部署 `lx\` 已装可用音源脚本 + 网络**（真放 `wy:347230` 取词）；LLM 接口是 127.0.0.1 假接口，不用真密钥 | 否 |
 | `m31` | Magpie 原生适配（预设空 key 双路通、占位符 3425、超时默认 300/钳 600、超时不重试且文案人话） | 部署就绪；**GUI 三跑要网络 + 部署 `lx\` 音源脚本**（`--music-lx wy:347230` 取词，与 m16b 同路）；真网关 smoke 要本机 Magpie 网关在 3425（缺则如实 SKIP）；LLM 是 127.0.0.1 假接口，不用真密钥；约 7 分钟（含 300 秒真超时等待，不烧 token）；**真生成不跑** | 否（GUI 要网络取词） |
 | `m33` | 两个 bug 修复验收：`run.mjs` 模型下拉选中后仍列全部（Bug1，H23）；`vault-fault.mjs` 密钥库写失败时迁移不删 ini 密钥（Bug2，§4.5 第 9 条） | 部署就绪即可。`run.mjs`：假接口造 6 个模型 + GUI 面板驱动，**不需要网络/音源、不跑真生成、零 token**，约 1 分钟；`vault-fault.mjs`：沙箱部署（系统临时目录，H1）+ 一眼假的测试密钥 + 只读 `llm-keys.dat` 注入写失败，**绝不碰用户真密钥**（真部署只 stat/哈希核对），要 powershell（DPAPI 解沙箱假密钥库），约 1.5 分钟，可重复跑 | **是** |
-| `m25` | M25 下发频率 + 播放条（**C1 内核频率 + C2 面板手感**：`clock_hz` 白名单 25/30/50/60 默认 30、非法回落 warn；`music_tick_ms` 默认 250 clamp 100..1000；10s `musicTick`≈40；`penguin-clock`/`musicTick` 带 `clockHz`、ack 可选 `clocks` 透传；老渲染器兼容；30/60Hz 各跑一次 + 回滚档 25/1000）。**C2 判据真跑**：A4 面板侧插值误差 p95<50ms（§8.5）、A5 rAF 回调内 JS 耗时 p95<2ms（§8.6）、D1-D4 交互不回跳（§5.4，单独 D 跑开 INTERACT 门）、E 默认档 vs 回滚档截图（§8.7 **保守对照：回滚档插值仍开**，不加 debug 键）；F CPU 增量无自动化口径 SKIP | 部署就绪；**使用者自备音源脚本 + 网络**（`--music-lx wy:347230` 真放歌取词）；约 6 分钟；档位全走 shieldIni 临时 ini（无 CLI 覆盖，§8.8） | 否（要音源脚本+网络） |
+| `m25` | M25 下发频率 + 播放条（**✅ 已交付，最终 ALL PASS 57/57、1 SKIP**，C1 `8a7d959` + C2 `b84fcfb`，日志 `m25/out/acceptance-run-c2.log`）：`clock_hz` 白名单 25/30/50/60 默认 30、非法回落 warn；`music_tick_ms` 默认 250 clamp 100..1000；A3 10s `musicTick`=40/10040ms；`penguin-clock`/`musicTick` 带 `clockHz`、ack 可选 `clocks` 透传（只加不改，老渲染器实测无报错）；30/60Hz 各跑一次（桌面 clocks 斜率 28.4/58.7Hz）+ 回滚档 25/1000（ticks=10、clocks 22.7Hz）。**C2 判据已真跑**：A4 面板侧插值误差 err95=16.4ms/errMax=17.8ms（p95<50ms，§8.5）、A5 rAF 回调内 JS 耗时 paint95=0.1ms/paintMax=0.5ms（p95<2ms，§8.6）、D1-D4 交互不回跳全零（§5.4，单独 D 跑开 INTERACT 门）、E 默认档 vs 回滚档四张截图 E1–E4 全 PASS（§8.7 **保守对照：回滚档只降基准更新频率、插值仍开，真实差异被低估而非高估**，不加 debug 键，视觉对比留人工）；**F CPU 增量无可靠自动化口径，如实 SKIP(未验证)** | 部署就绪；**使用者自备音源脚本 + 网络**（`--music-lx wy:347230` 真放歌取词）；约 6 分钟；档位全走 shieldIni 临时 ini（无 CLI 覆盖，§8.8） | 否（要音源脚本+网络） |
 | `m16b` | AI 服务商/模型/DPAPI 密钥迁移 | 部署就绪即可。假接口只打 127.0.0.1，断言不依赖音乐/网络/音源脚本；`LEGACY_KEY`/`PANEL_KEY` 是测试自造假密钥（fixture，可入库） | **是** |
 | `m18` | 动画库页（导入/绑定/默认/改名/整理） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**（真放 `wy:347230` / `wy:186016`） | 否 |
 | `m19` | AI 生成按歌命名/去重/重新生成 | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |
@@ -137,6 +137,17 @@ node tests\lib\restore-llm-key.selftest.mjs
 | --- | --- | --- |
 | m33 Bug1（`run.mjs`） | **ALL PASS 27/27**（静态 2 + 纯函数直调 7 + GUI 真程序面板驱动 13 + 现场完整性 5）：选中完整 id 后 datalist 仍全部 6 条、小字「共 6 个模型」；部分词仍收窄「匹配 2 / 6」；直接切另一个完整 id / 大写完整 id 都成；全程无「匹配 1 / 6」「匹配 6 / 6」；只问 /models 无生成调用。`llm-keys.dat` 284→284，用户 `llm.json`/ini 逐字节还原。首轮 25/27：两条 FAIL 是驱动侧「打字中」误发 change（半截词被提交成模型名并进列表），改只发 input 后全绿，产品未因验收改动 | `tests/m33/out/acceptance-run-m33-bug1.log` |
 | core 单测（Bug1 轮） | **39/39**（`node --test core/test/*.test.mjs`，+1：完整 id=已选中返回全列表） | 本轮真跑 |
+
+**M25 轮（2026-11-21 交付，C1 `8a7d959` + C2 `b84fcfb` + C3 文档提交）：**
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| m25 C1 轮 | **43/43**（8 SKIP 属 C2 判据，当时未实现；内核频率/白名单回落/协议字段/老渲染器兼容全过） | `tests/m25/out/acceptance-run-m25-c1.log` |
+| m25 最终（C2 后） | **ALL PASS 57/57，1 SKIP**（F CPU 增量无可靠自动化口径，如实未验证）。关键实测：**A4 err95=16.4ms / errMax=17.8ms**（<50，判面板侧）、**A5 paint95=0.1ms / paintMax=0.5ms**（<2，判 rAF 回调内 JS）、**D1 back=0、D2 frozen=true spread=0、D3 back=0、D4 back=0 reset=true**、A3 ticks=40/10040ms；**30/60Hz 各跑一次**：A 档 clocks 斜率 28.4Hz，B 档（60Hz）ticks=40、err95=16.4、paint95=0.2、clocks 58.7Hz；回滚档（25+1000）ticks=10、clocks 22.7Hz。**E 保守对照**：`e-default-ui.png`(227KB)、`e-rollback-ui.png`(227KB)、`e-default-desktop.png`(772KB)、`e-rollback-desktop.png`(783KB)，E1–E4 全 PASS——**回滚档只降基准更新频率（clock_hz=25 / music_tick_ms=1000），插值仍然开着，不是「关掉插值的对比」，真实差异被低估而非高估**（C5 实证：1Hz 基准下 err95 仍 16.2ms）；不加 debug 键，视觉对比留人工。**H24 环境发现**：Win11 24H2 `WM_TIMER` 量化 15.625ms 且 `timeBeginPeriod` 失效，`DispatcherTimer` 到不了 30/60Hz（详见 HANDOFF H24）。现场：`llm-keys.dat` **284→284**、用户 `llm.json` 逐字节原样（active=magpie 双档案）、ini 逐字节还原无 `clock_hz`/`music_tick_ms` 测试值、无残留进程 | `tests/m25/out/acceptance-run-c2.log`（截图同目录） |
+| core 单测（回归，C1/C2 两轮均真跑） | **39/39** | `tests/m25/out/regression-core-unit.log` |
+| m16b（回归，两轮均真跑） | **ALL PASS 43/43** | `tests/m25/out/regression-m16b.log` |
+| m28（回归，两轮均真跑） | **ALL PASS 42/42** | `tests/m25/out/regression-m28.log` |
+| m33 Bug1（回归，两轮均真跑） | **ALL PASS 27/27** | C1/C2 轮真跑（`tests/m33/run.mjs`） |
 
 **未真跑清单（前置不具备或本轮未安排，不写已验证）：**
 

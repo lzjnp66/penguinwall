@@ -1,6 +1,6 @@
 # 企鹅壁纸 2 · 交接文档（HANDOFF）
 
-> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项；2026-11-20 补记 M32（验收资产入库）交付，见 §1.2、§2.5、§5 第 0 项、§6.4；同日补记 M31（Magpie 原生适配）交付，见 §1.2、§5 第 2 项、§6.3；同日再补记 M31 收尾修复（`restore-llm-key.mjs` 档案保全 H22、`shieldLlm` 加固、用户 Magpie 配置按预设恢复），见 §4 H22、§4.5 第 8/9 条；同日再补记 m33 两个 bug 修复（Bug1 模型下拉选中后只剩 1 条，见 §4 H23，验收 `tests/m33/run.mjs` 27/27；Bug2 密钥迁移先确认 vault 写成功再删 ini，见 §4.5 第 9 条已修 + 第 10 条新发现，验收 `tests/m33/vault-fault.mjs` 39/39）。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
+> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项；2026-11-20 补记 M32（验收资产入库）交付，见 §1.2、§2.5、§5 第 0 项、§6.4；同日补记 M31（Magpie 原生适配）交付，见 §1.2、§5 第 2 项、§6.3；同日再补记 M31 收尾修复（`restore-llm-key.mjs` 档案保全 H22、`shieldLlm` 加固、用户 Magpie 配置按预设恢复），见 §4 H22、§4.5 第 8/9 条；同日再补记 m33 两个 bug 修复（Bug1 模型下拉选中后只剩 1 条，见 §4 H23，验收 `tests/m33/run.mjs` 27/27；Bug2 密钥迁移先确认 vault 写成功再删 ini，见 §4.5 第 9 条已修 + 第 10 条新发现，验收 `tests/m33/vault-fault.mjs` 39/39）；2026-11-21 补记 M25（下发频率 + 播放条）交付，见 §1.2、§4 H24、§5 第 3 项、§6.3（C1 `8a7d959` + C2 `b84fcfb` + C3 文档提交，验收 `tests/m25/run.mjs` **57/57，1 SKIP**；M24 频率口径债务登记在 §5 第 6 项）。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
 >
 > 读完想接着干，先看第 5 节（待办）。要跑起来，看第 6 节。
 
@@ -40,8 +40,9 @@ Windows 桌面动态壁纸（Wallpaper Engine 的轻量替代）：**一个真�
 | 歌词层置顶（透明悬浮层、点击穿透、全屏/面板让路、单层画词、ini `lyric_topmost` 记住） | ✅ | `m30/run.mjs` **ALL PASS (58/58)**，日志 `m30/acceptance-run-m30fix4.log`；未验证四项见 §5 第 1 项 |
 | Magpie 原生适配（预设 magpie 空 key 直接可用、占位符 3425、超时默认 300/上限 600、超时不重试且文案人话） | ✅ | `tests/m31/run.mjs` **ALL PASS (48/48)**（日志 `tests/m31/out/acceptance-run-m31.log`）：GUI 真程序预设空 key「测试连接」+「AI 写动画」双通、429 换模型重试对照组、300 秒真超时生成只发一发不重试、真网关 `test()` 895ms verified=true；真生成（174s+ 烧 token）未跑如实标注；回归单测 38/38、m16b 43/43、m28 42/42 |
 | 验收资产入库（八套验收脚本进仓库 `tests/`，路径配置化 + fixture 现造，用户资产与密钥零入库） | ✅ | M32 入库轮真跑：`tests/m28/run.mjs` **ALL PASS (42/42)** + `tests/m16b/run.mjs` **ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`）；其余六套只做配置化与静态检查，前置见 `tests/README.md` 与 §5 第 0 项 |
+| 时钟频率与播放条手感（M25：`clock_hz` 白名单 25/30/50/60 默认 30、`music_tick_ms` 默认 250 clamp 100..1000、面板 rAF 插值 + `transform:scaleX` 播放条，拖动/暂停/seek/换歌不回跳；ini-only 不上设置页） | ✅ | `tests/m25/run.mjs` **ALL PASS 57/57，1 SKIP**（F CPU 增量无可靠自动化口径，如实未验证；日志 `tests/m25/out/acceptance-run-c2.log`）：A4 err95=16.4ms/errMax=17.8ms（<50，面板侧）、A5 paint95=0.1ms/paintMax=0.5ms（<2，rAF 回调内 JS）、D1–D4 不回跳、30/60Hz 各跑一次（桌面 clocks 28.4/58.7Hz）、E 保守对照四张截图；C1 `8a7d959` + C2 `b84fcfb`，详见 `PLAN.md` M25 行与 §5 第 3 项；时钟实现为什么重写见 H24 |
 
-**当前基线**：单测 `node --test core/test/` **38/38**；`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；上面那些 mNN 验收 **全部 ALL PASS**（M32 起脚本以仓库 `tests/` 为准，历史原件在 `E:/tools/media-test/`，见 §2.5）。
+**当前基线**：单测 `node --test core/test/` **39/39**（m33 Bug1 起 +1）；`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；上面那些 mNN 验收 **全部 ALL PASS**（M32 起脚本以仓库 `tests/` 为准，历史原件在 `E:/tools/media-test/`，见 §2.5）。
 
 ### 1.3 半成品与已知缺口
 
@@ -117,7 +118,7 @@ penguin-wall.exe            ← 主进程（WPF，.NET Framework 4.8，C# 5 语�
 - `lyric-api.mjs`：音源自己不给词时问平台接口（网易/QQ，免 key）。
 - `search.mjs` / `charts.mjs` / `playlists.mjs` / `store.mjs`：五平台搜索、十份榜单、歌单解析与入库、sqlite。
 - `llm.mjs`：拼提示词（歌词文档 + 参考渲染器全文 + 歌名 + 额外要求）、OpenAI 兼容 fetch、去围栏、语法检查；另有 `/v1/llm/models`、`/v1/llm/test`。
-- `test/`：`node --test` 的 38 项纯逻辑测试。
+- `test/`：`node --test` 的 39 项纯逻辑测试（m33 Bug1 起 +1）。
 
 ### 2.4 面板（`ui/`）
 
@@ -244,6 +245,8 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 
 - **H23. 把「已选中的值」当「正在输入的搜索词」，模型下拉选中后只剩 1 条（M16.5 产品 bug，m33 已修）**：`ui/app.js` 把 `llmDraft.model`（模型格的当前值）当 query 传给 `filterModels`，规则是「空格分词、每词都要出现在模型名里」——一旦选中某个模型，query 就等于那个完整模型 id，只匹配它自己，下拉永远只剩 1 条（用户截图实证：Magpie 网关返回 6 个模型，小字「拿到 6 个模型」却「匹配 1 / 6 个模型」），用户除非先手动清空否则切不到别的模型。`filterModels` 本身没错（空 query 返回全部），错在把「值」与「搜索词」两种语义混用。**修法**：规则落在纯函数层 `ui/llm-models.js`（面板与单测共用一份，别只改 app.js 造成两边跑偏）——query 去首尾空格后与列表里某个 id 完全相等（不分大小写）= 已选中，返回完整列表；部分匹配（正在打字）仍收窄；面板小字在命中数 == 总数时用「共 N 个模型」，不再显示「匹配 6 / 6」。验收 `tests/m33/run.mjs` **27/27**（GUI 真程序 + 假接口 6 模型：选中完整 id 后 datalist 仍 6 条、部分词仍收窄 2 条、直接切另一个 id 成功），单测 **39/39**（+1）。教训：**同一个输入框既当「值」又当「搜索词」时，纯函数层要区分这两种语义**，别指望调用方自觉。另记一条测试侧教训：面板驱动「正在打字」只发 `input` 不发 `change`——`change` 会把半截词提交成模型名，内核把手打名字并进列表（`ModelChoices`），断言场景就不再是「打字中」（m33 首轮两条假失败即此因，修驱动后全绿）。
 
+- **H24. Win11 24H2 上 `WM_TIMER` 量化到 15.625ms 网格，且不再受 `timeBeginPeriod` 抬升（M25 重大环境发现，C1 已绕开）**：空进程探针实证——`timeBeginPeriod(1)` 返回 0（成功）但**实际无效**，`DispatcherTimer`/`WM_TIMER` 的回调仍落在 15.625ms 的整数倍上。后果：**`DispatcherTimer` 永远到不了 30/60 Hz**（按网格推算：33.3ms 落到 46.875ms ≈ 21.3Hz、16.7ms 落到 31.25ms = 32Hz）——**项目一直以为在跑的 25 Hz 时钟（40ms 间隔）也从未真到过 25**（40ms 落到 46.875ms ≈ 21.3Hz）。面板侧 250ms/1000ms 恰好是 15.625 的整数倍（16×/64×），所以这个坑一直没暴露；`music_tick_ms` 下限 100ms 端会被量化到 109.4ms（≈91 条/10s，而不是 100 条）。**解法（M25 C1 `8a7d959` 的 `Music.cs` 时钟重写）**：专用线程 + 高分辨率 waitable timer（`CreateWaitableTimerExW` + `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`，Win10 1803+；失败回落普通 waitable timer）+ `BeginInvoke(Normal)` 把 Pump 派回 dispatcher 线程（线程只发信号，Pump 仍在 UI 线程跑），周期**向下取整**抵消 BeginInvoke 调度延迟，**零全局副作用**（不动系统定时器分辨率，不影响别的进程功耗）。实测桌面实收：**30 档 28.7 / 60 档 59.2 / 25 档 23.9 Hz**。教训：**在这台机器上别用 `DispatcherTimer`/`Thread.Sleep` 承诺任何高于 ~64Hz 网格对齐的频率**；要高频就走高分辨率 waitable timer，且验收要测「实收频率」（ack `clocks` 计数斜率），不能只看设定值。
+
 ### 4.5 已知未修复
 
 1. **WPF 解码的视频上没有歌词**（mkv/avi/wmv）——实验通了没接链。
@@ -262,7 +265,7 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 ## 5. 下一步待办清单
 
 > 顺序是"性价比 × 依赖"，不是用户催的程度。每项都写清"做到什么程度算完成"。
-> 功能项来自 `docs/upgrade-plan.md`（v2.9，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库）；第 0 项 **M32**（§2.12）已于 2026-11-20 交付；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付；**M31**（§2.11）已于 2026-11-20 交付（本次 `M31:` 提交），**现在下一位是 M25**。
+> 功能项来自 `docs/upgrade-plan.md`（v3.1，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库）；第 0 项 **M32**（§2.12）已于 2026-11-20 交付；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付；**M31**（§2.11）已于 2026-11-20 交付（该轮 `M31:` 提交）；第 3 项 **M25**（§2.7）已于 2026-11-21 交付（C1 `8a7d959` + C2 `b84fcfb` + C3 文档提交），**现在下一位是 M22**。剩余顺序 **M22 → M23 → M24 → M29 → M20**，必做 5–7 天、含可选 7–9 天（upgrade-plan v3.1 §3 已重算）。
 
 **0. M32 · 验收资产入库 —— ✅ 已交付（2026-11-20，`a0285b1`；`docs/upgrade-plan.md` v2.9 §2.12）**
 曾经的「交接最大单点风险」已解除：commit `a0285b1`（38 files changed, 6209 insertions(+)，产品代码零改动），八套验收脚本（m10 m14 m16b m18 m19 m26 m28 m30，含建议纳入的 m30）进仓库 `tests/`，`tests/README.md` 写清跑法与前置，`tests/lib/env.mjs` 统一读 8 个环境变量并给本机默认值（`PENGUIN_DEPLOY`/`PENGUIN_FFMPEG` 等），大 fixture 现造（`tests/m28/make-fixtures.mjs` 补上 `f-vp9.mkv`，字节与原件一致）。入库轮真跑两套自包含：**m28 ALL PASS (42/42)**、**m16b ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`）；其余六套只做配置化与静态检查（m30 `node --check`/ps1 解析/`--dry` 全过），前置条件见 `tests/README.md`，**未真跑的不写已验证**。用户资产与密钥零入库（真密钥内存比对 36 个入库文件零命中），`llm-keys.dat` 284 → 284，现场无残留。**`E:\tools\media-test\` 原件仍在（只复制不移动），作为回退底牌，清理待定**。**贯穿规则已生效**：往后新模块的验收脚本直接进 `tests/mNN/`，不再留仓库外。回滚：删 `tests/` 即可，纯增量。
@@ -271,9 +274,11 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 验收 `E:/tools/media-test/m30/run.mjs` **ALL PASS (58/58)**（日志 `m30/acceptance-run-m30fix4.log`），实现要点、spike 结论、截图与回归数字见 `PLAN.md` 的 M30 行；原计划保留在 5.1。**未验证四项（别写成已验证）**：① 真点开始菜单（E2b/E3b）② 锁屏让路 ③ 托盘菜单勾选态（验收跑 `--no-tray`）④ 多屏每屏一层（本机单屏）。回滚：`lyric_topmost=0` 且不建窗口 = 等于没有这个功能；`git revert` 单个提交。接下来按顺序是 M31（Magpie 原生适配）→ M25（M32 已于 2026-11-20 交付）。
 
 **2. M31 · Magpie 原生适配 —— ✅ 已交付（2026-11-20，本次 `M31:` 提交；`docs/upgrade-plan.md` v3.0 §2.11）**
-三条缺口全修：① 预设 magpie `keyRequired:false`（`assets/llm-providers.json` + `LlmConfig` 内置兜底表**两处同步**，复用 ollama/lmstudio 免 key 通道，base 仍留空由用户填）——选预设 + 填网关地址 + 空 key，「测试连接」与「AI 写动画」GUI 实跑双通，不必绕 custom；② 占位符与空 base Toast 端口 8080→3425，加注「以你网关实际端口为准」；③ `llm_timeout` 默认 180→300（锚：qwen3.8-flash 实测单次 174.6s，约 1.7 倍余量）、边车钳制上限 300→600、内核动画等待从固定 240s 改「边车超时 + 60s 宽限」（`Core.cs`）；**超时不纳入自动换模型重试**（手动单次动作 / 上游可能已耗 token / Essential 档 2~3 并发 / 换慢模型照样超时），文案改人话 + 建议（调大 llm_timeout 或换更快的模型）。验收 `tests/m31/run.mjs` **ALL PASS (48/48)**（新规则首次适用：脚本直接进仓库；含 300 秒真超时用例证明生成只发一发、无 `llm: retry`，429 对照组证明重试机制本身是好的；B 组生成开始后经面板 toggle 暂停音乐、跑完恢复，避开既有边车崩溃 bug（§4.5 第 8 条，非 M31 引入、未修）；真网关 `test()` smoke 895ms；**真生成未跑如实标注**）；回归单测 38/38、m16b 43/43、m28 42/42，m10/m18/m19/m26/m30 未跑（前置见 `tests/README.md`）。回滚：magpie 两处改回 `keyRequired:true` / `llm_timeout=180`（ini 与代码默认）/ 钳制上限回 300 / 原占位符 8080。接下来按顺序是 **M25**。
+三条缺口全修：① 预设 magpie `keyRequired:false`（`assets/llm-providers.json` + `LlmConfig` 内置兜底表**两处同步**，复用 ollama/lmstudio 免 key 通道，base 仍留空由用户填）——选预设 + 填网关地址 + 空 key，「测试连接」与「AI 写动画」GUI 实跑双通，不必绕 custom；② 占位符与空 base Toast 端口 8080→3425，加注「以你网关实际端口为准」；③ `llm_timeout` 默认 180→300（锚：qwen3.8-flash 实测单次 174.6s，约 1.7 倍余量）、边车钳制上限 300→600、内核动画等待从固定 240s 改「边车超时 + 60s 宽限」（`Core.cs`）；**超时不纳入自动换模型重试**（手动单次动作 / 上游可能已耗 token / Essential 档 2~3 并发 / 换慢模型照样超时），文案改人话 + 建议（调大 llm_timeout 或换更快的模型）。验收 `tests/m31/run.mjs` **ALL PASS (48/48)**（新规则首次适用：脚本直接进仓库；含 300 秒真超时用例证明生成只发一发、无 `llm: retry`，429 对照组证明重试机制本身是好的；B 组生成开始后经面板 toggle 暂停音乐、跑完恢复，避开既有边车崩溃 bug（§4.5 第 8 条，非 M31 引入、未修）；真网关 `test()` smoke 895ms；**真生成未跑如实标注**）；回归单测 38/38、m16b 43/43、m28 42/42，m10/m18/m19/m26/m30 未跑（前置见 `tests/README.md`）。回滚：magpie 两处改回 `keyRequired:true` / `llm_timeout=180`（ini 与代码默认）/ 钳制上限回 300 / 原占位符 8080。接下来按顺序是 **M22**（M25 已于 2026-11-21 交付）。
 
-**3. M25 · 下发频率 + 播放条**（1.5–2 天）
+**3. M25 · 下发频率 + 播放条 —— ✅ 已交付（2026-11-21，C1 `8a7d959` + C2 `b84fcfb` + C3 文档提交；`docs/upgrade-plan.md` v3.1 §2.7）**
+C1 内核频率（10 文件 +987/−18）：`Music.cs` 时钟重写为**专用线程 + 高分辨率 waitable timer + `BeginInvoke(Normal)`**（为什么必须重写见 **H24**——Win11 24H2 `DispatcherTimer` 永远到不了 30/60Hz）、`Engine.NormalizeClockHz` 白名单 **25/30/50/60 默认 30**（非法 warn 回落）、`SetClockHz` **不 ApplyAll 不重建表面**、`Sources/Surface/LyricOverlay` 扇出 `clockHz`、`MainWindow.PanelTickMs/SetMusicTickMs` 默认 **250** clamp **100..1000**、`penguin-clock` 加 `clockHz`、`penguin-ack` 加可选 `clocks`（只加不改，契约不升版本，老渲染器实测无报错）；设置页未暴露、无 CLI（ini-only，两键说明见 §6.3）。C2 面板手感（5 文件 +236/−62）：`ui/app.js` rAF 插值（`tickBase/interpPos/paintPosition/progressLoop` 等）+ `style.css` `.bar-fill` scaleX / `.bar-knob` translateX 每帧零重排；拖动/暂停/seek/换歌立即吸附不回跳；rAF 离开 music/player 或 hidden 自停；时间文字 ≤10Hz；设置页零改动。验收 `tests/m25/run.mjs` **ALL PASS 57/57，1 SKIP**（F CPU 增量无可靠自动化口径，如实未验证；日志 `tests/m25/out/acceptance-run-c2.log`）：A4 err95=16.4ms/errMax=17.8ms（<50，判面板侧）、A5 paint95=0.1ms/paintMax=0.5ms（<2，判 rAF 回调内 JS）、D1–D4 交互不回跳、A3 ticks=40/10040ms、30/60Hz 各跑一次（桌面 clocks 斜率 28.4/58.7Hz，回滚档 22.7Hz）；E 截图为**保守对照**——回滚档只降基准更新频率（25/1000），**插值仍然开着**，真实差异被低估而非高估（C5 实证 1Hz 基准下 err95 仍 16.2ms），四张截图在 `tests/m25/out/e-{default,rollback}-{ui,desktop}.png`，视觉对比留人工。回归（C1/C2 两轮均逐个真跑）：单测 **39/39**、m16b **43/43**、m28 **42/42**、m33 **27/27**；现场 `llm-keys.dat` 284→284、用户 `llm.json`/ini 逐字节原样、无残留进程。完整证据见 `PLAN.md` M25 行。回滚：ini `clock_hz=25`、`music_tick_ms=1000` 即完整旧行为；只回手感单独 `git revert b84fcfb`。接下来按顺序是 **M22**（契约已就位：分析 `fps` = 内核 `ClockHz`、缓存 fps 不符即作废重析，`docs/M25-plan.md` §4.4；`Music.cs`/`Sources.cs` 同一人连着收尾）。以下保留原计划：
+
 `clock_hz` 默认 30、`music_tick_ms` 默认 250、面板进度条改 rAF 插值 + `transform: scaleX()`（不触发重排）。
 *完成标准*：10 秒内 `musicTick` ≈ 40 条；进度条与真实位置误差 < 50 ms；DevTools 一帧 < 2 ms；30/60 Hz 各跑一次；1 Hz 与 4 Hz+插值两张截图对比。回滚：`clock_hz=25`、`music_tick_ms=1000`。
 
@@ -287,6 +292,7 @@ BPM/能量 → 挑默认模板与强度。纯增量。
 **6. M24 · 提示词外置 + 重试**（1 天）
 `assets\prompts\lyric-animation.md` 外置、性能预算、失败重试一次。
 *完成标准*：改 md 就改提示词（不改代码）；`llm_prompt=animation-v1` 回滚到内置。
+**⚠️ M24 债务登记（M25 C3 记入，2026-11-21，`docs/M25-plan.md` §8.4 定稿，不得丢失）**：`core/llm.mjs` L27 的 SYSTEM 提示词硬编码「内核每 25 Hz……报时间」，与 M25 交付后的实际 `clock_hz`（默认 **30**，可配 25/50/60）不符——**提示词口径与实际 clock_hz 不符**，失真窗口横跨 M25→M22→M23。**归 M24 处理，M25 本轮不改代码**（llm.mjs 是 M24/M29 互斥文件）；M24 外置模板时用 **`{{clockHz}}` 占位符由内核注入实际值**修正。连带：`docs/lyric-renderer-guide.md`、`docs/samples/`、`assets/lyric/layer-template.js` 注释里的「25 Hz / 40 ms」旧口径也未动（M25 C3 只改五份文档），M24 时一并对齐。同步登记在 `docs/upgrade-plan.md` v3.1 §2.6。
 
 **7. M29 · 情绪画像 + 两段式生成**（2–3 天）
 Pass 1 出 `{label, valence, arousal, palette[], sections[], motifs[]}` 进 `library.json`；Pass 2 带画像写渲染器。
@@ -355,15 +361,16 @@ E:\penguin-wall2\penguin-wall.exe
 
 ### 6.3 配置文件与开关
 
-`penguin-wall.ini`（在 exe 旁边）里常用的：`fps`、`pause_fullscreen`、`pause_maximized`、`window_width/height`、`current`、`folders`（分号分隔）、`lyrics`、`lyric_topmost`（M30 置顶歌词层，面板/托盘开关写它，`--no-lyric-topmost` 只关本次运行不写 ini）、`lyric_layer`、`lyric_library`、`media_keys`、`core_enabled`、`core_node`、`ffmpeg_path`、`llm_timeout`（秒，M31 起默认 300、边车钳 5..600；超时不自动换模型重试，文案会建议调大它或换更快的模型）。命令行参数见 `README.md` 的表格（截图/自测类参数是测试的唯一入口）。
+`penguin-wall.ini`（在 exe 旁边）里常用的：`fps`、`pause_fullscreen`、`pause_maximized`、`window_width/height`、`current`、`folders`（分号分隔）、`lyrics`、`lyric_topmost`（M30 置顶歌词层，面板/托盘开关写它，`--no-lyric-topmost` 只关本次运行不写 ini）、`lyric_layer`、`lyric_library`、`media_keys`、`core_enabled`、`core_node`、`ffmpeg_path`、`llm_timeout`（秒，M31 起默认 300、边车钳 5..600；超时不自动换模型重试，文案会建议调大它或换更快的模型）、**`clock_hz`**（M25 时钟消息频率，默认 **30**，**白名单 25/30/50/60**，非法值记一条 warn 回落 30；改频不重建壁纸表面、不断音乐；注意与 `fps` 是两回事——`fps` 是页面渲染帧率）、**`music_tick_ms`**（M25 面板位置推送间隔，默认 **250**，clamp **100..1000**；面板视觉流畅由页面 rAF 插值达成，与它解耦）。**这两个键 ini-only：设置页不暴露、无 CLI 覆盖**（M25 定稿 §8.2/§8.8，高级调参项），要改就改 ini；回滚旧行为 = `clock_hz=25` + `music_tick_ms=1000`。另注意 H24：`music_tick_ms` 走 DispatcherTimer，100ms 端在 Win11 24H2 上被量化到 109.4ms；时钟侧（`clock_hz`）已用高分辨率 waitable timer 绕开量化。命令行参数见 `README.md` 的表格（截图/自测类参数是测试的唯一入口）。
 
 ### 6.4 验证
 
 ```bat
-:: 纯逻辑单测（38 项，秒级）
+:: 纯逻辑单测（39 项，秒级）
 node --test core/test/
 
 :: 端到端（真程序 + 真边车 + 截图），M32 起脚本在仓库 tests/，先 build.cmd 再跑：
+node tests/m25/run.mjs          :: M25 下发频率 + 播放条（要音源脚本 + 网络，约 6 分钟；最终 57/57，F CPU 增量 1 SKIP）
 node tests/m31/run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 + 真网关 smoke；GUI 要网络取词，约 7 分钟含 300 秒真超时）
 node tests/m16b/run.mjs         :: AI 服务商/密钥（自包含：假 OpenAI 接口，不依赖音乐/网络/音源脚本）
 node tests/m28/run.mjs          :: 视频两条解码路（需 ffmpeg，fixture 缺了自动现造）
