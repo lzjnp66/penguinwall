@@ -8,6 +8,7 @@
 - **播放列表**：按顺序或随机轮换，到点自动换；关掉面板它照样跑，退出才停。
 - **歌词层置顶**：设置里一颗开关，把歌词动画悬浮到所有窗口之上——背景透明、点击穿透、全屏程序自动让路、面板在前台时临时隐藏；开着时桌面壁纸层不再画词，关掉立刻交还（ini `lyric_topmost`，重启记得）。
 - **播放条手感（M25）**：内核时钟频率可配（ini `clock_hz`，默认 30 Hz，白名单 25/30/50/60），面板位置推送默认 250ms 一条（ini `music_tick_ms`），播放条由页面 rAF 插值 + `transform:scaleX` 画到视觉 60fps——每帧零重排，拖动/暂停/seek/换歌立即吸附不回跳；歌词高亮吃同一条插值位置。两个键都是高级调参项，**面板不暴露，改 ini**。
+- **真频段音频反应（M22）**：歌开始播时边车用 ffmpeg 离线分析（8kHz 单声道 → 8 段对数频段 60Hz–4kHz + 总能量 + 节拍，缓存进 `core.db`），内核按播放位置查表，把 `bands[8]/energy/beat/audioIndex` 搭 `penguin-clock` 的车下发——seek 天然对齐、暂停发同一帧。内置歌词层与模板真的用上了：能量驱动整句呼吸、节拍一记击打（0.34s 衰减）、屏幕底部 8 个粒子柱随频段起伏（高度/色相）。降级链四档：分析就绪 → 只有 beat → 词时间节拍层（M21）→ 静态，每步有日志；没装 ffmpeg 不报错。开关：ini `audio_reactive=0`（软关，退节拍层）/ 命令行 `--no-audio`（硬关，连节拍层也不开）。网页壁纸经 `window.penguin.enableAudio()` 订阅。教程见 `docs/lyric-renderer-guide.md` 5.7 与 `docs/wallpaper-guide.md` 5b。
 
 ![控制面板](.shots/panel-video.png)
 
@@ -137,6 +138,15 @@ window.addEventListener('penguin:prop', function (e) { ... });  // 或者听事�
 | `music_tick_ms` | 250 | clamp **100..1000** | 内核→面板的**位置推送**间隔（`musicTick`）。面板视觉流畅由页面 rAF 插值达成，与它解耦；tick 只给基准。100ms 端在 Win11 24H2 上被量化到约 109.4ms（这条定时器仍走 DispatcherTimer） |
 
 回滚旧行为：`clock_hz=25` + `music_tick_ms=1000`（25Hz 时钟 + 1Hz 面板推送）；播放条插值本身没有开关，要整个回退就 `git revert b84fcfb`（纯前端）。
+
+**音频反应（M22）**：
+
+| ini 键 | 默认 | 取值 | 管什么 |
+| --- | --- | --- | --- |
+| `audio_reactive` | 1 | 0/1 | 音频分析总开关（软关）。`=0`：不请求分析、不下发音频字段，但时钟照发、帧帧 `audioPending:true`，歌词层退词时间节拍（M21）。边车与内核都读它 |
+| `audio_analyse_limit` | 480 | 秒，0=整首 | 只分析前 N 秒（默认 8 分钟），避免长音频把边车占住；超出部分按最后一帧 + 节拍层 |
+
+命令行 **`--no-audio`** 是硬关：不请求分析、不下发任何音频字段、**连节拍层也不开**，时钟门退回 M22 之前「仅歌词」（歌词关着的订阅页一条时钟都收不到），并透传给边车。**与 `audio_reactive=0` 行为不同**：软关保留时钟 + 节拍层，硬关全关。分析需要 ffmpeg（`ffmpeg_path`），没有只记一行 `audio: no ffmpeg, beat layer only`，不报错不崩。分析帧率 = 请求时的 `clock_hz`；改频后缓存行 fps 不符即作废重析，过渡期旧行按自己的 fps 服务（`audioIndex` 永远对得上位置）。
 
 ---
 
@@ -280,6 +290,7 @@ penguin-wall2/
              {type:thumb,id,thumb} 缩略图按需异步补上，先出卡片不卡界面
              {type:musicState,...} 当前曲 / 队列 / 位置 / 音量（换歌、暂停、拖完才推）
              {type:musicTick,...}  默认每 250ms 一次（ini music_tick_ms，clamp 100..1000；M25 起），带位置/播放状态/clockHz；
+                                   M22 起可选带音频字段 bands[8]/energy/beat/audioIndex（分析就绪）或 audioPending:true；
                                    页面拿它当插值基准，rAF 画播放条（不是每条 tick 摆一次）
              {type:musicSearch,...} 搜索结果（同名时可带 error）
              {type:musicPlatforms,...} 能搜哪几个平台（`[{source,label}]`，页面画出那排按钮）
@@ -302,7 +313,7 @@ penguin-wall2/
 
 | 位置 | 装什么 |
 | --- | --- |
-| `data\` | `core.json`（边车端口/token）、`core.db`（sqlite：曲目/队列/歌词/状态）、`cache\audio`（ffmpeg 转码结果） |
+| `data\` | `core.json`（边车端口/token）、`core.db`（sqlite：曲目/队列/歌词/状态 + M22 的 `audio_analysis` 音频分析缓存）、`cache\audio`（ffmpeg 转码结果） |
 | `lx\` | 音源脚本 `*.js`；停用的 `*.js.off`；「移除」挪进的 `removed\` |
 | `lyric\` | 歌词动画：一份 `.js` 一个动画，文件名就是歌名；`library.json` 是索引（绑定/默认/元信息）；「移除」只挪进 `removed\`，不删文件 |
 | `tmp\` | 只有包页面/截图这类临时文件，正常路径根本不产生 |
@@ -332,7 +343,7 @@ penguin-wall.ini:  lyric_layer=E:\my\layer.js
 或命令行:          penguin-wall.exe --lyrics --lyric-layer E:\my\layer.js ...
 ```
 
-**改完不用重启**——渲染器按 (路径, 修改时间, 大小) 缓存，换壁纸、面板点「重试挂载」或下次启动就会读新文件；日志里两行可以对照：`lyric: layer <路径> (<字节>, <修改时间>)` 和页面自己报的 `lyric: page renderer penguin.lyric/1`。契约 `penguin.lyric/1` 只有四条：监听 `penguin-clock`（时钟频率由 ini `clock_hz` 配置，M25 起默认 30 Hz；消息带 `clockHz` 字段，别写死频率）和 `penguin-lyric`（整份文档）、每秒回一条 `penguin-ack`（带 `positionMs`/`seen`/`version`，M25 起可选带 `clocks`——累计收到的时钟条数，内核记进 drift 日志供测实收帧率）、暴露 `window.penguinLyric.setDoc/setClock/position/hasDoc`、文档按 `lines[].words[]` 画（时间单位是秒）。新字段都是**只加不改**，老渲染器不认识就忽略，契约版本不升。以后契约升级只换版本号，内核记录但不阻断；自定义文件读不出来会自动回落内置渲染器并记一行日志。
+**改完不用重启**——渲染器按 (路径, 修改时间, 大小) 缓存，换壁纸、面板点「重试挂载」或下次启动就会读新文件；日志里两行可以对照：`lyric: layer <路径> (<字节>, <修改时间>)` 和页面自己报的 `lyric: page renderer penguin.lyric/1`。契约 `penguin.lyric/1` 只有四条：监听 `penguin-clock`（时钟频率由 ini `clock_hz` 配置，M25 起默认 30 Hz；消息带 `clockHz` 字段，别写死频率；**M22 起可选带音频字段** `bands[8]`/`energy`/`beat`/`audioIndex`——8 段 0–255 对数频段 60Hz–4kHz、总能量 0–255、节拍 0/1、帧索引=floor(positionMs/1000×分析fps)；没就绪时改带 `audioPending:true`，页面退词时间节拍层）和 `penguin-lyric`（整份文档）、每秒回一条 `penguin-ack`（带 `positionMs`/`seen`/`version`，M25 起可选带 `clocks`——累计收到的时钟条数，M22 起可选带 `audioMode`——渲染器当前降级档位 bands/beat/words/static，内核都记进 drift 日志供测实收帧率与降级档）、暴露 `window.penguinLyric.setDoc/setClock/position/hasDoc`、文档按 `lines[].words[]` 画（时间单位是秒）。新字段都是**只加不改**，老渲染器不认识就忽略，契约版本不升。以后契约升级只换版本号，内核记录但不阻断；自定义文件读不出来会自动回落内置渲染器并记一行日志。
 
 ---
 
@@ -370,6 +381,9 @@ build.cmd                       :: 先构建并部署（只跑部署副本，不
 node tests\m16b\run.mjs         :: 自包含的一套：假 OpenAI 接口，不依赖音乐/网络/音源脚本
 node tests\m28\run.mjs          :: 编码矩阵：需要 ffmpeg，fixture 缺了自动现造
 node tests\m25\run.mjs          :: 下发频率 + 播放条：需自备音源脚本 + 网络，约 6 分钟（最终 57/57，F CPU 增量 1 SKIP）
+node tests\m22\run.mjs          :: 音频反应 C1：边车分析+缓存（本地合成音轨，不起 GUI，约 30 秒）
+node tests\m22\run-c2.mjs       :: 音频反应 C2+像素：真 exe 十跑（含软关退档实证与像素随能量变化），约 5.5 分钟，不打网络音源
+node tests\m22\run-c3.mjs       :: 音频反应 C3：渲染器四档降级沙盒（headless Edge，约 1 分钟）
 node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自备音源脚本 + 网络）
 ```
 
@@ -408,6 +422,7 @@ node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自
 | `--prop 键=值` | 临时盖掉壁纸的一个参数（可重复），只影响这次运行，不写 ini |
 | `--lyric-demo` | 用内置演示页看歌词层本身 |
 | `--lyric-shot <png>` | 8 秒后用 DevTools 协议把歌词页截成 PNG（桌面上看不出来的靠它） |
+| `--no-audio` | 硬关音频反应（M22）：不请求分析、不下发音频字段、连节拍层也不开，时钟门退回「仅歌词」；透传给边车。与 ini `audio_reactive=0`（软关，保留时钟+节拍层）行为不同 |
 | `--no-core` | 不启动 Node 边车 |
 | `--no-media-keys` | 不抢媒体键（等同 ini 里 `media_keys=0`），照常播放 |
 | `--no-tray` / `--no-dialog` / `--no-we-library` | 关托盘 / 关弹窗 / 不扫 WE 库 |
@@ -436,6 +451,7 @@ node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自
 | 验收资产入库（M32） | commit `a0285b1`（38 files changed, 6209 insertions(+)，**产品代码零改动**）：八套验收脚本（m10 m14 m16b m18 m19 m26 m28 m30）进仓库 `tests/`，`tests/lib/env.mjs` 统一读 8 个环境变量并给本机默认值（`PENGUIN_DEPLOY`/`PENGUIN_FFMPEG` 等），大 fixture 现造（`tests/m28/make-fixtures.mjs` 补上原来漏掉的 `f-vp9.mkv`，字节与原件一致）。入库轮真跑两套自包含：`tests/m28/run.mjs` **ALL PASS (42/42)**（日志 `tests/m28/out/acceptance-run-m32.log`）、`tests/m16b/run.mjs` **ALL PASS (43/43)**（日志 `tests/m16b/out/acceptance-run-m32.log`；关键原文 `PASS data\llm-keys.dat starts with PWKEY1 [300 bytes]`、`PASS llm_key is gone from penguin-wall.ini`、`PASS the panel key never reached the log`、`PASS the local request sent no Authorization header`）。其余六套只做配置化与静态检查（m30 `node --check` 30 个 js/mjs、两份 ps1 `Parser::ParseFile`、`--dry` 全过；m10/m26 要使用者自备音源脚本，m14/m18/m19 要部署 `lx\` + 网络，m30 还要 ffmpeg + 约 5 分钟无人抢前台的桌面，详见 [`tests/README.md`](tests/README.md)），**未真跑的不写已验证**。安全：用户资产与密钥零入库——真密钥在内存比对 36 个入库文件**零命中**、禁类扩展名文件 0 个、`git check-ignore` 双向验证（9 条产物全挡、20 条代码全放行）；现场 `llm-keys.dat` **284 → 284**（测试密文由 `putBack` 自动还原）、用户备份原位、`E:\tools\media-test\` 原件全部保留未动（回退底牌，清理待定）。过程中修一个**测试侧** bug：`--file` 必须传反斜杠路径，否则 `Engine.Find()` 按库条目 Id 匹配不上会退回默认壁纸，m28 大视频两条断言假失败（首跑 40/42 → 修后 42/42，产品未改）。回滚：删 `tests/` 即可，纯增量 |
 | Magpie 原生适配（M31） | `tests/m31/run.mjs` **ALL PASS (48/48)**（日志 `tests/m31/out/acceptance-run-m31.log`；假接口 + 真程序 GUI 三跑 + 边车直调 + 真网关 smoke）：**A** 选预设「Magpie 聚合中转」+ 填地址 + **空 key**——活 DOM 占位符 `http://127.0.0.1:3425/v1（示例，以你网关实际端口为准）`、「测试连接」`可用（12 ms）：magpie-m1`、「AI 写动画」`已换上 ai-lyric-….js`，`/models` 与 chat 都**没有 Authorization 头**，日志 `llm: provider magpie keyRequired=False key=none`，`llm.json` 落 magpie 档案（不绕 custom）；**C** 对照组第一发 429 → `llm: retry magpie-m1 -> magpie-m2` 换模型重试成功（重试机制是好的）；**B** ini 不放 `llm_timeout`（吃 C# 默认 300）+ 假接口挂死 → 300 秒后 `没成功：这个模型想了 300 秒还没写完…可以在 penguin-wall.ini 里调大 llm_timeout（最高 600 秒），或换个更快的模型`，**生成请求只发了一发**（max_tokens:1 的测试 ping 不计）、全程无 `llm: retry`（B 组生成开始后经面板 toggle 暂停音乐、跑完恢复，避开既有边车崩溃 bug——流媒体上游 5XX 时 `core/fallback.mjs` ffmpeg 兜底 unhandled rejection 致 exit(1) 重启，HANDOFF §4.5 第 8 条，非 M31 引入、未修）。边车直调（计时器捕获）证默认 300000 / 999000→钳 600000 / 1000→钳 5000 各只试一次、`retryable:false`、文案正确；真网关 `test()` 无 key 打 127.0.0.1:3425 **895ms verified=true**。**真生成（174s+ 烧 token）未跑如实标注**。现场：`llm-keys.dat` 284→284、用户 `llm.json` 与 ini 逐字节还原、`lyric`/`lx` 清单不变。回归：单测 **38/38**、m16b **43/43**、m28 **42/42**；m10/m18/m19/m26/m30 未跑（前置见 `tests/README.md`）。回滚：magpie 两处 `keyRequired:true` / `llm_timeout=180` / 钳制上限回 300 / 原占位符 |
 | 下发频率 + 播放条（M25） | `tests/m25/run.mjs` **ALL PASS 57/57，1 SKIP**（F CPU 增量无可靠自动化口径，如实未验证；日志 `tests/m25/out/acceptance-run-c2.log`；C1 `8a7d959` + C2 `b84fcfb`）：`clock_hz` 白名单 25/30/50/60 默认 30、非法 warn 回落；`music_tick_ms` 默认 250 clamp 100..1000；A3 10s `musicTick` **40 条/10040ms**；**A4 面板侧插值误差 err95=16.4ms / errMax=17.8ms**（门槛 <50）；**A5 rAF 回调内 JS 耗时 paint95=0.1ms / paintMax=0.5ms**（门槛 <2）；D1 拖动 / D2 暂停（frozen=true spread=0）/ D3 歌词点击 seek / D4 换歌（reset=true）**回跳全为 0**；**30/60Hz 各跑一次**：桌面 ack `clocks` 斜率 30 档 **28.4Hz**、60 档 **58.7Hz**（60 档 ticks=40、err95=16.4、paint95=0.2），回滚档（25+1000）ticks=10、clocks 22.7Hz；老渲染器兼容实测无报错（`clockHz`/`clocks` 只加不改）。E 截图四张（`tests/m25/out/e-default-ui.png` 227KB、`e-rollback-ui.png` 227KB、`e-default-desktop.png` 772KB、`e-rollback-desktop.png` 783KB，E1–E4 全 PASS）是**保守对照**：回滚档只降基准更新频率，**插值仍然开着**——不是「关掉插值的对比」，真实差异被低估而非高估（1Hz 基准下 err95 仍 16.2ms），视觉对比留人工。**环境发现 H24**：Win11 24H2 `WM_TIMER` 量化 15.625ms 且 `timeBeginPeriod` 失效，`DispatcherTimer` 永远到不了 30/60Hz（以前的 25Hz 也没真到过）——C1 用专用线程 + 高分辨率 waitable timer 解决，实测桌面实收 30 档 28.7 / 60 档 59.2 / 25 档 23.9。回归（C1/C2 两轮均真跑）：单测 **39/39**、m16b **43/43**、m28 **42/42**、m33 **27/27**；`llm-keys.dat` 284→284、用户 `llm.json`/ini 逐字节原样。回滚：ini `clock_hz=25`、`music_tick_ms=1000`；手感单独 `git revert b84fcfb` |
+| 真频段音频反应（M22） | m22 三段 **C1 `tests/m22/run.mjs` 39/39 + C2 `tests/m22/run-c2.mjs` ALL PASS 61/61（0 SKIP）+ C3 `tests/m22/run-c3.mjs` ALL PASS 40/40 = 140/140**（日志 `tests/m22/out/acceptance-run-m22-c{1,2,3}.log`；C1 `542bda0` + C2 `dc539cd` + C3 本次提交）。边车 ffmpeg 离线分析（8kHz 单声道 → 8 段 60Hz–4kHz + energy + beat + BPM，`audio_analysis` 缓存 fps 不符即作废重析）→ 内核按 `clock_hz` 搭 `penguin-clock`/`musicTick` 同频下发 → 内置/模板渲染器四档降级（bands→beat→words→static）。**真程序实测**：30s≈900 帧（clocks 斜率 30.0Hz）、seek 60s 后 audioIndex=1838 跟上、暂停 2.4s 窗 ai/e 极差 0、**像素随能量变化**（能量起伏轨响/轻两跑：响段粒子柱彩色像素 **26120** vs 轻段 **0**，整帧通道差>24 像素 **3.51%**，drift `audio=bands`）；桌面层/置顶层/面板 tick **三处同源**（暂停窗逐值相等）；改频 30→60 边车重析 5700 帧 @60fps 过渡不漂移；**两开关差异**：`--no-audio` 硬关订阅页 0 帧时钟（连节拍层也不开）vs `audio_reactive=0` 软关 630 帧 audioPending（K5 软关+内置渲染器 drift `audio=words` 实证退档）；无 ffmpeg 只记 `audio: no ffmpeg, beat layer only` 不崩；老渲染器吃新字段零报错（契约 `penguin.lyric/1` 不升版本）；沙盒 rAF 回调 p95 0.3ms（内置）/0.4ms（模板）< 2ms。**CPU 增量 <5% 无可靠自动化口径，如实未验证**；本轮全用本地合成音轨（不打网络音源）。回归（C3 轮真跑）：单测 **48/48**（+9 音频）、m16b **43/43**、m28 **42/42**、m33 **27/27**、m25 **57/57，1 SKIP**（第一遍 55/57 是已登记的 clocks 死时间测量伪影，第二遍全绿，见 `tests/README.md`）；`llm-keys.dat` 284→284、用户 `llm.json`/ini 逐字节原样、core.db 既有 8 张表完好。回滚：ini `audio_reactive=0` / `--no-audio`；渲染器单独换回旧版即可 |
 | 正在播放页（歌词）+ 排行榜 + 歌单改名 | `E:/tools/media-test/m16/player.mjs` **22/22 + 33/33 + 2 张截图**：边车侧真网络——`/v1/charts` 十份（网易云 4 / QQ 3 / 酷狗 3）、网易云热歌榜 `网易云热歌榜 200 track(s)`（`wy:chart:3778678`，id 全是数字）、QQ 巅峰榜·热歌 `100 track(s)`（名字来自 `topinfo.ListName`，`songmid` + 时长 + 歌手都在）、酷狗 TOP500 分页翻过 100 首（id 是 32 位大写 hash）、酷我榜单回「现在有网易云、QQ 音乐、酷狗」、没 id 回 400；改名：`.lxmc` 导入后 `{action:rename}` → 名字前后空格去掉、列表和 sqlite 都变了、同 id 的 26 首歌一首没少、空名 400「歌单名不能是空的」、假 id 404「这个歌单不在了」。真面板——音乐页出现 4 个榜单 chip → 点「网易云热歌榜」→ `chart: load wy:3778678` → `chart: "网易云热歌榜" -> 200 track(s)` → `music: panel play wy:1973665667 海屿你 - 马也_Crabbit (index 0 in "网易云热歌榜")`，页面自动跳到 `正在播放`：`lines=80 on=1`（整份词都在、当前行高亮）、标签 `网易云 / 按「网易云热歌榜」播放 · 1 / 200`、大封面 + 进度条（`progress=yes`）+ 心 + AI 按钮 + 返回都在，左栏仍高亮「音乐」、右栏预览 `display:none`；点第 9 句 → `music: panel seek 27270ms` 且高亮换到那句；自己滚一下歌词 → 自动跟随暂停并冒出「回到正在唱的那句”，点它 `back=false on=yes` 恢复；点心 → `favorites: added`、播放页那颗心立刻实心；回音乐页点「我的喜欢」里那一行 → `music: panel play wy:… (index 0 in "我的喜欢")`、页面标签变成 `按「我的喜欢」播放 · 1 / 1`；歌单 chips 上 ✎ → 就地输入框（旧名字在里面）→ Enter → `playlist: renamed lx:love:… -> "测试改名"`、chip 上就是新名字、输入框消失。截图 `m16/player.png`、`m16/rename.png`。单测 `node --test core/test/` **27/27**（新增 4 项：榜单目录十份不重、名字表查得到/查不到回空串、没 id 与不认识的平台都不发请求、`renamePlaylist` 只改名字不动 id 与歌）。**QQ 榜单**：切到 QQ 音乐 → 3 个榜单 chip → 点「QQ 巅峰榜·热歌」→ `chart: "巅峰榜·热歌" -> 100 track(s)` → `music: panel play tx:002lzYCa14usQ5 慌啥子嘛 (赵本山版) (index 0 in "巅峰榜·热歌")` → 星海后端回 `failed: 后端失败: 触发人机验证` → `music: switch source tx -> wy:3451961424 ("慌啥子嘛")`，放出来的还是原名 `慌啥子嘛 (赵本山版)`（归一化后同名才算「同一首歌」）。回归：m11 10/10、m12 搜索框正常、m13 9/9、m14 26/26、m15 27/27 + 18/18、m7 音乐页 16/16、m7 自动下一首 9/9 |
 | 歌单与我的喜欢（音乐页） | `E:/tools/media-test/m15/playlists.mjs` **27/27 + 18/18**：边车侧真网络——QQ 手机分享链接 → `薛之谦 158 track(s)`、网易云 → `华语经典100首 99 track(s)`、酷狗 → `周杰伦出道26周年 194 track(s)`、酷我回「导出 .lxmc 再导入」、垃圾链接 / 空框各一句人话；附件那份 `.lxmc` → `list__name_love` **26** 首（25 tx + 1 kw）；存库带 count、按 id 打开、未知 id 404、删歌单生效；我的喜欢加/重复加/删都按预期。真面板——切音乐页 `no-side=true sideWidth=0 sideDisplay=none cols=3`，点心 → `favorites: added wy:1357375695`、粘 QQ 链接 → `playlist: "薛之谦" -> 158 track(s)`、导入 `.lxmc` → `playlist: imported "list__name_love" -> 26 track(s)` 且页面 `rows=26 title=list__name_love chips=2`；音乐页 AI 按钮在、没有 key 时不联网、ini 里 `llm_hint` 没被冲掉。截图 `m15/music-playlists.png` |
 | 失败有话说 | `SetParent` 返回 5 时按进程完整性级别给出「程序在低完整性目录里」这类可执行建议，并每 5 秒自动重试 |

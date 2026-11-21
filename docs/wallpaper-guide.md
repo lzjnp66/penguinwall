@@ -233,6 +233,43 @@ window.penguin && window.penguin.onProperty((k, v) => { value[k] = v; });
 
 ---
 
+## 5b. 音频反应（M22）：订阅预分析的频段/能量/节拍
+
+页面仍然**永远静音**（`--mute-audio`），拿不到原始波形——但 M22 起可以拿到**预分析**的音频数据：歌开始播时边车用 ffmpeg 把同一份音频离线算成逐帧的 8 段能量 + 总能量 + 节拍标志，缓存起来；内核按播放位置查表，把当前帧搭 `penguin-clock` 的车发给**订阅了的页面**。seek 只是换索引、暂停发同一帧，对齐天然精确。
+
+**订阅（必须先调，否则一条时钟都收不到）**：
+
+```js
+window.penguin.enableAudio();        // 幂等；桥可能比页面脚本晚到，可 setInterval 重试
+// 最近一帧（订阅后随时可读；没收到过帧时是 null）：
+window.penguin.audio;
+// 每帧一个事件：
+addEventListener('penguin:audio', function (e) { var frame = e.detail; /* … */ });
+```
+
+歌词渲染器**默认已订阅**（不用调）；普通网页壁纸不调 `enableAudio()` 就没有音频字段——这是省电设计，只有要的页面才发。
+
+**帧字段**（`window.penguin.audio` / `penguin:audio` 的 detail / 原始 `penguin-clock` 消息三处同款）：
+
+| 字段 | 类型/取值 | 语义 |
+|---|---|---|
+| `bands` | `number[8]` 各 **0–255**，没就绪时 `null` | 8 个对数频段（**60 Hz–4 kHz**）能量，低频在前 |
+| `energy` | **0–255** | 全带总能量（0=静音，255=满刻度） |
+| `beat` | `0`/`1` | 节拍标志（分析侧门限：低频超前 0.5s 均值 1.35 倍且距上次 ≥120ms） |
+| `audioIndex` | ≥0 的整数 | 帧索引 = `floor(positionMs/1000 × 分析fps)`；seek 后立刻换新索引，暂停不变 |
+| `audioPending` | `true`/`false` | 分析中/软关时为 `true`，此时**没有** bands/energy/beat/audioIndex，页面该走自己的兜底动画 |
+| `positionMs` / `playing` / `clockHz` | 毫秒 / bool / 25·30·50·60 | 播放位置（唯一真相）、播放状态、时钟消息频率（ini `clock_hz`，默认 30；**别写死频率**） |
+
+**降级链（四档，写壁纸时都要兜住）**：分析就绪（真频段）→ 只有 beat（节拍脉冲）→ 词时间/时间轴兜底（`audioPending` 或没有音频字段：没装 ffmpeg、分析中、ini `audio_reactive=0`）→ 静态（什么都没有）。**`audioPending` 期间不要沿用旧帧的音频值乱动**——内置歌词层的做法是收到 pending 先清零再退档。`--no-audio` 是硬关：连时钟都不发（门退回「仅歌词」），订阅了也收不到，壁纸用自己的时间轴动画即可。
+
+**性能预算**：每帧约 100 字节、只在播放时发；4 分钟的歌 @30fps 帧数据 ≈72 KB（<100 KB）。页面侧目标 30fps 重绘、局部清屏、别整屏开 `shadowBlur/filter`（见第 6 节）。平滑放在页面侧（内核只给原始值）：指数平滑时间常数 0.18s 是内置歌词层的默认，可照抄。
+
+**日志对照**：`audio: request … (fps 30)` → `audio: pending … (analyzing), beat layer only` → `audio: ready … @30fps`；没装 ffmpeg 只有 `audio: no ffmpeg, beat layer only`，不报错。歌词渲染器当前档位还会随 ack 进 drift 日志（`audio=bands/beat/words/static`）。
+
+> 示范壁纸「音频反应粒子」用的是**自己离线算好的 FFT**（页面内数据），不依赖这条通道；想要「跟着正在放的任何一首歌」反应，用本节这套。
+
+---
+
 ## 6. 性能清单
 
 - 按 `devicePixelRatio` 设 canvas 尺寸，然后用 `ctx.setTransform(dpr,0,0,dpr,0,0)`；之后所有坐标都写 CSS 像素。
@@ -285,7 +322,7 @@ window.penguin && window.penguin.onProperty((k, v) => { value[k] = v; });
 |---|---|---|
 | 参数演示 · 极光 | `wallpapers\参数演示\` | `wallpaper.json` 四种类型齐全，页面侧 `penguin.onProperty` 的写法 |
 | 全景视差 | `wallpapers\全景视差\` | WebGL 单 shader 画山脊/水面/月色 + 鼠标视差 + 参数（深度/流速/色相/层数） |
-| 音频反应粒子 | `wallpapers\音频反应粒子\` | 预计算 FFT 频谱做「音频反应」（页面拿不到真实音频，见下一节）、粒子性能取舍 |
+| 音频反应粒子 | `wallpapers\音频反应粒子\` | 预计算 FFT 频谱做「音频反应」（页面拿不到原始波形；M22 起另有预分析频段通道可订阅，见 5b）、粒子性能取舍 |
 
 > `wallpapers/` 不进 git 仓库（素材不随源码分发），所以换机器时要么把壁纸文件夹一起拷走，要么从部署目录抄回来。
 
@@ -293,7 +330,7 @@ window.penguin && window.penguin.onProperty((k, v) => { value[k] = v; });
 
 ## 10. 页面拿不到什么（先知道，省得白写）
 
-- **真实音频**：页面永远静音，也没有频谱/波形接口。「音频反应」只能靠预计算数据（示范壁纸的做法）或从时间推。
+- **原始音频波形/麦克风**：页面永远静音，拿不到 PCM。但 M22 起有**预分析的频段/能量/节拍**可订阅（`enableAudio()`，见 5b）；不订阅或没装 ffmpeg 时，「音频反应」靠预计算数据（示范壁纸的做法）或从时间推。
 - **键盘输入**：不转发。
 - **多显示器**：一块屏幕一个表面，页面不知道自己在第几块屏。本机单屏，多屏未验证。
 - **窗口/进程能力**：纯网页环境，没有 Node、没有 `require`、不能读写任意文件（`file://` 只能读同目录并 fetch）。

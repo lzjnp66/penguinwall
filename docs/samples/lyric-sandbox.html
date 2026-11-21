@@ -30,8 +30,11 @@
  *   lyric-sandbox.html?layer=../../my-layer.js            ← 用你的渲染器（相对本文件）
  *   lyric-sandbox.html?layer=...&speed=0.5                ← 时间放慢看细节
  *
- * 它做的事和内核一样：装上 `chrome.webview` 的桩 → 每 40 ms 推一条 penguin-clock（25 Hz）
+ * 它做的事和内核一样：装上 `chrome.webview` 的桩 → 每 33 ms 推一条 penguin-clock（30 Hz，
+ * 与内核默认 clock_hz=30 一致；真程序里频率由 ini clock_hz 配置，消息带 clockHz 字段）
  * → 页面加载完推一条 penguin-lyric（一份假歌词）→ 收回页面的 penguin-ack。
+ * 沙盒不推音频字段（M22 的 bands/energy/beat）——渲染器在这里走词时间节拍档，
+ * 真频段效果要挂到真程序里看（教程 5.7）。
  * 所以「在沙盒里能画出来」基本就等于「挂到桌面上能画出来」。
  */
 (function () {
@@ -87,12 +90,12 @@
   var doc = { schema: 'lyra.lyric.v1', offsetMs: 0, lines: lines,
               source: { providerId: 'sandbox', format: 'demo', wordByWord: false } };
 
-  // ---- 时钟：25 Hz，和内核一样的形状 ---------------------------------------
+  // ---- 时钟：30 Hz（内核默认 clock_hz=30），和内核一样的形状 ------------------
   setInterval(function () {
-    positionMs += 40 * speed;
+    positionMs += 33 * speed;
     if (positionMs > 16000) positionMs = 0;        // 循环，方便一遍遍看
-    deliver({ type: 'penguin-clock', positionMs: positionMs, playing: true, durationMs: 16000 });
-  }, 40);
+    deliver({ type: 'penguin-clock', positionMs: positionMs, playing: true, durationMs: 16000, clockHz: 30 });
+  }, 33);
 
   // ---- 装上渲染器 -----------------------------------------------------------
   window.addEventListener('load', function () {

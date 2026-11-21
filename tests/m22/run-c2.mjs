@@ -20,7 +20,11 @@
 //     J vs K 即两开关的行为差异；
 //   L 无 ffmpeg：边车与内核各记一条 audio: no ffmpeg, beat layer only，不报错不崩，
 //     歌词层照常、时钟帧帧 audioPending；
-//   像素随能量变化：属 C3（渲染器用上之后），本轮如实 SKIP 留给 C3。
+//   P 像素随能量变化（C3 起转 PASS，原 C2 SKIP 项）：内置渲染器 + 能量起伏轨
+//     （makeEnergyTrack 64s，16s 响/轻交替），同一份音轨同一截图时刻（8s）两跑——
+//     对照跑自然播到响段，seek 跑（m22-seek.js）钉在轻段 20s；--lyric-shot 出图，
+//     px.mjs（ffmpeg 解 rgba）数底部粒子柱窄带的彩色像素：响段必须显著多于轻段，
+//     且整帧差异可测量。drift 日志 audio=bands 证明渲染器真在用音频（ack audioMode）。
 //
 // 隔离（照 m25/m31 + 本轮加 db 盾）：ini 备份还原（临时 ini 不含 llm 行、不打印）；
 // lx\ lyric\ 整体挪 out/backup/ 跑完放回；ini.bak-* 挪开放回；llm.json/llm-keys.dat
@@ -30,7 +34,7 @@
 // 跑前 tasklist 核验，用户实例在跑就退出（H5，不杀用户进程）。
 //
 // 前置：先 build.cmd（BUILD OK + DEPLOYED）；ffmpeg（PENGUIN_FFMPEG）；不需要网络/音源脚本。
-// 跑法：node tests/m22/run-c2.mjs   （约 4.5 分钟；产物在 tests/m22/out/，gitignored）
+// 跑法：node tests/m22/run-c2.mjs   （约 5.5 分钟，含 C3 像素两跑；产物在 tests/m22/out/，gitignored）
 //       node tests/m22/run-c2.mjs --dry   （只静态检查，不动用户目录、不起程序）
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,7 +47,8 @@ import {
   llmKeysPath as llmKeys, llmJsonPath as jsonPath, sampleLayer,
   suiteDir, outDir, sizeOf,
 } from '../lib/env.mjs';
-import { makeClickTrack } from '../lib/make-media.mjs';
+import { makeClickTrack, makeEnergyTrack } from '../lib/make-media.mjs';
+import { loadPng, regionStats } from '../m30/px.mjs';
 
 const root = suiteDir(import.meta.url);
 const repoRoot = path.resolve(root, '..', '..');
@@ -100,7 +105,7 @@ if (dry) {
     execFileSync(process.execPath, ['--check', path.join(root, f)], { stdio: 'inherit' });
   console.log('计划：S 静态 → F 主跑 30Hz（帧数/对表/seek/暂停/同源）→ G 改频 30→60 过渡'
     + ' → H 老渲染器 → I 订阅门（歌词关）→ J --no-audio → K audio_reactive=0 → L 无 ffmpeg'
-    + ' → 现场完整性；像素项留 C3 如实 SKIP');
+    + ' → P 像素随能量变化（响/轻两跑 + px 数像素）→ 现场完整性');
   process.exit(0);
 }
 
@@ -504,6 +509,18 @@ async function main() {
   check(jReport !== null && kReport !== null && jReport.clocks === 0 && kReport.clocks >= 300,
     'K4 两开关行为差异实证：--no-audio 连时钟门都关（0 帧），audio_reactive=0 保留时钟+节拍层（'
     + (kReport ? kReport.clocks : '?') + ' 帧 audioPending）');
+  // K5/K6（C3 追加）：软关 + 内置渲染器——降级链档3（词时间节拍层）的真程序日志原文。
+  // K 组上面那跑歌词关着（只有订阅页探针），这里歌词开着、内置渲染器真的在画词时间节拍，
+  // ack 的可选 audioMode=words 进 drift 日志——「渲染器真的退档了」不只是内核侧推断。
+  writeIni({ audio_reactive: '0' });
+  const k5Log = await run('c3-kwords', PAGE.concat(MUSIC, ['--seconds', '22']), 22);
+  check(/audio: off \(audio_reactive=0\), beat layer only/.test(k5Log)
+    && /music: page drift=[^\n]*audio=words/.test(k5Log),
+    'K5 软关+内置渲染器：降级档3 真程序日志（audio: off … beat layer only + drift audio=words）',
+    line(k5Log, /music: page drift=[^\n]*audio=words[^\n]*/));
+  check(!/music: failed|audio: failed|tick handler failed|lyric: post failed/.test(k5Log)
+    && /lyric: page renderer penguin\.lyric\/1/.test(k5Log),
+    'K6 软关档内置渲染器照常跑（词时间节拍层）无报错');
 
   // ------------------------------------------------------------ L 无 ffmpeg（降级不报错）
   console.log('\n---- L) 无 ffmpeg：只记日志，歌词/时钟照常 ----');
@@ -524,8 +541,68 @@ async function main() {
     && lCont.n >= 8 && lCont.maxGap <= 3500 && /music: page drift=/.test(lLog),
     'L4 没有崩：歌词层照常 ack、tick 连续、无 failed', JSON.stringify(lCont));
 
-  // ------------------------------------------------------------ 像素项：留 C3
-  skip('真程序④ 像素随能量变化', '属 C3（内置渲染器/模板用上音频字段之后）——本轮内核只下发原始值，渲染器未动，如实留 C3');
+  // ------------------------------------------------------------ P) 像素随能量变化（C3 判据，原 SKIP 转 PASS）
+  console.log('\n---- P) 真程序④：像素随能量变化（同一音轨响段 vs 轻段，px.mjs 数像素） ----');
+  const energyWav = makeEnergyTrack(path.join(out, 'media-energy'), 64);
+  const darkSrc = path.join(root, 'm22-dark.html');
+  const darkPage = path.join(wall, 'm22-dark.html');
+  fs.copyFileSync(darkSrc, darkPage);
+  const seekDrive = path.join(root, 'm22-seek.js');
+  const loudPng = path.join(out, 'p-loud.png');
+  const quietPng = path.join(out, 'p-quiet.png');
+  const EMUSIC = ['--music', win(energyWav), '--music-volume', '0'];
+  const DPAGE = ['--file', win(darkPage)];
+  writeIni({});
+  // 对照跑：8s 截图时自然播到响段（0–16s，pos≈6s）；内置渲染器（不钉 --lyric-layer）。
+  const pLoudLog = await run('c3-ploud', DPAGE.concat(EMUSIC,
+    ['--lyric-shot', win(loudPng), '--seconds', '14']), 14);
+  // seek 跑：驱动把位置钉在轻段 20s（16–32s），同一 8s 截图时刻、同一份音轨。
+  const pQuietLog = await run('c3-pquiet', DPAGE.concat(EMUSIC,
+    ['--eval-file', seekDrive, '--lyric-shot', win(quietPng), '--seconds', '14']), 14);
+  check(/audio: ready file:[^\n]*@30fps/.test(pLoudLog) && /audio: ready file:[^\n]*@30fps/.test(pQuietLog),
+    'P1 两跑分析都就绪（像素对照的前提：真频段在场）',
+    line(pLoudLog, /audio: ready[^\n]*/));
+  check(/music: page drift=[^\n]*audio=bands/.test(pLoudLog) && /music: page drift=[^\n]*audio=bands/.test(pQuietLog),
+    'P2 内置渲染器真在用音频：ack audioMode=bands 进 drift 日志（两跑都是）',
+    line(pLoudLog, /music: page drift=[^\n]*audio=bands[^\n]*/));
+  check(/m22 seek-quiet: positionMs=20000/.test(pQuietLog),
+    'P3 seek 驱动到位：轻段截图时位置钉在 20s', line(pQuietLog, /ui: m22 seek-quiet[^\n]*/));
+  check(fs.existsSync(loudPng) && fs.existsSync(quietPng),
+    'P4 两张截图都出了（--lyric-shot，DevTools 协议截桌面页）',
+    sizeOf(loudPng) + 'B / ' + sizeOf(quietPng) + 'B');
+  // 粒子柱窄带：内置渲染器把 8 粒子柱画在底部居中（x≈0.278..0.722，y≈0.935..0.985）。
+  // 歌词行在 0.80h、翻译约 0.85h，都不进这条带——带里只有 bands 驱动的画面，能量是唯一变量。
+  const barBand = { x0: 0.25, y0: 0.93, x1: 0.75, y1: 0.995 };
+  const loudImg = loadPng(loudPng), quietImg = loadPng(quietPng);
+  const loudBars = regionStats(loudImg, barBand.x0, barBand.y0, barBand.x1, barBand.y1);
+  const quietBars = regionStats(quietImg, barBand.x0, barBand.y0, barBand.x1, barBand.y1);
+  check(loudBars.color >= quietBars.color * 1.8 && loudBars.color - quietBars.color >= 500,
+    'P5 像素随能量变化：响段粒子柱彩色像素显著多于轻段（≥1.8 倍且差≥500）',
+    'loud.color=' + loudBars.color + ' quiet.color=' + quietBars.color
+    + ' ratio=' + (quietBars.color ? (loudBars.color / quietBars.color).toFixed(2) : 'inf'));
+  // 整帧差异（含歌词行呼吸/光晕/粒子柱）：任何通道差 >24 的像素占比 ≥0.5%。
+  let diffN = 0;
+  const totalPx = loudImg.w * loudImg.h;
+  if (loudImg.w === quietImg.w && loudImg.h === quietImg.h) {
+    for (let i = 0; i < totalPx; i++) {
+      const o = i * 4;
+      if (Math.abs(loudImg.data[o] - quietImg.data[o]) > 24
+        || Math.abs(loudImg.data[o + 1] - quietImg.data[o + 1]) > 24
+        || Math.abs(loudImg.data[o + 2] - quietImg.data[o + 2]) > 24) diffN++;
+    }
+  }
+  check(diffN / totalPx >= 0.005,
+    'P6 两张截图整帧可测量地不同（通道差>24 的像素 ≥0.5%）',
+    'diff=' + diffN + '/' + totalPx + ' = ' + (100 * diffN / totalPx).toFixed(2) + '%');
+  const lyricBand = { x0: 0.10, y0: 0.70, x1: 0.90, y1: 0.90 };
+  const loudLyric = regionStats(loudImg, lyricBand.x0, lyricBand.y0, lyricBand.x1, lyricBand.y1);
+  const quietLyric = regionStats(quietImg, lyricBand.x0, lyricBand.y0, lyricBand.x1, lyricBand.y1);
+  check(loudLyric.content > 0 && quietLyric.content > 0,
+    'P7 两跑歌词带都有画面（不是黑屏/空层对照）',
+    'loud.content=' + loudLyric.content + ' quiet.content=' + quietLyric.content);
+  check(!/music: failed|audio: failed|tick handler failed|lyric: post failed/.test(pLoudLog)
+    && !/music: failed|audio: failed|tick handler failed|lyric: post failed/.test(pQuietLog),
+    'P8 像素两跑全程无报错');
 }
 
 // ---------------------------------------------------------------- 执行 + 收尾

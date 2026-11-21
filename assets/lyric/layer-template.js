@@ -8,8 +8,11 @@
  * 日志里会出现 `lyric: layer <路径> (字节数, 修改时间)`。
  *
  * ────────────────────────────── 必须保留的四件事 ──────────────────────────────
- * 1. 监听 window.chrome.webview 的两种消息：'penguin-clock'（25 Hz 时钟）和
+ * 1. 监听 window.chrome.webview 的两种消息：'penguin-clock'（时钟频率 = ini clock_hz，
+ *    默认 30 Hz，白名单 25/30/50/60；消息带 clockHz 字段，别写死频率）和
  *    'penguin-lyric'（整份歌词文档，换歌或重挂载时重发）。
+ *    M22 起 penguin-clock 可选带音频字段：bands[8]/energy/beat/audioIndex（分析就绪）
+ *    或 audioPending:true（分析中/软关）；--no-audio 与老内核什么都不带。
  * 2. 每秒回一条 'penguin-ack'，至少带 positionMs / seen / version —— 内核靠它量
  *    「页面时间 vs 播放器时间」的漂移，日志里的 `music: page drift=` 就是它。
  * 3. 暴露 window.penguinLyric.setDoc / setClock / position / hasDoc。
@@ -26,6 +29,8 @@
  *
  * ───────────────────────────── 这一版画什么 ─────────────────────────────
  * 左对齐、紫到青的渐变扫光、翻译在上方、行下方一条细进度条、换行时轻微上浮淡入。
+ * M22：分析就绪时整句随 energy 呼吸（涨缩 1.6%）、beat 一记击打（0.34s 衰减），
+ * 屏幕底部左对齐一条 8 粒子柱（bands → 高度/色相）；没有音频字段时退回词时间节拍。
  * 想改成逐字弹跳、粒子、图片遮罩都随意，只要上面四件事还在。
  */
 (function () {
@@ -52,6 +57,7 @@
     clock.playing = !!message.playing;
     clock.duration = Number(message.durationMs) || 0;
     clock.seen = true;
+    updateAudio(message);
   }
 
   var doc = null;
@@ -59,6 +65,7 @@
   function setDoc(next) {
     if (!next || !next.lines || !next.lines.length) {
       doc = null;
+      resetAudio();          // 没有文档 = 静态档，音频值一并清掉
       return;
     }
     var offset = Number(next.offsetMs) || 0;
@@ -77,6 +84,7 @@
         };
       })
     };
+    audio.mode = audioModeOf();   // 文档到位后档位可能从 static 升回 bands/beat/words
   }
 
   // 只有逐行歌词时，按字数摊开，标点后面多留一点 —— 和内置渲染器同一套规则。
@@ -110,7 +118,7 @@
 
   // ---------------------------------------------------------------- 画布
 
-  var canvas = null, ctx = null, dpr = 1;
+  var canvas = null, ctx = null, dpr = 1, lastDrawAt = 0;
   var shownIndex = -2, shownAt = 0;
 
   function mount() {
@@ -142,7 +150,8 @@
 
   // ---- 节拍层（M21） -----------------------------------------------------------
   // 没有音频也要动：词时间就是节拍，每个字开始时一记击打，指数衰减成 0..1 的脉冲。
-  // M22 之后 penguin-clock 会带上 bands/energy/beat，渲染器可以在有真数据时改用它。
+  // M22 已把真频段挂上 penguin-clock（bands/energy/beat，见下方 audio 段）；
+  // 这一层是 audioPending / 无音频字段时的兜底。
   var BEAT_DECAY = 0.34;
   var BEAT_LINE_WEIGHT = 1.0;
   var BEAT_WORD_WEIGHT = 0.62;
@@ -165,6 +174,103 @@
     return weight * Math.exp(-(t - startedAt) / BEAT_DECAY);
   }
 
+  // ---- 音频（M22） -------------------------------------------------------------
+  // v1 §5.6 的默认映射（内核只给原始值，平滑与映射都在渲染器侧）：
+  //   energy(0..255) → 呼吸/缩放（沿用本模板 M21 的涨缩门限 1.6%，光晕/阴影同一套公式）
+  //   bands[8](各 0..255) → 8 个粒子柱的高度/色相（低频青 → 高频紫，对数频段顺序）
+  //   beat(0/1) → 一记击打：权重 1.0、按 BEAT_DECAY=0.34s 指数衰减（不是硬切）
+  // 降级链（v1 §5.7，四档都要能跑）：
+  //   bands  分析就绪：bands+energy+beat 全在 → 真频段映射
+  //   beat   只有 beat 字段（没有 bands/energy）→ 只用节拍脉冲，不画粒子柱
+  //   words  audioPending:true 或压根没有音频字段（分析中/软关/--no-audio/老内核）
+  //          → 退回 M21 词时间节拍层；**pending 期间绝不沿用上一帧的音频值**
+  //   static 没有歌词文档 → 什么都不画
+  // 暂停冻结：beat 包络按 position()（唯一真相）算；energy/bands 朝同一帧收敛后静止。
+  // 性能预算（v1 §5.8/§6.1）：粒子柱只是 8 个 fillRect，不开 shadowBlur/filter。
+
+  var AUDIO_SMOOTH = 0.18;       // 秒：平滑时间常数（渲染器侧默认，教程里可调）
+  var AUDIO_BAR_HUE0 = 190;      // 第 0 段（低频）色相：青
+  var AUDIO_BAR_HUE_STEP = 16;   // 每段往紫走 16°（8 段 190..302）
+
+  var audio = {
+    mode: 'static', pending: false, index: -1,
+    hasBands: false, hasBeat: false,
+    energy: 0, bands: [0, 0, 0, 0, 0, 0, 0, 0],   // 平滑后的 0..1
+    rawEnergy: 0, rawBands: [0, 0, 0, 0, 0, 0, 0, 0],
+    beatAt: -1, beatIndex: -1
+  };
+
+  function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+  function audioModeOf() {
+    if (!doc) return 'static';
+    if (audio.pending || (!audio.hasBands && !audio.hasBeat)) return 'words';
+    return audio.hasBands ? 'bands' : 'beat';
+  }
+
+  function resetAudio() {
+    audio.pending = false; audio.index = -1;
+    audio.hasBands = false; audio.hasBeat = false;
+    audio.energy = 0; audio.rawEnergy = 0;
+    audio.beatAt = -1; audio.beatIndex = -1;
+    for (var i = 0; i < 8; i++) { audio.bands[i] = 0; audio.rawBands[i] = 0; }
+    audio.mode = audioModeOf();
+  }
+
+  function updateAudio(message) {
+    if (message.audioPending) { resetAudio(); audio.pending = true; audio.mode = audioModeOf(); return; }
+    var hasBands = message.bands && message.bands.length === 8
+      && typeof message.energy === 'number';
+    var hasBeat = typeof message.beat === 'number';
+    if (!hasBands && !hasBeat) { resetAudio(); return; }   // 老内核 / --no-audio：无音频字段
+    audio.pending = false;
+    audio.hasBands = !!hasBands; audio.hasBeat = hasBeat;
+    audio.index = typeof message.audioIndex === 'number' ? message.audioIndex : -1;
+    if (hasBands) {
+      audio.rawEnergy = clamp01(message.energy / 255);
+      for (var i = 0; i < 8; i++) audio.rawBands[i] = clamp01((Number(message.bands[i]) || 0) / 255);
+    } else {
+      audio.rawEnergy = 0;
+      for (var j = 0; j < 8; j++) audio.rawBands[j] = 0;
+    }
+    audio.mode = audioModeOf();
+    // beat=1 且是新的一帧才算一记击打；包络起点记在位置时间上（暂停即冻结）。
+    if (message.beat === 1 && audio.index !== audio.beatIndex) {
+      audio.beatIndex = audio.index;
+      audio.beatAt = position() / 1000;
+    }
+  }
+
+  function smoothAudio(dt) {
+    var k = 1 - Math.exp(-Math.min(0.1, Math.max(0, dt)) / AUDIO_SMOOTH);
+    audio.energy += (audio.rawEnergy - audio.energy) * k;
+    for (var i = 0; i < 8; i++) audio.bands[i] += (audio.rawBands[i] - audio.bands[i]) * k;
+  }
+
+  // 真音频脉冲 = max(能量呼吸, beat 包络)，0..1——与 M21 脉冲同一个量纲，
+  // 下游的涨缩/渐变/阴影门限（0.5 等）原样复用，不另起一套。
+  function audioPulse(t) {
+    var env = audio.beatAt >= 0 ? Math.exp(-(t - audio.beatAt) / BEAT_DECAY) : 0;
+    if (env < 0.001) env = 0;
+    return Math.min(1, Math.max(audio.energy, env));
+  }
+
+  // bands → 8 个粒子柱：高度 = 频段值 × 上限，色相按段序从青到紫。
+  // 这一版左对齐（与歌词同侧），画在屏幕底部一条窄带里，不碰文字区。
+  function drawAudioBars(w, h) {
+    if (audio.mode !== 'bands') return;
+    var bw = Math.round(w * 0.045), gap = Math.round(w * 0.012);
+    var x0 = Math.round(w * 0.08);
+    var baseY = Math.round(h * 0.985), maxH = h * 0.05;
+    for (var i = 0; i < 8; i++) {
+      var v = audio.bands[i];
+      var bh = Math.max(2, Math.round(maxH * v));
+      ctx.fillStyle = 'hsla(' + (AUDIO_BAR_HUE0 + i * AUDIO_BAR_HUE_STEP) + ',85%,'
+        + Math.round(45 + 25 * v) + '%,' + (0.25 + 0.55 * v).toFixed(3) + ')';
+      ctx.fillRect(x0 + i * (bw + gap), baseY - bh, bw, bh);
+    }
+  }
+
   function fitFont(text, maxWidth, size) {
     var font = '700 ' + size + 'px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
     ctx.font = font;
@@ -183,11 +289,18 @@
     var t = position() / 1000;
     var w = innerWidth, h = innerHeight;
     var idx = currentIndex(t);
-    if (idx < 0) return;
+
+    var at = now();
+    smoothAudio((at - (lastDrawAt || at)) / 1000);
+    lastDrawAt = at;
+
+    if (idx < 0) { drawAudioBars(w, h); return; }
     if (idx !== shownIndex) { shownIndex = idx; shownAt = now(); }
 
     var line = doc.lines[idx];
-    var pulse = lineBeat(line, t);          // 这一句里唱到每个字时的那一下
+    // 脉冲来源按降级链选：真频段（bands/beat 档）用音频能量与节拍包络，
+    // words 档（audioPending / 无音频字段）退回 M21 词时间。同一个 0..1 量纲，门限共用。
+    var pulse = (audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t);
     var size = Math.max(18, Math.round(h * 0.052));
     var left = Math.round(w * 0.08);
     var y = Math.round(h * 0.74);
@@ -276,6 +389,9 @@
 
     ctx.restore();
     ctx.globalAlpha = 1;
+
+    // 真频段档：屏幕底部左对齐那条 8 粒子柱（bands → 高度/色相）。words/beat/static 档不画。
+    drawAudioBars(w, h);
   }
 
   // ---------------------------------------------------------------- 与内核的通道
@@ -299,6 +415,8 @@
         type: 'penguin-ack',
         version: VERSION,
         positionMs: p,
+        // M22：当前降级档位（bands/beat/words/static），可选字段，老内核不认识就忽略。
+        audioMode: audio.mode,
         index: currentIndex(p / 1000),
         offsetMs: doc ? doc.offsetMs : null,
         lines: doc ? doc.lines.length : 0,
@@ -319,6 +437,18 @@
       var t = typeof seconds === 'number' ? seconds : position() / 1000;
       var idx = currentIndex(t);
       return idx < 0 ? 0 : lineBeat(doc.lines[idx], t);
+    },
+    // M22 音频状态的只读快照（附加 API，契约仍是 penguin.lyric/1）：
+    // mode 四档降级；energy/bands 是平滑后的 0..255；pulse 是当前合成脉冲 0..1。
+    audio: function () {
+      var t = position() / 1000;
+      var bands = [];
+      for (var i = 0; i < 8; i++) bands.push(Math.round(audio.bands[i] * 255));
+      return {
+        mode: audio.mode, pending: audio.pending, audioIndex: audio.index,
+        energy: Math.round(audio.energy * 255), bands: bands,
+        pulse: +((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : 0).toFixed(4)
+      };
     },
     hasDoc: function () { return !!doc; }
   };

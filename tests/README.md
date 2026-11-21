@@ -16,8 +16,10 @@ node tests\m33\run.mjs          :: m33 Bug1：模型下拉选中后仍列全部�
 node tests\m25\run.mjs          :: M25 C1+C2：内核下发频率 + 面板手感（已交付，最终 ALL PASS 57/57、F CPU 增量 1 SKIP；clock_hz 白名单/回落 warn、music_tick_ms clamp、10s musicTick≈40、clockHz/clocks 协议字段、老渲染器兼容；A4 插值误差 p95<50ms、A5 rAF 回调 JS p95<2ms、D1-D4 交互不回跳、E 默认档 vs 回滚档截图〔保守对照：插值仍开〕；约 6 分钟，要网络+音源脚本）
 node tests\m25\run.mjs --dry    :: m25 静态自检（不动用户目录、不起程序）
 node tests\m22\run.mjs          :: M22 C1：边车音频分析+缓存（真边车+沙箱库+本地合成点击轨，不起 GUI、不打网络音源，约 30 秒）
-node tests\m22\run-c2.mjs       :: M22 C2：内核同频分发真程序（真 exe+本地 95s 点击轨，30s≈900 帧/seek/暂停冻结/桌面与面板同源/改频过渡/老渲染器/订阅门/--no-audio vs audio_reactive=0/无 ffmpeg 降级，约 4.5 分钟，不打网络音源）
+node tests\m22\run-c2.mjs       :: M22 C2+C3 像素：内核同频分发真程序（真 exe+本地 95s 点击轨，30s≈900 帧/seek/暂停冻结/桌面与面板同源/改频过渡/老渲染器/订阅门/--no-audio vs audio_reactive=0/无 ffmpeg 降级 + P 组像素随能量变化〔能量起伏轨响/轻两跑，px.mjs 数像素〕，约 5.5 分钟，不打网络音源）
 node tests\m22\run-c2.mjs --dry :: m22 C2 静态自检（不动用户目录、不起程序）
+node tests\m22\run-c3.mjs       :: M22 C3：渲染器映射/门限/四档降级（静态定档 + headless Edge 沙盒真跑内置/模板/老渲染器，CDP 实时驱动，约 1 分钟，不起真 exe、不碰用户数据）
+node tests\m22\run-c3.mjs --dry :: m22 C3 静态自检（不起浏览器）
 node tests\m33\vault-fault.mjs  :: m33 Bug2：vault 写失败时迁移不删 ini 密钥（沙箱+假密钥+只读注入，约 1.5 分钟，可重复跑）
 node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须保全 llm.json 档案（沙箱+假密钥，约 1 分钟）
 node tests\m16b\run.mjs         :: 再跑某一套验收（自包含的那套，随时可跑）
@@ -43,7 +45,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `m31` | Magpie 原生适配（预设空 key 双路通、占位符 3425、超时默认 300/钳 600、超时不重试且文案人话） | 部署就绪；**GUI 三跑要网络 + 部署 `lx\` 音源脚本**（`--music-lx wy:347230` 取词，与 m16b 同路）；真网关 smoke 要本机 Magpie 网关在 3425（缺则如实 SKIP）；LLM 是 127.0.0.1 假接口，不用真密钥；约 7 分钟（含 300 秒真超时等待，不烧 token）；**真生成不跑** | 否（GUI 要网络取词） |
 | `m33` | 两个 bug 修复验收：`run.mjs` 模型下拉选中后仍列全部（Bug1，H23）；`vault-fault.mjs` 密钥库写失败时迁移不删 ini 密钥（Bug2，§4.5 第 9 条） | 部署就绪即可。`run.mjs`：假接口造 6 个模型 + GUI 面板驱动，**不需要网络/音源、不跑真生成、零 token**，约 1 分钟；`vault-fault.mjs`：沙箱部署（系统临时目录，H1）+ 一眼假的测试密钥 + 只读 `llm-keys.dat` 注入写失败，**绝不碰用户真密钥**（真部署只 stat/哈希核对），要 powershell（DPAPI 解沙箱假密钥库），约 1.5 分钟，可重复跑 | **是** |
 | `m25` | M25 下发频率 + 播放条（**✅ 已交付，最终 ALL PASS 57/57、1 SKIP**，C1 `8a7d959` + C2 `b84fcfb`，日志 `m25/out/acceptance-run-c2.log`）：`clock_hz` 白名单 25/30/50/60 默认 30、非法回落 warn；`music_tick_ms` 默认 250 clamp 100..1000；A3 10s `musicTick`=40/10040ms；`penguin-clock`/`musicTick` 带 `clockHz`、ack 可选 `clocks` 透传（只加不改，老渲染器实测无报错）；30/60Hz 各跑一次（桌面 clocks 斜率 28.4/58.7Hz）+ 回滚档 25/1000（ticks=10、clocks 22.7Hz）。**C2 判据已真跑**：A4 面板侧插值误差 err95=16.4ms/errMax=17.8ms（p95<50ms，§8.5）、A5 rAF 回调内 JS 耗时 paint95=0.1ms/paintMax=0.5ms（p95<2ms，§8.6）、D1-D4 交互不回跳全零（§5.4，单独 D 跑开 INTERACT 门）、E 默认档 vs 回滚档四张截图 E1–E4 全 PASS（§8.7 **保守对照：回滚档只降基准更新频率、插值仍开，真实差异被低估而非高估**，不加 debug 键，视觉对比留人工）；**F CPU 增量无可靠自动化口径，如实 SKIP(未验证)** | 部署就绪；**使用者自备音源脚本 + 网络**（`--music-lx wy:347230` 真放歌取词）；约 6 分钟；档位全走 shieldIni 临时 ini（无 CLI 覆盖，§8.8） | 否（要音源脚本+网络） |
-| `m22` | M22 音频反应两段验收。**C1 `run.mjs`** 边车音频分析+缓存（`core/audio.mjs` + `audio_analysis` 表 + 两个路由，契约 `docs/M25-plan.md` §4.4）：POST analyse→analyzing→轮询 GET analysis 到 ready（frames/fps/bands/version/data 形状）、缓存复用、**fps 作废重析**（30→25 与 force）、schema 含 `fps integer not null`+sha256/mtime 指纹列、无 ffmpeg 只记 `audio: no ffmpeg, beat layer only` 不崩、`audio_reactive=0`/`--no-audio` 不分析**连表都不建**、用户数据零触碰。**C2 `run-c2.mjs`** 内核同频分发真程序（`src/Audio.cs` + `SetClock` 新门 + 搭车下发）：30s 内 `penguin-clock`≈900 帧（桌面 ack clocks 斜率）、面板/桌面 `audioIndex` 逐帧=floor(pos/1000*clockHz)、seek 60s 后 ai≈1800 跟上、暂停 ai/energy 极差 0、**桌面层与面板同源**（暂停窗内桌面 ack 与面板回报逐值相等）、改频 30→60 过渡期旧缓存行按自己的 fps 服务（`FrameAt` 用缓存行 fps 不是当前 ClockHz）、老渲染器无报错、歌词关+`enableAudio()` 订阅门放行、`--no-audio`（门退回仅歌词、连 audioPending 都没有）vs `audio_reactive=0`（时钟照发帧帧 audioPending）行为差异、无 ffmpeg 降级不崩；**像素随能量变化留 C3**（渲染器未动，如实 SKIP） | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`）。C1：node 直跑部署副本 `core/index.mjs`，`--db/--cache/--lx-folder/--ini` 全指沙箱，音轨 `makeClickTrack` 现造 30s，不起 GUI，用户实例在跑也不冲突。C2：真 exe 七跑（主跑/改频/老渲染器/订阅/硬关/软关/无 ffmpeg），音轨现造 95s，**用户 core.db/-shm/-wal 与 data\cache 整体字节盾挪开放回**（测试写沙箱新库），ini/lx/lyric/llm/ini.bak 全 shield；**不需要网络/音源脚本**（本地 WAV，避开 §4.5 第 8 条 5XX 崩溃路径）；用户实例在跑则退出（不杀用户进程） | **是** |
+| `m22` | M22 音频反应两段验收。**C1 `run.mjs`** 边车音频分析+缓存（`core/audio.mjs` + `audio_analysis` 表 + 两个路由，契约 `docs/M25-plan.md` §4.4）：POST analyse→analyzing→轮询 GET analysis 到 ready（frames/fps/bands/version/data 形状）、缓存复用、**fps 作废重析**（30→25 与 force）、schema 含 `fps integer not null`+sha256/mtime 指纹列、无 ffmpeg 只记 `audio: no ffmpeg, beat layer only` 不崩、`audio_reactive=0`/`--no-audio` 不分析**连表都不建**、用户数据零触碰。**C2 `run-c2.mjs`** 内核同频分发真程序（`src/Audio.cs` + `SetClock` 新门 + 搭车下发）：30s 内 `penguin-clock`≈900 帧（桌面 ack clocks 斜率）、面板/桌面 `audioIndex` 逐帧=floor(pos/1000*clockHz)、seek 60s 后 ai≈1800 跟上、暂停 ai/energy 极差 0、**桌面层与面板同源**（暂停窗内桌面 ack 与面板回报逐值相等）、改频 30→60 过渡期旧缓存行按自己的 fps 服务（`FrameAt` 用缓存行 fps 不是当前 ClockHz）、老渲染器无报错、歌词关+`enableAudio()` 订阅门放行、`--no-audio`（门退回仅歌词、连 audioPending 都没有）vs `audio_reactive=0`（时钟照发帧帧 audioPending）行为差异、**K5/K6 软关+内置渲染器 drift `audio=words` 退档实证（C3 追加）**、无 ffmpeg 降级不崩；**像素随能量变化（C3 起 P 组真跑，原 SKIP 已转 PASS）**：内置渲染器 + `makeEnergyTrack` 64s 响/轻交替轨，同一音轨同一 8s 截图时刻两跑（对照跑自然播到响段、seek 跑钉在轻段 20s），`--lyric-shot` 出图、`m30/px.mjs` ffmpeg 解 rgba 数底部粒子柱窄带彩色像素（响段 ≥1.8 倍且差 ≥500）+ 整帧差异 ≥0.5%；drift 日志 `audio=bands`（ack 可选 audioMode）证明渲染器真在用音频。**C3 `run-c3.mjs`** 渲染器侧：静态定档（映射/门限照 v1 §5.6 与 M21、契约不升版本、教程字段齐全、25Hz 旧口径对齐、llm.mjs 零触碰）+ headless Edge 沙盒（CDP 实时驱动）七阶段喂字段验四档降级（bands→beat→words→static）、audioPending 清零不乱动、暂停冻结、恢复、老渲染器零报错、rAF 回调 p95<2ms 性能代理 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`）+ **Edge**（C3 沙盒，`PENGUIN_EDGE` 可覆盖）。C1：node 直跑部署副本 `core/index.mjs`，`--db/--cache/--lx-folder/--ini` 全指沙箱，音轨 `makeClickTrack` 现造 30s，不起 GUI，用户实例在跑也不冲突。C2：真 exe 十跑（主跑/改频/老渲染器/订阅/硬关/软关/软关歌词 K5/无 ffmpeg/像素响/像素轻），音轨现造 95s+64s，**用户 core.db/-shm/-wal 与 data\cache 整体字节盾挪开放回**（测试写沙箱新库），ini/lx/lyric/llm/ini.bak 全 shield；**不需要网络/音源脚本**（本地 WAV，避开 §4.5 第 8 条 5XX 崩溃路径）；用户实例在跑则退出（不杀用户进程）。C3：不起真 exe，沙盒页与渲染器副本进 out/sandbox-c3/，自起的 Edge 自己关 | **是** |
 | `m16b` | AI 服务商/模型/DPAPI 密钥迁移 | 部署就绪即可。假接口只打 127.0.0.1，断言不依赖音乐/网络/音源脚本；`LEGACY_KEY`/`PANEL_KEY` 是测试自造假密钥（fixture，可入库） | **是** |
 | `m18` | 动画库页（导入/绑定/默认/改名/整理） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**（真放 `wy:347230` / `wy:186016`） | 否 |
 | `m19` | AI 生成按歌命名/去重/重新生成 | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |
@@ -91,7 +93,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `restore-llm-key.mjs` | 用户密钥库被测试覆盖时，走程序自己的 M16 迁移路径还原（`PENGUIN_LLM_BAK` 优先/否则最旧带 `llm_key` 的备份；全程不打印密钥）。**H22 起档案保全**：迁移前快照 `llm.json`、迁移后合并回 profiles/active（快照优先），迁移失败把快照原样放回 |
 | `restore-llm-key.selftest.mjs` | H22 回归自测（见下节）：沙箱部署 + 假密钥复现整条还原流程，断言双档案都在、active 不变、密钥库正确还原 |
 | `lx-source.mjs` | `findLxSource()` 音源脚本自备检测（见上） |
-| `make-media.mjs` | 通用音视频 fixture 现造器；M22 追加 `makeClickTrack(dir, seconds=30)`（440Hz+每 0.5s 衰减脉冲的合成点击轨，PCM 在 JS 算、ffmpeg 包 WAV，被 m22 套件 import——C1 用 30s、C2 真程序用 95s〔seek 60s 要够长〕，CLI 行为不变） |
+| `make-media.mjs` | 通用音视频 fixture 现造器；M22 追加 `makeClickTrack(dir, seconds=30)`（440Hz+每 0.5s 衰减脉冲的合成点击轨，PCM 在 JS 算、ffmpeg 包 WAV，被 m22 套件 import——C1 用 30s、C2 真程序用 95s〔seek 60s 要够长〕）与 `makeEnergyTrack(dir, seconds=64)`（16s 响/轻交替的能量起伏轨，C3 像素判据用：响段 180/700/1500Hz 三正弦 energy≈225、轻段 440Hz 0.008 幅度 energy≈64，确定性合成），CLI 行为不变 |
 
 ## H22 回归：restore-llm-key 档案保全（怎么跑）
 
@@ -177,6 +179,19 @@ node tests\lib\restore-llm-key.selftest.mjs
 | m33 Bug1（回归） | **ALL PASS 27/27**（本轮真跑） | `tests/m22/out/regression-m33.log` |
 | m25（回归） | **ALL PASS 57/57，1 SKIP**（本轮真跑第四遍达成；A4 err95=16.3ms、A5 paint95=0.1ms、A7 clocks 27.8Hz、B3 59Hz、C4 23.2Hz）。**前三遍 55/57、56/57、56/57 如实记录**：失败项 A7/C4 是 m25 套件自身的测量窗口伪影——clocks 斜率把「页面就绪→音乐开播」的死时间（LX 取址网络延迟+流打开，约 1.5–3s）算进均值，网络慢时把 30Hz 拉到 24.9–26.7、25Hz 拉到 22.1；**稳态相邻 drift 差恒为 29.8–30.2Hz / 23–25Hz，时钟本身无误，非 M22 回归**（M22 的 Audio.Request 在 Music.Open 之后、零开销）。证据与逐跑数字见 `tests/m22/out/m25-a7-deadtime-evidence.txt`、`m25-c4-deadtime-evidence.txt`；m25 套件本轮未改（模块纪律），该测量伪影留待日后动 m25 时修 | `tests/m22/out/regression-m25.log` |
 
+**M22 C3 轮（2026-11-21 交付，渲染器用上音频 + 像素判据 + 文档口径；C1 `542bda0` + C2 `dc539cd` + C3 提交）：**
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| m22 C2 最终重跑（`run-c2.mjs`，真程序十跑） | **ALL PASS 61/61（0 SKIP）**= C2 轮原 51 + **K5/K6 软关渲染器退档实证 2** + **P 组像素 8**（原 SKIP 转 PASS）。**真程序四项**：① 30s≈900 帧——clocks 斜率 **30.0Hz**（span=63.6s delta=1909）；② seek 60s 后 pos=61289ms **ai=1838**（=floor(pos/1000×30)±1）；③ 暂停 2.4s 窗 **ai=1845/e=189 极差 0**、playing:false 照发；④ **像素随能量变化**——响段粒子柱彩色像素 **26120** vs 轻段 **0**（轻段柱高约 12px 落 dark 分类，非没画），整帧通道差>24 像素 **3.51%**（72853/2073600），两跑 drift 均 `audio=bands`。**K5 日志原文**：`music: page drift=-7ms (page=1307ms clock=1314ms playing=True max=-7ms index=0 lines=10 first=0 last=27 offset=0 clocks=18 audio=words)`——软关+内置渲染器真的退到词时间档，不只内核侧推断。**同源**：暂停窗桌面 ack 与面板逐值相等；面板 30s 窗 n=118 aiBad=0。**改频 30→60**：新行 5700 帧 @60fps，过渡期双口径都不沾的样本=0。**订阅门**：歌词关+enableAudio() clocks=630 aiSeen=594 bad=0。**两开关**：硬关订阅页 clocks=0 vs 软关 clocks=630 pend=630 aiSeen=0；无 ffmpeg 时钟 30Hz 照发 pend=720 不崩。**现场 Z1–Z8 全过**：llm-keys.dat 284→284、llm.json/ini 逐字节原样、core.db/-shm/-wal 字节盾还原、既有 8 张表完好、audio_analysis 行数 1→1（程序自有表，测试数据零入库）、lx/lyric/ini.bak 原位、无残留进程 | `tests/m22/out/acceptance-run-m22-c2.log`（逐跑内核日志 `c2-*.log`/`c3-kwords.log`/`c3-ploud.log`/`c3-pquiet.log`，截图 `p-loud.png`/`p-quiet.png`） |
+| m22 C3（`run-c3.mjs`，静态 + headless Edge 沙盒） | **ALL PASS 40/40**（静态定档 14 + 沙盒四档降级 22 + 现场完整性 4）：内置/模板/老渲染器三份沙盒真跑，modes `bands→pause=bands→beat→pending=words→nofields=words→nodoc=static→restore=bands` 全程零报错、pending 先清零不乱动、暂停冻结（eSpread=0、粒子柱像素不变）、恢复升回 bands；老渲染器吃新字段零报错无 audio()；**rAF 回调（含 draw）p95 内置 0.3ms / 模板 0.4ms**（<2ms 性能代理，CPU 增量 <5% 仍无自动化口径如实未验证）；映射/门限/契约不升版本/教程六字段/25Hz 口径对齐/部署一致静态全过；**core/llm.mjs 与 HEAD 逐字节一致**（{{clockHz}} 注入仍归 M24） | `tests/m22/out/acceptance-run-m22-c3.log`（沙盒结果 `c3-sandbox-{builtin,template,old}.json`） |
+| m22 C1（回归重跑） | **ALL PASS 39/39**（E5 行数口径：用户库 audio_analysis 1→1，测试全在沙箱库） | `tests/m22/out/acceptance-run-m22-c1.log` |
+| core 单测（回归） | **48/48**（`node --test core/test/*.test.mjs`，39 旧 + 9 音频，fail 0） | `tests/m22/out/regression-core-unit.log` |
+| m16b（回归） | **ALL PASS 43/43** | `tests/m22/out/regression-m16b.log` |
+| m28（回归） | **ALL PASS 42/42**（含自备大视频第 8 例） | `tests/m22/out/regression-m28.log` |
+| m33 Bug1（回归） | **ALL PASS 27/27** | `tests/m22/out/regression-m33.log` |
+| m25（回归） | **ALL PASS 57/57，1 SKIP（第二遍达成）**：A4 err95=15.3ms/errMax=16.8ms、A5 paint95=0.1ms/paintMax=0.3ms、A7 clocks 28.5Hz、B3 59.2Hz、C4 23.2Hz、I2 28.3Hz、D1–D4 不回跳全零。**第一遍 55/57 如实记录**：失败项 C4（22.4Hz）/I2（26.4Hz）是 m25 套件自身的 clocks 死时间测量伪影（见下「已知套件缺陷登记」），**非 M22 回归**；证据 `m25-a7-deadtime-evidence.txt`（clocks 1→58→207→358→508，稳态相邻差 29.8/30.2/30.0Hz）。**m25 套件判据未改**（模块纪律）。现场：llm-keys.dat 284→284、llm.json/ini sha 前后一致、无残留进程 | `tests/m22/out/regression-m25.log`（第一遍保全 `regression-m25-pass1.log`、第二遍 `regression-m25-pass2.log`） |
+
 **未真跑清单（前置不具备或本轮未安排，不写已验证）：**
 
 - m10 / m26：需使用者自备音源脚本（`findLxSource`）；本轮只做了配置化与 `node --check`。
@@ -184,8 +199,26 @@ node tests\lib\restore-llm-key.selftest.mjs
 - m30：需自备音源脚本 + 网络 + ffmpeg + 约 5 分钟稳定桌面；本轮 `--dry` 静态自检全过
   （语法/preflight/fixture 检测/PS1 解析），完整真跑未执行。历史真跑记录在
   `E:\tools\media-test\m30\acceptance-run*.log`（原件保留）。
-- m22 C2 真程序④「像素随能量变化」：属 C3（内置渲染器/模板用上音频字段之后），本轮内核
-  只下发原始值、渲染器未动，如实 SKIP 留 C3（`run-c2.mjs` 末尾有对应 SKIP 条目）。
+- m22 的 CPU 增量 <5%（v1 §5.8）：与 m25 F 一样无可靠自动化口径，**如实未验证**；
+  自动化代理判据是 C3 沙盒的 rAF 回调（含 draw）p95 < 2ms（headless 实时测，非真机 CPU）。
+- m22 降级链的 beat-only 与 static 两档：内核 `AddFields` 要么全字段要么 `audioPending`，
+  不会主动产出这两档——由 C3 沙盒喂合成时钟验证渲染器侧行为（真程序侧四档日志见
+  run-c2 的 F/K/J/L/P 组与 C3 沙盒结果 JSON）。
+
+## 已知套件缺陷登记（M22 C3 记入，本轮不修）
+
+**m25 套件 `clocks` 斜率把死时间算进均值（A7/C4 偶发假失败）**：m25 的桌面实收帧率判据
+拿「首条 drift 的 clocks → 末条 drift 的 clocks」对时间戳求斜率，但**首条 drift 出现在
+页面就绪时，音乐要等 LX 取址（网络 1.5–3s）+ 流打开才开播**——这段死时间里 clocks 几乎
+不走，被算进均值后把 30Hz 档拉到 24.9–26.7、25Hz 档拉到 22.1，网络慢时 A7（30Hz 档
+27..33）/C4（25Hz 档）偶发假失败。**是测量伪影，不是时钟回归**：M22 C2 轮复核证据
+`tests/m22/out/m25-a7-deadtime-evidence.txt`（clocks 走 1→58→207→358→508，稳态相邻差
+**29.8/30.2/30.0Hz**）与 `m25-c4-deadtime-evidence.txt`；M22 的 `Audio.Request` 在
+`Music.Open` 之后、零开销。C2 那轮 m25 回归跑了四遍才全绿（55/57、56/57、56/57、57/57）。
+**修法方向**（留待日后动 m25 时）：斜率只取「音乐开播后」的 drift 点（第一条
+`music: tick … playing=True` 之后），或改用稳态相邻差的中位数。**本轮不改 m25 套件**
+（模块纪律）；若再因此假失败，如实报「第几遍全绿 + 引用上述证据」，不改判据凑绿。
+同步登记在 `HANDOFF.md` §4.5 第 11 条。
 
 ## 红线（每轮验收都守）
 

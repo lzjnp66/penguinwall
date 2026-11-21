@@ -1,6 +1,6 @@
 # 企鹅壁纸 2 · 交接文档（HANDOFF）
 
-> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项；2026-11-20 补记 M32（验收资产入库）交付，见 §1.2、§2.5、§5 第 0 项、§6.4；同日补记 M31（Magpie 原生适配）交付，见 §1.2、§5 第 2 项、§6.3；同日再补记 M31 收尾修复（`restore-llm-key.mjs` 档案保全 H22、`shieldLlm` 加固、用户 Magpie 配置按预设恢复），见 §4 H22、§4.5 第 8/9 条；同日再补记 m33 两个 bug 修复（Bug1 模型下拉选中后只剩 1 条，见 §4 H23，验收 `tests/m33/run.mjs` 27/27；Bug2 密钥迁移先确认 vault 写成功再删 ini，见 §4.5 第 9 条已修 + 第 10 条新发现，验收 `tests/m33/vault-fault.mjs` 39/39）；2026-11-21 补记 M25（下发频率 + 播放条）交付，见 §1.2、§4 H24、§5 第 3 项、§6.3（C1 `8a7d959` + C2 `b84fcfb` + C3 文档提交，验收 `tests/m25/run.mjs` **57/57，1 SKIP**；M24 频率口径债务登记在 §5 第 6 项）。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
+> 写于 2026-11-17，对应仓库 `main` 的 `M26` 提交；2026-11-19 补记 M30（歌词层置顶）交付，见 §1.2、§4 H20/H21、§5 第 1 项；2026-11-20 补记 M32（验收资产入库）交付，见 §1.2、§2.5、§5 第 0 项、§6.4；同日补记 M31（Magpie 原生适配）交付，见 §1.2、§5 第 2 项、§6.3；同日再补记 M31 收尾修复（`restore-llm-key.mjs` 档案保全 H22、`shieldLlm` 加固、用户 Magpie 配置按预设恢复），见 §4 H22、§4.5 第 8/9 条；同日再补记 m33 两个 bug 修复（Bug1 模型下拉选中后只剩 1 条，见 §4 H23，验收 `tests/m33/run.mjs` 27/27；Bug2 密钥迁移先确认 vault 写成功再删 ini，见 §4.5 第 9 条已修 + 第 10 条新发现，验收 `tests/m33/vault-fault.mjs` 39/39）；2026-11-21 补记 M25（下发频率 + 播放条）交付，见 §1.2、§4 H24、§5 第 3 项、§6.3（C1 `8a7d959` + C2 `b84fcfb` + C3 文档提交，验收 `tests/m25/run.mjs` **57/57，1 SKIP**；M24 频率口径债务登记在 §5 第 6 项）；同日补记 **M22（音频分析 + 同频分发 + 渲染器用上音频）交付**，见 §1.2、§2.2（`Audio.cs`）、§2.3（`audio.mjs`）、§4.5 第 11 条（m25 套件 clocks 死时间测量伪影登记）、§5 第 4 项、§6.3（`audio_reactive`/`audio_analyse_limit`/`--no-audio`）——C1 `542bda0` + C2 `dc539cd` + C3 本次提交，验收 m22 三段 **C1 39/39 + C2 61/61 + C3 40/40 = 140/140**（C2 最终重跑含 K5/K6 软关渲染器退档实证与 P 组像素 8 项，原 SKIP 转 PASS；K5 drift `audio=words` 有日志原文）；教程/模板/示例的 25Hz 旧口径已对齐 clock_hz，`llm.mjs` 注入仍归 M24（§5 第 6 项）。项目全程由一个人 + AI 结对推进，这份文档是"蒸馏版"：**为什么这么做**和**踩过什么坑**在代码里读不出来，都在这。
 >
 > 读完想接着干，先看第 5 节（待办）。要跑起来，看第 6 节。
 
@@ -41,12 +41,13 @@ Windows 桌面动态壁纸（Wallpaper Engine 的轻量替代）：**一个真�
 | Magpie 原生适配（预设 magpie 空 key 直接可用、占位符 3425、超时默认 300/上限 600、超时不重试且文案人话） | ✅ | `tests/m31/run.mjs` **ALL PASS (48/48)**（日志 `tests/m31/out/acceptance-run-m31.log`）：GUI 真程序预设空 key「测试连接」+「AI 写动画」双通、429 换模型重试对照组、300 秒真超时生成只发一发不重试、真网关 `test()` 895ms verified=true；真生成（174s+ 烧 token）未跑如实标注；回归单测 38/38、m16b 43/43、m28 42/42 |
 | 验收资产入库（八套验收脚本进仓库 `tests/`，路径配置化 + fixture 现造，用户资产与密钥零入库） | ✅ | M32 入库轮真跑：`tests/m28/run.mjs` **ALL PASS (42/42)** + `tests/m16b/run.mjs` **ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`）；其余六套只做配置化与静态检查，前置见 `tests/README.md` 与 §5 第 0 项 |
 | 时钟频率与播放条手感（M25：`clock_hz` 白名单 25/30/50/60 默认 30、`music_tick_ms` 默认 250 clamp 100..1000、面板 rAF 插值 + `transform:scaleX` 播放条，拖动/暂停/seek/换歌不回跳；ini-only 不上设置页） | ✅ | `tests/m25/run.mjs` **ALL PASS 57/57，1 SKIP**（F CPU 增量无可靠自动化口径，如实未验证；日志 `tests/m25/out/acceptance-run-c2.log`）：A4 err95=16.4ms/errMax=17.8ms（<50，面板侧）、A5 paint95=0.1ms/paintMax=0.5ms（<2，rAF 回调内 JS）、D1–D4 不回跳、30/60Hz 各跑一次（桌面 clocks 28.4/58.7Hz）、E 保守对照四张截图；C1 `8a7d959` + C2 `b84fcfb`，详见 `PLAN.md` M25 行与 §5 第 3 项；时钟实现为什么重写见 H24 |
+| 真频段音频反应（M22：边车 ffmpeg 离线分析 8 段能量/energy/beat/BPM，搭 `penguin-clock` 同频下发，内置/模板渲染器四档降级 bands→beat→words→static，`audio_reactive=0` 软关 / `--no-audio` 硬关） | ✅ | m22 三段 **C1 39/39 + C2 61/61（0 SKIP）+ C3 40/40 = 140/140**（日志 `tests/m22/out/acceptance-run-m22-c{1,2,3}.log`）：真程序 30s≈900 帧（clocks 30.0Hz）、seek 60s ai=1838 跟上、暂停 ai/e 极差 0、**像素随能量变化**（响段粒子柱彩色像素 26120 vs 轻段 0、整帧差 3.51%，drift `audio=bands`）；桌面/置顶层/面板三处同源；改频 30→60 缓存作废重析过渡不漂移；K5 软关+内置渲染器 drift `audio=words` 实证退档；两开关差异（硬关订阅页 0 帧时钟 vs 软关 630 帧 audioPending）；老渲染器零报错（契约不升版本）；C1 `542bda0` + C2 `dc539cd` + C3 本次提交，详见 `PLAN.md` M22 行与 §5 第 4 项；**CPU 增量 <5% 无自动化口径如实未验证** |
 
-**当前基线**：单测 `node --test core/test/` **39/39**（m33 Bug1 起 +1）；`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；上面那些 mNN 验收 **全部 ALL PASS**（M32 起脚本以仓库 `tests/` 为准，历史原件在 `E:/tools/media-test/`，见 §2.5）。
+**当前基线**：单测 `node --test core/test/*.test.mjs` **48/48**（m33 Bug1 起 39，M22 C1 起 +9 音频）；`cmd //c build.cmd` → `BUILD OK` + `DEPLOYED`；上面那些 mNN 验收 **全部 ALL PASS**（M32 起脚本以仓库 `tests/` 为准，历史原件在 `E:/tools/media-test/`，见 §2.5；m25 套件有一条已登记的测量伪影缺陷，见 §4.5 第 11 条）。
 
 ### 1.3 半成品与已知缺口
 
-- **音频可视化没有实时频谱**：`MediaPlayer` 交不出 PCM（见第 3 节 D6）。目前只有两套替代：离线算好的频谱（示范壁纸「音频反应粒子」）和"只用词时间"的节拍层（M21）。
+- **音频可视化没有实时波形**：`MediaPlayer` 交不出 PCM（见第 3 节 D6）。M22 起有**预分析的真频段**（边车 ffmpeg 离线算 8 段能量/energy/beat，搭 `penguin-clock` 下发，见 §1.2 与 `docs/lyric-renderer-guide.md` 5.7）；没有 ffmpeg/分析没就绪时退回"只用词时间"的节拍层（M21），再没有就静态。示范壁纸「音频反应粒子」仍是页面内离线 FFT 的老做法。
 - **WPF 解码的视频（mkv/avi/wmv）上还没有歌词**：透明覆盖层实验做通了（`PLAN.md` 的 M3b），但没接到播放链上。
 - **`.pkg` 场景壁纸**：只放作者随包的 `preview.gif/jpg`，不是真渲染。
 - **多屏只有一个策略**："所有屏幕同一张壁纸"，没有按屏分设、没有电池策略。
@@ -95,7 +96,8 @@ penguin-wall.exe            ← 主进程（WPF，.NET Framework 4.8，C# 5 语�
 | `Pointer.cs` | 全局光标轮询 → 鼠标位置/按键送进页面 | 只有鼠标，没有键盘/滚轮 |
 | `Library.cs` | 扫目录、解析 `project.json`、找 Steam 工坊与工程 | 子文件夹没有 `project.json` 就扫不出来 |
 | `MediaProbe.cs` | ffprobe 读编码/分辨率/时长/容器，按 路径+大小+mtime 缓存 | 视频"能不能播"的判据 |
-| `Music.cs` | 单实例 `MediaPlayer`：出声与时钟真值 | 只认一个实例，换歌是换 `MediaPlayer.Source` |
+| `Music.cs` | 单实例 `MediaPlayer`：出声与时钟真值 | 只认一个实例，换歌是换 `MediaPlayer.Source`；M25 起时钟是专用线程 + 高分辨率 waitable timer（H24） |
+| `Audio.cs` | M22 音频反应内核半边：请求边车分析（fps=ClockHz）、轮询缓存帧、`FrameAt` 按**缓存行自己的 fps** 查表、`AddFields` 是桌面层/置顶层/面板 tick 三处共用的唯一下发出口；`SetClockHz` 改频触发重析；`--no-audio` 硬关（连节拍层也不开）vs `audio_reactive=0` 软关（帧帧 audioPending） | 换歌清空旧帧；位置是唯一真相（seek 换索引、暂停发同一帧）；降级链每步留日志 |
 | `Lyrics.cs` | 选歌词渲染器、把视频/图片包成带歌词的临时页、占位歌词文档 | 渲染器按 mtime 重读 |
 | `LyricLibrary.cs` | 动画库：`library.json`、命名去重、按歌解析、绑定/默认/改名/移除/导入 | 头部注释 `// @penguin-layer name=…` 是身份 |
 | `LlmConfig.cs` | 服务商/模型/密钥档案、预设目录、旧 ini 迁移 | 迁移只在 `llm.json` **不存在**时发生 |
@@ -117,8 +119,9 @@ penguin-wall.exe            ← 主进程（WPF，.NET Framework 4.8，C# 5 语�
 - `lyric.mjs`：LRC / 增强 LRC / WebVTT / QQ 逐字 → 统一 `LyricDoc`（逐行源自动合成逐字）。
 - `lyric-api.mjs`：音源自己不给词时问平台接口（网易/QQ，免 key）。
 - `search.mjs` / `charts.mjs` / `playlists.mjs` / `store.mjs`：五平台搜索、十份榜单、歌单解析与入库、sqlite。
-- `llm.mjs`：拼提示词（歌词文档 + 参考渲染器全文 + 歌名 + 额外要求）、OpenAI 兼容 fetch、去围栏、语法检查；另有 `/v1/llm/models`、`/v1/llm/test`。
-- `test/`：`node --test` 的 39 项纯逻辑测试（m33 Bug1 起 +1）。
+- `llm.mjs`：拼提示词（歌词文档 + 参考渲染器全文 + 歌名 + 额外要求）、OpenAI 兼容 fetch、去围栏、语法检查；另有 `/v1/llm/models`、`/v1/llm/test`。**注意 L27「每 25 Hz」是已登记的 M24 债务**（§5 第 6 项）。
+- `audio.mjs`（M22）：离线音频分析——ffmpeg 解成 8kHz 单声道 → 8 个 biquad 带通 RMS→dB→0–255（频段 60Hz–4kHz，Nyquist 收口）+ 全带 energy + beat（低频超前 0.5s 均值 1.35 倍且距上次 ≥120ms）+ BPM；每帧 10 字节 `[8 bands, energy, beat]` 缓存进 `core.db` 的 `audio_analysis` 表（按 track_key，本地文件带 sha256+mtime 指纹，**fps 与 clock_hz 不符即作废重析**）；路由 `POST /v1/audio/analyse`、`GET /v1/audio/analysis`；开关 ini `audio_reactive` / `--no-audio`，无 ffmpeg 只记 `audio: no ffmpeg, beat layer only`。
+- `test/`：`node --test` 的 48 项纯逻辑测试（m33 Bug1 起 39，M22 C1 起 +9 音频）。
 
 ### 2.4 面板（`ui/`）
 
@@ -259,13 +262,14 @@ M17 起：`lyric\歌名.js`，文件头 `// @penguin-layer name=歌名`，索引
 8. **流媒体上游 5XX 时边车崩溃重启**（M31 验收 B 组实测触发，非 M31 引入，未修）：网易 CDN 回 5XX（或连接超时后重试撞 5XX）时，`core/fallback.mjs` 的 ffmpeg 兜底转码抛 unhandled rejection，`core/index.mjs` 的兜底处理器 `exit(1)` → 内核 1 秒后重启边车，**把挂着的 LLM 请求一起打死**（面板报「边车没有响应（ready）」）。M31 第三轮验收 B 组在 ~227s 被它打断；第四轮按已定方案在测试侧缓解——生成开始后经面板 `{cmd:'music',action:'toggle'}` 暂停音乐、跑完恢复，避开 300 秒等待里的流媒体读取（见 `tests/m31/run.mjs` B 段注释）。**产品侧未修**：修法方向是给 fallback 转码的 Promise 接 catch（失败只报「这首放不了」并跳过，不该杀整个边车），归后续单独一轮；连带发现的 `tests/lib/restore-llm-key.mjs` 重建 `data\llm.json` 抹档案问题**已于 2026-11-20 收尾轮修复**（H22：快照合并保全 profiles/active + 回归自测 27/27；`shieldLlm()` 同步加固）；用户被抹掉的 Magpie 配置已按 M31 预设路线经面板命令恢复（magpie+legacy 双档案、active=magpie、key 留空，面板「测试连接」可用、边车 `test()` verified=true；恢复前备份 `E:\_history-safety\llm.json.before-restore-20261120.bak`，密钥库 284→284 零触碰）。
 9. **M16 迁移不校验密钥库写成功就删 ini 密钥 —— ✅ 已修（2026-11-20，m33 Bug2 单独 commit）**：原缺陷：`SecretVault.Save` 把写失败（EPERM/磁盘满等）吞掉只 log，`MigrateFromIni` 随后无条件 `_ini.Remove("llm_key")`——vault 写失败时程序以为存好了，把 ini 里那份**唯一的明文密钥**删掉，密钥永久丢失（DPAPI 加密的找不回来）。**修法**：`Save` 返回 bool（失败照旧记一行「结果+原因」日志、顺手清掉写了一半的 .tmp，绝不带密钥内容）；`Set`/`Clear` 失败回滚内存映射并返回 false（面板不许显示「已保存」而盘上其实没有）；`MigrateFromIni` **只有确认 vault 写成功才删 ini 密钥行**，失败则 ini 原样保留、不建 `llm.json`（下次启动自动再试）、删掉那份冗余的 ini.bak（ini 自己就是回滚副本）、经 `MigrationError` → 面板警告行说人话；顺带修了同类路径——面板保存密钥（`SaveLlmConfig`）与清除密钥（`llmKeyClear`）写失败时当面 Toast「密钥没保存上 / 密钥没删掉」，不再静默假装成功。**验收** `tests/m33/vault-fault.mjs` **ALL PASS 39/39**（2026-11-20 本轮真跑，日志 `tests/m33/out/acceptance-run-m33-bug2.log`；沙箱部署 + 一眼假的测试密钥 + 只读 `llm-keys.dat` 注入写失败，绝不碰用户真密钥：故障连跑两遍 ini 密钥行原样仍在、日志有原因「对路径的访问被拒绝」、面板有警告行、无 .tmp/备份残留、假密钥零进日志；解除只读后正常迁移成功且 ini 密钥被收走、DPAPI 解出的就是那把假密钥；再启动不重复迁移；面板存/清两条失败路都当面报错且盘上字节不动）。回归（全部本轮真跑）：单测 `node --test core/test/*.test.mjs` **39/39**、m33 Bug1 `tests/m33/run.mjs` **27/27**、m16b **43/43**（真迁移路径在新逻辑下全通）、m28 **42/42**。现场：`llm-keys.dat` 284→284（只 stat 不读内容）、用户 `llm.json`/ini sha256 前后一致（仍 magpie+legacy 双档案 active=magpie）、ini 无 `lyric_topmost`、ini.bak-*/lx/lyric 原位、无残留进程。教训：**「删掉另一份副本」之前必须拿到「这一份写成功」的确认**，吞失败的 Save 等于把确认伪造了。
 10. **配置面的 Save 仍吞写失败**（m33 Bug2 顺带审查发现，**本轮未改**）：`LlmConfig.Save`（`llm.json` 重写）与 `Settings.Save`（ini 重写）失败时只 log 不报——与密钥那条不同，它们**不会丢密钥**（方向安全：ini 写失败时盘上密钥行还在；vault 已成功时密钥已在库），但可能丢一次配置改动（面板显示的和盘上的不一致）、或让 ini 里留一份与 vault 重复的明文 `llm_key`（迁移成功而 ini.Save 失败的窄缝）。修法方向与 Bug2 同款：返回成败 + 面板提示，归后续单独一轮。
+11. **m25 验收套件的 `clocks` 斜率把死时间算进均值（A7/C4 偶发假失败；M22 C3 登记，本轮不修）**：m25 量桌面实收帧率用「首条 drift 的 clocks → 末条」对时间戳求斜率，但首条 drift 在**页面就绪**时就出现，音乐要等 LX 取址（网络 1.5–3s）+ 流打开才开播——这段死时间 clocks 几乎不走，被算进均值后 30Hz 档被拉到 24.9–26.7、25Hz 档拉到 22.1，网络慢时 A7/C4 偶发假失败。**是测量伪影不是时钟回归**：M22 C2 轮已复核证据 `tests/m22/out/m25-a7-deadtime-evidence.txt`（clocks 走 1→58→207→358→508，稳态相邻差 **29.8/30.2/30.0Hz**）与 `m25-c4-deadtime-evidence.txt`；M22 的 `Audio.Request` 在 `Music.Open` 之后、零开销。C2 那轮 m25 回归四遍才全绿（55/57、56/57、56/57、57/57，如实记录）。修法方向：斜率只取音乐开播后的 drift 点，或改稳态相邻差中位数——**归日后动 m25 套件时修，M22 不伸手**（模块纪律）；再遇假失败如实报「第几遍全绿 + 引用证据」，不改判据凑绿。同步登记在 `tests/README.md`「已知套件缺陷登记」。
 
 ---
 
 ## 5. 下一步待办清单
 
 > 顺序是"性价比 × 依赖"，不是用户催的程度。每项都写清"做到什么程度算完成"。
-> 功能项来自 `docs/upgrade-plan.md`（v3.1，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库）；第 0 项 **M32**（§2.12）已于 2026-11-20 交付；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付；**M31**（§2.11）已于 2026-11-20 交付（该轮 `M31:` 提交）；第 3 项 **M25**（§2.7）已于 2026-11-21 交付（C1 `8a7d959` + C2 `b84fcfb` + C3 文档提交），**现在下一位是 M22**。剩余顺序 **M22 → M23 → M24 → M29 → M20**，必做 5–7 天、含可选 7–9 天（upgrade-plan v3.1 §3 已重算）。
+> 功能项来自 `docs/upgrade-plan.md`（v3.1，原仓库外 `E:\deepseekworkspace\penguin-wall-upgrade-plan.md`，2026-11-18 移入仓库）；第 0 项 **M32**（§2.12）已于 2026-11-20 交付；第 1 项在规划里编号 **M30**（§2.10），已于 2026-11-19 交付；**M31**（§2.11）已于 2026-11-20 交付（该轮 `M31:` 提交）；第 3 项 **M25**（§2.7）已于 2026-11-21 交付（C1 `8a7d959` + C2 `b84fcfb` + C3 文档提交）；第 4 项 **M22**（§2.4）已于同日交付（C1 `542bda0` + C2 `dc539cd` + C3 本次提交），**现在下一位是 M23（可选）**。剩余顺序 **M23 → M24 → M29 → M20**，必做 **3–4 天**（M24 1 + M29 2–3）、含可选 **5–6 天**（upgrade-plan v3.2 §3 已重算：旧必做 5–7 减 M22 的 2–3）。
 
 **0. M32 · 验收资产入库 —— ✅ 已交付（2026-11-20，`a0285b1`；`docs/upgrade-plan.md` v2.9 §2.12）**
 曾经的「交接最大单点风险」已解除：commit `a0285b1`（38 files changed, 6209 insertions(+)，产品代码零改动），八套验收脚本（m10 m14 m16b m18 m19 m26 m28 m30，含建议纳入的 m30）进仓库 `tests/`，`tests/README.md` 写清跑法与前置，`tests/lib/env.mjs` 统一读 8 个环境变量并给本机默认值（`PENGUIN_DEPLOY`/`PENGUIN_FFMPEG` 等），大 fixture 现造（`tests/m28/make-fixtures.mjs` 补上 `f-vp9.mkv`，字节与原件一致）。入库轮真跑两套自包含：**m28 ALL PASS (42/42)**、**m16b ALL PASS (43/43)**（日志分别在 `tests/m28/out/acceptance-run-m32.log`、`tests/m16b/out/acceptance-run-m32.log`）；其余六套只做配置化与静态检查（m30 `node --check`/ps1 解析/`--dry` 全过），前置条件见 `tests/README.md`，**未真跑的不写已验证**。用户资产与密钥零入库（真密钥内存比对 36 个入库文件零命中），`llm-keys.dat` 284 → 284，现场无残留。**`E:\tools\media-test\` 原件仍在（只复制不移动），作为回退底牌，清理待定**。**贯穿规则已生效**：往后新模块的验收脚本直接进 `tests/mNN/`，不再留仓库外。回滚：删 `tests/` 即可，纯增量。
@@ -282,7 +286,9 @@ C1 内核频率（10 文件 +987/−18）：`Music.cs` 时钟重写为**专用�
 `clock_hz` 默认 30、`music_tick_ms` 默认 250、面板进度条改 rAF 插值 + `transform: scaleX()`（不触发重排）。
 *完成标准*：10 秒内 `musicTick` ≈ 40 条；进度条与真实位置误差 < 50 ms；DevTools 一帧 < 2 ms；30/60 Hz 各跑一次；1 Hz 与 4 Hz+插值两张截图对比。回滚：`clock_hz=25`、`music_tick_ms=1000`。
 
-**4. M22 · 音频分析 + 同频分发**（2–3 天，最重的一块）
+**4. M22 · 音频分析 + 同频分发 + 渲染器用上音频 —— ✅ 已交付（2026-11-21，C1 `542bda0` + C2 `dc539cd` + C3 本次提交；`docs/upgrade-plan.md` v3.2 §2.4）**
+三段交付：C1 边车 `core/audio.mjs`（ffmpeg 8kHz 单声道 → 8 段 biquad 带通 60Hz–4kHz（Nyquist 收口，v1 的 16kHz 顶冲突按 §2.4 定稿处理）+ energy + beat + BPM，每帧 10 字节落 `audio_analysis` 表，fps/sha256/mtime 指纹作废重析，两个路由，懒建表）；C2 内核 `src/Audio.cs`（fps=ClockHz、FrameAt 用缓存行自己的 fps、AddFields 三处同源、SetClock 门「歌词 OR 订阅」、改频重析、--no-audio 透传）；C3 内置/模板渲染器 v1 §5.6 映射（energy→呼吸 2.2%/1.6%、bands→8 粒子柱 190°+16°×i、beat→0.34s 衰减）+ 四档降级（pending 先清零）+ `audio()` 快照 + ack 可选 audioMode + 两份教程补字段 + 25Hz 旧口径对齐 clock_hz + 像素判据。验收三段 **C1 39/39 + C2 61/61（0 SKIP）+ C3 40/40 = 140/140**（最终重跑日志 `tests/m22/out/acceptance-run-m22-c{1,2,3}.log`）：完成标准三条全达成——**同源**（暂停窗桌面 ack ai=1845 e=189 与面板逐值相等，AddFields 唯一出口 callSites=3）、**两开关整块关**（--no-audio 订阅页 0 帧时钟连节拍层也不开 vs audio_reactive=0 630 帧 audioPending 退词时间节拍，K5 软关+内置渲染器 drift `audio=words` 实证）、**频段包络与截图对齐**（能量起伏轨响/轻两跑，响段粒子柱彩色像素 26120 vs 轻段 0、整帧差 3.51%，drift `audio=bands`）；另真程序 30s≈900 帧（clocks 30.0Hz）、seek 60s ai=1838、暂停极差 0、改频 30→60 过渡不漂移、老渲染器零报错。**未验证（别写成已验证）**：CPU 增量 <5%（v1 §5.8，无可靠自动化口径，沙盒 rAF p95 0.3/0.4ms 只是代理）、真网络歌曲长时听感（本轮全用本地合成音轨，避开 §4.5 第 8 条 5XX 崩溃路径）、多屏每屏一层（本机单屏）。回归（C3 轮逐个真跑）：单测 **48/48**（+9 音频）、m16b **43/43**、m28 **42/42**、m33 **27/27**、m25 **57/57，1 SKIP**（第一遍 55/57 的 C4/I2 是 §4.5 第 11 条登记的死时间伪影，重跑全绿，套件判据未改）。现场：`llm-keys.dat` 284→284、用户 `llm.json`（active=magpie 双档案）/ini 逐字节原样、core.db 既有 8 张表完好（`audio_analysis` 程序自有表按行数口径核）、无残留进程。完整证据见 `PLAN.md` M22 行。回滚：ini `audio_reactive=0` / `--no-audio`；渲染器单独换回旧版（契约没升版本）；整块 `git revert` 三个 commit。接下来按顺序是 **M23（可选）**。以下保留原计划：
+
 `core/audio.mjs` + `audio_analysis` + `penguin-clock` 带音频（`ffmpeg` 分析或 WASAPI 环回，二选一，先做 ffmpeg 离线那路）。
 *完成标准*：同一份分析结果同时喂"桌面层"与"面板"；开关 `audio_reactive=0` / `--no-audio` 能整块关掉；对一首真歌跑出频段包络并与截图对齐。
 
@@ -292,7 +298,7 @@ BPM/能量 → 挑默认模板与强度。纯增量。
 **6. M24 · 提示词外置 + 重试**（1 天）
 `assets\prompts\lyric-animation.md` 外置、性能预算、失败重试一次。
 *完成标准*：改 md 就改提示词（不改代码）；`llm_prompt=animation-v1` 回滚到内置。
-**⚠️ M24 债务登记（M25 C3 记入，2026-11-21，`docs/M25-plan.md` §8.4 定稿，不得丢失）**：`core/llm.mjs` L27 的 SYSTEM 提示词硬编码「内核每 25 Hz……报时间」，与 M25 交付后的实际 `clock_hz`（默认 **30**，可配 25/50/60）不符——**提示词口径与实际 clock_hz 不符**，失真窗口横跨 M25→M22→M23。**归 M24 处理，M25 本轮不改代码**（llm.mjs 是 M24/M29 互斥文件）；M24 外置模板时用 **`{{clockHz}}` 占位符由内核注入实际值**修正。连带：`docs/lyric-renderer-guide.md`、`docs/samples/`、`assets/lyric/layer-template.js` 注释里的「25 Hz / 40 ms」旧口径也未动（M25 C3 只改五份文档），M24 时一并对齐。同步登记在 `docs/upgrade-plan.md` v3.1 §2.6。
+**⚠️ M24 债务登记（M25 C3 记入，2026-11-21，`docs/M25-plan.md` §8.4 定稿，不得丢失）**：`core/llm.mjs` L27 的 SYSTEM 提示词硬编码「内核每 25 Hz……报时间」，与 M25 交付后的实际 `clock_hz`（默认 **30**，可配 25/50/60）不符——**提示词口径与实际 clock_hz 不符**，失真窗口横跨 M25→M22→M23。**归 M24 处理，M25 本轮不改代码**（llm.mjs 是 M24/M29 互斥文件）；M24 外置模板时用 **`{{clockHz}}` 占位符由内核注入实际值**修正。连带：`docs/lyric-renderer-guide.md`、`docs/samples/`、`assets/lyric/layer-template.js` 注释里的「25 Hz / 40 ms」旧口径**已在 M22 C3 对齐成 `clock_hz` 口径**（2026-11-21：两份教程 + 模板 + minimal 样本 + 沙盒，沙盒假时钟同步改 33ms/30Hz 并带 clockHz）；**`core/llm.mjs` 的 `{{clockHz}}` 注入仍待 M24**（M22 C3 逐字节核验 llm.mjs 与 HEAD 一致，未碰）。同步登记在 `docs/upgrade-plan.md` v3.2 §2.6。
 
 **7. M29 · 情绪画像 + 两段式生成**（2–3 天）
 Pass 1 出 `{label, valence, arousal, palette[], sections[], motifs[]}` 进 `library.json`；Pass 2 带画像写渲染器。
@@ -361,15 +367,18 @@ E:\penguin-wall2\penguin-wall.exe
 
 ### 6.3 配置文件与开关
 
-`penguin-wall.ini`（在 exe 旁边）里常用的：`fps`、`pause_fullscreen`、`pause_maximized`、`window_width/height`、`current`、`folders`（分号分隔）、`lyrics`、`lyric_topmost`（M30 置顶歌词层，面板/托盘开关写它，`--no-lyric-topmost` 只关本次运行不写 ini）、`lyric_layer`、`lyric_library`、`media_keys`、`core_enabled`、`core_node`、`ffmpeg_path`、`llm_timeout`（秒，M31 起默认 300、边车钳 5..600；超时不自动换模型重试，文案会建议调大它或换更快的模型）、**`clock_hz`**（M25 时钟消息频率，默认 **30**，**白名单 25/30/50/60**，非法值记一条 warn 回落 30；改频不重建壁纸表面、不断音乐；注意与 `fps` 是两回事——`fps` 是页面渲染帧率）、**`music_tick_ms`**（M25 面板位置推送间隔，默认 **250**，clamp **100..1000**；面板视觉流畅由页面 rAF 插值达成，与它解耦）。**这两个键 ini-only：设置页不暴露、无 CLI 覆盖**（M25 定稿 §8.2/§8.8，高级调参项），要改就改 ini；回滚旧行为 = `clock_hz=25` + `music_tick_ms=1000`。另注意 H24：`music_tick_ms` 走 DispatcherTimer，100ms 端在 Win11 24H2 上被量化到 109.4ms；时钟侧（`clock_hz`）已用高分辨率 waitable timer 绕开量化。命令行参数见 `README.md` 的表格（截图/自测类参数是测试的唯一入口）。
+`penguin-wall.ini`（在 exe 旁边）里常用的：`fps`、`pause_fullscreen`、`pause_maximized`、`window_width/height`、`current`、`folders`（分号分隔）、`lyrics`、`lyric_topmost`（M30 置顶歌词层，面板/托盘开关写它，`--no-lyric-topmost` 只关本次运行不写 ini）、`lyric_layer`、`lyric_library`、`media_keys`、`core_enabled`、`core_node`、`ffmpeg_path`、`llm_timeout`（秒，M31 起默认 300、边车钳 5..600；超时不自动换模型重试，文案会建议调大它或换更快的模型）、**`clock_hz`**（M25 时钟消息频率，默认 **30**，**白名单 25/30/50/60**，非法值记一条 warn 回落 30；改频不重建壁纸表面、不断音乐；注意与 `fps` 是两回事——`fps` 是页面渲染帧率）、**`music_tick_ms`**（M25 面板位置推送间隔，默认 **250**，clamp **100..1000**；面板视觉流畅由页面 rAF 插值达成，与它解耦）。**这两个键 ini-only：设置页不暴露、无 CLI 覆盖**（M25 定稿 §8.2/§8.8，高级调参项），要改就改 ini；回滚旧行为 = `clock_hz=25` + `music_tick_ms=1000`。另注意 H24：`music_tick_ms` 走 DispatcherTimer，100ms 端在 Win11 24H2 上被量化到 109.4ms；时钟侧（`clock_hz`）已用高分辨率 waitable timer 绕开量化。**M22 音频反应两键**：**`audio_reactive`**（默认 1=开；`=0` 软关——不请求分析、时钟照发但帧帧 `audioPending:true`，页面退词时间节拍层；边车与内核都读它）、**`audio_analyse_limit`**（秒，默认 480=只分析前 8 分钟，0=整首；超出部分按最后一帧 + 节拍层）。命令行 **`--no-audio`** 是硬关：不请求、不下发任何音频字段、**连节拍层也不开**，时钟门退回 M22 之前「仅歌词」，并透传给边车——与 `audio_reactive=0` 行为不同（验收 K4 实证：硬关订阅页 0 帧时钟 vs 软关 630 帧 audioPending）。音频分析需要 ffmpeg（`ffmpeg_path`），没有只记 `audio: no ffmpeg, beat layer only`，不报错。命令行参数见 `README.md` 的表格（截图/自测类参数是测试的唯一入口）。
 
 ### 6.4 验证
 
 ```bat
-:: 纯逻辑单测（39 项，秒级）
+:: 纯逻辑单测（48 项，秒级；M22 C1 起 39 旧 + 9 音频）
 node --test core/test/
 
 :: 端到端（真程序 + 真边车 + 截图），M32 起脚本在仓库 tests/，先 build.cmd 再跑：
+node tests/m22/run.mjs          :: M22 C1 边车音频分析+缓存（本地合成音轨，不起 GUI，约 30 秒）
+node tests/m22/run-c2.mjs       :: M22 C2+像素（真 exe 十跑，约 5.5 分钟，不打网络音源；最终 61/61）
+node tests/m22/run-c3.mjs       :: M22 C3 渲染器四档降级沙盒（headless Edge，约 1 分钟；40/40）
 node tests/m25/run.mjs          :: M25 下发频率 + 播放条（要音源脚本 + 网络，约 6 分钟；最终 57/57，F CPU 增量 1 SKIP）
 node tests/m31/run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 + 真网关 smoke；GUI 要网络取词，约 7 分钟含 300 秒真超时）
 node tests/m16b/run.mjs         :: AI 服务商/密钥（自包含：假 OpenAI 接口，不依赖音乐/网络/音源脚本）

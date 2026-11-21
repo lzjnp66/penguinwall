@@ -1,0 +1,207 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>m22 renderer sandbox</title>
+<!-- M22 C3 渲染器沙盒（静态入库；run-c3.mjs 拷进 out/sandbox-c3/ 与渲染器文件同目录）。
+     假内核自驱动：30Hz 时钟按七个阶段喂不同字段组合，把内置渲染器/模板的四档降级
+     （bands → beat → words → static）、audioPending 不乱动、暂停冻结、恢复逐档验一遍，
+     结果 JSON 写进 <pre id="m22-result">、标题置 M22-DONE，run-c3.mjs 经 headless Edge
+     的 CDP（实时，不用虚拟时间——虚拟时间下 performance.now 测不出真实耗时）取走。
+     ?layer=lyric-layer.js | layer-template.js | lyric-layer-minimal.js（老渲染器对照）。
+     像素采样在渲染器 draw 之后的 rAF 里做（同帧后序回调），不会采到清屏瞬间。 -->
+<body style="margin:0;background:#0a0e16;overflow:hidden">
+<pre id="m22-result" style="position:fixed;left:0;top:0;color:#8fe6ff;font:12px monospace"></pre>
+<script>
+(function () {
+  var query = new URLSearchParams(location.search);
+  var layer = query.get('layer') || 'lyric-layer.js';
+  var errors = [];
+  window.addEventListener('error', function (e) { errors.push(String(e.message).slice(0, 200)); });
+
+  // ---- rAF 包装：量渲染器回调耗时（性能代理判据；虚拟时间下测，不是真机 CPU） ----
+  var rafTimes = [];
+  var origRaf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = function (fn) {
+    return origRaf(function (ts) {
+      var t0 = performance.now();
+      fn(ts);
+      rafTimes.push(performance.now() - t0);
+      if (rafTimes.length > 6000) rafTimes.shift();
+    });
+  };
+
+  // ---- chrome.webview 桩（必须在渲染器脚本之前装好） ----
+  var listeners = [], acks = [];
+  window.chrome = window.chrome || {};
+  window.chrome.webview = {
+    addEventListener: function (type, fn) { if (type === 'message') listeners.push(fn); },
+    postMessage: function (text) {
+      try { var m = JSON.parse(text); if (m && m.type === 'penguin-ack') acks.push(m); } catch (e) { }
+    }
+  };
+  function deliver(m) {
+    for (var i = 0; i < listeners.length; i++) {
+      try { listeners[i]({ data: m }); } catch (e) { errors.push('deliver: ' + String(e).slice(0, 160)); }
+    }
+  }
+
+  // ---- 固定歌词文档：一行覆盖 0–120s，词每 0.4s 一个（words 档有脉冲可验） ----
+  var words = [];
+  for (var wi = 0; wi < 300; wi++) {
+    words.push({ text: '词', start: wi * 0.4, end: wi * 0.4 + 0.38 });
+  }
+  var doc = { schema: 'lyra.lyric.v1', offsetMs: 0,
+    lines: [{ text: '能量测试歌词行', start: 0, end: 120, translation: '', words: words }],
+    source: { providerId: 'sandbox', format: 'demo', wordByWord: true } };
+
+  // ---- 像素采样：渲染器 canvas 的 alpha 计数（底部窄带 / 整帧） ----
+  // 窄带阈值 40：粒子柱 alpha≥0.25×255≈64，而 beat/bands 档句下光晕的尾巴飘进窄带时
+  // alpha 只有 ~13（光晕是映射的一部分，不是粒子柱）——阈值一刀切开，只数柱子。
+  function ink(x0r, y0r, x1r, y1r, thr) {
+    var c = document.getElementById('penguin-lyric-layer');
+    if (!c || !c.width) return -1;
+    var g = c.getContext('2d');
+    var x0 = Math.floor(c.width * x0r), x1 = Math.ceil(c.width * x1r);
+    var y0 = Math.floor(c.height * y0r), y1 = Math.ceil(c.height * y1r);
+    var d = g.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+    var n = 0;
+    for (var i = 3; i < d.length; i += 4) if (d[i] > thr) n++;
+    return n;
+  }
+  function stripInk() { return ink(0.05, 0.93, 0.95, 0.995, 40); }   // 粒子柱窄带（居中/左对齐都盖住）
+  function fullInk() { return ink(0, 0, 1, 1, 8); }
+
+  // ---- 阶段机 ----
+  var phase = 'load';
+  var frame = 0, posMs = 0, playing = true;
+  var BANDS = [220, 180, 240, 160, 200, 140, 190, 170];
+  var rec = null, phases = {};
+
+  function newRec(name) {
+    rec = { name: name, samples: [], strip: [], full: [], pulse: [], beatApi: [], mode: null, pending: null };
+    phases[name] = rec;
+  }
+  function sample() {
+    if (!rec) return;
+    var api = window.penguinLyric;
+    var a = api && api.audio ? api.audio() : null;
+    rec.samples.push(a);
+    rec.strip.push(stripInk());
+    rec.full.push(fullInk());
+    if (a) { rec.mode = a.mode; rec.pending = a.pending; rec.pulse.push(a.pulse); }
+    if (api && api.beat) rec.beatApi.push(api.beat());
+  }
+  function sampleSoon() { origRaf(function () { origRaf(sample); }); }   // 渲染器 draw 之后
+
+  function clockFields() {
+    var m = { type: 'penguin-clock', positionMs: posMs, playing: playing, durationMs: 120000, clockHz: 30 };
+    if (phase === 'bands' || phase === 'pause' || phase === 'restore') {
+      m.bands = BANDS; m.energy = 220; m.beat = (frame % 15 === 0) ? 1 : 0; m.audioIndex = frame;
+    } else if (phase === 'beat') {
+      m.beat = (frame % 15 === 0) ? 1 : 0; m.audioIndex = frame;   // 只有 beat，没有 bands/energy
+    } else if (phase === 'pending') {
+      m.audioPending = true;
+    } // nofields：什么都不带（老内核 / --no-audio）；nodoc：字段照带但文档已清空
+    if (phase === 'nodoc') { m.bands = BANDS; m.energy = 220; m.beat = 0; m.audioIndex = frame; }
+    return m;
+  }
+
+  setInterval(function () {
+    // 暂停 = 内核继续发同一帧：frame/posMs 都不走，audioIndex/beat 原样（冻结判据的前提）
+    if (phase !== 'pause') {
+      frame++;
+      if (playing && phase !== 'load') posMs += 33;
+    }
+    if (phase !== 'load') deliver(clockFields());
+  }, 33);
+
+  function summarize(r) {
+    var max = function (a) { return a.length ? Math.max.apply(null, a) : null; };
+    var min = function (a) { return a.length ? Math.min.apply(null, a) : null; };
+    var last = function (a) { return a.length ? a[a.length - 1] : null; };
+    var energies = r.samples.filter(function (s) { return s; }).map(function (s) { return s.energy; });
+    var indexes = r.samples.filter(function (s) { return s; }).map(function (s) { return s.audioIndex; });
+    return {
+      n: r.samples.length, mode: r.mode, pending: r.pending,
+      energyLast: last(energies), energyMax: max(energies), energyMin: min(energies),
+      bandsLast: last(r.samples.filter(function (s) { return s; }).map(function (s) { return s.bands; })),
+      indexFirst: indexes.length ? indexes[0] : null, indexLast: last(indexes),
+      pulseMax: max(r.pulse), beatApiMax: max(r.beatApi),
+      stripMax: max(r.strip), stripMin: min(r.strip),
+      stripFirst: r.strip.length ? r.strip[0] : null, stripLast: last(r.strip), fullMax: max(r.full)
+    };
+  }
+
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  async function run() {
+    // bands：真频段档——能量收敛到 220、粒子柱出现、脉冲 >0
+    newRec('bands'); phase = 'bands';
+    for (var i = 0; i < 10; i++) { await wait(250); sampleSoon(); }
+    await wait(60);
+
+    // pause：同一帧冻结——能量/粒子柱/索引都不许动
+    newRec('pause'); phase = 'pause'; playing = false;
+    await wait(600); sampleSoon(); await wait(900); sampleSoon();
+    await wait(60);
+    playing = true;
+
+    // beat：只有 beat 字段——脉冲还在，粒子柱必须消失（100ms 密采，别漏掉包络峰）
+    newRec('beat'); phase = 'beat';
+    for (var j = 0; j < 15; j++) { await wait(100); sampleSoon(); }
+    await wait(60);
+
+    // pending：audioPending——退回词时间，旧音频值清零，粒子柱不许画
+    newRec('pending'); phase = 'pending';
+    for (var k = 0; k < 5; k++) { await wait(200); sampleSoon(); }
+    await wait(60);
+
+    // nofields：压根没有音频字段（--no-audio / 老内核）——词时间档
+    newRec('nofields'); phase = 'nofields';
+    for (var l = 0; l < 5; l++) { await wait(200); sampleSoon(); }
+    await wait(60);
+
+    // nodoc：没有文档——静态档，整帧全透明
+    window.penguinLyric.setDoc(null);
+    newRec('nodoc'); phase = 'nodoc';
+    for (var m = 0; m < 4; m++) { await wait(250); sampleSoon(); }
+    await wait(60);
+
+    // restore：文档回来 + 真频段回来——档位升回 bands
+    window.penguinLyric.setDoc(doc);
+    newRec('restore'); phase = 'restore';
+    for (var n = 0; n < 6; n++) { await wait(250); sampleSoon(); }
+    await wait(60);
+
+    var sorted = rafTimes.slice().sort(function (a, b) { return a - b; });
+    var result = {
+      layer: layer,
+      version: window.penguinLyric ? window.penguinLyric.version : null,
+      audioApi: !!(window.penguinLyric && window.penguinLyric.audio),
+      errors: errors, acks: acks.length,
+      ackAudioMode: acks.length ? acks[acks.length - 1].audioMode : undefined,
+      phases: {},
+      raf: { n: sorted.length,
+        p95: sorted.length ? +sorted[Math.floor(sorted.length * 0.95)].toFixed(3) : null,
+        max: sorted.length ? +sorted[sorted.length - 1].toFixed(3) : null }
+    };
+    for (var key in phases) result.phases[key] = summarize(phases[key]);
+    document.getElementById('m22-result').textContent = JSON.stringify(result);
+    document.title = 'M22-DONE';
+  }
+
+  window.addEventListener('load', function () {
+    var script = document.createElement('script');
+    script.src = layer;
+    script.onerror = function () {
+      document.getElementById('m22-result').textContent = JSON.stringify({ layer: layer, fatal: 'script load failed' });
+      document.title = 'M22-DONE';
+    };
+    script.onload = function () {
+      deliver({ type: 'penguin-lyric', doc: doc });
+      setTimeout(run, 100);
+    };
+    document.body.appendChild(script);
+  });
+})();
+</script>
+</body>

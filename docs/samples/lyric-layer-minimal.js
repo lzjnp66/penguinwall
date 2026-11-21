@@ -1,7 +1,7 @@
 /* 企鹅壁纸 · 最小歌词层（penguin.lyric/1）——教程里的那份「能跑的最小骨架」。
  *
  * 比 assets/lyric/layer-template.js 短一半，只做四件必须做的事：
- *   1. 监听 penguin-clock（25 Hz 时钟）和 penguin-lyric（整份文档）
+ *   1. 监听 penguin-clock（时钟频率 = ini clock_hz，默认 30 Hz；消息带 clockHz）和 penguin-lyric（整份文档）
  *   2. 每秒回一条 penguin-ack
  *   3. 暴露 window.penguinLyric = { version, setDoc, setClock, position, hasDoc }
  *   4. 自己建一层 canvas 盖在页面最上面（position:fixed + z-index）
@@ -16,8 +16,9 @@
   var VERSION = 'penguin.lyric/1';
 
   // ---------------------------------------------------------------- 时钟
-  // 内核每 40 ms 推一次真实播放位置；两次推送之间用 performance.now() 自己插值，
-  // 千万不要用 setInterval 自己累加时间——那样一暂停/拖动就全歪了。
+  // 内核按 ini clock_hz（默认 30 Hz，白名单 25/30/50/60）推真实播放位置，消息带 clockHz；
+  // 两次推送之间用 performance.now() 自己插值，千万不要用 setInterval 自己累加时间——
+  // 那样一暂停/拖动就全歪了。这份最小骨架不读音频字段（M22 的 bands/energy/beat 见教程 5.7）。
   var clock = { pos: 0, at: 0, playing: false, seen: false };
 
   function now() { return (window.performance && performance.now) ? performance.now() : Date.now(); }

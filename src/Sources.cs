@@ -758,12 +758,19 @@ namespace PenguinWall
                 object rawClocks;
                 if (message.TryGetValue("clocks", out rawClocks) && rawClocks != null)
                     clocks = " clocks=" + Convert.ToString(rawClocks, CultureInfo.InvariantCulture);
+                // M22 C3: optional audioMode = which degradation tier the renderer is actually
+                // running (bands/beat/words/static). Appended only when the renderer sends it;
+                // old renderers don't, the contract stays penguin.lyric/1.
+                string audioMode = "";
+                object rawAudioMode;
+                if (message.TryGetValue("audioMode", out rawAudioMode) && rawAudioMode != null)
+                    audioMode = " audio=" + Convert.ToString(rawAudioMode, CultureInfo.InvariantCulture);
                 Log.Write(string.Format(CultureInfo.InvariantCulture,
                     "music: page drift={0:+0;-0;0}ms (page={1:0}ms clock={2:0}ms playing={3} max={4:+0;-0;0}ms"
-                    + " index={5} lines={6} first={7} last={8} offset={9}{10})",
+                    + " index={5} lines={6} first={7} last={8} offset={9}{10}{11})",
                     drift, pageMs, clockMs, _playing, _maxDrift,
                     Str(message, "index"), Str(message, "lines"), Str(message, "first"),
-                    Str(message, "last"), Str(message, "offsetMs"), clocks));
+                    Str(message, "last"), Str(message, "offsetMs"), clocks, audioMode));
             }
         }
 

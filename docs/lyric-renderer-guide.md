@@ -1,6 +1,6 @@
 # 歌词动画教程（自定义渲染器 · `penguin.lyric/1`）
 
-歌词层不是「程序的某个皮肤」，而是**一段注入到壁纸页面里的普通 JS**。它自己建一层画面盖在页面最上面，内核只给它两样东西：**播放时钟**（25 Hz）和**歌词文档**。所以能画成什么样，基本只取决于你会不会画 canvas / DOM / WebGL。
+歌词层不是「程序的某个皮肤」，而是**一段注入到壁纸页面里的普通 JS**。它自己建一层画面盖在页面最上面，内核只给它两样东西：**播放时钟**（频率 = ini `clock_hz`，默认 30 Hz，消息带 `clockHz` 字段）和**歌词文档**；M22 起时钟还可以搭车带**预分析的音频字段**（`bands/energy/beat/audioIndex`，见 5.7）。所以能画成什么样，基本只取决于你会不会画 canvas / DOM / WebGL。
 
 - 想先跑起来：`docs/samples/lyric-sandbox.html` 打开就能看内置渲染器在动；
 - 想抄一份能改的骨架：`docs/samples/lyric-layer-minimal.js`（比模板短一半，逐字弹跳）；
@@ -15,7 +15,7 @@
 歌词层是**同页、同 JS 上下文**注入的（`AddScriptToExecuteOnDocumentCreated`，在你的页面脚本之前执行），不是 iframe，也不是一个受限的「字幕控件」。也就是说：
 
 - 可以画**满屏任意东西**：Canvas2D、WebGL、SVG、CSS 动画、DOM 元素、图片、视频帧、字体、滤镜、遮罩、混合模式。
-- 可以做得比「一行字」大得多：整屏粒子、频谱环（用时间自己推出来的假频谱）、镜头推拉、全屏背景大字、逐字弹跳/卡拉OK 波浪/跑马灯/歌词雨/3D 文字、把歌词当遮罩去切壁纸、按句切换整屏色调……
+- 可以做得比「一行字」大得多：整屏粒子、频谱环（M22 起有真频段数据可用，见 5.7；没有音频时也能用时间自己推假频谱）、镜头推拉、全屏背景大字、逐字弹跳/卡拉OK 波浪/跑马灯/歌词雨/3D 文字、把歌词当遮罩去切壁纸、按句切换整屏色调……
 - 可以读壁纸自己的东西：`window.penguin`（参数）、页面 DOM、`localStorage`、同目录文件（`fetch`）。
 - 可以同时开多层 canvas / 多个元素，自己管生命周期。
 
@@ -25,7 +25,8 @@
 
 | 想要 | 能不能 | 原因 |
 |---|---|---|
-| 拿到音频波形 / 频谱 / 鼓点 | ❌ | 壁纸页面是静音的（`--mute-audio`），声音在程序自己的 `MediaPlayer` 里，两条路不通。想要「跟着节奏」，只能从时间轴推（把 `words[].start` 当节拍），或者让壁纸用预计算数据（示范壁纸「音频反应粒子」就是离线算好 FFT 再放进页面） |
+| 拿到音频波形 / 麦克风 | ❌ | 壁纸页面是静音的（`--mute-audio`），声音在程序自己的 `MediaPlayer` 里，页面拿不到原始 PCM，也没有麦克风接口 |
+| 拿到频谱 / 能量 / 鼓点 | ✅ M22 | **预分析**的真频段数据搭 `penguin-clock` 的车下发：`bands[8]`/`energy`/`beat`/`audioIndex`（见 5.7）。不是实时波形——歌开始播时边车用 ffmpeg 离线算一遍缓存起来，播放时按位置查表，seek/暂停天然对齐。没有 ffmpeg / 分析没就绪时退回词时间节拍（M21），再没有就静态 |
 | 响应鼠标点击 | ⚠️ 默认不行 | 歌词层 `pointer-events:none`，不抢壁纸的点击；真鼠标只在页面把「弹窗/全屏」抬到图标层之上时才到页面（这套机制是给壁纸用的，别拿它当歌词交互） |
 | 画到任务栏 / 桌面图标之上 | ❌ | 歌词层在壁纸窗口里，图标层在窗口之外。任务栏永远在最上 |
 | 换一首歌时保留上一首的字做过渡 | ✅ | 文档会整份替换，但你可以把旧文档里的最后一两行留在自己的变量里继续画 |
@@ -48,7 +49,7 @@
 
 内核不关心你怎么画，只认这四条（缺一条就白屏或者日志会喊）：
 
-1. **监听两条消息**：`penguin-clock`（25 Hz 的播放位置）和 `penguin-lyric`（整份文档，换歌/重挂载时重发）。来自 `window.chrome.webview` 的 `message` 事件。
+1. **监听两条消息**：`penguin-clock`（播放位置，频率 = ini `clock_hz`，默认 30 Hz，消息带 `clockHz`；M22 起可选带音频字段，见 5.7）和 `penguin-lyric`（整份文档，换歌/重挂载时重发）。来自 `window.chrome.webview` 的 `message` 事件。
 2. **每秒回一条 `penguin-ack`**，至少带 `version` / `positionMs` / `seen`。内核拿它量「页面时间 vs 播放器时间」的漂移，也是判断「渲染器真的跑起来了」的唯一证据。
 3. **暴露 `window.penguinLyric`**：`{ version, setDoc, setClock, position, hasDoc }`。
 4. **`VERSION` 保持 `'penguin.lyric/1'`**。以后契约升级会换号，日志里 `lyric: page renderer <版本>` 会先把不匹配喊出来（现在只会记录，不阻断）。
@@ -163,7 +164,7 @@ curl "http://127.0.0.1:<port>/v1/lyric?token=<token>&source=wy&id=347230"
 
 ## 4. 时钟：怎么用才不漂
 
-- 内核 **25 Hz** 推一次 `{positionMs, playing, durationMs}`（40 ms 一条，暂停/拖动时也推）。
+- 内核按 ini **`clock_hz`**（默认 **30 Hz**，白名单 25/30/50/60，非法值 warn 回落 30）推一次 `{positionMs, playing, durationMs, clockHz}`（30 Hz 即约 33 ms 一条，暂停/拖动时也推）。**频率别写死**——读消息里的 `clockHz`，页面永远不猜。
 - 你**不要**自己用 `setInterval` 累加时间——一暂停、一拖进度就全歪。正确做法：收到就记下 `pos` 和当时的 `performance.now()`，之后用 `pos + (now - at)` 插值（见骨架的 `position()`）。
 - 页面卡住（比如满屏粒子掉帧）时插值会继续走，恢复后下一拍就被纠正——这就是这套设计的价值。
 - 回执里的 `positionMs` 要和 `position()` 同源，内核才量得准。
@@ -217,7 +218,7 @@ ctx.globalAlpha = 1;
 
 ### 5.4 粒子 / 频谱环
 
-思路：把每句的 `words[].start` 当节拍点，在节拍瞬间注入能量（比如每次换行 `energy = 1`），然后每帧 `energy *= 0.94` 衰减，用 `energy` 去驱动半径/粒子速度。这就是下面 5.6 的节拍层，内置渲染器已经这么做了：**没有真实频谱**，但「跟着句子呼吸」的效果在桌面上几乎看不出区别。
+思路：把每句的 `words[].start` 当节拍点，在节拍瞬间注入能量（比如每次换行 `energy = 1`），然后每帧 `energy *= 0.94` 衰减，用 `energy` 去驱动半径/粒子速度。这就是下面 5.6 的节拍层——**没有音频分析时的兜底**，「跟着句子呼吸」的效果在桌面上几乎看不出区别。M22 起有真频段可用（5.7）：`bands[8]` 直接驱动 8 个粒子的高度/色相，`energy` 驱动呼吸，比从词时间推出来的更贴音乐。
 
 ### 5.5 用 DOM + CSS 而不是 canvas
 
@@ -261,7 +262,54 @@ var pulse = window.penguinLyric.beat();       // 当前时刻的 0..1
 var at    = window.penguinLyric.beat(12.75);  // 第 12.75 秒的 0..1
 ```
 
-**换成真音频以后怎么办**：内核在 M22 会给 `penguin-clock` 增加可选的 `bands`（8 段 0–255）、`energy`、`beat`、`audioIndex`。渲染器先看有没有这些字段，有就用真的，没有就退回上面的词时间节拍——**永远不要假设字段一定存在**，那台机器可能没装 ffmpeg。
+**真音频已经来了（M22）**：`penguin-clock` 现在可选带 `bands`（8 段 0–255）、`energy`、`beat`、`audioIndex`，没就绪时带 `audioPending:true`。渲染器先看有没有这些字段，有就用真的，没有就退回上面的词时间节拍——**永远不要假设字段一定存在**，那台机器可能没装 ffmpeg。字段语义、默认映射与门限、降级链、性能预算见下一节 5.7。
+
+### 5.7 音频字段（M22）：语义、映射、降级链、性能预算
+
+**数据从哪来**：页面仍然静音，声音在程序自己的播放器里。歌开始播时边车（`core/audio.mjs`）用 ffmpeg 把**同一份音频字节**解成 8 kHz 单声道，8 个 biquad 带通逐帧算 RMS→dB→0–255，结果缓存进 `core.db` 的 `audio_analysis` 表；内核（`src/Audio.cs`）按播放位置查表，把当前帧**搭 `penguin-clock` 的车**下发。不新增消息类型、不新增定时器，`penguin.lyric/1` 契约不升版本——所有音频字段都是可选加字段，老渲染器不认识就忽略。
+
+**字段表**（都在 `penguin-clock` 消息上，`musicTick` 面板推送同款）：
+
+| 字段 | 类型/取值 | 语义 |
+|---|---|---|
+| `bands` | `number[8]`，各 **0–255** | 8 个对数频段（**60 Hz–4 kHz**，8 kHz 采样率的 Nyquist 收口）的能量，低频在前。0=静音（-60 dB 以下），255=满刻度 |
+| `energy` | `number` **0–255** | 全带总能量（同一套 dB→0–255 归一化），驱动「呼吸」最省事 |
+| `beat` | `0` 或 `1` | 节拍标志：低频能量超过前 0.5 s 均值 **1.35 倍**、且距上次 ≥**120 ms** 才置 1（分析侧门限，渲染器拿到的就是 0/1） |
+| `audioIndex` | `number` ≥0 | 当前帧在分析结果里的索引 = `floor(positionMs/1000 × fps)`，**fps 是缓存行自己的分析帧率**（= 请求时的 `clock_hz`）。seek 后下一帧就是新位置的索引；暂停时索引不变 |
+| `audioPending` | `true`（只在没结果时出现） | 分析中 / `audio_reactive=0` / 分析失败：**没有任何音频值**，页面退回词时间节拍层。带它时 `bands/energy/beat/audioIndex` 都不存在 |
+| `clockHz` | `25/30/50/60` | 时钟消息频率（M25 起任何阶段都在）。**别用它当分析帧率**——改频过渡期缓存行可能还是旧 fps，对表一律用 `audioIndex` 与 `positionMs` 的关系 |
+
+**订阅方式**：歌词渲染器**默认已订阅**（内核把「歌词开」就算订阅），什么都不用做就能收到音频字段。普通网页壁纸要自己调 `window.penguin.enableAudio()`（桥会暴露 `window.penguin.audio` 最近一帧与 `penguin:audio` 事件，细节见 `docs/wallpaper-guide.md` 的音频反应一节）。`--no-audio` 是硬关：不请求分析、不下发任何音频字段、连节拍层也不开，时钟门退回 M22 之前「仅歌词」；ini `audio_reactive=0` 是软关：时钟照发、帧帧 `audioPending:true`，页面走词时间节拍层。两种关法行为不同，别混。
+
+**默认映射与门限**（v1 §5.6 定稿，内置渲染器与模板都已实现；内核只给原始值，**平滑与映射都在渲染器侧**，想改就改自己这份）：
+
+| 原始字段 | 映射到 | 内置渲染器 | 模板 |
+|---|---|---|---|
+| `energy/255`（平滑后） | 呼吸/缩放 | 整句涨缩 **2.2%**（`1 + 0.022 × pulse`） | 涨缩 **1.6%** |
+| `beat=1` | 一记击打 | 权重 **1.0**、按 **0.34 s** 指数衰减（与 M21 行首同一套门限，不是硬切） | 同 |
+| 合成脉冲 `pulse = max(能量, beat 包络)` | 光晕/阴影/提亮 | 沿用 M21 门限：`pulse>0.01` 画句下光晕、`shadowBlur 0.4→1.0×字号`、`pulse>0.45` 字色提亮一档 | `pulse>0.5` 渐变换亮档、`shadowBlur 0.3→0.85×字号`、行下进度条长高变亮 |
+| `bands[i]/255`（平滑后） | **8 个粒子柱的高度/色相** | 屏幕底部居中一条窄带：高度 = 值 × 0.05h，色相 **190°+16°×i**（低频青→高频紫），亮度/透明度随值 | 同，左对齐（与歌词同侧） |
+
+平滑：能量与每段各用一个 **0.18 s** 时间常数的指数平滑（`AUDIO_SMOOTH`，渲染器侧默认，可调）；beat 包络按**位置时间**算——暂停时位置不走，包络不衰减，画面自然冻结。粒子柱只是 8 个 `fillRect`，**不开 `shadowBlur`/`filter`**。
+
+**降级链（四档，每档都要能跑）**：
+
+1. **分析就绪**（`bands+energy+beat` 全在）→ 真频段映射（上表）；
+2. **只有 beat**（有 `beat` 没有 `bands/energy`）→ 只用节拍脉冲驱动呼吸/光晕，不画粒子柱；
+3. **词时间节拍层**（`audioPending:true`，或压根没有音频字段：分析中/软关/`--no-audio`/老内核）→ 退回 5.6 的 `lineBeat()`。**`audioPending` 期间绝不沿用上一帧的音频值**——内置实现收到 pending 先把能量/频段/节拍全部清零再退档；
+4. **静态**（没有歌词文档）→ 什么都不画。
+
+内核侧每一步都有日志：`audio: request … (fps 30)` → `audio: pending … (analyzing), beat layer only` → `audio: ready … frames @30fps`；软关 `audio: off (audio_reactive=0), beat layer only`；硬关 `audio: off (--no-audio), analysis and beat layer disabled`；无 ffmpeg `audio: no ffmpeg, beat layer only`。渲染器侧当前档位随 `penguin-ack` 的可选字段 `audioMode`（`bands/beat/words/static`）上报，内核记进 drift 日志（`music: page drift=… audio=bands`）——排查「画面为什么没跟着音乐」先看这两个。
+
+**只读快照**：内置渲染器与模板都暴露 `window.penguinLyric.audio()` → `{mode, pending, audioIndex, energy, bands, pulse}`（energy/bands 是平滑后的 0–255，pulse 是当前合成脉冲 0..1）。自测和验收靠它，自己的渲染器也可以照这个套路开一个。
+
+**性能预算**（v1 §5.8/§6.1，写渲染器时照着守）：
+
+- 时钟消息 30 Hz（可配 25/50/60），每帧音频字段约 **100 字节**；4 分钟的歌 @30 fps ≈ 7200 帧 × 10 字节 ≈ **72 KB**（单曲帧数据 < 100 KB）。
+- 目标 **30 fps** 重绘足够（`if (t - last < 33) return;`）；别假设 60 Hz 数据。
+- 局部清屏、文字宽度按行缓存、`shadowBlur`/`filter` 只在关键字上开、粒子柱这类满屏元素用裸 `fillRect`。
+- 验收口径：30 Hz 消息 + 页面重绘的 **CPU 增量 < 5%**、播放不卡（真机实测项）；自动化代理判据是渲染器 rAF 回调（含 draw）**p95 < 2 ms**（`tests/m22/run-c3.mjs` 沙盒实测）。
+- 只在播放时发音频字段；暂停时内核继续发同一帧（`playing:false`），冻结与否由页面决定——内置实现选择冻结。
 
 ---
 
@@ -341,7 +389,7 @@ lyric: page renderer penguin.lyric/1 for file:///…
 
 ## 7. 离线开发：不用挂在桌面上调
 
-`docs/samples/lyric-sandbox.html` 是假内核：它装上 `chrome.webview` 的桩，每 40 ms 推一条时钟，加载完推一份假歌词（四行、带翻译），并把页面的回执数显示在左上角。用 Edge 直接打开：
+`docs/samples/lyric-sandbox.html` 是假内核：它装上 `chrome.webview` 的桩，每 33 ms 推一条时钟（30 Hz，与内核默认 `clock_hz=30` 一致，消息带 `clockHz`），加载完推一份假歌词（四行、带翻译），并把页面的回执数显示在左上角。沙盒**不推音频字段**——渲染器在这里走词时间节拍档；真频段效果要挂到真程序里看（5.7）。用 Edge 直接打开：
 
 ```
 docs\samples\lyric-sandbox.html                              ← 内置渲染器
@@ -399,4 +447,4 @@ music: page drift=+3ms (page=… clock=… playing=True …)
 
 ## 10. 一句话总结
 
-**歌词层就是一张自己开的满屏画布，内核每秒 25 次告诉你「现在唱到第几毫秒」、整份歌词带逐字时间。** 想满屏怎么画都行；真正拿不到的只有「音频波形」和「鼠标点击」这两样。
+**歌词层就是一张自己开的满屏画布，内核按 `clock_hz`（默认每秒 30 次）告诉你「现在唱到第几毫秒」、整份歌词带逐字时间，M22 起还搭车带预分析的频段/能量/节拍（5.7）。** 想满屏怎么画都行；真正拿不到的只有「原始音频波形/麦克风」和「鼠标点击」这两样。
