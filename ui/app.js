@@ -2022,6 +2022,8 @@
     if (entry.scriptSha256) row("正文哈希", esc(String(entry.scriptSha256).slice(0, 12)));
     if (entry.contract) row("契约", esc(entry.contract));
     if (entry.style) row("风格", esc(entry.style));
+    if (entry.styleTier) row("风格档", esc(entry.styleTier) + "（M23 自动挑风格的候选标记）");
+    if (entry.audioReactive > 0) row("音频强度", esc(String(entry.audioReactive)) + "（M23 分析驱动写的，1=原样）");
     row("正在放", playing
       ? (isCurrent ? esc(lyricMatchLabel(library.matchedBy)) + "匹配到这一份" : "没在用（这一份不是这首的）")
       : "还没在放歌");
@@ -2105,6 +2107,10 @@
     var text = entry
       ? "<b>" + esc(entry.file) + "</b>（" + esc(lyricMatchLabel(library.matchedBy)) + "）"
       : "内置渲染器（这首歌没有专属动画）";
+    // M23：分析驱动自动风格挑过这份时，把判断依据亮出来（tier × 强度）。
+    var auto = (S.settings.lyric && S.settings.lyric.autoStyle) || null;
+    if (auto && auto.tier) text += ' · <span title="' + esc(auto.reason || "") + '">自动风格 ' +
+      esc(auto.tier) + " ×" + esc(String(auto.intensity)) + "</span>";
     return '<div class="own-anim">' +
       '<span class="oa-title">这首歌的动画</span>' +
       '<span class="oa-text">' + text + "</span>" +

@@ -30,6 +30,22 @@ namespace PenguinWall
     /// The 500 ms request/poll timer is a DispatcherTimer on purpose: 2 Hz sits exactly on
     /// the Win11 24H2 WM_TIMER grid (H24) - only the clock itself needs the high-res timer.
     /// </summary>
+    /// <summary>
+    /// M23: the sidecar's per-track style decision, shipped in GET /v1/audio/analysis as
+    /// the optional autoStyle object (core/autostyle.mjs computes it from the cached frames).
+    /// Null = analysis not ready, auto_style=0, or an old sidecar - the kernel then keeps
+    /// the plain default logic (exactly pre-M23).
+    /// </summary>
+    internal sealed class AudioStyle
+    {
+        public int Bpm;
+        public double Energy;        // mean envelope byte 0..255
+        public double Brightness;    // top-3-band share 0..1 (v1 §6.6)
+        public string Tier = "";     // calm / steady / lively
+        public double Intensity = 1.0;
+        public string Reason = "";   // the actual values + the rule that fired (for the log)
+    }
+
     internal sealed class Audio : IDisposable
     {
         private const int PollMs = 500;
@@ -58,6 +74,12 @@ namespace PenguinWall
         private int _fps;
         private int _frameCount;
         private int _bpm;
+        private AudioStyle _style;         // M23: null until the sidecar ships a decision
+        private bool _styleApplied;        // M23: the kernel applied it (bound/title keep it false)
+
+        /// <summary>M23: fired on the dispatcher when a ready answer lands (v1 §5.5 asked
+        /// for a Ready event). MainWindow listens to re-evaluate the default-tier style.</summary>
+        public event Action AnalysisReady;
 
         public Audio(Dispatcher dispatcher, Settings config, Options options, Func<int> clockHz)
         {
@@ -82,6 +104,14 @@ namespace PenguinWall
         public int Fps { get { return _fps; } }
         public string Status { get { return _status; } }
         public string TrackKey { get { return _key; } }
+        /// <summary>M23: the style decision for the cached track, or null (not ready / off).</summary>
+        public AudioStyle Style { get { return _style; } }
+
+        /// <summary>M23: the kernel verdict on the sidecar suggestion. TryAutoStyle flips this:
+        /// true when a default/builtin track actually got the style, false for bound/title (D11).
+        /// AddFields only ships styleIntensity while the verdict stands, so a protected track
+        /// never sees its pulses scaled by a style it did not get.</summary>
+        public void SetStyleApplied(bool applied) { _styleApplied = applied; }
 
         /// <summary>The sidecar came up (or is switched off). Called once by Engine.Start.</summary>
         public void Attach(CoreSidecar core)
@@ -119,6 +149,8 @@ namespace PenguinWall
             _fps = 0;
             _frameCount = 0;
             _bpm = 0;
+            _style = null;         // M23: a new track never inherits the old style
+            _styleApplied = false;
             _since = DateTime.UtcNow;
             Log.Write("audio: request " + trackKey + " ("
                       + (durationMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)
@@ -190,6 +222,9 @@ namespace PenguinWall
             message["energy"] = (int)_frames[offset + 8];
             message["beat"] = (int)_frames[offset + 9];
             message["audioIndex"] = index;
+            // M23 (additive, old renderers ignore it): the per-track style intensity.
+            // Only when the kernel applied the decision - bound/title / auto_style=0 / not ready = no field.
+            if (_style != null && _styleApplied) message["styleIntensity"] = _style.Intensity;
         }
 
         // ---------------------------------------------------------------- request/poll loop
@@ -278,6 +313,11 @@ namespace PenguinWall
                 _pump.Stop();
                 Log.Write("audio: ready " + _key + " " + _frameCount + " frames @" + _fps
                           + "fps (bpm " + _bpm + ")");
+                object styleRaw;
+                _style = json.TryGetValue("autoStyle", out styleRaw)
+                    ? ParseStyle(styleRaw as Dictionary<string, object>) : null;
+                Action ready = AnalysisReady;
+                if (ready != null) ready();
                 return;
             }
             if (status == "analyzing") { _status = "analyzing"; return; }
@@ -316,6 +356,23 @@ namespace PenguinWall
             Log.Write("audio: failed " + _key + ": " + why + ", beat layer only");
         }
 
+        /// <summary>M23: parse the sidecar decision; anything malformed -> null (old behaviour).</summary>
+        private static AudioStyle ParseStyle(Dictionary<string, object> map)
+        {
+            if (map == null) return null;
+            string tier = Str(map, "tier");
+            if (string.IsNullOrEmpty(tier)) return null;
+            AudioStyle style = new AudioStyle();
+            style.Tier = tier;
+            style.Bpm = (int)Num(map, "bpm");
+            style.Energy = Num(map, "energy");
+            style.Brightness = Num(map, "brightness");
+            style.Intensity = Num(map, "intensity");
+            if (!(style.Intensity > 0)) style.Intensity = 1.0;
+            style.Reason = Str(map, "reason") ?? "";
+            return style;
+        }
+
         private static string Str(Dictionary<string, object> json, string key)
         {
             object value;
@@ -339,6 +396,8 @@ namespace PenguinWall
             _pump.Stop();
             _generation++;
             _frames = null;
+            _style = null;
+            _styleApplied = false;
         }
     }
 }

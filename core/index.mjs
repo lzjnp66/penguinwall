@@ -59,6 +59,7 @@ const audio = createAudio({
   enabled: audioPrefs.enabled,
   disableReason: audioPrefs.reason,
   analyseLimitSec: audioPrefs.limitSec,
+  autoStyle: audioPrefs.autoStyle,   // M23: ini auto_style=0 -> analysis answer omits autoStyle
   loopback,
   log,
 });

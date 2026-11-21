@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { autoStyleForRow } from './autostyle.mjs';
 
 export const ANALYSIS_VERSION = 1;
 export const BAND_COUNT = 8;
@@ -204,7 +205,7 @@ export function audioSettings({ args = {}, dbFile = '' } = {}) {
       const eq = line.indexOf('=');
       if (eq <= 0) continue;
       const key = line.slice(0, eq).trim();
-      if (key === 'audio_reactive' || key === 'audio_analyse_limit') values[key] = line.slice(eq + 1).trim();
+      if (key === 'audio_reactive' || key === 'audio_analyse_limit' || key === 'auto_style') values[key] = line.slice(eq + 1).trim();
     }
     break; // first readable ini wins
   }
@@ -212,11 +213,14 @@ export function audioSettings({ args = {}, dbFile = '' } = {}) {
     : (values.audio_reactive === '0' ? 'audio_reactive=0' : '');
   let limitSec = Number(values.audio_analyse_limit);
   if (!Number.isFinite(limitSec) || limitSec < 0) limitSec = 480;
-  return { enabled: !off, reason: off, limitSec: Math.round(limitSec) };
+  // M23: auto_style defaults ON (v1 §5.10 fixes no switch; the project discipline is a
+  // whole-block ini rollback, same as audio_reactive). =0 omits autoStyle from the
+  // analysis answer -> the kernel keeps the plain default logic, exactly pre-M23.
+  return { enabled: !off, reason: off, limitSec: Math.round(limitSec), autoStyle: values.auto_style !== '0' };
 }
 
 export function createAudio({ store, ffmpeg, log = () => {}, loopback = null,
-  enabled = true, disableReason = '', analyseLimitSec = 480 }) {
+  enabled = true, disableReason = '', analyseLimitSec = 480, autoStyle = true }) {
   if (ffmpeg && !fs.existsSync(ffmpeg)) ffmpeg = null;
 
   if (!enabled) {
@@ -389,8 +393,15 @@ export function createAudio({ store, ffmpeg, log = () => {}, loopback = null,
       const cached = row(trackKey);
       if (cached && cached.version === ANALYSIS_VERSION) {
         const bytes = Buffer.byteLength(cached.frames, 'base64');
-        return { ok: true, ready: true, status: 'ready', frames: Math.floor(bytes / FRAME_BYTES),
+        const ready = { ok: true, ready: true, status: 'ready', frames: Math.floor(bytes / FRAME_BYTES),
           fps: cached.fps, bands: cached.bands, version: cached.version, data: cached.frames, bpm: cached.bpm };
+        // M23 (additive, old kernels ignore it): the per-track style decision computed
+        // from the SAME cached frames. auto_style=0 -> no field at all (pre-M23 shape).
+        if (autoStyle) {
+          const style = autoStyleForRow(cached);
+          if (style) ready.autoStyle = style;
+        }
+        return ready;
       }
       if (cached) return { ...base, status: 'stale', fps: cached.fps, version: cached.version };
       if (job && job.status === 'cancelled') return { ...base, status: 'cancelled' };

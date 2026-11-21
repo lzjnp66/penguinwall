@@ -4,6 +4,7 @@
  *   收 {"type":"penguin-clock","positionMs":..,"playing":bool,"durationMs":..,"clockHz":..}
  *       M22 起可选带音频字段：bands[8]/energy/beat/audioIndex（分析就绪）或 audioPending:true
  *       （分析中/软关）；--no-audio 与老内核什么都不带。映射与降级见下方 audio 段。
+ *       M23 起再可选带 styleIntensity（自动风格强度 0.5..1.4，乘在脉冲/粒子柱上；缺省=1）。
  *   收 {"type":"penguin-lyric","doc":{schema,offsetMs,lines:[{text,start,end,words:[{text,start,end}]}]}}
  * 每秒回一条 {"type":"penguin-ack","positionMs":..} 让内核量漂移。
  *
@@ -138,7 +139,8 @@
     hasBands: false, hasBeat: false,
     energy: 0, bands: [0, 0, 0, 0, 0, 0, 0, 0],   // 平滑后的 0..1
     rawEnergy: 0, rawBands: [0, 0, 0, 0, 0, 0, 0, 0],
-    beatAt: -1, beatIndex: -1
+    beatAt: -1, beatIndex: -1,
+    intensity: 1        // M23：自动风格强度（styleIntensity，0.5..1.4；缺省/老内核=1）
   };
 
   function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
@@ -154,6 +156,7 @@
     audio.hasBands = false; audio.hasBeat = false;
     audio.energy = 0; audio.rawEnergy = 0;
     audio.beatAt = -1; audio.beatIndex = -1;
+    audio.intensity = 1;   // M23：pending/无字段先回 1，绝不沿用上一首的强度
     for (var i = 0; i < 8; i++) { audio.bands[i] = 0; audio.rawBands[i] = 0; }
     audio.mode = audioModeOf();
   }
@@ -175,6 +178,9 @@
       for (var j = 0; j < 8; j++) audio.rawBands[j] = 0;
     }
     audio.mode = audioModeOf();
+    // M23（可选字段，老内核没有）：整首歌的自动风格强度，乘在脉冲与粒子柱高度上。
+    if (typeof message.styleIntensity === 'number' && isFinite(message.styleIntensity))
+      audio.intensity = Math.min(1.4, Math.max(0.5, message.styleIntensity));
     // beat=1 且是新的一帧才算一记击打；包络起点记在位置时间上（暂停即冻结）。
     if (message.beat === 1 && audio.index !== audio.beatIndex) {
       audio.beatIndex = audio.index;
@@ -203,7 +209,7 @@
     if (audio.mode !== 'bands') return;
     var bw = Math.round(w * 0.045), gap = Math.round(w * 0.012);
     var x0 = Math.round((w - (8 * bw + 7 * gap)) / 2);
-    var baseY = Math.round(h * 0.985), maxH = h * 0.05;
+    var baseY = Math.round(h * 0.985), maxH = h * 0.05 * audio.intensity;   // M23 强度
     for (var i = 0; i < 8; i++) {
       var v = audio.bands[i];
       var bh = Math.max(2, Math.round(maxH * v));
@@ -306,7 +312,7 @@
     // 脉冲来源按降级链选：真频段（bands/beat 档）用音频能量与节拍包络，
     // words 档（audioPending / 无音频字段）退回 M21 词时间——这一句每唱到一个字
     // 就亮一下，行首最亮，字与字之间自然衰减。两档同一个 0..1 量纲，门限共用。
-    var pulse = (audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t);
+    var pulse = ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t)) * audio.intensity;   // M23 强度
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.font = fitFont(line.text, w * 0.9, size);
@@ -438,7 +444,8 @@
       return {
         mode: audio.mode, pending: audio.pending, audioIndex: audio.index,
         energy: Math.round(audio.energy * 255), bands: bands,
-        pulse: +((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : 0).toFixed(4)
+        pulse: +((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : 0).toFixed(4),
+        intensity: audio.intensity   // M23：当前自动风格强度（快照只加不改）
       };
     }
   };

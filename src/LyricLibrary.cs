@@ -23,6 +23,8 @@ namespace PenguinWall
         public string Hint = "";
         public string Prompt = "";        // 生成它的提示词版本（M24 用）
         public string Style = "";         // 文件首行 // STYLE: 的那句
+        public string StyleTier = "";     // M23：文件头 tier=calm/steady/lively，自动挑风格的候选标记
+        public double AudioReactive;      // M23：分析驱动挑中的强度（0=没有决定；v1 §5.10 的 audioReactive 字段）
         public string Contract = "";      // penguin.lyric/1
         public string Sha256 = "";
         /// <summary>去掉文件头注释之后的正文哈希：同内容去重用（M19）。</summary>
@@ -184,6 +186,8 @@ namespace PenguinWall
             entry.Hint = Str(map, "hint") ?? "";
             entry.Prompt = Str(map, "prompt") ?? "";
             entry.Style = Str(map, "style") ?? "";
+            entry.StyleTier = Str(map, "styleTier") ?? "";
+            entry.AudioReactive = Dbl(map, "audioReactive");
             entry.Contract = Str(map, "contract") ?? "";
             entry.Sha256 = Str(map, "sha256") ?? "";
             entry.ScriptSha256 = Str(map, "scriptSha256") ?? "";
@@ -219,6 +223,8 @@ namespace PenguinWall
             map["hint"] = entry.Hint;
             map["prompt"] = entry.Prompt;
             map["style"] = entry.Style;
+            map["styleTier"] = entry.StyleTier;
+            map["audioReactive"] = entry.AudioReactive;
             map["contract"] = entry.Contract;
             map["sha256"] = entry.Sha256;
             map["scriptSha256"] = entry.ScriptSha256;
@@ -374,6 +380,26 @@ namespace PenguinWall
             foreach (LyricEntry entry in _entries)
             {
                 if (entry.TitleKey != titleKey) continue;
+                if (!Exists(entry)) continue;
+                if (best == null || entry.UpdatedAt > best.UpdatedAt) best = entry;
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// M23：自动挑风格的候选——打了 tier 标记（文件头 `// @penguin-layer tier=calm/steady/lively`）、
+        /// 没有精确绑定、文件还在的条目里取 updatedAt 最新的一份。只在 Resolve 落到「默认/内置」档时
+        /// 由 MainWindow.TryAutoStyle 调用；绑定与歌名两档永远轮不到它（D11 优先级不破坏）。
+        /// 没有候选返回 null = 保留用户设的默认（或内置），只调强度。
+        /// </summary>
+        public LyricEntry FindAutoStyleCandidate(string tier)
+        {
+            if (string.IsNullOrEmpty(tier)) return null;
+            LyricEntry best = null;
+            foreach (LyricEntry entry in _entries)
+            {
+                if (!string.Equals(entry.StyleTier, tier, StringComparison.OrdinalIgnoreCase)) continue;
+                if (entry.TrackKeys.Count > 0) continue;   // 有绑定的那是别人的专属动画，不抢
                 if (!Exists(entry)) continue;
                 if (best == null || entry.UpdatedAt > best.UpdatedAt) best = entry;
             }
@@ -720,6 +746,7 @@ namespace PenguinWall
             foreach (string key in entry.TrackKeys) text.Append("// @penguin-layer track=").Append(key).Append("\n");
             text.Append("// @penguin-layer contract=").Append(string.IsNullOrEmpty(entry.Contract) ? "penguin.lyric/1" : entry.Contract).Append("\n");
             if (!string.IsNullOrEmpty(entry.Source)) text.Append("// @penguin-layer source=").Append(entry.Source).Append("\n");
+            if (!string.IsNullOrEmpty(entry.StyleTier)) text.Append("// @penguin-layer tier=").Append(entry.StyleTier).Append("\n");
             if (!string.IsNullOrEmpty(entry.Provider)) text.Append("// @penguin-layer provider=").Append(entry.Provider).Append("\n");
             if (!string.IsNullOrEmpty(entry.Model)) text.Append("// @penguin-layer model=").Append(entry.Model).Append("\n");
             if (entry.CreatedAt > 0)
@@ -741,6 +768,7 @@ namespace PenguinWall
                 && string.IsNullOrEmpty(entry.Source)) entry.Source = values[0];
             if (header.TryGetValue("provider", out values) && values.Count > 0) entry.Provider = values[0];
             if (header.TryGetValue("model", out values) && values.Count > 0) entry.Model = values[0];
+            if (header.TryGetValue("tier", out values) && values.Count > 0) entry.StyleTier = values[0];
             entry.Style = ReadStyleLine(path);
         }
 
@@ -978,6 +1006,8 @@ namespace PenguinWall
                 row["provider"] = entry.Provider;
                 row["model"] = entry.Model;
                 row["style"] = entry.Style;
+                row["styleTier"] = entry.StyleTier;
+                row["audioReactive"] = entry.AudioReactive;
                 row["hint"] = entry.Hint;
                 row["contract"] = entry.Contract;
                 row["sha256"] = entry.Sha256;
@@ -1051,6 +1081,14 @@ namespace PenguinWall
             object value;
             if (!map.TryGetValue(key, out value) || value == null) return 0;
             try { return Convert.ToInt64(value, CultureInfo.InvariantCulture); }
+            catch (Exception) { return 0; }
+        }
+
+        private static double Dbl(Dictionary<string, object> map, string key)
+        {
+            object value;
+            if (!map.TryGetValue(key, out value) || value == null) return 0;
+            try { return Convert.ToDouble(value, CultureInfo.InvariantCulture); }
             catch (Exception) { return 0; }
         }
     }

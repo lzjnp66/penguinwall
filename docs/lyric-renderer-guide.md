@@ -278,6 +278,7 @@ var at    = window.penguinLyric.beat(12.75);  // 第 12.75 秒的 0..1
 | `audioIndex` | `number` ≥0 | 当前帧在分析结果里的索引 = `floor(positionMs/1000 × fps)`，**fps 是缓存行自己的分析帧率**（= 请求时的 `clock_hz`）。seek 后下一帧就是新位置的索引；暂停时索引不变 |
 | `audioPending` | `true`（只在没结果时出现） | 分析中 / `audio_reactive=0` / 分析失败：**没有任何音频值**，页面退回词时间节拍层。带它时 `bands/energy/beat/audioIndex` 都不存在 |
 | `clockHz` | `25/30/50/60` | 时钟消息频率（M25 起任何阶段都在）。**别用它当分析帧率**——改频过渡期缓存行可能还是旧 fps，对表一律用 `audioIndex` 与 `positionMs` 的关系 |
+| `styleIntensity` | `number` **0.5–1.4**（M23 起，可选） | 分析驱动自动风格给这首歌定的强度乘数：内核按 BPM/能量/亮度挑了默认档后，把它搭在音频字段一起下发（只在分析就绪且有决定时出现）。内置渲染器把它乘在脉冲与粒子柱高度上；你的渲染器不认识就忽略（=1，原样）。`auto_style=0` / 分析没就绪 / 老内核都没有这个字段 |
 
 **订阅方式**：歌词渲染器**默认已订阅**（内核把「歌词开」就算订阅），什么都不用做就能收到音频字段。普通网页壁纸要自己调 `window.penguin.enableAudio()`（桥会暴露 `window.penguin.audio` 最近一帧与 `penguin:audio` 事件，细节见 `docs/wallpaper-guide.md` 的音频反应一节）。`--no-audio` 是硬关：不请求分析、不下发任何音频字段、连节拍层也不开，时钟门退回 M22 之前「仅歌词」；ini `audio_reactive=0` 是软关：时钟照发、帧帧 `audioPending:true`，页面走词时间节拍层。两种关法行为不同，别混。
 

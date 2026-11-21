@@ -46,6 +46,9 @@ namespace PenguinWall
         private LyricLibrary _library;
         private string _libraryMatchedBy = "builtin";
         private string _libraryCurrentId = "";
+        // M23：分析驱动自动风格。只影响 Resolve 的「默认/内置」档，绑定与歌名绝不抢（D11）。
+        private string _autoStyleKey = "";        // 已为哪首歌做过决定（换歌清空，避免重复挑）
+        private Dictionary<string, object> _autoStyle;   // 面板要看的判断依据（null=还没决定/关着）
         // 这次生成是为哪首歌（M19）：落盘时定文件名与绑定，回来时判断"要不要立刻换上"。
         private Dictionary<string, object> _generatingTrack;
 
@@ -114,6 +117,8 @@ namespace PenguinWall
                     ? _engine.Config.Get("lyric_layer", "") : options.LyricLayer;
                 _library = new LyricLibrary(CoreSidecar.LyricFolder, _engine.Config);
                 _library.Load(layer);
+                // M23：分析就绪是异步的（换歌那一刻往往还没算完）。就绪事件回来再挑一次默认档。
+                _engine.Audio.AnalysisReady += OnAudioReadyForAutoStyle;
             }
 
             _web = new WebView2();
@@ -1583,10 +1588,96 @@ namespace PenguinWall
             _libraryCurrentId = layer == null || entry == null ? "" : entry.Id;
             Log.Write(_library.Describe(track));
 
+            // M23：换歌先清掉上一首的自动风格决定；分析已就绪（缓存命中）就当场挑，
+            // 没就绪走原默认逻辑，等 AnalysisReady 事件回来再挑（OnAudioReadyForAutoStyle）。
+            _autoStyleKey = "";
+            _autoStyle = null;
+            if (TryAutoStyle(track)) return;
+
             string why = layer == null ? "builtin"
                 : (matchedBy == "bound" ? "bound " + SongKey.TrackKey(track) : matchedBy);
             _engine.SelectLyricLayer(layer, why);
             SendState();                            // 面板显示"这首歌匹配到了哪份"
+        }
+
+        /// <summary>
+        /// M23（v1 §5.10）：没有专属动画（Resolve 落到默认/内置档）时，用分析结果挑一份更合适的
+        /// 默认——打了 tier 标记的条目里挑与档位匹配的那份；没有候选就保留用户的默认（或内置），
+        /// 只把强度写进条目 audioReactive。判断依据（BPM/能量/亮度实际值 + 挑中哪份 + 为什么）进日志。
+        /// 红线：bound/title 两档在这里直接返回 false，自动风格永远不抢它们（D11 优先级）。
+        /// 分析未就绪 / auto_style=0 / 老边车没有 autoStyle 时同样返回 false，走原有默认逻辑。
+        /// 返回 true = 已挑好并 SelectLyricLayer + SendState，调用方不要再选一遍。
+        /// </summary>
+        private bool TryAutoStyle(Dictionary<string, object> track)
+        {
+            if (_library == null || !_library.Enabled || track == null) return false;
+            string key = SongKey.TrackKey(track);
+            if (key.Length == 0 || _autoStyleKey == key) return false;
+            Audio audio = _engine.Audio;
+            if (!audio.Ready || audio.TrackKey != key) return false;
+
+            if (!_engine.Config.GetBool("auto_style", true))
+            {
+                _autoStyleKey = key;
+                Log.Write("autostyle: off (auto_style=0), keeping the default for " + key);
+                return false;
+            }
+            AudioStyle style = audio.Style;
+            if (style == null) return false;   // 没就绪/边车关着/老边车：不乱挑
+
+            string matchedBy;
+            LyricEntry entry;
+            string layer = _library.Resolve(track, out matchedBy, out entry);
+            if (matchedBy == "bound" || matchedBy == "title")
+            {
+                _autoStyleKey = key;
+                audio.SetStyleApplied(false);   // M23：边车建议不许漏进绑定/歌名档的 tick（D11 优先级保护）
+                Log.Write("autostyle: " + key + " skipped (matched by " + matchedBy
+                          + ", binding/title priority protected)");
+                return false;
+            }
+
+            LyricEntry pick = _library.FindAutoStyleCandidate(style.Tier);
+            LyricEntry used = pick ?? entry;
+            string why = pick != null ? "picked " + pick.File + " (tier " + style.Tier + " match)"
+                : (entry != null ? "kept default " + entry.File + " (no tier candidate)"
+                                 : "builtin (no tier candidate)");
+            if (used != null && Math.Abs(used.AudioReactive - style.Intensity) > 0.005)
+            {
+                used.AudioReactive = style.Intensity;
+                _library.Save();
+            }
+            Log.Write("autostyle: " + key + " bpm=" + style.Bpm.ToString(CultureInfo.InvariantCulture)
+                      + " energy=" + style.Energy.ToString("0.0", CultureInfo.InvariantCulture)
+                      + " brightness=" + style.Brightness.ToString("0.000", CultureInfo.InvariantCulture)
+                      + " -> " + style.Tier + " intensity=" + style.Intensity.ToString("0.00", CultureInfo.InvariantCulture)
+                      + " (" + why + "); " + style.Reason);
+
+            _autoStyleKey = key;
+            _libraryCurrentId = used == null ? "" : used.Id;
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["tier"] = style.Tier;
+            payload["intensity"] = style.Intensity;
+            payload["bpm"] = style.Bpm;
+            payload["energy"] = style.Energy;
+            payload["brightness"] = style.Brightness;
+            payload["reason"] = style.Reason;
+            payload["entryId"] = _libraryCurrentId;
+            payload["file"] = used == null ? null : used.File;
+            payload["matchedBy"] = matchedBy;
+            _autoStyle = payload;
+
+            audio.SetStyleApplied(true);   // M23：默认/内置档真用上了这份强度，tick 才发 styleIntensity
+            _engine.SelectLyricLayer(used == null ? null : _library.PathOf(used), "auto-style " + style.Tier);
+            SendState();
+            return true;
+        }
+
+        /// <summary>M23：分析就绪事件（dispatcher 线程）。只为正在放的这首歌重挑默认档。</summary>
+        private void OnAudioReadyForAutoStyle()
+        {
+            if (_now == null) return;
+            TryAutoStyle(_now);
         }
 
         /// <summary>
@@ -1997,6 +2088,7 @@ namespace PenguinWall
             lyric["currentId"] = _libraryCurrentId;
             lyric["library"] = _library == null
                 ? null : _library.PayloadForPanel(_now, _libraryMatchedBy, _libraryCurrentId);
+            lyric["autoStyle"] = _autoStyle;   // M23：判断依据（tier/强度/BPM/能量/亮度/为什么），null=没决定
             return lyric;
         }
 
