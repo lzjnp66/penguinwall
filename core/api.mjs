@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, search, llm, playlists }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, search, llm, playlists, audio }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -247,6 +247,32 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             console.error('llm: test failed: ' + ((error && error.message) || error));
             send(res, 502, { ok: false, error: String((error && error.message) || error) });
           }
+          return;
+        }
+
+        // ---- 音频分析（M22 C1）：异步 + 轮询，形状照 docs/M25-plan.md §4.4 ----------
+        // fps = 内核请求时的 clock_hz；缓存行 fps 不符即作废重析（audio.mjs 内部处理）。
+        case '/v1/audio/analyse': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!audio) { send(res, 503, { ok: false, error: '音频分析未启用' }); return; }
+          const body = await readJson(req, 64 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          const result = await audio.analyse({
+            trackKey: String(body.trackKey || ''),
+            url: String(body.url || ''),
+            durationMs: Number(body.durationMs) || 0,
+            fps: Number(body.fps) || 0,
+            force: !!body.force,
+          });
+          send(res, 200, result);
+          return;
+        }
+
+        case '/v1/audio/analysis': {
+          if (!audio) { send(res, 503, { ok: false, error: '音频分析未启用' }); return; }
+          const track = url.searchParams.get('track') || '';
+          if (!track) { send(res, 400, { ok: false, error: '要给 track=source:id' }); return; }
+          send(res, 200, audio.analysis(track));
           return;
         }
 

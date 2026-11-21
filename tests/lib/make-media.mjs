@@ -2,11 +2,42 @@
 // 用法：node tests/lib/make-media.mjs [输出目录]    （默认 tests/out/media，gitignored）
 // 造：tone.mp3（1kHz 正弦 3s）、tone.ogg（同）、bars.mp4（testsrc2 彩条 3s）。
 // 需要 ffmpeg（PENGUIN_FFMPEG 指向含 bin/ 的目录）。m28 的编码矩阵另由 tests/m28/make-fixtures.mjs 造。
+// M22 追加：export makeClickTrack(dir)——30s 440Hz + 每 0.5s 一个衰减脉冲的合成点击轨（v1 §5.8），
+// PCM 在 JS 里算、ffmpeg 包成 WAV；被 m22 边车真跑套件 import，CLI 行为不变。
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { ffmpeg, testsRoot } from './env.mjs';
 
+/** M22 · 合成点击轨：30 s 440 Hz 正弦 + 每 0.5 s 一个宽带衰减脉冲，ffmpeg 现造 WAV（8 kHz 单声道）。 */
+export function makeClickTrack(dir, seconds = 30) {
+  fs.mkdirSync(dir, { recursive: true });
+  const sr = 8000;
+  const n = sr * seconds;
+  const pcm = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    let v = 0.15 * Math.sin(2 * Math.PI * 440 * t);
+    const sinceClickMs = (t * 1000) % 500;
+    if (t >= 0.5 && sinceClickMs < 25 / sr * 1000) {
+      const j = Math.round(sinceClickMs / 1000 * sr);
+      v += 0.9 * Math.exp(-j / 8);
+    }
+    pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(v * 32767))), i * 2);
+  }
+  const raw = path.join(dir, 'click.pcm');
+  const wav = path.join(dir, 'click.wav');
+  fs.writeFileSync(raw, pcm);
+  execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 's16le', '-ar', String(sr), '-ac', '1', '-i', raw, wav], { stdio: 'pipe' });
+  return wav;
+}
+
+// CLI 入口只在直接运行时生效；被 import 时只导出函数。
+if (import.meta.url !== pathToFileURL(process.argv[1] || '').href) {
+  // imported as a library - do nothing
+} else {
 const dir = process.argv[2] ? path.resolve(process.argv[2]) : path.join(testsRoot, 'out', 'media');
 fs.mkdirSync(dir, { recursive: true });
 if (!fs.existsSync(ffmpeg)) {
@@ -31,3 +62,4 @@ for (const [name, args] of jobs) {
   }
 }
 console.log('dir: ' + dir);
+}

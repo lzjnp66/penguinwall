@@ -22,6 +22,7 @@ import { createLyricApi } from './lyric-api.mjs';
 import { createSearch } from './search.mjs';
 import { createLlm } from './llm.mjs';
 import { createPlaylists } from './playlists.mjs';
+import { createAudio, audioSettings } from './audio.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -40,13 +41,25 @@ const store = openStore(dbFile);
 // resolver asks again over DNS-over-HTTPS instead of believing 0.0.0.0.
 const resolver = createResolver({ doh: args.doh, log });
 const proxy = createProxy({ log, lookup: resolver.lookup });
+// ffmpeg gets the loopback proxy URL: it never sees a hostname we had to fix.
+const loopback = () => (server.address() ? 'http://127.0.0.1:' + server.address().port
+  + '/proxy?token=' + encodeURIComponent(token) + '&' : null);
 const fallback = createFallback({
   // 内核给的是 <exe>\data\cache\audio：程序自己目录，不再往 %LOCALAPPDATA% 写。
   cacheDir: args.cache || path.join(defaultFolder(), 'cache', 'audio'),
   ffmpeg: args.ffmpeg || findFfmpeg(),
-  // ffmpeg gets the loopback proxy URL: it never sees a hostname we had to fix.
-  loopback: () => (server.address() ? 'http://127.0.0.1:' + server.address().port
-    + '/proxy?token=' + encodeURIComponent(token) + '&' : null),
+  loopback,
+  log,
+});
+// M22 C1 · 音频分析：ini audio_reactive / --no-audio 关掉时不分析、不建表；没 ffmpeg 只降级不报错。
+const audioPrefs = audioSettings({ args, dbFile });
+const audio = createAudio({
+  store,
+  ffmpeg: args.ffmpeg || findFfmpeg(),
+  enabled: audioPrefs.enabled,
+  disableReason: audioPrefs.reason,
+  analyseLimitSec: audioPrefs.limitSec,
+  loopback,
   log,
 });
 const lx = createLx({
@@ -61,7 +74,7 @@ const search = createSearch({ lookup: resolver.lookup, log });
 const llm = createLlm({ log });
 // 歌单：链接解析 / .lxmc 导入 / 我的喜欢。存进同一个 sqlite。
 const playlists = createPlaylists({ store, lookup: resolver.lookup, log });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, search, llm, playlists });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, search, llm, playlists, audio });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }
@@ -96,6 +109,7 @@ function writeConnection(payload) {
 function shutdown(signal) {
   console.log(signal + ', shutting down');
   try { lx.stop(); } catch { /* scripts already gone */ }
+  try { audio.close(); } catch { /* no job running */ }
   try { server.close(); } catch { /* not listening */ }
   try { if (fs.existsSync(connectionFile)) fs.unlinkSync(connectionFile); } catch { /* fine */ }
   store.close();

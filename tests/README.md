@@ -15,6 +15,7 @@ node tests\m31\run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 
 node tests\m33\run.mjs          :: m33 Bug1：模型下拉选中后仍列全部（假接口 6 模型 + GUI 面板驱动，约 1 分钟，不烧 token）
 node tests\m25\run.mjs          :: M25 C1+C2：内核下发频率 + 面板手感（已交付，最终 ALL PASS 57/57、F CPU 增量 1 SKIP；clock_hz 白名单/回落 warn、music_tick_ms clamp、10s musicTick≈40、clockHz/clocks 协议字段、老渲染器兼容；A4 插值误差 p95<50ms、A5 rAF 回调 JS p95<2ms、D1-D4 交互不回跳、E 默认档 vs 回滚档截图〔保守对照：插值仍开〕；约 6 分钟，要网络+音源脚本）
 node tests\m25\run.mjs --dry    :: m25 静态自检（不动用户目录、不起程序）
+node tests\m22\run.mjs          :: M22 C1：边车音频分析+缓存（真边车+沙箱库+本地合成点击轨，不起 GUI、不打网络音源，约 30 秒）
 node tests\m33\vault-fault.mjs  :: m33 Bug2：vault 写失败时迁移不删 ini 密钥（沙箱+假密钥+只读注入，约 1.5 分钟，可重复跑）
 node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须保全 llm.json 档案（沙箱+假密钥，约 1 分钟）
 node tests\m16b\run.mjs         :: 再跑某一套验收（自包含的那套，随时可跑）
@@ -40,6 +41,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `m31` | Magpie 原生适配（预设空 key 双路通、占位符 3425、超时默认 300/钳 600、超时不重试且文案人话） | 部署就绪；**GUI 三跑要网络 + 部署 `lx\` 音源脚本**（`--music-lx wy:347230` 取词，与 m16b 同路）；真网关 smoke 要本机 Magpie 网关在 3425（缺则如实 SKIP）；LLM 是 127.0.0.1 假接口，不用真密钥；约 7 分钟（含 300 秒真超时等待，不烧 token）；**真生成不跑** | 否（GUI 要网络取词） |
 | `m33` | 两个 bug 修复验收：`run.mjs` 模型下拉选中后仍列全部（Bug1，H23）；`vault-fault.mjs` 密钥库写失败时迁移不删 ini 密钥（Bug2，§4.5 第 9 条） | 部署就绪即可。`run.mjs`：假接口造 6 个模型 + GUI 面板驱动，**不需要网络/音源、不跑真生成、零 token**，约 1 分钟；`vault-fault.mjs`：沙箱部署（系统临时目录，H1）+ 一眼假的测试密钥 + 只读 `llm-keys.dat` 注入写失败，**绝不碰用户真密钥**（真部署只 stat/哈希核对），要 powershell（DPAPI 解沙箱假密钥库），约 1.5 分钟，可重复跑 | **是** |
 | `m25` | M25 下发频率 + 播放条（**✅ 已交付，最终 ALL PASS 57/57、1 SKIP**，C1 `8a7d959` + C2 `b84fcfb`，日志 `m25/out/acceptance-run-c2.log`）：`clock_hz` 白名单 25/30/50/60 默认 30、非法回落 warn；`music_tick_ms` 默认 250 clamp 100..1000；A3 10s `musicTick`=40/10040ms；`penguin-clock`/`musicTick` 带 `clockHz`、ack 可选 `clocks` 透传（只加不改，老渲染器实测无报错）；30/60Hz 各跑一次（桌面 clocks 斜率 28.4/58.7Hz）+ 回滚档 25/1000（ticks=10、clocks 22.7Hz）。**C2 判据已真跑**：A4 面板侧插值误差 err95=16.4ms/errMax=17.8ms（p95<50ms，§8.5）、A5 rAF 回调内 JS 耗时 paint95=0.1ms/paintMax=0.5ms（p95<2ms，§8.6）、D1-D4 交互不回跳全零（§5.4，单独 D 跑开 INTERACT 门）、E 默认档 vs 回滚档四张截图 E1–E4 全 PASS（§8.7 **保守对照：回滚档只降基准更新频率、插值仍开，真实差异被低估而非高估**，不加 debug 键，视觉对比留人工）；**F CPU 增量无可靠自动化口径，如实 SKIP(未验证)** | 部署就绪；**使用者自备音源脚本 + 网络**（`--music-lx wy:347230` 真放歌取词）；约 6 分钟；档位全走 shieldIni 临时 ini（无 CLI 覆盖，§8.8） | 否（要音源脚本+网络） |
+| `m22` | M22 C1 边车音频分析+缓存（`core/audio.mjs` + `audio_analysis` 表 + 两个路由，契约 `docs/M25-plan.md` §4.4）：POST analyse→analyzing→轮询 GET analysis 到 ready（frames/fps/bands/version/data 形状）、缓存复用、**fps 作废重析**（30→25 与 force）、schema 含 `fps integer not null`+sha256/mtime 指纹列、无 ffmpeg 只记 `audio: no ffmpeg, beat layer only` 不崩、`audio_reactive=0`/`--no-audio` 不分析**连表都不建**、用户数据零触碰 | 部署就绪（**先 build.cmd**，边车靠 build 拷到部署目录）+ **ffmpeg**（`PENGUIN_FFMPEG`）。node 直跑部署副本 `core/index.mjs`，`--db/--cache/--lx-folder/--ini` 全指沙箱（套件 `out/sandbox/`），音轨 `makeClickTrack` 现造（30s 440Hz+每 0.5s 脉冲，v1 §5.8）；**不需要网络/GUI/音源脚本**，用户实例在跑也不冲突（不碰用户库） | **是** |
 | `m16b` | AI 服务商/模型/DPAPI 密钥迁移 | 部署就绪即可。假接口只打 127.0.0.1，断言不依赖音乐/网络/音源脚本；`LEGACY_KEY`/`PANEL_KEY` 是测试自造假密钥（fixture，可入库） | **是** |
 | `m18` | 动画库页（导入/绑定/默认/改名/整理） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**（真放 `wy:347230` / `wy:186016`） | 否 |
 | `m19` | AI 生成按歌命名/去重/重新生成 | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |
@@ -87,7 +89,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `restore-llm-key.mjs` | 用户密钥库被测试覆盖时，走程序自己的 M16 迁移路径还原（`PENGUIN_LLM_BAK` 优先/否则最旧带 `llm_key` 的备份；全程不打印密钥）。**H22 起档案保全**：迁移前快照 `llm.json`、迁移后合并回 profiles/active（快照优先），迁移失败把快照原样放回 |
 | `restore-llm-key.selftest.mjs` | H22 回归自测（见下节）：沙箱部署 + 假密钥复现整条还原流程，断言双档案都在、active 不变、密钥库正确还原 |
 | `lx-source.mjs` | `findLxSource()` 音源脚本自备检测（见上） |
-| `make-media.mjs` | 通用音视频 fixture 现造器 |
+| `make-media.mjs` | 通用音视频 fixture 现造器；M22 追加 `makeClickTrack(dir)`（30s 440Hz+每 0.5s 衰减脉冲的合成点击轨，PCM 在 JS 算、ffmpeg 包 WAV，被 m22 套件 import，CLI 行为不变） |
 
 ## H22 回归：restore-llm-key 档案保全（怎么跑）
 
@@ -148,6 +150,18 @@ node tests\lib\restore-llm-key.selftest.mjs
 | m16b（回归，两轮均真跑） | **ALL PASS 43/43** | `tests/m25/out/regression-m16b.log` |
 | m28（回归，两轮均真跑） | **ALL PASS 42/42** | `tests/m25/out/regression-m28.log` |
 | m33 Bug1（回归，两轮均真跑） | **ALL PASS 27/27** | C1/C2 轮真跑（`tests/m33/run.mjs`） |
+
+**M22 C1 轮（2026-11-21，边车分析与缓存；内核 C# / 渲染器留 C2/C3）：**
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| m22（边车真跑） | **ALL PASS 39/39**：A 组 POST→analyzing→ready（fps=30 bands=8 version=1 frames=900 data=9000B，beats=59 bpm=120 全落 0.5s 网格）；B 组缓存命中直接 ready、**fps 30→25 作废重析**（日志 `audio: cache fps 30 != clock 25, re-analysing`，重析后 fps=25 frames=750）、force 重析、schema 含 `fps integer not null`+`file_sha256`/`file_mtime`；C 组无 ffmpeg 只记 `audio: no ffmpeg, beat layer only`、POST 回 HTTP 200 `{ok:false,error:"ffmpeg 不在"}` 不崩；D 组 `audio_reactive=0`/`--no-audio` 不分析**连表都不建**；E 组 `llm-keys.dat` 284→284、用户 `llm.json`/ini 哈希不变、用户 `core.db` 既有表逐条不变且无 `audio_analysis`、lx/lyric/ini.bak 原位、无残留进程 | `tests/m22/out/acceptance-run-m22-c1.log` |
+| audio 单测（新增 `core/test/audio.test.mjs`） | **9/9**（峰值帧 0.5s±1 帧、8 段范围/归一化/静音、缓存复用+force、fps 作废、mtime 指纹作废、ffmpeg 缺失可读报错、开关不建表、audioSettings、fps 白名单+未知时长降级） | 本轮真跑 |
+| core 单测（回归） | **48/48**（`node --test core/test/*.test.mjs`，39 旧 + 9 新，fail 0） | `tests/m22/out/regression-core-unit.log` |
+| m16b（回归） | **ALL PASS 43/43**（本轮真跑） | `tests/m22/out/regression-m16b.log` |
+| m28（回归） | **ALL PASS 42/42**（本轮真跑，含自备大视频第 8 例） | `tests/m22/out/regression-m28.log` |
+| m33 Bug1（回归） | **ALL PASS 27/27**（本轮真跑） | `tests/m22/out/regression-m33.log` |
+| m25（回归） | **ALL PASS 57/57，1 SKIP**（本轮真跑，F CPU 增量仍无可靠自动化口径如实 SKIP；真程序真放歌，新边车随内核启动、`audio_analysis` 表按 C1 设计在用户库 `CREATE TABLE IF NOT EXISTS` 建出且 0 行——内核 C2 未落地前无人调用分析路由；既有 8 张表逐条不变、lyric 14 行原样；`llm-keys.dat` 284→284、`llm.json`/ini 逐字节还原） | `tests/m22/out/regression-m25.log` |
 
 **未真跑清单（前置不具备或本轮未安排，不写已验证）：**
 
