@@ -63,6 +63,13 @@ namespace PenguinWall
             set { _clockHz = value; }
         }
 
+        /// <summary>
+        /// M22: the engine's single audio analysis cache, assigned next to ClockHz. Lyric-aware
+        /// pages (and pages that called penguin.enableAudio()) get the optional clock fields
+        /// from it; every other source ignores it.
+        /// </summary>
+        public Audio Audio;
+
         /// <summary>The lyric document to draw. Sources without a lyric layer ignore it.</summary>
         public virtual void SetLyric(Dictionary<string, object> doc)
         {
@@ -467,8 +474,10 @@ namespace PenguinWall
         /// then is a media error in the page worth reporting to the engine.</summary>
         public bool MediaPage;
 
-        // Clock channel - only alive when this page carries a lyric layer.
+        // Clock channel - alive when this page carries a lyric layer OR subscribed to audio
+        // (M22, v1 §5.5: the gate is "lyrics on OR page subscribed", the two are independent).
         private bool _lyricReady;
+        private bool _audioSubscribed;
         private bool _sentDoc;
         private double _positionMs;
         private bool _playing;
@@ -491,6 +500,7 @@ namespace PenguinWall
             _extraScript = extraScript;
             _lyrics = lyrics;
             _clockNow = clockNow;
+            _audioSubscribed = lyrics;   // M22: a lyric renderer is subscribed by default (v1 §5.5)
 
             _view = new WebView2();
             _view.Width = width;
@@ -583,12 +593,18 @@ namespace PenguinWall
             }
             _pageReady = true;
             SendProps();
-            if (!_lyrics) return;
-            _lyricReady = true;
-            SendDoc();
-            PostClock();
-            Log.Write("lyric: page ready " + _uri
-                      + (_extraScript == null ? " (renderer from the page)" : " (renderer injected)"));
+            if (_lyrics)
+            {
+                _lyricReady = true;
+                SendDoc();
+                PostClock();
+                Log.Write("lyric: page ready " + _uri
+                          + (_extraScript == null ? " (renderer from the page)" : " (renderer injected)"));
+                return;
+            }
+            // M22: a plain web page that already subscribed gets its first clock sample too -
+            // but only through the same gate (--no-audio means not one clock, as before M22).
+            if (_audioSubscribed && Audio != null && Audio.WantsClock) PostClock();
         }
 
         // ---------------------------------------------------------------- properties
@@ -627,8 +643,13 @@ namespace PenguinWall
             _positionMs = positionMs;
             _playing = playing;
             _durationMs = durationMs;
-            if (!_lyrics || !_lyricReady) return;
-            if (!_sentDoc) SendDoc();
+            // M22 (v1 §5.5): the gate was "lyrics on and ready"; now it is "lyrics on OR the
+            // page subscribed to audio". --no-audio (Audio.WantsClock false) restores the
+            // old gate exactly. No lyrics and no subscription: not one clock message, as before.
+            bool lyricLive = _lyrics && _lyricReady;
+            bool audioLive = _audioSubscribed && _pageReady && Audio != null && Audio.WantsClock;
+            if (!lyricLive && !audioLive) return;
+            if (lyricLive && !_sentDoc) SendDoc();
             PostClock();
         }
 
@@ -640,6 +661,9 @@ namespace PenguinWall
             message["playing"] = _playing;
             message["durationMs"] = Math.Round(_durationMs, 1);
             message["clockHz"] = ClockHz;   // M25: the page never guesses the rate (additive, old renderers ignore it)
+            // M22: optional audio fields, only for subscribers (additive, old renderers ignore
+            // them; the contract stays penguin.lyric/1). Same cached frames as the panel tick.
+            if (_audioSubscribed && Audio != null) Audio.AddFields(message, _positionMs);
             Post(message);
         }
 
@@ -813,6 +837,19 @@ namespace PenguinWall
             if (text.IndexOf("penguin-props-ack", StringComparison.Ordinal) >= 0)
             {
                 Log.Write("props: page applied " + Shorten(text) + " for " + _uri);
+                return;
+            }
+            if (text.IndexOf("penguin-audio", StringComparison.Ordinal) >= 0)
+            {
+                // M22: window.penguin.enableAudio() - the page wants the clock's audio fields.
+                if (!_audioSubscribed)
+                {
+                    _audioSubscribed = true;
+                    Log.Write("audio: page subscribed " + _uri);
+                    // First sample only through the gate: --no-audio keeps the pre-M22
+                    // "lyrics only" behaviour even for a page that asks to subscribe.
+                    if (_pageReady && Audio != null && Audio.WantsClock) PostClock();
+                }
                 return;
             }
             if (text.IndexOf("penguin-overlay", StringComparison.Ordinal) < 0) return;
@@ -1045,12 +1082,40 @@ namespace PenguinWall
     } catch (e) { }
   }
 
+  // ---------------------------------------------------------------- audio (M22)
+  // window.penguin.enableAudio() subscribes this page to the clock's audio fields (the
+  // lyric renderer is subscribed by default, a plain wallpaper page asks for it here).
+  // window.penguin.audio holds the latest frame; 'penguin:audio' fires on each one.
+  // No subscription -> the kernel sends no clock at all to a page without lyrics.
+  var audioOn = false;
+  penguin.audio = null;
+  penguin.enableAudio = function () {
+    if (audioOn) return;
+    audioOn = true;
+    try {
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.postMessage(JSON.stringify({ type: 'penguin-audio', subscribe: true }));
+      }
+    } catch (e) { }
+  };
+
+  function audioIn(m) {
+    if (!audioOn) return;
+    if (m.audioIndex === undefined && m.audioPending === undefined) return;
+    var frame = { positionMs: m.positionMs, playing: m.playing, clockHz: m.clockHz,
+                  bands: m.bands || null, energy: m.energy, beat: m.beat,
+                  audioIndex: m.audioIndex, audioPending: !!m.audioPending };
+    penguin.audio = frame;
+    try { window.dispatchEvent(new CustomEvent('penguin:audio', { detail: frame })); } catch (e) { }
+  }
+
   var BUTTONS = [{ mask: 1, button: 0 }, { mask: 2, button: 2 }, { mask: 4, button: 1 }];
 
   function handle(m) {
     if (!m) return;
     if (m.type === 'penguin-props') { propsIn(m); propsAck(); return; }
     if (m.type === 'penguin-prop') { setProp(m.key, m.value); propsAck(); return; }
+    if (m.type === 'penguin-clock') { audioIn(m); return; }
     if (m.type !== 'penguin-mouse') return;
     var x = m.x, y = m.y, b = m.buttons || 0;
     if (x !== lastX || y !== lastY) step('move', x, y, b, 0);

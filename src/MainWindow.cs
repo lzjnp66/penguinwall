@@ -1433,6 +1433,8 @@ namespace PenguinWall
             {
                 Log.Write("music: panel play file " + id);
                 _engine.Music.Open(id, true);
+                // M22: analyse the local file too (the sidecar fingerprints sha256+mtime).
+                _engine.Audio.Request(SongKey.TrackKey(track), id, Num(track, "durationMs"));
                 SendMusicState();
                 return;
             }
@@ -1462,6 +1464,8 @@ namespace PenguinWall
                     }
                     Log.Write("music: lx " + source + ":" + id + " -> " + url);
                     _engine.Music.Open(url, true);
+                    // M22: the sidecar analyses the original remote url through its own proxy.
+                    _engine.Audio.Request(SongKey.TrackKey(source, id), url, Num(track, "durationMs"));
                     SendMusicState();
 
                     // The desktop's lyric layer follows whatever the panel plays.
@@ -1745,6 +1749,9 @@ namespace PenguinWall
             tick["durationMs"] = music.DurationMs;
             tick["playing"] = music.Playing;
             tick["clockHz"] = _engine.ClockHz;   // M25: diagnostics only; the panel never derives its rate from it
+            // M22 (§2.4 同源): the panel reads the SAME cached frames through the SAME
+            // FrameAt as the desktop layers - one analysis, one audioIndex rule everywhere.
+            _engine.Audio.AddFields(tick, music.PositionMs);
             Send(tick);
         }
 

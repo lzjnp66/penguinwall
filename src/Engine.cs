@@ -88,6 +88,10 @@ namespace PenguinWall
             Music.Tick += OnMusicTick;
             Music.SetClockHz(ClockHz);
             Log.Write("music: clock_hz=" + ClockHz);
+
+            // M22: one analysis cache for the whole app - the desktop layers, the topmost
+            // overlay and the panel tick all read frames through this single instance.
+            Audio = new Audio(dispatcher, config, options, delegate { return ClockHz; });
         }
 
         /// <summary>
@@ -103,6 +107,8 @@ namespace PenguinWall
 
         private void OnMusicTick(double positionMs, bool playing, double durationMs)
         {
+            // M22: a --music request made before the file opened learns its duration here.
+            Audio.NoteDuration(durationMs);
             foreach (Surface surface in _surfaces) surface.SetClock(positionMs, playing, durationMs);
             // The overlay follows the SAME clock - no second timer, no extra /v1/lyric ask.
             if (_overlay != null) _overlay.SetClock(positionMs, playing, durationMs);
@@ -115,6 +121,8 @@ namespace PenguinWall
         public Settings Config { get; private set; }
         public Options Options { get; private set; }
         public MusicEngine Music { get; private set; }
+        /// <summary>M22: the audio analysis cache the clock fields come from (src/Audio.cs).</summary>
+        public Audio Audio { get; private set; }
         /// <summary>The Node sidecar (sources, proxy, lyrics), null when it is switched off.</summary>
         public CoreSidecar Core { get; private set; }
         public List<WallpaperItem> Items { get; private set; }
@@ -226,6 +234,7 @@ namespace PenguinWall
                 Log.Write("lyric: overlay restored");
                 _overlay = new LyricOverlay();
                 _overlay.SetClockHz(ClockHz);
+                _overlay.SetAudio(Audio);
                 if (_lyricDoc != null) _overlay.SetDoc(_lyricDoc);
                 RefreshOverlay();
                 SyncLyricDocToSurfaces();
@@ -242,6 +251,9 @@ namespace PenguinWall
             {
                 if (Options.MusicVolume >= 0) Music.SetVolume(Options.MusicVolume);
                 Music.Open(Options.Music, true);
+                // M22: analyse what is playing. Duration 0 = the player has not opened the
+                // file yet; the first clock ticks feed it in via Audio.NoteDuration.
+                Audio.Request(SongKey.TrackKey("file", Options.Music), Options.Music, 0);
             }
 
             // The sidecar owns everything that can hang or be replaced: sources, the stream proxy,
@@ -254,8 +266,10 @@ namespace PenguinWall
                 // hosts that want them, ffmpeg for containers Media Foundation cannot open.
                 Music.ProxyUrl = delegate(string url) { return core.ProxyUrl(url); };
                 Music.FallbackUrl = delegate(string url) { return core.FallbackUrl(url); };
+                Core.NoAudio = Options.NoAudio;   // M22: both halves see the same hard off
                 Core.Start();
             }
+            Audio.Attach(Core);
 
             // --music-lx: the address itself comes from an LX script, so it can only be asked once
             // the sidecar is up. The answer arrives on a sidecar thread and is played on ours.
@@ -282,6 +296,9 @@ namespace PenguinWall
                                 }
                                 Log.Write("music: lx " + spec + " -> " + url);
                                 Music.Open(url, true);
+                                // M22: the sidecar analyses the ORIGINAL remote url (it rides
+                                // its own loopback proxy); duration comes from the player.
+                                Audio.Request(SongKey.TrackKey(Options.LxSource, Options.LxId), url, 0);
                             });
                         });
 
@@ -481,6 +498,7 @@ namespace PenguinWall
                 WallpaperSource source = BuildSource(surface, item);
                 if (source != null) source.Failed = OnSourceFailed;
                 if (source != null) source.ClockHz = ClockHz;   // M25: penguin-clock carries it
+                if (source != null) source.Audio = Audio;       // M22: the same cached frames for every screen
                 surface.Load(source);
             }
             // A page that was just created has no document yet: hand it what we already have
@@ -509,6 +527,7 @@ namespace PenguinWall
                 Log.Write("lyric: overlay on");
                 _overlay = new LyricOverlay();
                 _overlay.SetClockHz(ClockHz);
+                _overlay.SetAudio(Audio);
                 // A song may already be playing: seed the document so NavigationCompleted
                 // has something to hand the fresh page (the next ApplyLyricDoc would only
                 // come with the next song).
@@ -987,6 +1006,7 @@ namespace PenguinWall
             Music.SetClockHz(hz);
             foreach (Surface surface in _surfaces) surface.SetClockHz(hz);
             if (_overlay != null) _overlay.SetClockHz(hz);
+            Audio.SetClockHz(hz);   // M22: re-request at the new fps; old frames serve at their own fps meanwhile
             Log.Write("music: clock_hz=" + hz);
             Changed();
         }
@@ -1300,6 +1320,7 @@ namespace PenguinWall
             _housekeeping.Stop();
             _cursor.Stop();
             _thumbs.Stop();
+            if (Audio != null) Audio.Dispose();
             if (Core != null) Core.Dispose();
             if (Music != null) Music.Dispose();
             if (_overlay != null)

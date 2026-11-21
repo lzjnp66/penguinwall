@@ -74,6 +74,14 @@ function userDbSchema() {
   } finally { db.close(); }
 }
 const userSchemaBefore = userDbSchema();
+const userAudioRowsBefore = (() => {
+  if (!fs.existsSync(userDb)) return 0;
+  const db = new DatabaseSync(userDb, { readOnly: true });
+  try {
+    const t = db.prepare("select name from sqlite_master where type='table' and name='audio_analysis'").all();
+    return t.length ? Number(db.prepare('select count(*) c from audio_analysis').get().c) : 0;
+  } finally { db.close(); }
+})();
 console.log('scene: llm-keys.dat=' + keysBefore + 'B (只 stat), llm.json/ini 已哈希, 用户 core.db schema 已快照');
 
 // ---------------------------------------------------------------- 沙箱与边车启动器
@@ -280,8 +288,20 @@ check(sha(llmJsonPath) === jsonHashBefore, 'E2 用户 llm.json 逐字节原样�
 check(sha(iniPath) === iniHashBefore, 'E3 用户 ini 逐字节原样（无 audio_reactive/clock_hz 等测试值写入）');
 const userSchemaAfter = userDbSchema();
 check(userSchemaBefore === userSchemaAfter, 'E4 用户 core.db 既有表逐条不变（只读快照对比）');
-check(userSchemaAfter === null || !userSchemaAfter.includes('audio_analysis'),
-  'E5 用户 core.db 未被建 audio_analysis（C1 全部在沙箱库验证）');
+// audio_analysis 由程序自己写：表可以在（C1 交付轮 m25 回归建出空表；C2 落地后真放歌
+// 会写入合法缓存行，如 wy:347230）——测试数据绝不行：判据核「本套件前后行数不变」。
+function userAudioRowCount() {
+  if (!fs.existsSync(userDb)) return 0;
+  const db = new DatabaseSync(userDb, { readOnly: true });
+  try {
+    const t = db.prepare("select name from sqlite_master where type='table' and name='audio_analysis'").all();
+    return t.length ? Number(db.prepare('select count(*) c from audio_analysis').get().c) : 0;
+  } finally { db.close(); }
+}
+const userAudioRows = userAudioRowCount();
+check(userAudioRows === userAudioRowsBefore,
+  'E5 用户 core.db 分析行数前后不变（C1 全在沙箱库，不往用户库写一行）',
+  userAudioRowsBefore + '→' + userAudioRows);
 check(JSON.stringify(inventory(lxRoot)) === JSON.stringify(lxBefore)
   && JSON.stringify(inventory(lyricRoot)) === JSON.stringify(lyricBefore),
   'E6 lx\\ / lyric\\ 原位原样');

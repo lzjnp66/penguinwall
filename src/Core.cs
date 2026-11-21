@@ -55,6 +55,10 @@ namespace PenguinWall
         private DateTime _spawnedAt = DateTime.MinValue;
         private DateTime _healthyAt = DateTime.MinValue;
 
+        /// <summary>M22: the kernel's --no-audio, passed straight through to the sidecar so
+        /// both halves agree (the sidecar also reads ini audio_reactive itself). Set before Start().</summary>
+        public bool NoAudio;
+
         public CoreSidecar(Settings config)
         {
             _config = config;
@@ -806,7 +810,8 @@ namespace PenguinWall
                              + " --cache " + Quote(AudioCacheFolder)
                              + " --lx-folder " + Quote(LxFolder)
                              + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg))
-                             + (_doh == null ? "" : " --doh " + Quote(_doh));
+                             + (_doh == null ? "" : " --doh " + Quote(_doh))
+                             + (NoAudio ? " --no-audio" : "");
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardInput = true;   // kept open: EOF is how node learns we died

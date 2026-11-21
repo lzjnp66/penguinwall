@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>m22 probe page</title>
+<!-- M22 C2 网页壁纸探针（run-c2.mjs 拷进 out/wall/ 当壁纸条目，--file 指它）。
+     页面自己调 window.penguin.enableAudio() 订阅（v1 §5.5：歌词关着也能收时钟），
+     数 penguin-clock 与音频字段，每 1.5s 经既有 penguin-props-ack 通道回报——
+     内核 OnWebMessage 把它记成 `props: page applied …"m22":"clocks=… …"`（Shorten 240
+     字符内装得下），run-c2.mjs 读日志最后一条 m22 回报作判据。不新增产品协议。 -->
+<body style="margin:0;background:#0e1420;color:#9ab;font:14px sans-serif">
+<p style="padding:16px">m22 audio probe page</p>
+<script>
+(function () {
+  var clocks = 0, pend = 0, aiSeen = 0, bad = 0, sub = false;
+  var ai = null, e = null, hz = 0, pos = 0;
+  function subscribe() {
+    try {
+      if (window.penguin && window.penguin.enableAudio) { window.penguin.enableAudio(); sub = true; }
+    } catch (err) { }
+  }
+  subscribe();
+  setInterval(subscribe, 500);   // 桥可能比页面脚本晚到，幂等重试
+  if (window.chrome && window.chrome.webview && window.chrome.webview.addEventListener) {
+    window.chrome.webview.addEventListener('message', function (ev) {
+      var m = ev.data;
+      if (!m || m.type !== 'penguin-clock') return;
+      clocks++; hz = +m.clockHz || 0; pos = +m.positionMs || 0;
+      if (m.audioPending) pend++;
+      if (typeof m.audioIndex === 'number') {
+        aiSeen++; ai = m.audioIndex; e = m.energy;
+        if (Math.abs(m.audioIndex - Math.floor(pos / 1000 * hz)) > 1) bad++;
+      }
+    });
+  }
+  setInterval(function () {
+    try {
+      window.chrome.webview.postMessage(JSON.stringify({
+        type: 'penguin-props-ack',
+        values: {
+          m22: 'clocks=' + clocks + ' pend=' + pend + ' aiSeen=' + aiSeen + ' bad=' + bad
+            + ' ai=' + ai + ' e=' + e + ' hz=' + hz + ' pos=' + Math.round(pos) + ' sub=' + (sub ? 1 : 0)
+        }
+      }));
+    } catch (err) { }
+  }, 1500);
+})();
+</script>
+</body>

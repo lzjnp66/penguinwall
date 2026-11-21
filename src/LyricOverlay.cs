@@ -85,6 +85,12 @@ namespace PenguinWall
             foreach (LyricOverlayWindow window in _windows) window.SetClockHz(hz);
         }
 
+        /// <summary>M22: the same analysis cache the desktop layers read - one row, one index rule.</summary>
+        public void SetAudio(Audio audio)
+        {
+            foreach (LyricOverlayWindow window in _windows) window.SetAudio(audio);
+        }
+
         /// <summary>Hide()/Show(), never opacity: a hidden overlay must not keep painting.</summary>
         public void SetVisible(bool visible, string why)
         {
@@ -121,6 +127,7 @@ namespace PenguinWall
         private bool _playing;
         private double _durationMs;
         private int _clockHz = 30;      // M25: nominal rate, handed over by the engine
+        private Audio _audio;           // M22: the engine's analysis cache (null until SetAudio)
 
         public LyricOverlayWindow(WF.Screen screen)
         {
@@ -280,6 +287,11 @@ namespace PenguinWall
             _clockHz = hz;
         }
 
+        public void SetAudio(Audio audio)
+        {
+            _audio = audio;
+        }
+
         public void SetShown(bool shown)
         {
             if (_shown == shown) return;
@@ -312,6 +324,9 @@ namespace PenguinWall
             message["playing"] = _playing;
             message["durationMs"] = Math.Round(_durationMs, 1);
             message["clockHz"] = _clockHz;   // M25: same shape as WebWallpaper.PostClock
+            // M22: the overlay hosts a lyric renderer - subscribed by default, same fields
+            // (and the same cached frames) as the desktop layer and the panel tick.
+            if (_audio != null) _audio.AddFields(message, _positionMs);
             Post(message);
         }
 

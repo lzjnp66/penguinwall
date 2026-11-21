@@ -14,6 +14,10 @@ namespace PenguinWall
         public bool NoWallpaperEngineLibrary;
         /// <summary>Do not start the Node sidecar (music sources, proxy, lyrics).</summary>
         public bool NoCore;
+        /// <summary>M22: hard off for the audio-reactive clock - no analysis request, no audio
+        /// fields, beat layer off too (v1 §5.8). Passed through to the sidecar as --no-audio.
+        /// Unlike ini audio_reactive=0 (which keeps the word-timing beat layer).</summary>
+        public bool NoAudio;
         /// <summary>Leave the media keys to Windows (no global RegisterHotKey grab).</summary>
         public bool NoMediaKeys;
         public string File;
@@ -96,6 +100,7 @@ namespace PenguinWall
                     if (eq > 0) o.Props[pair.Substring(0, eq).Trim()] = pair.Substring(eq + 1).Trim();
                 }
                 else if (a == "--no-core") o.NoCore = true;
+                else if (a == "--no-audio") o.NoAudio = true;
                 else if (a == "--no-media-keys") o.NoMediaKeys = true;
                 else if (a == "--no-lyric-library") o.NoLyricLibrary = true;
                 else if (a == "--library-selftest" && i + 2 < args.Length)
