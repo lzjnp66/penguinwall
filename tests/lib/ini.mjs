@@ -2,6 +2,7 @@
 // 上一轮就吃过这个亏——面板把 media_keys=0 写了进去，下一轮启动就默认不抢键了。
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { iniPath as INI, dataDir as DATA } from './env.mjs';
 
 export function shieldIni() {
@@ -75,7 +76,17 @@ export function shieldLlm() {
         for (let attempt = 1; attempt <= 6 && !ok; attempt++) {
           try {
             if (saved[name] === null) fs.rmSync(file, { force: true });
-            else fs.writeFileSync(file, saved[name]);
+            else {
+              // M24 发现的 Windows 坑：SecretVault 给密钥库加 Hidden 属性，而 Win32 的
+              // TRUNCATE_EXISTING 对隐藏文件回 ERROR_ACCESS_DENIED——fs.writeFileSync 的
+              // 'w' 旗标正中这一条（EPERM 重试到天荒地老也没用）。先删再写（新建不受限），
+              // 写回后把 Hidden 属性还回去（原件就是程序建的隐藏文件）。
+              if (fs.existsSync(file)) fs.rmSync(file, { force: true });
+              fs.writeFileSync(file, saved[name]);
+              if (name === 'llm-keys.dat') {
+                try { execFileSync('attrib', ['+H', file], { stdio: 'ignore' }); } catch (e) { /* 属性是 cosmetics，字节才是命 */ }
+              }
+            }
             ok = saved[name] === null
               ? !fs.existsSync(file)
               : fs.existsSync(file) && fs.readFileSync(file).equals(saved[name]);

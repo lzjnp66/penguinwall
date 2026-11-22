@@ -2,13 +2,21 @@
  *
  * 一件事：把「这首歌的歌词文档 + 现在这份渲染器 + 用户的一句话要求」发给一个
  * OpenAI 兼容的 /chat/completions 接口，把回来的 JavaScript 去掉代码围栏、做一次
- * 语法检查，交回给内核保存并换上。没有流式，没有多轮，不存历史。
+ * 语法检查，交回给内核保存并换上。没有流式，不存历史。
+ *
+ * M24：提示词外置到 assets/prompts/lyric-animation.md（带 version: 头，按 mtime 重读），
+ * 读不到回内置 v1（老行为不变），日志 `llm: prompt <version|builtin>`；ini llm_prompt=
+ * animation-v1 是回滚开关。频率（{{clockHz}}）与音频摘要由内核/分析缓存注入真值，
+ * 不再硬编码 25 Hz（M25 起的债务，本轮还）。语法错或契约缺 ≥2 个标记时自动重试一次：
+ * 同一提示词 + 一句「上次的问题：…」，第二次还不行才失败（最多一次，避免烧 token）。
  *
  * 走边车的原因和搜索一样：页面在 file:// 上，直连模型接口要过 CORS 和 key 落在页面里
  * 两道坎；node 这边 fetch 一下最干净，key 也只在内核 -> 边车的回环请求里出现一次。
  */
 
 import vm from 'node:vm';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 /** 回一个整份渲染器的上限：再长多半是模型在复读，存下来也跑不动。 */
 const MAX_SCRIPT_CHARS = 400000;
@@ -34,6 +42,98 @@ const SYSTEM = `你是「企鹅壁纸」的歌词动画渲染器作者。用户�
 10. 需要 CSS 就自己在脚本里插 <style>，不要依赖外部文件。
 
 画质要求：满屏、清晰、有节奏感；逐字（用 words[]）而不是整行一起出现；换行时不能跳帧或漏行；慢歌不能一直闪，快歌不能糊。中文注释可以，代码要能独立运行。输出完整脚本，不要省略任何部分。`;
+
+// ---------------------------------------------------------------- M24 · 外置提示词
+
+/** 内置提示词的版本名：ini llm_prompt=animation-v1 回滚到它，读不到外置文件也回落它。 */
+export const BUILTIN_PROMPT_VERSION = 'animation-v1';
+
+/** 外置模板的默认位置：core/ 旁边就是 assets/（仓库与部署副本同一个相对布局）。 */
+export function defaultPromptFile() {
+  return fileURLToPath(new URL('../assets/prompts/lyric-animation.md', import.meta.url));
+}
+
+/** 时钟频率白名单，与 src/Engine.cs NormalizeClockHz 同一口径：25/30/50/60，默认 30。 */
+export function normalizeClockHz(raw) {
+  const n = Math.round(Number(raw));
+  return [25, 30, 50, 60].indexOf(n) >= 0 ? n : 30;
+}
+
+/** 没有音频数据时整段替换成的话：不许编数字，照降级要求写清（v1 §6.1）。 */
+export const NO_AUDIO_SUMMARY = '这次没有音频数据，不要假设有节拍、BPM 或能量起伏；只按歌词时间编排，音频字段一律按可能不存在处理。';
+
+/**
+ * 外置模板渲染：{{clockHz}} / {{hasAudio}} / {{audioSummary}} 换成真值。
+ * 频率来自内核请求（clock_hz），音频摘要来自 M22 分析缓存——没有就绪分析就是
+ * NO_AUDIO_SUMMARY，绝不编 BPM/能量数字。
+ */
+export function renderPrompt(template, { clockHz, hasAudio, audioSummary }) {
+  return String(template)
+    .split('{{clockHz}}').join(String(clockHz))
+    .split('{{hasAudio}}').join(hasAudio ? 'true' : 'false')
+    .split('{{audioSummary}}').join(hasAudio && audioSummary ? audioSummary : NO_AUDIO_SUMMARY);
+}
+
+/**
+ * M22 分析结果（GET /v1/audio/analysis 的形状）-> 提示词摘要段，控制在 1–2 KB：
+ * BPM、能量包络（约 2 Hz 采样、≤100 点）、节拍密度、段落边界（安静/主歌/副歌/尾奏，
+ * 按能量粗分的启发式，标注「仅供参考」）。没就绪/形状不对回 null——调用方换成
+ * NO_AUDIO_SUMMARY，不编数字。每帧 10 字节 [8 bands, energy, beat]（core/audio.mjs）。
+ */
+export function audioSummaryOf(analysis) {
+  if (!analysis || analysis.ready !== true || !analysis.data
+      || !(analysis.fps > 0) || !(analysis.frames > 0)) return null;
+  const bytes = Buffer.from(String(analysis.data), 'base64');
+  const frames = Math.min(Math.floor(analysis.frames), Math.floor(bytes.length / 10));
+  if (frames <= 0) return null;
+  const fps = analysis.fps;
+  const durationSec = frames / fps;
+
+  // 能量包络：约 2 Hz 采样，最多 100 点（长歌自动加大步长，别把上下文撑爆）。
+  const targetPoints = Math.min(100, Math.max(1, Math.round(durationSec * 2)));
+  const step = Math.max(1, Math.floor(frames / targetPoints));
+  const envelope = [];
+  for (let i = 0; i < frames; i += step) {
+    let sum = 0, n = 0;
+    for (let j = i; j < Math.min(i + step, frames); j++) { sum += bytes[j * 10 + 8]; n++; }
+    envelope.push(Math.round(sum / n));
+  }
+
+  let beats = 0;
+  for (let j = 0; j < frames; j++) if (bytes[j * 10 + 9]) beats++;
+  const beatPerMin = Math.round(beats / durationSec * 60);
+
+  // 段落：约 4 s 一窗，按相对能量贴标签，相邻同名合并；末尾的安静段叫尾奏。
+  const peak = envelope.reduce((a, b) => Math.max(a, b), 0);
+  const secPerPoint = step / fps;
+  const windowPoints = Math.max(1, Math.round(4 / secPerPoint));
+  const labels = [];
+  for (let i = 0; i < envelope.length; i += windowPoints) {
+    const slice = envelope.slice(i, i + windowPoints);
+    const avg = slice.reduce((a, b) => a + b, 0) / slice.length;
+    const name = peak <= 0 ? '安静' : (avg < peak * 0.3 ? '安静' : (avg >= peak * 0.7 ? '副歌' : '主歌'));
+    const start = i * secPerPoint;
+    const end = Math.min(durationSec, (i + slice.length) * secPerPoint);
+    const last = labels[labels.length - 1];
+    if (last && last.name === name) last.end = end;
+    else labels.push({ name, start, end });
+  }
+  if (labels.length > 1 && labels[labels.length - 1].name === '安静') {
+    labels[labels.length - 1].name = '尾奏';
+  }
+  const sections = labels.slice(0, 12)
+    .map((s) => s.name + ' ' + s.start.toFixed(0) + '–' + s.end.toFixed(0) + 's').join('；');
+
+  const text = [
+    'BPM≈' + (analysis.bpm || 0) + '（0 表示没测出，别当慢歌处理）',
+    '时长≈' + durationSec.toFixed(0) + 's，分析帧率 ' + fps + 'Hz',
+    '能量包络（0–255，约 2Hz 采样 ' + envelope.length + ' 点，每点≈' + secPerPoint.toFixed(1) + 's）：'
+      + envelope.join(','),
+    '节拍密度≈' + beatPerMin + ' 拍/分钟',
+    '段落（按能量粗分，仅供参考）：' + sections,
+  ].join('\n');
+  return text.length > 2048 ? text.slice(0, 2048) : text;
+}
 
 /**
  * 一个 OpenAI 兼容接口的地址：`https://api.deepseek.com`、`.../v1`、`.../v1/` 和
@@ -102,8 +202,11 @@ export function lyricText(doc) {
   return text;
 }
 
-/** 组装发给模型的两条 message。也导出，测试不必连网就能核对提示词。 */
-export function buildMessages({ song, lyrics, reference, referenceName, hint }) {
+/**
+ * 组装发给模型的两条 message。也导出，测试不必连网就能核对提示词。
+ * system 可传入渲染好的外置模板（M24）；不传就是内置 v1，老行为不变。
+ */
+export function buildMessages({ song, lyrics, reference, referenceName, hint, system }) {
   const header = [];
   if (song && (song.name || song.singer)) {
     header.push('歌：' + [song.name, song.singer].filter(Boolean).join(' - '));
@@ -133,7 +236,7 @@ export function buildMessages({ song, lyrics, reference, referenceName, hint }) 
   ].join('\n');
 
   return [
-    { role: 'system', content: SYSTEM },
+    { role: 'system', content: (typeof system === 'string' && system) ? system : SYSTEM },
     { role: 'user', content: user },
   ];
 }
@@ -168,10 +271,49 @@ function needBaseAndKey(request) {
   return { base: request && request.base, key, keyRequired };
 }
 
-export function createLlm({ log }) {
+export function createLlm({ log, promptFile = defaultPromptFile(), audio = null }) {
+  // ---- M24 · 外置提示词：按 mtime 重读；读不到（缺失/无版本头/IO 错）回内置 v1 ----
+  let promptCache = { mtimeMs: -1, version: null, body: null };
+  function readExternalPrompt() {
+    try {
+      const stat = fs.statSync(promptFile);
+      if (!stat.isFile()) return null;
+      if (promptCache.mtimeMs !== stat.mtimeMs || !promptCache.version) {
+        const text = fs.readFileSync(promptFile, 'utf8');
+        const nl = text.indexOf('\n');
+        const head = (nl < 0 ? text : text.slice(0, nl)).trim();
+        const match = head.match(/^version:\s*([A-Za-z0-9._-]+)$/);
+        if (!match) return null;   // 没有版本头 = 不是合格模板，回内置
+        promptCache = {
+          mtimeMs: stat.mtimeMs,
+          version: match[1],
+          body: (nl < 0 ? '' : text.slice(nl + 1)).replace(/^\s*\n/, ''),
+        };
+      }
+      return promptCache;
+    } catch (error) {
+      return null;   // 读不出来：老版本行为不变
+    }
+  }
+
+  /** 选提示词并记日志 `llm: prompt <version|builtin>`。animation-v1 是显式回滚开关。 */
+  function pickPrompt(request) {
+    const wanted = String((request && request.prompt) || '').trim();
+    if (wanted !== BUILTIN_PROMPT_VERSION) {
+      const external = readExternalPrompt();
+      if (external) {
+        if (log) log('llm: prompt ' + external.version);
+        return { content: external.body, version: external.version };
+      }
+    }
+    if (log) log('llm: prompt builtin');
+    return { content: SYSTEM, version: BUILTIN_PROMPT_VERSION };
+  }
+
   /**
-   * 一次往返：把已经拼好的两份 message 发给 endpoint，回来一份去掉围栏、过了语法检查的脚本。
-   * 校验与「换模型重试」都在 generate 里，这里只管一次——重试时同一份歌词和参考脚本原样再发。
+   * 一次往返：把已经拼好的两份 message 发给 endpoint，回来一份去掉围栏的脚本。
+   * 语法错/契约缺陷不在这儿抛：装进 result.problem 交给 generate 决定「同一提示词重试一次」。
+   * 「换模型重试」也在 generate 里——重试时同一份歌词和参考脚本原样再发。
    */
   async function generateOnce(context) {
     const endpoint = context.endpoint;
@@ -242,17 +384,32 @@ export function createLlm({ log }) {
     if (!script) throw new Error('去掉代码围栏之后什么都没有');
     if (script.length > MAX_SCRIPT_CHARS) throw new Error('模型给的脚本太长（' + script.length + ' 字符）');
 
-    const warnings = checkScript(script);
+    // M24：质量判定——语法错，或四个契约标记缺 ≥2 个，都算「这次没写对」，
+    // 交给 generate 用同一提示词 + 「上次的问题：…」重试一次。缺 1 个仍只是 warning（老行为）。
+    let warnings = [];
+    let problem = '';
+    let problemKind = '';
+    try {
+      warnings = checkScript(script);
+      const missing = warnings.filter((w) => w.indexOf('脚本里找不到') === 0);
+      if (missing.length >= 2) { problem = missing.join('；'); problemKind = 'contract'; }
+    } catch (error) {
+      problem = String((error && error.message) || error);
+      problemKind = 'syntax';
+    }
     const usage = (json && json.usage) || null;
     if (log) {
       log('llm: ' + model + ' -> ' + script.length + ' chars'
         + (usage ? ' tokens=' + (usage.prompt_tokens || '?') + '/' + (usage.completion_tokens || '?') : '')
-        + (warnings.length ? ' warnings=' + warnings.length : ''));
+        + (warnings.length ? ' warnings=' + warnings.length : '')
+        + (problem ? ' problem=' + problemKind : ''));
     }
 
     return {
       script,
       warnings,
+      problem,
+      problemKind,
       model: (json && json.model) || model,
       endpoint,
       usage,
@@ -261,20 +418,53 @@ export function createLlm({ log }) {
   }
 
   /**
-   * 一次生成，失败时**换一个模型再试一次**（M16.5）：聚合中转背后有很多上游，某个模型这会儿
-   * 不可用（上游欠费、限流、下架）时换一个就好。只对可重试的错误重试（见 describeUpstream），
-   * 而且只在同一份档案的模型列表里换；第二次还失败就照旧把原因交回去，错误里带两个模型名。
+   * 质量重试的那条追加消息（M24，v1 §6.1）：错误原文 + 上一次输出（截断防烧 token），
+   * 开头就是「上次的问题：」。前面的 system/user 两条原样不动——同一提示词再要一次。
+   */
+  function qualityRetryMessage(result) {
+    const cap = 6000;
+    const previous = result.script.length > cap
+      ? result.script.slice(0, cap) + '\n...（上一次输出太长，只给了前 ' + cap + ' 字符）'
+      : result.script;
+    return {
+      role: 'user',
+      content: '上次的问题：' + result.problem
+        + '\n\n上一次的输出：\n' + previous
+        + '\n\n请修正这些问题，重新输出完整脚本。只输出 JavaScript 代码本身，不要围栏、不要解释。',
+    };
+  }
+
+  /**
+   * 一次生成，两层重试各管各的：
+   * - 质量重试（M24）：脚本语法错或契约缺 ≥2 个标记时，**同一模型同一提示词** + 一句
+   *   「上次的问题：…」再要一次，最多一次；第二次还不行才失败（不换模型）。
+   * - 换模型重试（M16.5）：上游错误（欠费、限流、下架）时换一个模型再试一次。只对可重试的
+   *   错误重试（见 describeUpstream），而且只在同一份档案的模型列表里换；第二次还失败就照旧
+   *   把原因交回去，错误里带两个模型名。
    */
   async function generate(request) {
     const needed = needBaseAndKey(request);
     const model = String((request && request.model) || '').trim();
     if (!model) throw new Error('没有填模型名（面板：歌词 → AI 写动画 → 模型）');
 
+    // M24：选提示词（外置/内置）并渲染占位符。clockHz 是内核请求带来的实际 clock_hz；
+    // 音频摘要只从 M22 分析缓存取真值——没就绪就是「没有数据」，不编数字。
+    const prompt = pickPrompt(request);
+    const clockHz = normalizeClockHz(request && request.clockHz);
+    let summary = null;
+    if (audio && request && request.trackKey) {
+      try { summary = audioSummaryOf(audio.analysis(String(request.trackKey))); }
+      catch (error) { summary = null; }
+    }
+    const system = prompt.version === BUILTIN_PROMPT_VERSION
+      ? prompt.content
+      : renderPrompt(prompt.content, { clockHz, hasAudio: summary !== null, audioSummary: summary });
+
     const context = {
       endpoint: endpointOf(needed.base),
       key: needed.key,
       model,
-      messages: buildMessages(request),
+      messages: buildMessages(Object.assign({}, request, { system })),
       maxTokens: clampInt(request.maxTokens, 256, 32000, 8000),
       temperature: clampNumber(request.temperature, 0, 2, 0.8),
       // M31 定档：默认 180→300 秒——qwen3.8-flash 实测单次 174.6s（reasoning 9710 tokens，
@@ -290,10 +480,30 @@ export function createLlm({ log }) {
     for (;;) {
       context.model = current;
       try {
-        const result = await generateOnce(context);
+        let result = await generateOnce(context);
+        // M24：语法错/契约缺 ≥2 标记 -> 同一提示词 + 「上次的问题：…」再要一次（最多一次）。
+        // 第二次还不行才失败；质量失败不换模型（那是 M16.5 对上游错误的事）。
+        if (result.problem) {
+          if (log) log('llm: quality retry ' + current + ' after ' + result.problemKind);
+          const again = Object.assign({}, context, {
+            messages: context.messages.concat([qualityRetryMessage(result)]),
+          });
+          const second = await generateOnce(again);
+          if (second.problem) {
+            const failed = new Error('模型两次都没写对（已用同一提示词重试一次，仍失败）：' + second.problem);
+            failed.kind = 'quality';
+            failed.code = second.problemKind;
+            failed.retryable = false;
+            throw failed;
+          }
+          second.qualityRetried = true;
+          result = second;
+        }
         result.retried = attempts.length > 0;
         result.attempts = attempts;
         result.usedModel = current;
+        result.promptVersion = prompt.version;
+        result.qualityRetried = !!result.qualityRetried;
         return result;
       } catch (thrown) {
         const error = thrown || new Error('模型接口出错了');

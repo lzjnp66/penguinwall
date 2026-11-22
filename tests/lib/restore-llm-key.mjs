@@ -50,7 +50,12 @@ if (!/^llm_key=/m.test(bak)) {
 const keep = path.join(root, 'llm-testleftover');
 fs.mkdirSync(keep, { recursive: true });
 for (const file of [llmJson, vault]) {
-  if (fs.existsSync(file)) fs.copyFileSync(file, path.join(keep, path.basename(file)));
+  if (fs.existsSync(file)) {
+    const dest = path.join(keep, path.basename(file));
+    // M24 同类坑：上一轮留下的副本带 Hidden 属性，CopyFileEx 覆盖隐藏文件回 EPERM——先删再拷。
+    if (fs.existsSync(dest)) fs.rmSync(dest, { force: true });
+    fs.copyFileSync(file, dest);
+  }
 }
 
 // 2) 把 bak 里的三行原样写回 ini（值一个字都不落到 stdout）

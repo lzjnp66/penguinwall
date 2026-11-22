@@ -2253,6 +2253,12 @@ namespace PenguinWall
             // 2026-11-19），180 贴线；300 约 1.7 倍余量。边车钳制 5..600 秒（core/llm.mjs 同步），
             // 内核等待 = 这个值 + 60 秒宽限（Core.cs），不会先于边车挂断。
             request["timeoutMs"] = _engine.Config.GetInt("llm_timeout", 300) * 1000;
+            // M24: 提示词外置——频率给真值（边车渲染 {{clockHz}}，还掉「每 25 Hz」硬编码债务），
+            // trackKey 让边车从 M22 分析缓存取音频摘要（没就绪就不编数字）；
+            // ini llm_prompt=animation-v1 是回滚开关，回到内置旧提示词。
+            request["clockHz"] = _engine.ClockHz;
+            request["trackKey"] = SongKey.TrackKey(track);
+            request["prompt"] = _engine.Config.Get("llm_prompt", "");
 
             _generatingTrack = track;
             _llmBusy = true;
@@ -2260,7 +2266,7 @@ namespace PenguinWall
             Log.Write("llm: provider " + profile.Id + " keyRequired=" + keyRequired
                       + " key=" + (key.Length > 0 ? "stored" : "none"));
             Log.Write("llm: asking " + model + " at " + baseUrl + " ref=" + Path.GetFileName(referencePath)
-                      + " lyrics=" + lines + " lines");
+                      + " lyrics=" + lines + " lines clockHz=" + _engine.ClockHz);
             SendState();
             Toast("已发给 " + model + "，写回来会自动保存并换上", "info");
 
@@ -2637,8 +2643,11 @@ namespace PenguinWall
                 if (libraryOn)
                 {
                     // 文件名就是歌名（`lyric\海阔天空.js`，同名 (2)(3)）；同一首歌重新生成写回它自己那份。
+                    // M24: 提示词版本跟着边车实际用的走（外置 animation-v2 / 内置 animation-v1），
+                    // 库条目 prompt= 字段存它，方便以后比较同一首歌不同提示词的产出。
                     entry = _library.GenerateFile(songTitle, track, script,
-                        _engine.Config.Get("llm_hint", ""), _llm.Current.Base ?? "", model, "animation-v1");
+                        _engine.Config.Get("llm_hint", ""), _llm.Current.Base ?? "", model,
+                        Str(result, "promptVersion") ?? "animation-v1");
                     if (entry == null)
                     {
                         _llmStatus = "没成功：写不进 " + folder;

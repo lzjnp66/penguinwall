@@ -72,7 +72,8 @@ const lx = createLx({
 const lyricApi = createLyricApi({ lookup: resolver.lookup, log });
 const search = createSearch({ lookup: resolver.lookup, log });
 // 大模型只干一件事：歌词 + 参考渲染器 -> 一版新脚本。key 由内核放在请求体里传过来。
-const llm = createLlm({ log });
+// M24：提示词外置（assets/prompts/），音频摘要从 M22 分析缓存取真值——把 audio 递进去。
+const llm = createLlm({ log, audio });
 // 歌单：链接解析 / .lxmc 导入 / 我的喜欢。存进同一个 sqlite。
 const playlists = createPlaylists({ store, lookup: resolver.lookup, log });
 const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, search, llm, playlists, audio });

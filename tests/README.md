@@ -22,6 +22,8 @@ node tests\m22\run-c3.mjs       :: M22 C3：渲染器映射/门限/四档降级�
 node tests\m22\run-c3.mjs --dry :: m22 C3 静态自检（不起浏览器）
 node tests\m23\run.mjs          :: M23 分析驱动自动风格（真 exe+真边车+本地合成三轨 lively/calm/steady，S8+B7+R37+Z8，约 5 分钟，不打网络音源）
 node tests\m23\run.mjs --dry    :: m23 静态自检（不动用户目录、不起程序）
+node tests\m24\run.mjs          :: M24 提示词外置 + 失败重试（假 OpenAI 接口 + 沙箱真边车 + 真 exe GUI 四跑，S14+B27+R14+Z9，零 token、不打真网关、不跑真生成；要 ffmpeg，R 组要音源脚本 + 网络取词）
+node tests\m24\run.mjs --dry    :: m24 静态自检（不动用户目录、不起程序）
 node tests\m33\vault-fault.mjs  :: m33 Bug2：vault 写失败时迁移不删 ini 密钥（沙箱+假密钥+只读注入，约 1.5 分钟，可重复跑）
 node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须保全 llm.json 档案（沙箱+假密钥，约 1 分钟）
 node tests\m16b\run.mjs         :: 再跑某一套验收（自包含的那套，随时可跑）
@@ -49,6 +51,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `m25` | M25 下发频率 + 播放条（**✅ 已交付，最终 ALL PASS 57/57、1 SKIP**，C1 `8a7d959` + C2 `b84fcfb`，日志 `m25/out/acceptance-run-c2.log`）：`clock_hz` 白名单 25/30/50/60 默认 30、非法回落 warn；`music_tick_ms` 默认 250 clamp 100..1000；A3 10s `musicTick`=40/10040ms；`penguin-clock`/`musicTick` 带 `clockHz`、ack 可选 `clocks` 透传（只加不改，老渲染器实测无报错）；30/60Hz 各跑一次（桌面 clocks 斜率 28.4/58.7Hz）+ 回滚档 25/1000（ticks=10、clocks 22.7Hz）。**C2 判据已真跑**：A4 面板侧插值误差 err95=16.4ms/errMax=17.8ms（p95<50ms，§8.5）、A5 rAF 回调内 JS 耗时 paint95=0.1ms/paintMax=0.5ms（p95<2ms，§8.6）、D1-D4 交互不回跳全零（§5.4，单独 D 跑开 INTERACT 门）、E 默认档 vs 回滚档四张截图 E1–E4 全 PASS（§8.7 **保守对照：回滚档只降基准更新频率、插值仍开，真实差异被低估而非高估**，不加 debug 键，视觉对比留人工）；**F CPU 增量无可靠自动化口径，如实 SKIP(未验证)** | 部署就绪；**使用者自备音源脚本 + 网络**（`--music-lx wy:347230` 真放歌取词）；约 6 分钟；档位全走 shieldIni 临时 ini（无 CLI 覆盖，§8.8） | 否（要音源脚本+网络） |
 | `m22` | M22 音频反应两段验收。**C1 `run.mjs`** 边车音频分析+缓存（`core/audio.mjs` + `audio_analysis` 表 + 两个路由，契约 `docs/M25-plan.md` §4.4）：POST analyse→analyzing→轮询 GET analysis 到 ready（frames/fps/bands/version/data 形状）、缓存复用、**fps 作废重析**（30→25 与 force）、schema 含 `fps integer not null`+sha256/mtime 指纹列、无 ffmpeg 只记 `audio: no ffmpeg, beat layer only` 不崩、`audio_reactive=0`/`--no-audio` 不分析**连表都不建**、用户数据零触碰。**C2 `run-c2.mjs`** 内核同频分发真程序（`src/Audio.cs` + `SetClock` 新门 + 搭车下发）：30s 内 `penguin-clock`≈900 帧（桌面 ack clocks 斜率）、面板/桌面 `audioIndex` 逐帧=floor(pos/1000*clockHz)、seek 60s 后 ai≈1800 跟上、暂停 ai/energy 极差 0、**桌面层与面板同源**（暂停窗内桌面 ack 与面板回报逐值相等）、改频 30→60 过渡期旧缓存行按自己的 fps 服务（`FrameAt` 用缓存行 fps 不是当前 ClockHz）、老渲染器无报错、歌词关+`enableAudio()` 订阅门放行、`--no-audio`（门退回仅歌词、连 audioPending 都没有）vs `audio_reactive=0`（时钟照发帧帧 audioPending）行为差异、**K5/K6 软关+内置渲染器 drift `audio=words` 退档实证（C3 追加）**、无 ffmpeg 降级不崩；**像素随能量变化（C3 起 P 组真跑，原 SKIP 已转 PASS）**：内置渲染器 + `makeEnergyTrack` 64s 响/轻交替轨，同一音轨同一 8s 截图时刻两跑（对照跑自然播到响段、seek 跑钉在轻段 20s），`--lyric-shot` 出图、`m30/px.mjs` ffmpeg 解 rgba 数底部粒子柱窄带彩色像素（响段 ≥1.8 倍且差 ≥500）+ 整帧差异 ≥0.5%；drift 日志 `audio=bands`（ack 可选 audioMode）证明渲染器真在用音频。**C3 `run-c3.mjs`** 渲染器侧：静态定档（映射/门限照 v1 §5.6 与 M21、契约不升版本、教程字段齐全、25Hz 旧口径对齐、llm.mjs 零触碰）+ headless Edge 沙盒（CDP 实时驱动）七阶段喂字段验四档降级（bands→beat→words→static）、audioPending 清零不乱动、暂停冻结、恢复、老渲染器零报错、rAF 回调 p95<2ms 性能代理 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`）+ **Edge**（C3 沙盒，`PENGUIN_EDGE` 可覆盖）。C1：node 直跑部署副本 `core/index.mjs`，`--db/--cache/--lx-folder/--ini` 全指沙箱，音轨 `makeClickTrack` 现造 30s，不起 GUI，用户实例在跑也不冲突。C2：真 exe 十跑（主跑/改频/老渲染器/订阅/硬关/软关/软关歌词 K5/无 ffmpeg/像素响/像素轻），音轨现造 95s+64s，**用户 core.db/-shm/-wal 与 data\cache 整体字节盾挪开放回**（测试写沙箱新库），ini/lx/lyric/llm/ini.bak 全 shield；**不需要网络/音源脚本**（本地 WAV，避开 §4.5 第 8 条 5XX 崩溃路径）；用户实例在跑则退出（不杀用户进程）。C3：不起真 exe，沙盒页与渲染器副本进 out/sandbox-c3/，自起的 Edge 自己关 | **是** |
 | `m23` | M23 分析驱动自动风格（`run.mjs`：S 静态 8 + B 真边车 7 + R 真程序 37 + Z 现场 8）：三条合成轨落 lively/calm/steady 三档、日志写清判断依据、条目 `audioReactive` 落盘、面板详情/own bar 可见、桌面探针逐帧收强度；**优先级保护专门断言**（bound/title siSeen=0 + skipped 日志 + 有绑定条目不当候选）、`auto_style=0` 回旧行为、老渲染器 pin 住零报错、`--no-audio` 连分析都没有 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`）；真 exe 多跑（lively/calm/steady/bound-title/软关/老渲染器/--no-audio），音轨 `makeStyleTrack` 现造三条；用户 `lyric\` 整体挪 `out/backup/` 跑完原样放回，tier 候选/绑定/歌名条目都是现造 fixture；**不需要网络/音源脚本**（本地 WAV，避开 §4.5 第 8 条 5XX 崩溃路径）；用户实例在跑则退出（不杀用户进程）；约 5 分钟 | **是** |
+| `m24` | M24 提示词外置 + 失败重试（`run.mjs`：S 静态 14 + B 真边车 27 + R 真程序 14 + Z 现场 9）：模板逐项断言（版本头/八段/音频字段/硬性降级/性能预算/输出格式/契约/占位符）、语法错重试一次并最终落盘（恰好两次请求 + 「上次的问题：」+ system/user 原样）、契约缺≥2 标记重试且第二次仍失败才报失败、缺 1 标记不重试、`llm_prompt=animation-v1` 回内置、模板缺失自动回内置（`llm: prompt builtin`）、`{{clockHz}}` 30/60 真值（非法 45 回落 30）、音频就绪喂真摘要/没就绪不编数字、日志无 key 硬断言 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`，B 组音频摘要用本地合成轨 `makeStyleTrack`，不打网络音源分析）；**R 组要部署 `lx\` 音源脚本 + 网络**（`--music-lx wy:347230` 取词，与 m16b 同路）；LLM 是 127.0.0.1 假接口，**不打真网关、不跑真生成、零 token**；用户 `lyric\` 整体盾挪 `out/backup/` 跑完原样放回；用户实例在跑则退出（不杀用户进程） | 否（R 组要音源脚本+网络） |
 | `m16b` | AI 服务商/模型/DPAPI 密钥迁移 | 部署就绪即可。假接口只打 127.0.0.1，断言不依赖音乐/网络/音源脚本；`LEGACY_KEY`/`PANEL_KEY` 是测试自造假密钥（fixture，可入库） | **是** |
 | `m18` | 动画库页（导入/绑定/默认/改名/整理） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**（真放 `wy:347230` / `wy:186016`） | 否 |
 | `m19` | AI 生成按歌命名/去重/重新生成 | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |
@@ -92,8 +95,8 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | 文件 | 作用 |
 | --- | --- |
 | `env.mjs` | 路径配置统一入口（上表所有变量）；`suiteDir`/`outDir` 套件目录约定 |
-| `ini.mjs` | `shieldIni()` ini 备份还原；`shieldLlm()` 密钥文件挪开/放回（**H22 加固**：读不出原件当场抛错、写回重试 6 次+逐字节校验、仍失败落 `.rescue` 救援副本并大声 FAIL，`restore()` 返回布尔）；`shieldDataBaks()`（H16）把用户真密钥备份挪出 `data\` 跑完放回（幂等，不删不读不打印） |
-| `restore-llm-key.mjs` | 用户密钥库被测试覆盖时，走程序自己的 M16 迁移路径还原（`PENGUIN_LLM_BAK` 优先/否则最旧带 `llm_key` 的备份；全程不打印密钥）。**H22 起档案保全**：迁移前快照 `llm.json`、迁移后合并回 profiles/active（快照优先），迁移失败把快照原样放回 |
+| `ini.mjs` | `shieldIni()` ini 备份还原；`shieldLlm()` 密钥文件挪开/放回（**H22 加固**：读不出原件当场抛错、写回重试 6 次+逐字节校验、仍失败落 `.rescue` 救援副本并大声 FAIL，`restore()` 返回布尔；**M24 起还原改先删再写 + `attrib +H` 补回隐藏属性**——Hidden 文件吃 `TRUNCATE_EXISTING` 的 EPERM，见下「Windows 隐藏文件 EPERM 坑登记」）；`shieldDataBaks()`（H16）把用户真密钥备份挪出 `data\` 跑完放回（幂等，不删不读不打印） |
+| `restore-llm-key.mjs` | 用户密钥库被测试覆盖时，走程序自己的 M16 迁移路径还原（`PENGUIN_LLM_BAK` 优先/否则最旧带 `llm_key` 的备份；全程不打印密钥）。**H22 起档案保全**：迁移前快照 `llm.json`、迁移后合并回 profiles/active（快照优先），迁移失败把快照原样放回；**M24 起覆盖隐藏残留先删再拷**（`copyFileSync` 同坑，见下「Windows 隐藏文件 EPERM 坑登记」） |
 | `restore-llm-key.selftest.mjs` | H22 回归自测（见下节）：沙箱部署 + 假密钥复现整条还原流程，断言双档案都在、active 不变、密钥库正确还原 |
 | `lx-source.mjs` | `findLxSource()` 音源脚本自备检测（见上） |
 | `make-media.mjs` | 通用音视频 fixture 现造器；M22 追加 `makeClickTrack(dir, seconds=30)`（440Hz+每 0.5s 衰减脉冲的合成点击轨，PCM 在 JS 算、ffmpeg 包 WAV，被 m22 套件 import——C1 用 30s、C2 真程序用 95s〔seek 60s 要够长〕）与 `makeEnergyTrack(dir, seconds=64)`（16s 响/轻交替的能量起伏轨，C3 像素判据用：响段 180/700/1500Hz 三正弦 energy≈225、轻段 440Hz 0.008 幅度 energy≈64，确定性合成）；M23 追加 `makeStyleTrack(dir, name, {bpm=120, profile='mid', seconds=30})`（lively/calm/mid 三 profile 合成不同 BPM/能量/亮度的轨，8kHz PCM 在 JS 算、ffmpeg 包 WAV，m23 落三档用，确定性合成），CLI 行为不变 |
@@ -207,6 +210,19 @@ node tests\lib\restore-llm-key.selftest.mjs
 | m22 C1/C2/C3（回归） | **39/39、61/61（0 SKIP）、40/40** | `tests/m22/out/acceptance-run-m22-c{1,2,3}.log` |
 | m25（回归） | **ALL PASS 57/57，1 SKIP（第三遍全绿）**。**第一遍 54/57（A7 14.5 / C4 21.9 / I4 53.2）、第二遍 55/57（A7 26.6 / I2 25.2）如实记录**：均为已登记的 clocks 死时间测量伪影（见下「已知套件缺陷登记」；证据 `tests/m22/out/m25-a7-deadtime-evidence.txt`：clocks 1→58→207→358→508，稳态相邻差 29.8/30.2/30.0Hz），非 M23 回归。**m25 判据一字未改** | `tests/m25/out/acceptance-run-m25-regress.log`（第三遍） |
 
+**M24 轮（2026-11-22 交付，提示词外置 + 失败重试，本次 `M24:` 提交）：**
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| m24 | **ALL PASS 64/64**（S 静态 14 + B 真边车 27 + R 真程序 14 + Z 现场 9；假 OpenAI 接口 + 沙箱真边车 + 真 exe GUI 四跑，**不打真网关、不跑真生成、零 token**）：语法错重试一次并最终落盘（B4 恰好两次 + 「上次的问题：」+ system/user 原样；R2 真程序链路 `已换上 347230.js`）、契约缺 3 标记重试且第二次仍失败才报失败（B5 恰好两次不无限重试）、缺 1 标记不重试（B6）、`llm_prompt=animation-v1` 回内置（B7/R3）、模板缺失回内置 + `llm: prompt builtin`（B8）、`{{clockHz}}` 30/60 真值 + 非法 45 回落 30（B1c/B2/B3/R1b/R4）、音频就绪真摘要 bpm=138/352 chars ≤2KB（B9）、没就绪不编数字（B10/R1c）、日志无 key 硬断言（B11 边车 + R5 真程序四跑全量 39790 chars）。现场 Z1–Z9：`llm-keys.dat` **284→284**（只 stat 不读内容）、用户 `llm.json`（active=magpie 双档案）/ini/core.db* 逐字节原样且 ini 无 `llm_prompt` 等测试键、既有表 schema 不变、`audio_analysis` 行数 1→1、`lyric\` 6 份原位、无残留进程 | `tests/m24/out/acceptance-run-m24.log`（EXIT=0） |
+| core 单测（回归） | **69/69**（`node --test core/test/*.test.mjs`，pass 69 / fail 0） | `tests/m24/out/regression-core-test.log` |
+| m16b（回归） | **ALL PASS 43/43** | `tests/m16b/out/acceptance-run-m24.log`（M16B_EXIT=0） |
+| lib 自测（回归，`tests/lib/restore-llm-key.selftest.mjs`） | **ALL PASS 27/27**（工具修复后复绿；首跑 18/27，9 条失败全是隐藏文件 `copyFileSync` 坑，见下「Windows 隐藏文件 EPERM 坑登记」） | `tests/out/restore-selftest/pass1.log` / `pass2.log` |
+| m14（回归） | **ALL PASS 26/26 assertions** | `tests/m14/out/acceptance-run-m24.log`（M14_EXIT=0） |
+| m19（回归） | **ALL PASS 49/49** | `tests/m19/out/acceptance-run-m24.log`（M19_EXIT=0） |
+
+**其余套件（m10/m18/m22/m23/m25/m26/m28/m30/m31/m33）按约定留到 M24→M29→M20 都完成后收尾统一跑**（用户已同意的测试口径：每模块单独 commit + 跑自己的验收 + 只跑直接受影响的回归）——**不是漏跑，不写已验证**。**未跑项**：真生成（烧 token，约定不跑）、CPU 增量（无自动化口径，沿用 M22/M23 登记）。
+
 **未真跑清单（前置不具备或本轮未安排，不写已验证）：**
 
 - m10 / m26：需使用者自备音源脚本（`findLxSource`）；本轮只做了配置化与 `node --check`。
@@ -246,12 +262,27 @@ node tests\lib\restore-llm-key.selftest.mjs
 ③ stdin 管道全程保持（照 `Core.cs` 持法，`core/index.mjs:136-138` 靠 stdin EOF 自退），
 收尾先 `stdin.end()` 走正常退出、3 秒不退再强杀。
 
+## Windows 隐藏文件 EPERM 坑登记（M24 记入，测试侧已修）
+
+**`shieldLlm.restore` 的 `writeFileSync(...,'w')` 对带 Hidden 属性的文件吃 `TRUNCATE_EXISTING` 的 EPERM**：
+`SecretVault` 给 `data\llm-keys.dat` 加 Hidden 属性；Win32 以 `TRUNCATE_EXISTING` 打开隐藏文件直接
+`ERROR_ACCESS_DENIED`（Node 报 EPERM），**重试无效**。M24 是第一个「程序真建了密钥库 + 用
+shieldLlm 还原」的套件（m23/m31 跑时程序没建库、还原是新建不是截断；m16b 走 rename），所以此前没暴露。
+**这很可能就是长期困扰的 H15「shieldLlm 收尾吃 EPERM 把密钥库覆盖成测试库」的根因**——历史现场
+无法复现核验，按「疑似同一根因，已修其中一条路径」登记，不过度断言；已在 `HANDOFF.md` H15 条目下
+交叉引用（H15 原文保留）。**修法**：先删再写（新建不受限）+ `attrib +H` 补回隐藏属性。
+**同坑**：`restore-llm-key.mjs` 的 `copyFileSync` 覆盖上一轮留下的隐藏残留
+（CopyFileEx 不能覆盖隐藏文件）→ 先删再拷。修后 lib 自测 18/27→**27/27** 复绿。
+**另如实记**：M24 轮过程中一次 EPERM 曾使密钥库暂为 268B 测试库，**已从 `.rescue` 逐字节还原
+284B 并补 Hidden 属性、rescue 已删**，最终 Z1 实证 284→284。
+**教训：Windows 上覆盖写隐藏文件先删再写/先删再拷，EPERM 重试救不了。**
+
 ## 红线（每轮验收都守）
 
 - `lx\*.js` 音源脚本（常带卡密）、`data\llm-keys.dat` / `llm.json`、`penguin-wall.ini` 及
   `.bak-*`（含明文 key）、用户 `lyric\` AI 动画、用户壁纸、含隐私的真实截图：**一律不入库**。
 - 不杀用户进程；只跑部署副本不跑 `bin\`；收尾 ini 无 `lyric_topmost`/`audio_reactive`/
-  `clock_hz`/`music_tick_ms`/`auto_style` 测试值；自起进程自己关；`lx` / `lyric` / `ini.bak` 放回原位；
+  `clock_hz`/`music_tick_ms`/`auto_style`/`llm_prompt` 测试值；自起进程自己关；`lx` / `lyric` / `ini.bak` 放回原位；
   用户 `core.db` 是数据——真程序套件用字节盾挪开放回（m22 C2 起），`audio_analysis`
   由程序自己写，测试数据绝不入用户库。
 - 回滚 = 删 `tests/`（产品代码零改动）。
