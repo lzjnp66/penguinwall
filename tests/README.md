@@ -395,6 +395,13 @@ shieldLlm 还原」的套件（m23/m31 跑时程序没建库、还原是新建�
 284B 并补 Hidden 属性、rescue 已删**，最终 Z1 实证 284→284。
 **教训：Windows 上覆盖写隐藏文件先删再写/先删再拷，EPERM 重试救不了。**
 
+## 浏览器支持策略与 UI 取证口径（M34/M35 起，2026-11-22 拍板）
+
+- **运行时锁定 WebView2 Chromium 157**（实测 `157.0.4341.60`）。**允许 Newly/Limited availability 特性，不引入 polyfill、不写老浏览器兜底**；仍须 `CSS.supports` 特性检测以便降级时不报错。可用清单与理由见 `docs/upgrade-plan.md` §4。
+- **UI 类验收以 DOM + 计算样式断言为主**：圆角只允许三档（容器 10 / 控件 6 / chip 4，特例 999px 与 50%）、卡片 `box-shadow: none`、字号只允许 6 档（12/13/14/16/20/26，禁半像素）、正文对比 ≥4.5:1 而非文本 ≥3:1、焦点用 `:focus-visible`+`outline`+`outline-offset`、交互目标 ≥24×24 CSS px（用 min-block-size/padding 而非固定宽高）。
+- **截图只作人工目检证据，不设像素阈值**（像素阈值在字体渲染/DPI/动画时序下极脆，m25 死时间伪影是教训）。存在性判据（如「真有东西画出来」）仍可用像素计数，参照 m22 P 组。
+- **动效无障碍两条硬要求**：可见的「动画暂停」按钮（ini 开关不算界面控件，WCAG 2.2.2）；reduced-motion 按类型分治——色彩/背景过渡保留，位移/缩放/旋转/持续动画只在 `@media (prefers-reduced-motion: no-preference)` 里启用，**禁止全局 `animation-duration: 0.01ms`**。
+
 ## 红线（每轮验收都守）
 
 - `lx\*.js` 音源脚本（常带卡密）、`data\llm-keys.dat` / `llm.json`、`penguin-wall.ini` 及

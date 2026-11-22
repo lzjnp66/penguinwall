@@ -421,3 +421,4 @@ node tests/m30/run.mjs --dry    :: 歌词置顶静态自检（完整跑需音源
 6. **不打印、不提交、不贴日志里任何密钥**；`data\penguin-wall.ini.bak-*` 里有明文 `llm_key`。
 7. **画面在图标下面**是产品语义，置顶只用于歌词覆盖层这种明确开关的东西。
 8. **每次只动一个模块、单独 commit、单独验收**（M0–M26 都是这么过来的）。验收证据要能被人复核：断言数 / 日志行 / 截图路径 / 单测数写进 commit 消息（也写进 `PLAN.md` 的模块行），提交前把相关 mNN 与 `node --test core/test/` 跑一遍，**没跑过的不要写成"已验证"**。
+9. **浏览器支持策略（2026-11-22 拍板，M34/M35 起生效）**：面板运行时锁定 **WebView2 Chromium 157**（实测 `157.0.4341.60`）。**允许 Newly available / Limited availability 特性，不引入任何 polyfill、不为老浏览器写兜底分支**；已确认可用 `appearance: base-select`（135+）、`::picker(select)`、popover、anchor positioning（157+）、`@starting-style`、`transition-behavior: allow-discrete`。**仍须特性检测**（如 `CSS.supports("appearance","base-select")`）以便运行时降级时优雅退化不报错。动 HTML/CSS/客户端 JS 前**先跑 `modern-web-guidance`**，别凭训练记忆写——它已推翻过「自建 combobox」与「一刀切关动画」两个错误方案。设计纪律与验收判据见 `docs/upgrade-plan.md` §4。
