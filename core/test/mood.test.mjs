@@ -305,7 +305,7 @@ test('buildMoodMessages：有音频喂真摘要；歌名/专辑/时长进 user',
 
 // ---------------------------------------------------------------- 回环请求（假接口）
 
-test('analyse：合格 JSON -> source=pass1；线上 max_tokens=600、恰好一次请求、带 Authorization', async () => {
+test('analyse：合格 JSON -> source=pass1；线上 max_tokens=2000、恰好一次请求、带 Authorization', async () => {
   const fake = await fakeServer(() => chatAnswer(JSON.stringify(canonical())));
   const logs = [];
   const mood = createMood({ log: (m) => logs.push(m) });
@@ -317,7 +317,8 @@ test('analyse：合格 JSON -> source=pass1；线上 max_tokens=600、恰好一�
   assert.ok(result.moodAt > 0);
   assert.equal(fake.seen.length, 1);
   assert.equal(fake.seen[0].body.max_tokens, MOOD_MAX_TOKENS);
-  assert.equal(fake.seen[0].body.max_tokens, 600);
+  // 2026-11-23：600 -> 2000（真网关两首 finish=length 正文 602 token 截断，证据见 mood.mjs 常量注释）。
+  assert.equal(fake.seen[0].body.max_tokens, 2000);
   assert.equal(fake.seen[0].auth, 'Bearer ' + KEY);
   assert.ok(logs.some((l) => /^mood: pass1 m29-fake-model -> 燃/.test(l)));
   assert.ok(!logs.join('\n').includes(KEY), '日志无 key');
@@ -412,5 +413,89 @@ test('analyse：超时退启发式（只发一次），日志无 key', async () 
   assert.equal(fake.seen.length, 1);
   assert.ok(logs.includes('mood: fallback heuristic'));
   assert.ok(!logs.join('\n').includes(KEY));
+  await fake.close();
+});
+
+// ---------------------------------------------------------------- 诊断日志（2026-11-23 前置缺陷修复）
+
+test('analyse 诊断：截断 JSON（finish=length）-> diag/raw 落日志，失败原因定性为解析不出配平 JSON', async () => {
+  const truncated = JSON.stringify(canonical()).slice(0, 180);   // 戛然而止，没有配平的 }
+  const fake = await fakeServer(() => ({
+    json: {
+      model: 'm29-fake-model',
+      choices: [{ message: { role: 'assistant', content: truncated }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 900, completion_tokens: 600, completion_tokens_details: { reasoning_tokens: 480 } },
+    },
+  }));
+  const logs = [];
+  const mood = createMood({ log: (m) => logs.push(m) });
+  const result = await mood.analyse(moodRequest(fake));
+  assert.equal(result.source, 'heuristic');
+  assert.ok(result.reason.includes('解析不出配平 JSON'), '截断要定性成解析失败，不是笼统的缺字段');
+  const diag = logs.find((l) => l.startsWith('mood: pass1 diag'));
+  assert.ok(diag && diag.includes('finish=length') && diag.includes('contentChars=' + truncated.length));
+  assert.ok(diag.includes('"reasoning_tokens":480'), 'usage 明细（reasoning token）原样落日志');
+  const raw = logs.find((l) => l.startsWith('mood: pass1 raw('));
+  assert.ok(raw && raw.includes(truncated.slice(0, 60)), '原始输出头部可见（能看出截断）');
+  assert.equal(fake.seen.length, 1, '诊断不改变只发一次的纪律');
+  await fake.close();
+});
+
+test('analyse 诊断：reasoning 文本混入 content（带花括号例子）-> 定性缺字段，raw 原文可见混入', async () => {
+  const mixed = '让我先想想格式，比如 {"label":"燃"} 这样……然后再补全其他字段。';
+  const fake = await fakeServer(() => chatAnswer(mixed));
+  const logs = [];
+  const mood = createMood({ log: (m) => logs.push(m) });
+  const result = await mood.analyse(moodRequest(fake));
+  assert.equal(result.source, 'heuristic');
+  assert.ok(result.reason.includes('缺字段或取值越界'), '第一个配平对象是残缺例子 -> 校验失败');
+  const raw = logs.find((l) => l.startsWith('mood: pass1 raw('));
+  assert.ok(raw && raw.includes('让我先想想格式'), 'raw 日志能看出 reasoning 混入');
+  await fake.close();
+});
+
+test('analyse 诊断：raw 日志脱敏（key 出现在响应体也换成 [redacted]）+ 超长截断保头尾', async () => {
+  const long = '前缀' + KEY + '中缀' + 'x'.repeat(3000) + '尾部标记';
+  const fake = await fakeServer(() => chatAnswer(long));
+  const logs = [];
+  const mood = createMood({ log: (m) => logs.push(m) });
+  await mood.analyse(moodRequest(fake));
+  const raw = logs.find((l) => l.startsWith('mood: pass1 raw('));
+  assert.ok(raw, 'raw 日志在');
+  assert.ok(!raw.includes(KEY) && raw.includes('[redacted]'), 'key 绝不进日志');
+  assert.ok(raw.includes('中段省略') && raw.includes('尾部标记'), '保头 700 + 尾 500');
+  assert.ok(raw.length < 1400, '单行有界（头700+尾500+标记）');
+  assert.ok(!logs.join('\n').includes(KEY));
+  await fake.close();
+});
+
+test('analyse 诊断：空内容（reasoning 吃光 token）-> finish_reason 进失败原因；reasoning_content 只记长度', async () => {
+  const fake = await fakeServer(() => ({
+    json: {
+      model: 'm29-fake-model',
+      choices: [{ message: { role: 'assistant', content: '', reasoning_content: 'y'.repeat(500) }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 900, completion_tokens: 600 },
+    },
+  }));
+  const logs = [];
+  const mood = createMood({ log: (m) => logs.push(m) });
+  const result = await mood.analyse(moodRequest(fake));
+  assert.equal(result.source, 'heuristic');
+  assert.ok(result.reason.includes('finish_reason=length'), '空内容也要能看出是 length 截断');
+  const diag = logs.find((l) => l.startsWith('mood: pass1 diag'));
+  assert.ok(diag && diag.includes('contentChars=0') && diag.includes('reasoningChars=500'));
+  assert.ok(!logs.join('\n').includes('y'.repeat(100)), 'reasoning 原文不落日志（只记长度）');
+  await fake.close();
+});
+
+test('analyse 诊断：成功路径也落 diag/raw，成功行带 finish=stop', async () => {
+  const fake = await fakeServer(() => chatAnswer(JSON.stringify(canonical())));
+  const logs = [];
+  const mood = createMood({ log: (m) => logs.push(m) });
+  const result = await mood.analyse(moodRequest(fake));
+  assert.equal(result.source, 'pass1');
+  assert.ok(logs.some((l) => l.startsWith('mood: pass1 diag finish=stop')));
+  assert.ok(logs.some((l) => l.startsWith('mood: pass1 raw(') && l.includes('"label"')));
+  assert.ok(logs.some((l) => /^mood: pass1 m29-fake-model -> 燃 tokens=300\/120 finish=stop$/.test(l)));
   await fake.close();
 });

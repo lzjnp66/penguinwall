@@ -26,6 +26,8 @@ node tests\m24\run.mjs          :: M24 提示词外置 + 失败重试（假 Open
 node tests\m24\run.mjs --dry    :: m24 静态自检（不动用户目录、不起程序）
 node tests\m29\run.mjs          :: M29 C1 情绪画像 Pass 1 + 库字段 + 面板（假 OpenAI + 沙箱真边车 + 真 exe GUI 六跑，S8+B20+R19+Z9，零 token、不打真网关、不跑真生成；要 ffmpeg，R 组要音源脚本 + 网络取词）
 node tests\m29\run.mjs --dry    :: m29 静态自检（不动用户目录、不起程序）
+node tests\m29\pass1-diag.mjs --shots 2 :: M29 Pass 1 真网关诊断/验证（烧 token，预算闸 ≤5 发/轮，见专节）
+node tests\m29\run-real.mjs      :: M29 C2 真生成验收（烧 token，悲/燃 2 首 × Pass1+Pass2 共 4 请求，15–25 分钟；🚨 驱动文件 m29-real-drive.js / m29-seek.js 本轮未入库、待 C2 收口时补齐——补齐前此入口跑不完整，别当可用套件排期）
 node tests\m33\vault-fault.mjs  :: m33 Bug2：vault 写失败时迁移不删 ini 密钥（沙箱+假密钥+只读注入，约 1.5 分钟，可重复跑）
 node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须保全 llm.json 档案（沙箱+假密钥，约 1 分钟）
 node tests\m16b\run.mjs         :: 再跑某一套验收（自包含的那套，随时可跑）
@@ -133,6 +135,37 @@ node tests\lib\restore-llm-key.selftest.mjs
   带 Low IL 标签，程序自检拒绝运行（H1）。日志在 `tests/out/restore-selftest/`
   （gitignored）；沙箱全绿自动清走，失败保留供检查。
 - **用户真部署**：只 stat 密钥库字节数 + 哈希 `llm.json`，核对「未被碰过」，不读密钥内容。
+
+## M29 Pass 1 真模型诊断（pass1-diag.mjs，烧 token，预算闸）
+
+2026-11-23 前置缺陷修复（HANDOFF H26）留下的常设工具：真网关单发 Pass 1，拿原始响应证据。
+**只发 Pass 1（`/v1/llm/mood`），绝不碰 Pass 2**；只起沙箱边车（部署副本 core + 沙箱
+db/cache/ini/lx 副本），不起 exe、不读不写用户 llm.json/ini/core.db/lyric\（magpie 免 key
+通道 `keyRequired:false`），因此不需要 shield，跑完核 `llm-keys.dat` 284 不变。
+
+```bat
+node tests\m29\pass1-diag.mjs --shots 2                  :: 诊断：燃 wy:347230 + 悲 wy:65538 各 1 发
+node tests\m29\pass1-diag.mjs --shots 2 --expect-pass1   :: 修后验证：断言 source=pass1 + 四字段形状
+node tests\m29\pass1-diag.mjs --shots 1 --song bei       :: 只补一首（ran|bei|both）
+node tests\m29\pass1-diag.mjs --reset-budget             :: 销账（零请求；新一轮开始前显式重置）
+```
+
+- **成本口径**：单发 25–40s（qwen3.8-flash 实测 27–33s），prompt ~29k–36k token（逐字歌词
+  文档很大）、completion ~2200–2400（大头是 reasoning ~1600–1900，正文 ~550–600）。
+  **预算闸**：计数落 `out/pass1-budget.json` 跨进程累计，单轮 `--shots ≤3`、累计 `>5` 拒跑
+  （2026-11-23 轮口径：诊断 ≤3 + 验证 ≤2，合计 ≤5，实际用了 4）。超了就停下报告，不许静默扩量。
+- **诊断日志看什么**（`core/mood.mjs` 每次有响应都落，边车日志 `out/sidecar-diag/sidecar.log`）：
+  - `mood: pass1 diag finish=<finish_reason> contentChars=N reasoningChars=N usage=<JSON>`
+    ——`finish=length` + usage 里 `completion_tokens_details.reasoning_tokens` 是定性关键；
+  - `mood: pass1 raw(Nch): <原始 content，脱敏+头700尾500截断，换行转义>`
+    ——头看格式/reasoning 混入，尾看是否戛然而止（截断）。key 绝不进日志。
+  - 失败原因已细分：`画像 JSON 不合格（解析不出配平 JSON：截断或混入非 JSON 文本）`
+    vs `（缺字段或取值越界）` vs `模型没有返回内容（finish_reason=…）`。
+- **产物**：`out/pass1-diag-<tag>-<n>.json`（完整响应含画像/usage）、`out/pass1-diag-*.log`。
+- **超时纪律**：单发虽短，外层 shell 仍给足超时或后台跑 + 轮询日志（2026-11-22 事故纪律）。
+- H26 实测证据与修法见 HANDOFF §4.4 H26 与 `core/mood.mjs` `MOOD_MAX_TOKENS` 注释
+  （600→2000：两首都在 602 正文 token 处 `finish=length` 截断；修后两首 `finish=stop`、
+  `source=pass1`，燃 label=燃/悲 label=怅）。
 
 ## 真跑记录（M32 入库轮）
 
@@ -242,10 +275,22 @@ node tests\lib\restore-llm-key.selftest.mjs
 
 | 套件 | 结果 | 日志 |
 | --- | --- | --- |
-| m29 | **ALL PASS 56/56**（S 静态 8 + B 真边车 20 + R 真程序 19 + Z 现场 9；假 OpenAI + 沙箱真边车 + 真 exe GUI 六跑，**不打真网关、不跑真生成、零 token**）：画像形状与取值范围（B1 valence/arousal 0–1、palette 3 色、sections 单调、motifs 非空、max_tokens=600 恰好一次）、坏 JSON 退启发式 + 日志原文 `mood: fallback heuristic` + 只发一次不重试（B2）、没音频按歌词估写明依据/有音频喂真摘要 bpm=138 不编数字（B3/B4）、燃/悲两档 arousal 差 **0.62>0.4**、色相差 **168°>60°**（B5）、animation 单段不变（B6）、**`llm_mood_pass=0` 只发一次请求硬断言 calls=1**（R1a）、开着两段 600+8000 画像落库 source=pass1（R2）、复用只发一次 moodAt 不变（R3）、**面板三件事真程序驱动**（R4a 显示 ok / R4b 手改「手改测试」落库 / R4c 重新分析恰好一发 600 / R4d 落库 燃/pass1）、**D11 绑定/歌名档不受影响**（R5a 按绑定 / R5b 按歌名）、日志无 key 硬断言（B8 边车 + R6 真程序六跑全量 62292 chars）。现场 Z1–Z9：`llm-keys.dat` **284→284**、用户 `llm.json`（active=magpie 双档案）/ini/core.db* 逐字节原样且 ini 无 `llm_mood_pass` 等测试键、用户库 9 张表原样（原 8 + audio_analysis，零污染）、既有 8 张表 schema 不变（日志 Z5 的「[60 tables]」是测试沙箱库的表数，不是用户库）、`audio_analysis` 行数 1→1、`lyric\` 6 份原位、无残留进程 | `tests/m29/out/acceptance-run-m29-c1.log`（M29_EXIT=0） |
+| m29 | **ALL PASS 56/56**（S 静态 8 + B 真边车 20 + R 真程序 19 + Z 现场 9；假 OpenAI + 沙箱真边车 + 真 exe GUI 六跑，**不打真网关、不跑真生成、零 token**）：画像形状与取值范围（B1 valence/arousal 0–1、palette 3 色、sections 单调、motifs 非空、max_tokens=600 恰好一次）、坏 JSON 退启发式 + 日志原文 `mood: fallback heuristic` + 只发一次不重试（B2）、没音频按歌词估写明依据/有音频喂真摘要 bpm=138 不编数字（B3/B4）、燃/悲两档 arousal 差 **0.62>0.4**、色相差 **168°>60°**（B5）、animation 单段不变（B6）、**`llm_mood_pass=0` 只发一次请求硬断言 calls=1**（R1a）、开着两段 600+8000 画像落库 source=pass1（R2）、复用只发一次 moodAt 不变（R3）、**面板三件事真程序驱动**（R4a 显示 ok / R4b 手改「手改测试」落库 / R4c 重新分析恰好一发 600 / R4d 落库 燃/pass1）、**D11 绑定/歌名档不受影响**（R5a 按绑定 / R5b 按歌名）、日志无 key 硬断言（B8 边车 + R6 真程序六跑全量 62292 chars）。现场 Z1–Z9：`llm-keys.dat` **284→284**、用户 `llm.json`（active=magpie 双档案）/ini/core.db* 逐字节原样且 ini 无 `llm_mood_pass` 等测试键、用户库 9 张表原样（原 8 + audio_analysis，零污染）、既有表 schema 不变（旧日志 Z5 的「[60 tables]」实为 9 张表多行 CREATE SQL 的**行数**伪影，不是沙箱表数——2026-11-23 已改按真实表计数显示，用户库实测 9 张）、`audio_analysis` 行数 1→1、`lyric\` 6 份原位、无残留进程 | `tests/m29/out/acceptance-run-m29-c1.log`（M29_EXIT=0） |
 | core 单测（回归） | **94/94**（`node --test core/test/*.test.mjs`，pass 94 / fail 0；69 旧 + 25 新 mood） | `tests/m29/out/regression-core-test.log` |
 | m16b（回归） | **ALL PASS 43/43** | `tests/m16b/out/acceptance-run-m29.log`（M16B_EXIT=0） |
 | m24（回归，提示词链路直接受影响） | **ALL PASS 64/64** | `tests/m24/out/acceptance-run-m29.log`（M24_EXIT=0） |
+
+**M29 Pass 1 修复轮（H26，预算闸轮标记 `2026-11-23-pass1-fix`，本次 `fix:` 提交；⚠️ 本提交含 M29 C2 未提交的
+Pass2 注入改动——`run.mjs`/`run-real.mjs` 与 C2 混在同文件，下表 B9/S9–S11 等断言依赖工作区未提交的 C2 改动）：**
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| Pass 1 真模型诊断（2 发） | **定性：正文 JSON 被 `max_tokens` 截断**，不是 reasoning 混入/格式不符/校验器过严（上轮「reasoning 吃光 600」假设不准确——该网关把 `max_tokens` 记在**正文**上，reasoning 另计）。燃 26.98s `finish=length` contentChars=1236 reasoningChars=2692 `completion=2189=reasoning 1587+正文 602`（prompt 28816 / total 31005）；悲 31.22s `finish=length` contentChars=1181 reasoningChars=2901 `completion=2333=reasoning 1731+正文 602`。两首正文都恰好停在 602 token，截断前全是合法 JSON，reasoning 单独在 `message.reasoning_content` 未混入；完整画像需 ~700–900 正文 token | `tests/m29/out/pass1-diag-round1.log` |
+| Pass 1 修后验证（2 发） | `MOOD_MAX_TOKENS` 600→**2000** + 提示词要求紧凑 JSON（≤1500 token、色值数组写一行）；不动 reasoning 参数、不换模型、不放宽 v1 字段约束。两首 `finish=stop` → **`source=pass1 fallback=false shape=ok`**：燃 33.3s label=燃 valence=0.56 arousal=0.74 palette=["#0b1d3a","#1f6f8f","#ffcf6b"] 11 段 6 母题；悲 28.0s label=怅 valence=0.38 arousal=0.22 palette=["#16202b","#8c5a3c","#e0cbb3"] 6 段 6 母题。**本轮 Pass 1 实际 4 发（诊断 2 + 验证 2），Pass 2 零发** | `tests/m29/out/pass1-verify-round1.log`（预算闸 `tests/m29/out/pass1-budget.json` used=4） |
+| m29 假模型轮（最终） | **ALL PASS 69/69，M29_EXIT=0**（S11+B26+R23+Z9，含 C2 Pass2 注入断言 B9/S9–S11 等）。**Z5 改按真实表计数显示**（用户库实测 9 张：原 8 + audio_analysis）——旧日志「[60 tables]」是 9 张表多行 CREATE SQL 拼接串的**行数**伪影（60 行），不是沙箱表数（readOnly 实证）。两处内存版 shieldDb 换 lib 挪盘版（含 `restoreShieldOrphans` 孤儿原件自动归位），Z1–Z9 全绿：llm-keys.dat 284→284、llm.json（active=magpie 双档案）/ini/core.db* 逐字节原样、lyric\ 6 份原位、无残留进程 | `tests/m29/out/acceptance-run-m29-prefix-fix-final.log` |
+| core 单测（回归） | **106/106**（101+5 H26 回归；工作区口径，含未提交 C2 `llm.test.mjs` 增量，本轮真跑） | 本轮真跑（未另存日志） |
+| lib 自测（回归） | **ALL PASS 40/40** | `tests/out/restore-selftest-round1.log` |
+| --dry / build | `run.mjs --dry` 通过；`build.cmd` BUILD OK + DEPLOYED | 本轮真跑 |
 
 **其余套件（m10/m14/m18/m19/m22/m23/m25/m26/m28/m30/m31/m33）按约定留到 M24→M29→M20 都完成后收尾统一跑**（用户已同意的测试口径）——**不是漏跑，不写已验证**。**未跑项（属 C2）**：Pass 2 带画像生成（提示词注入 palette/sections/motifs + `// MOOD:` 头 + 对照表）、真生成（烧 token）、主歌 vs 副歌截图强度对比、5 首主观记录。**收尾修一个测试驱动 bug（产品无关）**：D11 观察驱动首跑 54/56——`--music-lx` 只在 `SeedQueueFromOptions` 设 `_now`，不走 `PlayTrack/SyncLyricLibrary`，库不解析（matchedBy停初始「内置」）→ 驱动改经面板「播放」命令重放当前曲目（`PlayFromPanel -> PlayTrack -> SyncLyricLibrary`）触发真解析，重跑 56/56 全绿。
 

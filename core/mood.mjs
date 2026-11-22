@@ -12,12 +12,35 @@
  * ini llm_mood_pass 由内核读：=0 时生成回单段（M24 行为），根本不会走到这里。
  *
  * 零 npm 依赖；复用 llm.mjs 已导出的地址归一化 / 歌词文本 / 音频摘要。
+ *
+ * 诊断日志（2026-11-23 前置缺陷修复起）：每次 Pass 1 有响应都落
+ *   `mood: pass1 diag finish=<finish_reason> contentChars=N reasoningChars=N usage=<JSON>`
+ *   `mood: pass1 raw(Nch): <脱敏+截断的原始 content（头700+尾500，换行转义）>`
+ * 用来定性失败是「JSON 截断 / reasoning 混入 / 格式不符 / 校验过严」；key 绝不进日志。
  */
 
 import { endpointOf, lyricText, audioSummaryOf, NO_AUDIO_SUMMARY } from './llm.mjs';
 
-/** Pass 1 只要一份小 JSON：v1 §6.6 定死 max_tokens=600（约为写脚本那次的 5–10%）。 */
-export const MOOD_MAX_TOKENS = 600;
+/**
+ * Pass 1 只要一份小 JSON。v1 §6.6 原估 max_tokens=600（约为写脚本那次的 5–10%），
+ * 2026-11-23 真网关实测定性后提到 2000。证据 → 结论 → 修法：
+ * - 证据（qwen3.8-flash @ magpie 网关，诊断日志 mood: pass1 diag/raw，tests/m29/pass1-diag.mjs）：
+ *   燃 wy:347230：finish=length，content 1236 字符在 motifs[1].visual 处截断，
+ *     usage completion=2189 = reasoning 1587 + 正文 602；
+ *   悲 wy:65538：finish=length，content 1181 字符在 avoid[3] 处截断，
+ *     usage completion=2333 = reasoning 1731 + 正文 602。
+ * - 结论：不是 reasoning 混入 content（reasoning 在 message.reasoning_content 单独给），
+ *   不是格式不符（截断前都是合法 JSON），也不是校验器过严——是**正文 JSON 被 max_tokens
+ *   截断**：该网关把 max_tokens 记在正文上（reasoning 另计，所以 completion 总数能超 600），
+ *   而模型爱写两空格缩进的漂亮 JSON，整首曲的完整画像（6–9 段 + 2–5 母题 + avoid + basis）
+ *   要 ~700–900 正文 token，600 差一口气，两首都在 602 正文 token 处戛然而止。
+ * - 修法：上限提至 2000（完整画像估算的 ~2–3 倍余量，给更长曲目/更多段落留空间）。
+ *   max_tokens 是上限不是消耗：实际 completion 仍 ~2200（大头是本来就有的 reasoning），
+ *   不多烧 token；提示词仍要求 JSON 紧凑。不动 reasoning 参数（边车不发它，上游虽支持
+ *   reasoning 档位但没有证据表明降档必要——截断与 reasoning 无关）；不换模型（现有模型
+ *   的画像质量本身合格，燃=燃/悲=怅 判断都对）；不放宽 v1 字段约束（校验器没毛病）。
+ */
+export const MOOD_MAX_TOKENS = 2000;
 
 /** 情绪 → 默认三色（v1 §6.6 对照表的「下限提示」：冷郁/单色/暖粉/灰蓝琥珀/冷底亮橙/对撞色）。 */
 export const LABEL_PALETTES = {
@@ -366,7 +389,7 @@ const MOOD_SYSTEM = `你是「企鹅壁纸」的情绪分析师。读一首歌�
 - 有音频摘要时：BPM/能量/亮度一律用摘要里的真值，不许编数字。
 - 没有音频数据时：只按歌词判断 valence/arousal，并在 basis 里写明依据（命中哪些词、为什么这么估）；不许假装有节拍数据，bpm 字段省略。
 - basis 必填：一两句话说清判断依据（有音频写用了哪些真值，没音频写按歌词怎么估）。
-- 整个输出不超过 600 token，只输出 JSON 本身。`;
+- 整个画像 JSON 不超过 1500 token，尽量紧凑（色值数组写一行），只输出 JSON 本身。`;
 
 /** 行间隔 >2.5s 的粗切段提示（给模型「段落表」而不是平铺 120 行，v1 §6.6 第 1 步）。 */
 function sectionHint(lyrics) {
@@ -427,6 +450,30 @@ function contentText(message) {
 function snippet(text) {
   const flat = String(text || '').replace(/\s+/g, ' ').trim();
   return flat.length > 200 ? flat.slice(0, 200) + '…' : (flat || '（空）');
+}
+
+/**
+ * M29 前置缺陷诊断（2026-11-23）：Pass 1 的原始响应落日志，用来定性「JSON 被截断 /
+ * reasoning 文本混入 / 格式不符 / 校验器过严」。此前失败只有一句「画像 JSON 不合格」，
+ * 原始输出没落盘，根因只能猜。规则：
+ * - 脱敏：key 只出现在请求头，响应体理论上没有它；保险起见见到 key 原文一律换 [redacted]。
+ * - 截断：保头 700 + 尾 500 字符（中段标省略量）——头看格式/混入，尾看是否戛然而止。
+ * - 换行转义成 \n 保持单行（边车日志按行收集，多行会被拆散）。
+ */
+function rawForLog(raw, key) {
+  let text = String(raw || '');
+  if (key) text = text.split(key).join('[redacted]');
+  const head = 700, tail = 500;
+  if (text.length > head + tail) {
+    text = text.slice(0, head) + '…[中段省略 ' + (text.length - head - tail) + ' 字符]…' + text.slice(-tail);
+  }
+  return text.replace(/\\/g, '\\\\').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+}
+
+/** usage 紧凑落日志（含 completion_tokens_details.reasoning_tokens，若上游给）。 */
+function usageForLog(usage) {
+  if (!usage || typeof usage !== 'object') return 'none';
+  try { return JSON.stringify(usage); } catch (error) { return 'unserializable'; }
 }
 
 function clampInt(value, min, max, fallback) {
@@ -514,14 +561,28 @@ export function createMood({ log, audio = null }) {
     if (json && json.error) return fallback('接口报错：' + snippet(body));
     const choice = json && Array.isArray(json.choices) ? json.choices[0] : null;
     const raw = contentText(choice && (choice.message || choice));
-    if (!raw.trim()) return fallback('模型没有返回内容');
-    const mood = validateMood(parseMoodJson(raw));
+    const usage = (json && json.usage) || null;
+    const finish = (choice && choice.finish_reason) || '?';
+    // 诊断日志（每次有响应都落，成功/失败 alike）：finish_reason + usage + 原始 content
+    // 脱敏截断原文。reasoning 模型（qwen3.8-flash 这类）把思考放 message.reasoning_content，
+    // 不占 content——只记长度，不落原文（可能很长，且诊断只需要知道它吃了多少 token）。
+    const reasoningText = String((choice && choice.message
+      && (choice.message.reasoning_content || choice.message.reasoning)) || '');
+    if (log) {
+      log('mood: pass1 diag finish=' + finish + ' contentChars=' + raw.length
+        + ' reasoningChars=' + reasoningText.length + ' usage=' + usageForLog(usage));
+      log('mood: pass1 raw(' + raw.length + 'ch): ' + (rawForLog(raw, key) || '（空）'));
+    }
+    if (!raw.trim()) return fallback('模型没有返回内容（finish_reason=' + finish + '）');
+    const parsed = parseMoodJson(raw);
+    if (!parsed) return fallback('画像 JSON 不合格（解析不出配平 JSON：截断或混入非 JSON 文本）');
+    const mood = validateMood(parsed);
     if (!mood) return fallback('画像 JSON 不合格（缺字段或取值越界）');
 
-    const usage = (json && json.usage) || null;
     if (log) {
       log('mood: pass1 ' + model + ' -> ' + mood.label
-        + (usage ? ' tokens=' + (usage.prompt_tokens || '?') + '/' + (usage.completion_tokens || '?') : ''));
+        + (usage ? ' tokens=' + (usage.prompt_tokens || '?') + '/' + (usage.completion_tokens || '?') : '')
+        + ' finish=' + finish);
     }
     return {
       ok: true, mood, source: 'pass1', fallback: false,

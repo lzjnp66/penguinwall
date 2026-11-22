@@ -1,7 +1,12 @@
-// M29 C1 · Pass 1 画像 + 库字段 + 面板验收（docs/upgrade-plan.md §2.9，细节权威 v1 §6.6 行 712–776）。
+// M29 C1+C2 · Pass 1 画像 + Pass 2 带画像生成验收（docs/upgrade-plan.md §2.9，权威 v1 §6.6 行 712–776）。
 //
 // 手法照 m24：假 OpenAI 接口（127.0.0.1）+ 沙箱真边车（B 组）+ 真 exe GUI 驱动（R 组，部署副本）。
-// 不打真网关、不跑真生成——零 token（Pass 2 带画像生成与真生成验收属 C2）。
+// 本脚本不打真网关、不跑真生成——零 token。真生成（悲/燃两首、4 请求、主副歌像素断言）
+// 在 run-real.mjs（烧 token，单独 opt-in，成本口径见 tests/README.md）。
+//
+// C2 追加判据：Pass 2 的 user message 含 palette/sections/motifs/label 四字段（B9/R2/R3）；
+//   「情绪 → 视觉」对照表与 Pass 2 规则进外置模板（S9/B9c）；// MOOD: 头与 palette 色值、
+//   sections 强度数字落进产物（B9d/R2f）；没有/不合格画像不注入（B10）；其余照 C1。
 //
 // 判据（C1 口径）：
 //   S 静态：mood.mjs/api 路由/内核开关与命令/库字段/面板三件事接线逐项断言。
@@ -9,11 +14,11 @@
 //     motifs 非空）；坏 JSON -> 启发式且日志原文 mood: fallback heuristic、只发一次不重试；
 //     没音频按歌词估且写明依据、有音频喂真摘要不编数字；燃/悲两档 arousal 差 >0.4、色相差 >60°；
 //     /v1/llm/animation 单段行为不变；日志无 key（硬断言）。
-//   R 真程序：llm_mood_pass=0 只发一次请求（硬断言请求计数）；开着时两段（600+8000）、
+//   R 真程序：llm_mood_pass=0 只发一次请求（硬断言请求计数）；开着时两段（2000+8000）、
 //     画像落进 library.json 条目；再生成复用缓存只发一次；面板三件事（显示/手改/重新分析）
 //     真程序驱动；D11 优先级不破坏（绑定/歌名档不受影响）；程序日志无 key（硬断言）。
 //   Z 现场完整性：llm-keys.dat 284->284（只 stat）、llm.json/ini/core.db* 逐字节、
-//     用户库 8 张表 schema 不变、audio_analysis 行数口径、lyric\ 6 份原位、lx\ 原位、无残留进程。
+//     用户库 9 张表 schema 不变（原 8 + audio_analysis）、audio_analysis 行数口径、lyric\ 6 份原位、lx\ 原位、无残留进程。
 //
 // 前置：先 build.cmd（BUILD OK + DEPLOYED）；ffmpeg（PENGUIN_FFMPEG，B 组音频摘要用）；
 //       R 组要部署 lx\ 音源脚本 + 网络（--music-lx wy:347230 取词，与 m16b/m24 同路）。
@@ -25,14 +30,14 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn, execFileSync, execSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { shieldIni, shieldLlm, shieldDataBaks } from '../lib/ini.mjs';
+import { shieldIni, shieldLlm, shieldDataBaks, shieldDb } from '../lib/ini.mjs';
 import {
   exe, deploy, iniPath, dataDir, lxRoot, lyricRoot, ffmpeg,
   llmKeysPath as llmKeys, llmJsonPath as jsonPath,
   suiteDir, outDir, sizeOf, nodeExe,
 } from '../lib/env.mjs';
 import { makeStyleTrack } from '../lib/make-media.mjs';
-import { validateMood } from '../../core/mood.mjs';
+import { validateMood, MOOD_MAX_TOKENS } from '../../core/mood.mjs';
 
 const root = suiteDir(import.meta.url);
 const repoRoot = path.resolve(root, '..', '..');
@@ -140,6 +145,8 @@ function preflight() {
     throw new Fatal('部署副本没有 core/mood.mjs——先 build.cmd');
   if (!/\/v1\/llm\/mood/.test(read(deploy + '/core/api.mjs')))
     throw new Fatal('部署副本 core/api.mjs 没有 /v1/llm/mood 路由——先 build.cmd');
+  if (!read(deploy + '/assets/prompts/lyric-animation.md').includes('# 情绪画像（Pass 2，可选）'))
+    throw new Fatal('部署副本外置模板没有 Pass 2 段（C2）——先 build.cmd');
   if (!fs.existsSync(ffmpeg)) throw new Fatal('缺 ffmpeg（' + ffmpeg + '）——设 PENGUIN_FFMPEG');
 }
 
@@ -148,8 +155,9 @@ if (dry) {
   console.log('DRY：只做静态检查，不动用户目录、不起程序。');
   try { preflight(); } catch (e) { console.log('note: ' + e.message); }
   execFileSync(process.execPath, ['--check', path.join(root, 'run.mjs')], { stdio: 'inherit' });
-  console.log('计划：S 静态接线 -> B 沙箱边车（形状/回落/依据/真摘要/单段不变/无 key）'
-    + ' -> R 真程序（单段计数/两段/复用/面板三件事/D11/无 key）-> Z 现场完整性');
+  console.log('计划：S 静态接线（含 C2 对照表/注入链路）-> B 沙箱边车（形状/回落/依据/真摘要/单段不变/无 key'
+    + ' + C2 四字段注入/对照表/MOOD 产物）-> R 真程序（单段计数/两段/复用/面板三件事/D11/无 key'
+    + ' + C2 链路注入与 MOOD 落盘）-> Z 现场完整性');
   process.exit(0);
 }
 // 遗留后台测试链在跑就先轮询等它排空（单实例互斥会挡新验收）；等不到也不杀用户进程。
@@ -188,6 +196,14 @@ function userDbSchema() {
   } finally { db.close(); }
 }
 const userSchemaBefore = userDbSchema();
+/** 用户库真实表数（Z5 显示用）。别拿 schema 拼接串的行数当表数——多行 CREATE SQL
+ *  会让 9 张表数出 60 行（2026-11-23 实测纠正，旧日志「[60 tables]」即此伪影）。 */
+function userDbTableCount() {
+  if (!fs.existsSync(dataDir + '/core.db')) return 0;
+  const db = new DatabaseSync(dataDir + '/core.db', { readOnly: true });
+  try { return db.prepare("select count(*) c from sqlite_master where type='table'").get().c; }
+  finally { db.close(); }
+}
 function userAudioRowCount() {
   if (!fs.existsSync(dataDir + '/core.db')) return 0;
   const db = new DatabaseSync(dataDir + '/core.db', { readOnly: true });
@@ -231,37 +247,9 @@ function shieldDir(live, name) {
     },
   };
 }
-function shieldDb() {
-  const saved = DB_FILES.map((f) => (fs.existsSync(f) ? fs.readFileSync(f) : null));
-  for (const f of DB_FILES) {
-    if (!fs.existsSync(f)) continue;
-    try { fs.rmSync(f, { force: true }); }
-    catch (error) { throw new Fatal('挪不走用户库 ' + f + ': ' + error.code + '（原件还在原位，整套停）'); }
-  }
-  return {
-    restore() {
-      let allOk = true;
-      DB_FILES.forEach((f, i) => {
-        for (let attempt = 1; attempt <= 6; attempt++) {
-          try {
-            if (saved[i] === null) { fs.rmSync(f, { force: true }); }
-            else fs.writeFileSync(f, saved[i]);
-            const ok = saved[i] === null ? !fs.existsSync(f)
-              : fs.existsSync(f) && fs.readFileSync(f).equals(saved[i]);
-            if (ok) return;
-          } catch (error) { /* EPERM/EBUSY：程序刚退出，重试 */ }
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400 * attempt);
-        }
-        allOk = false;
-        if (saved[i] !== null) {
-          fs.writeFileSync(f + '.rescue', saved[i]);
-          console.log('shieldDb: FAIL ' + f + ' 还原失败——原件字节已存到 ' + f + '.rescue，请人工拷回');
-        }
-      });
-      return allOk;
-    },
-  };
-}
+// core.db 字节盾用 lib 挪盘版（tests/lib/ini.mjs shieldDb，2026-11-23 换掉本地内存版）：
+// 原件 rename 进 tests/out/shield-parked/ 全程在盘上，进程被杀也丢不了；建盾时
+// restoreShieldOrphans() 自动归位上轮遗留。本地「读进内存再删」副本是 11-22 事故根因，已删。
 const lyricShield = shieldDir(lyricRoot, 'lyric');
 const dbShield = shieldDb();
 const cacheShield = shieldDir(path.join(dataDir, 'cache'), 'cache');
@@ -300,9 +288,31 @@ const chatAnswer = (content) => ({
   },
 });
 const chatCalls = (fake) => fake.seen.filter((one) => /\/chat\/completions$/.test(one.url));
-/** R2/R4 的假模型：max_tokens=600 是 Pass 1（回画像），其余是 Pass 2（回脚本）。 */
-const twoPassReply = (entry) => chatAnswer(
-  entry.body && entry.body.max_tokens === 600 ? JSON.stringify(MOOD) : GOOD);
+
+// ---- C2：假模型照画像写脚本（证明注入的数据真的能被模型用上，不是只进了提示词）----
+const MOOD_MARKER = '已确认的情绪设定（情绪画像 JSON，必须遵守）：\n';
+/** 从 Pass 2 的 user message 里取回注入的画像 JSON（没有注入回 null）。 */
+function moodInUser(content) {
+  const at = String(content || '').indexOf(MOOD_MARKER);
+  if (at < 0) return null;
+  try { return JSON.parse(String(content).slice(at + MOOD_MARKER.length).split('\n')[0]); }
+  catch (e) { return null; }
+}
+/** 照画像产出一份合格脚本：// MOOD: 头 + palette 色值 + sections 强度数字 + 契约 body。 */
+function moodScript(m) {
+  return [
+    '// MOOD: ' + m.label + (Number(m.bpm) > 0 ? ' · ' + m.bpm + ' BPM' : '') + ' · 副歌加强',
+    'var PALETTE = ' + JSON.stringify(m.palette) + ';',
+    'var SECTIONS = ' + JSON.stringify(m.sections) + ';',
+    GOOD.split('\n').slice(1).join('\n'),   // 去掉 // STYLE: 首行，契约 body 原样
+  ].join('\n');
+}
+/** R2/R3/R4 的假模型：max_tokens=MOOD_MAX_TOKENS(2000) 是 Pass 1（回画像），其余是 Pass 2（照注入的画像回脚本）。 */
+const twoPassReply = (entry) => {
+  if (entry.body && entry.body.max_tokens === MOOD_MAX_TOKENS) return chatAnswer(JSON.stringify(MOOD));
+  const m = entry.body && entry.body.messages && moodInUser(entry.body.messages[1].content);
+  return chatAnswer(m ? moodScript(m) : GOOD);
+};
 
 // ---------------------------------------------------------------- 沙箱真边车（m24 壳子，三条坑都避开）
 const sidecarScript = deploy + '/core/index.mjs';
@@ -469,11 +479,27 @@ async function main() {
   check(productFiles.every((f) => !read(path.join(repoRoot, f)).includes(redactionMarker)),
     'S8 产品文件无脱敏占位符字面量（开关名以 v1 §6.6 核实的 llm_mood_pass 为准）');
 
+  // ---- C2 静态：Pass 2 注入接线 + 外置模板对照表 ----
+  const tpl = read(path.join(repoRoot, 'assets/prompts/lyric-animation.md'));
+  check(tpl.includes('# 情绪画像（Pass 2，可选）') && tpl.includes('已确认的设定，必须遵守')
+    && ['色彩只用 palette', 'arousal', 'intensity', 'doc.lines[].start', '视觉母题', 'avoid']
+      .every((s) => tpl.includes(s)),
+    'S9 外置模板有 Pass 2 段（v1 §6.6 五条要求措辞）');
+  check(['悲', '静', '甜', '怅', '燃', '躁'].every((label) => tpl.includes('| ' + label + ' |'))
+    && tpl.includes('粒子密度') && tpl.includes('下限提示')
+    && tpl.includes('最终以 palette/sections/motifs 为准') && tpl.includes('不要复述情绪分析'),
+    'S10 对照表六行照 v1 §6.6 形状（情绪/色温/幅度/速度/排版/粒子密度 + 下限提示语义）');
+  check(tpl.includes('// MOOD:') && read(path.join(repoRoot, 'core/llm.mjs')).includes('export function moodPromptBlock')
+    && mainSrc.includes('request["mood"] = _pendingMood;')
+    && mainSrc.includes('mood: pass2 with profile')
+    && read(path.join(repoRoot, 'src/LyricLibrary.cs')).includes('// MOOD:'),
+    'S11 // MOOD: 头链路：模板要求 + 边车注入 + 内核随请求带画像 + 库 ReadStyleLine 认头');
+
   // ================================================================ B 沙箱真边车
   console.log('\n---- B) 真边车 + 假模型：形状 / 启发式回落 / 依据 / 真摘要 / 单段不变 / 无 key ----');
   const car = await startSidecar('main');
 
-  // B1 合格画像：形状与取值范围 + max_tokens=600 + 恰好一次
+  // B1 合格画像：形状与取值范围 + max_tokens=MOOD_MAX_TOKENS + 恰好一次
   const fake1 = await fakeServer(() => chatAnswer(JSON.stringify(MOOD)));
   const b1 = await car.call('POST', '/v1/llm/mood', moodBody(fake1));
   check(b1.status === 200 && b1.json.ok === true && b1.json.source === 'pass1' && b1.json.fallback === false,
@@ -491,8 +517,8 @@ async function main() {
   check(Array.isArray(m1.motifs) && m1.motifs.length >= 1 && m1.motifs[0].keyword === '海阔天空',
     'B1e motifs 非空', JSON.stringify(m1.motifs));
   const calls1 = chatCalls(fake1);
-  check(calls1.length === 1 && calls1[0].body.max_tokens === 600,
-    'B1f 恰好一次请求且 max_tokens=600（v1 §6.6 成本口径）', 'calls=' + calls1.length);
+  check(calls1.length === 1 && calls1[0].body.max_tokens === MOOD_MAX_TOKENS,
+    'B1f 恰好一次请求且 max_tokens=2000（600 截断修复后口径，证据见 mood.mjs）', 'calls=' + calls1.length);
   check(calls1[0].auth === 'Bearer ' + KEY_B, 'B1g 假模型真收到了 key（日志无 key 才有意义）');
   await fake1.close();
 
@@ -585,6 +611,46 @@ async function main() {
   check(!allLogs.includes(KEY_B) && !/sk-/.test(allLogs),
     'B8 边车日志无 key（硬断言）', allLogs.length + ' chars scanned');
 
+  // ---- C2：B9 Pass 2 带画像（四字段注入 + 对照表 + // MOOD: 头与色值/强度落产物）----
+  const fake9 = await fakeServer((entry) => {
+    const m = moodInUser(entry.body && entry.body.messages && entry.body.messages[1].content);
+    return chatAnswer(m ? moodScript(m) : GOOD);
+  });
+  const b9 = await car.call('POST', '/v1/llm/animation', genBody(fake9, { mood: MOOD }));
+  const calls9 = chatCalls(fake9);
+  const user9 = calls9[0] && calls9[0].body.messages[1].content;
+  const system9 = calls9[0] && calls9[0].body.messages[0].content;
+  check(calls9.length === 1 && b9.status === 200 && b9.json.ok === true,
+    'B9a 给了画像的 animation 仍恰好一次请求（Pass 1 不在边车侧重跑）', 'calls=' + calls9.length);
+  check(['palette', 'sections', 'motifs', 'label'].every((f) => user9.includes(f))
+    && user9.includes(JSON.stringify(MOOD)) && user9.includes('已确认的情绪设定') && user9.includes('必须遵守'),
+    'B9b Pass 2 user message 含 palette/sections/motifs/label 四字段（画像 JSON 原样）',
+    user9.length + ' chars');
+  check(user9.includes('色彩只用 palette') && user9.includes('禁止彩虹渐变')
+    && user9.includes('doc.lines[].start') && user9.includes('视觉母题')
+    && user9.includes('满屏随机粒子、彩虹渐变') && user9.includes('// MOOD: 燃 · 132 BPM · 副歌加强'),
+    'B9c Pass 2 五条要求 + // MOOD: 头要求照 v1 §6.6 进 user message');
+  check(['悲', '静', '甜', '怅', '燃', '躁'].every((l) => system9.includes('| ' + l + ' |'))
+    && system9.includes('粒子密度') && system9.includes('下限提示') && system9.includes('// MOOD:'),
+    'B9d 渲染后的 system（外置模板）带六行对照表与 // MOOD: 规则');
+  const script9 = String(b9.json.script || '');
+  check(script9.split('\n')[0] === '// MOOD: 燃 · 132 BPM · 副歌加强'
+    && MOOD.palette.every((c) => script9.includes(c))
+    && script9.includes('0.95') && script9.includes('0.35'),
+    'B9e 产物首行 // MOOD: 头 + palette 三色值 + sections 强度数字真用上（假模型照画像写）',
+    script9.split('\n')[0]);
+  await fake9.close();
+
+  // B10 没有/不合格画像：注入整段不出现（M24 单段行为原样）
+  const fake10 = await fakeServer(() => chatAnswer(GOOD));
+  await car.call('POST', '/v1/llm/animation', genBody(fake10));
+  const badMood = JSON.parse(JSON.stringify(MOOD)); delete badMood.sections;
+  await car.call('POST', '/v1/llm/animation', genBody(fake10, { mood: badMood }));
+  const calls10 = chatCalls(fake10);
+  check(calls10.length === 2 && calls10.every((c) => !c.body.messages[1].content.includes('已确认的情绪设定')),
+    'B10 没画像/缺 sections 的画像都不注入（M24 行为不破坏）', 'calls=' + calls10.length);
+  await fake10.close();
+
   // ================================================================ R 真程序（部署 exe + 假网关）
   console.log('\n---- R) 真程序：单段计数 / 两段 / 复用 / 面板三件事 / D11 / 无 key ----');
   const rLogs = [];
@@ -603,26 +669,40 @@ async function main() {
     'R1c 无 Pass 1 日志且生成成功（M24 行为原样）', line(logR1, /probe: done .*/));
   await fakeR1.close();
 
-  // R2 llm_mood_pass=1：两段（600 + 8000），画像落进 library.json 条目
+  // R2 llm_mood_pass=1：两段（2000 + 8000），画像落进 library.json 条目
   writeIni({ llm_mood_pass: '1' });
   const fakeR2 = await fakeServer(twoPassReply);
   const logR2 = await run('r2', MUSIC.concat(['--eval-file', driveFor('m29-drive.js', fakeR2.url), '--seconds', '45']), 45);
   rLogs.push(logR2);
   const callsR2 = chatCalls(fakeR2);
   check(callsR2.length === 2, 'R2a 开着且无缓存：恰好两次请求（Pass 1 + Pass 2）', 'calls=' + callsR2.length);
-  check(callsR2.length === 2 && callsR2[0].body.max_tokens === 600 && callsR2[1].body.max_tokens === 8000,
-    'R2b 第一发 max_tokens=600（画像），第二发 8000（脚本）',
+  check(callsR2.length === 2 && callsR2[0].body.max_tokens === MOOD_MAX_TOKENS && callsR2[1].body.max_tokens === 8000,
+    'R2b 第一发 max_tokens=2000（画像），第二发 8000（脚本）',
     callsR2.map((c) => c.body.max_tokens).join(','));
   const entryR2 = libEntries()[0];
   check(!!entryR2 && moodShapeOk(entryR2.mood) === '' && entryR2.mood.label === '燃'
     && entryR2.mood.source === 'pass1' && entryR2.moodAt > 0,
     'R2c 画像落进 library.json 条目（形状合格 + source=pass1 + moodAt）',
     entryR2 && moodShapeOk(entryR2.mood) || 'ok');
-  check(/mood: pass1 done source=pass1 label=燃/.test(logR2) && /mood: profile attached to/.test(logR2),
-    'R2d 程序日志 pass1 done + profile attached', line(logR2, /mood: pass1 done .*/));
+  check(/mood: pass1 done source=pass1 label=燃/.test(logR2) && /mood: profile attached to/.test(logR2)
+    && /mood: pass2 with profile \(label=燃\)/.test(logR2),
+    'R2d 程序日志 pass1 done + pass2 with profile + profile attached', line(logR2, /mood: pass2 .*/));
   check(!!entryR2 && fs.existsSync(path.join(lyricRoot, entryR2.file))
     && read(path.join(lyricRoot, entryR2.file)).includes('penguinLyric'),
     'R2e 脚本真落盘（画像只是元数据，不影响产物）', entryR2 && entryR2.file);
+  // ---- C2：真程序链路的四字段注入与 // MOOD: 产物 ----
+  const userR2 = callsR2.length === 2 ? callsR2[1].body.messages[1].content : '';
+  check(['palette', 'sections', 'motifs', 'label'].every((f) => userR2.includes(f))
+    && userR2.includes('已确认的情绪设定') && userR2.includes('"#3fa9f5"') && userR2.includes('0.95'),
+    'R2f Pass 2 user message 含 palette/sections/motifs/label 四字段（真程序链路，画像来自 Pass 1）',
+    userR2.length + ' chars');
+  const fileR2 = entryR2 ? read(path.join(lyricRoot, entryR2.file)) : '';
+  check(fileR2.includes('// MOOD: 燃 · 132 BPM · 副歌加强')
+    && MOOD.palette.every((c) => fileR2.includes(c)) && fileR2.includes('0.95') && fileR2.includes('0.35'),
+    'R2g 产物含 // MOOD: 头 + palette 色值 + sections 强度数字（假模型照注入画像写）',
+    line(fileR2, /\/\/ MOOD:.*/));
+  check(!!entryR2 && String(entryR2.style || '').includes('燃 · 132 BPM'),
+    'R2h // MOOD: 头进库条目 style（ReadStyleLine 认头，列表直接可见）', entryR2 && entryR2.style);
   const moodAtR2 = entryR2 ? entryR2.moodAt : 0;
   await fakeR2.close();
 
@@ -639,6 +719,10 @@ async function main() {
   const entryR3 = libEntries()[0];
   check(!!entryR3 && entryR3.moodAt === moodAtR2 && entryR3.mood && entryR3.mood.label === '燃',
     'R3c 画像原样（moodAt 不变）', moodAtR2 + ' -> ' + (entryR3 && entryR3.moodAt));
+  const userR3 = callsR3.length === 1 ? callsR3[0].body.messages[1].content : '';
+  check(['palette', 'sections', 'motifs', 'label'].every((f) => userR3.includes(f))
+    && userR3.includes('已确认的情绪设定'),
+    'R3d 复用缓存的画像照样注入 Pass 2（四字段齐全，不重跑 Pass 1）', userR3.length + ' chars');
   await fakeR3.close();
 
   // R4 面板三件事：显示 / 手改 / 重新分析（真程序驱动）
@@ -653,8 +737,8 @@ async function main() {
   const callsR4 = chatCalls(fakeR4);
   check(/probe: mood-reanalyse done/.test(logR4) && /mood: reanalyse asking/.test(logR4)
     && /library: mood reanalysed for/.test(logR4)
-    && callsR4.length === 1 && callsR4[0].body.max_tokens === 600,
-    'R4c 面板可重新分析（重跑 Pass 1 恰好一发 600，DOM 回到模型画像）',
+    && callsR4.length === 1 && callsR4[0].body.max_tokens === MOOD_MAX_TOKENS,
+    'R4c 面板可重新分析（重跑 Pass 1 恰好一发 2000，DOM 回到模型画像）',
     'calls=' + callsR4.length + ' ' + line(logR4, /mood: reanalyse asking .*/));
   const entryR4 = libEntries()[0];
   check(!!entryR4 && entryR4.mood && entryR4.mood.label === '燃' && entryR4.mood.source === 'pass1'
@@ -756,8 +840,8 @@ check(sha(jsonPath) === jsonHashBefore, 'Z2 用户 llm.json 逐字节原样（ac
 check(sha(iniPath) === iniHashBefore, 'Z3 ini 逐字节原样（无 llm_mood_pass/llm_prompt/clock_hz 等测试值残留）');
 check(DB_FILES.map(sha).every((h, i) => h === dbHashBefore[i]), 'Z4 用户 core.db/-shm/-wal 逐字节原样');
 check(userDbSchema() === userSchemaBefore && !!userSchemaBefore
-  && userSchemaBefore.split('\n').length >= 8,
-  'Z5 用户库既有 8 张表 schema 不变', (userSchemaBefore || '').split('\n').length + ' tables');
+  && userDbTableCount() >= 8,
+  'Z5 用户库既有表 schema 不变（实测 9 张：原 8 + audio_analysis）', userDbTableCount() + ' tables');
 check(userAudioRowCount() === userAudioRowsBefore,
   'Z6 audio_analysis 行数口径前后一致（合法缓存不要求空表）', userAudioRowsBefore + '->' + userAudioRowCount());
 const lyricAfter = inventory(lyricRoot);
@@ -770,7 +854,7 @@ check(JSON.stringify(inventory(lxRoot)) === JSON.stringify(lxBefore), 'Z8 lx\\ �
 check(!userInstanceRunning(), 'Z9 无残留 penguin-wall 进程');
 if (!restoreOk) {
   failures++; failed.push('shield 还原失败（db 或 llm 文件）');
-  console.log('FAIL shield 还原失败（救援副本见 data\\*.rescue，请人工拷回）');
+  console.log('FAIL shield 还原失败（原件仍在 tests/out/shield-parked/，下轮启动自动归位或人工拷回）');
 }
 
 console.log('\n' + (failures === 0 && !fatalError ? 'ALL PASS' : (failures + (fatalError ? 1 : 0)) + ' FAILURE(S)')
