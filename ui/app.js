@@ -48,6 +48,7 @@
   var selectedId = null;
   var lyricSelected = "";      // 动画库页选中的条目 id
   var lyricRename = null;      // 正在改的名字（null = 没在改）
+  var lyricMoodEdit = null;    // M29：正在手改画像的条目 id（null = 没在改）
   var lastStageId = null;
   var toastTimer = null;
 
@@ -1976,12 +1977,68 @@
       " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
   }
 
+  // M29 · 情绪画像：来源人话 / 秒数显示 / 手改表单收口。
+  function moodSourceLabel(source) {
+    if (source === "pass1") return "模型分析";
+    if (source === "heuristic") return "启发式回落";
+    if (source === "manual") return "手改";
+    return String(source || "");
+  }
+
+  function moodSecText(value) {
+    var n = Number(value) || 0;
+    return String(Math.round(n * 10) / 10);
+  }
+
+  /** 手改表单 -> 整份 mood（只动 label/明暗/唤醒/三色/各段强度；段时间与母题原样保留）。 */
+  function buildMoodEdit(entry) {
+    var mood = entry && entry.mood;
+    if (!mood) return null;
+    var val = function (id) { var el = $(id); return el ? el.value.trim() : ""; };
+    var label = val("lybMoodLabel");
+    if (!label) return null;
+    var num01 = function (text, fallback) {
+      var n = Number(text);
+      return isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback;
+    };
+    var palette = [];
+    for (var i = 0; i < 3; i++) {
+      var c = val("lybMoodColor" + i).toLowerCase();
+      if (/^#[0-9a-f]{3}$/.test(c)) {
+        c = "#" + c.charAt(1) + c.charAt(1) + c.charAt(2) + c.charAt(2) + c.charAt(3) + c.charAt(3);
+      }
+      if (!/^#[0-9a-f]{6}$/.test(c)) return null;
+      palette.push(c);
+    }
+    var sections = (mood.sections || []).map(function (s, idx) {
+      return { name: s.name, start: s.start, end: s.end, intensity: num01(val("lybMoodInt" + idx), s.intensity) };
+    });
+    var built = {
+      label: label,
+      valence: num01(val("lybMoodValence"), mood.valence),
+      arousal: num01(val("lybMoodArousal"), mood.arousal),
+      palette: palette,
+      sections: sections,
+      motifs: mood.motifs || []
+    };
+    if (mood.labelEn) built.labelEn = mood.labelEn;
+    if (mood.basis) built.basis = mood.basis;
+    if (mood.bpm) built.bpm = mood.bpm;
+    return built;
+  }
+
   /** 列表里一行：文件名、来源/模型/绑定几首/大小，右边是「当前 / 默认 / 文件不在了」。 */
   function lyricRowHtml(entry, library, selectedId) {
     var flags = "";
     if (entry.id === library.currentId) flags += '<span class="lyb-flag on">当前</span>';
     if (entry.id === library.defaultId) flags += '<span class="lyb-flag def">默认</span>';
     if (entry.missing) flags += '<span class="lyb-flag warn">文件不在了</span>';
+    // M29：情绪画像徽标（label 可点进详情看全份；手改/重新分析在详情里）。
+    if (entry.mood && entry.mood.label) {
+      flags += '<span class="lyb-flag mood" title="情绪画像：' + esc(entry.mood.label) +
+        (entry.mood.source ? "（" + esc(moodSourceLabel(entry.mood.source)) + "）" : "") + '">' +
+        esc(entry.mood.label) + "</span>";
+    }
     var bound = (entry.bound || []).length;
     var sub = lyricSourceLabel(entry) + (entry.source === "ai" && entry.model ? " · " + entry.model : "") +
       (bound ? " · 绑了 " + bound + " 首" : "") + " · " + sizeText(entry.size);
@@ -2024,6 +2081,28 @@
     if (entry.style) row("风格", esc(entry.style));
     if (entry.styleTier) row("风格档", esc(entry.styleTier) + "（M23 自动挑风格的候选标记）");
     if (entry.audioReactive > 0) row("音频强度", esc(String(entry.audioReactive)) + "（M23 分析驱动写的，1=原样）");
+    // M29：情绪画像（可显示；手改与重新分析在下面按钮里）。
+    var mood = entry.mood || null;
+    if (mood) {
+      row("情绪画像", '<b class="lyb-mood-label">' + esc(mood.label) + "</b>" +
+        (mood.labelEn ? " · " + esc(mood.labelEn) : "") +
+        " · 明暗 " + esc(String(mood.valence)) + " · 唤醒 " + esc(String(mood.arousal)) +
+        (mood.source ? ' · <span class="lyb-mood-src">' + esc(moodSourceLabel(mood.source)) + "</span>" : ""));
+      row("色板", (mood.palette || []).map(function (c) {
+        return '<span class="lyb-swatch" style="background:' + esc(c) + '" title="' + esc(c) + '"></span>';
+      }).join("") || "—");
+      row("段落", (mood.sections || []).map(function (s) {
+        return '<span class="lyb-sec">' + esc(s.name) + " " + esc(moodSecText(s.start)) + "–" +
+          esc(moodSecText(s.end)) + "s ×" + esc(String(s.intensity)) + "</span>";
+      }).join("") || "—");
+      row("母题", (mood.motifs || []).map(function (m) {
+        return '<span class="lyb-motif" title="' + esc(m.visual || "") + '">' + esc(m.keyword) + "</span>";
+      }).join("") || "—");
+      if (mood.basis) row("依据", esc(mood.basis));
+      if (entry.moodAt) row("画像时间", esc(dayText(entry.moodAt)));
+    } else {
+      row("情绪画像", "还没分析（M29：点下面「重新分析情绪」，或开着 llm_mood_pass 让 AI 写一版）");
+    }
     row("正在放", playing
       ? (isCurrent ? esc(lyricMatchLabel(library.matchedBy)) + "匹配到这一份" : "没在用（这一份不是这首的）")
       : "还没在放歌");
@@ -2044,8 +2123,34 @@
         : '<button class="btn ghost tiny" data-lyb="default">设为默认动画</button>') +
       (entry.source === "ai" && !entry.missing
         ? '<button class="btn ghost tiny" data-lyb="regen">让 AI 重写这一份</button>' : "") +
+      // M29：画像三件事——显示（上面键值表）/ 手改 / 重新分析（重跑 Pass 1）。
+      (mood ? '<button class="btn ghost tiny" data-lyb="mood-edit">' +
+        (lyricMoodEdit === entry.id ? "收起手改" : "手改画像") + "</button>" : "") +
+      '<button class="btn ghost tiny" data-lyb="mood-reanalyse" title="重跑 Pass 1：按歌词与音频摘要重新估一份画像">重新分析情绪</button>' +
       '<button class="btn ghost tiny" data-lyb="remove">移除（移到 removed\\）</button>' +
       "</div>";
+
+    // M29：手改表单——只动情绪词/明暗/唤醒/三色/各段强度；保存只更新画像，不重写动画。
+    var moodEdit = "";
+    if (mood && lyricMoodEdit === entry.id) {
+      var moodColors = mood.palette || ["", "", ""];
+      moodEdit = '<div class="lyb-mood-edit">' +
+        '<label>情绪词<input id="lybMoodLabel" value="' + esc(mood.label) + '" autocomplete="off"></label>' +
+        '<label>明暗 0–1<input id="lybMoodValence" value="' + esc(String(mood.valence)) + '" autocomplete="off"></label>' +
+        '<label>唤醒 0–1<input id="lybMoodArousal" value="' + esc(String(mood.arousal)) + '" autocomplete="off"></label>' +
+        moodColors.map(function (c, i) {
+          return '<label>色 ' + (i + 1) + '<input id="lybMoodColor' + i + '" value="' + esc(c) + '" autocomplete="off"></label>';
+        }).join("") +
+        (mood.sections || []).map(function (s, i) {
+          return '<label>' + esc(s.name) + ' 强度<input id="lybMoodInt' + i + '" value="' + esc(String(s.intensity)) + '" autocomplete="off"></label>';
+        }).join("") +
+        '<div class="lyb-mood-edit-actions">' +
+          '<button class="btn tiny" data-lyb="mood-save">保存画像</button>' +
+          '<button class="btn ghost tiny" data-lyb="mood-edit">收起</button>' +
+        "</div>" +
+        '<span class="lyb-mood-note">段时间与母题原样保留；保存只更新画像（标「手改」），不重写动画。</span>' +
+        "</div>";
+    }
 
     var renameText = lyricRename !== null ? lyricRename : (entry.songTitle || "");
     var rename = '<div class="lyb-rename">' +
@@ -2055,7 +2160,7 @@
     return '<div class="lyb-detail">' +
       "<h2>" + esc(entry.file) + "</h2>" +
       '<div class="lyb-kv">' + kv + "</div>" +
-      binds + actions + rename +
+      binds + actions + rename + moodEdit +
       "</div>";
   }
 
@@ -2244,6 +2349,7 @@
       if (lby === "select") {
         lyricSelected = target.dataset.lyricId || "";
         lyricRename = null;
+        lyricMoodEdit = null;
         renderLyrics();
         return;
       }
@@ -2275,6 +2381,20 @@
         log("ui: libraryRemove " + one.file);
         lyricSelected = "";
         lyricRename = null;
+        lyricMoodEdit = null;
+      } else if (lby === "mood-edit") {
+        // M29：展开/收起手改表单（只改画像元数据，不重写动画）。
+        lyricMoodEdit = lyricMoodEdit === one.id ? null : one.id;
+        renderLyrics();
+      } else if (lby === "mood-reanalyse") {
+        send({ cmd: "libraryMoodReanalyse", id: one.id });
+        log("ui: libraryMoodReanalyse " + one.file);
+      } else if (lby === "mood-save") {
+        var built = buildMoodEdit(one);
+        if (!built) { toast("画像没保存：情绪词不能为空，三个色值都要是 #rrggbb"); return; }
+        send({ cmd: "libraryMoodSet", id: one.id, mood: built });
+        log("ui: libraryMoodSet " + one.file);
+        lyricMoodEdit = null;
       } else if (lby === "regen") {
         var regen = llmDraft || {};
         send({

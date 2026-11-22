@@ -26,6 +26,9 @@ namespace PenguinWall
         public string StyleTier = "";     // M23：文件头 tier=calm/steady/lively，自动挑风格的候选标记
         public double AudioReactive;      // M23：分析驱动挑中的强度（0=没有决定；v1 §5.10 的 audioReactive 字段）
         public string Contract = "";      // penguin.lyric/1
+        /// <summary>M29：情绪画像（Pass 1 产物，可手改）。null = 还没分析；只是元数据，删掉不影响播放。</summary>
+        public Dictionary<string, object> Mood;
+        public long MoodAt;               // 画像落定/手改的时间（Unix ms）
         public string Sha256 = "";
         /// <summary>去掉文件头注释之后的正文哈希：同内容去重用（M19）。</summary>
         public string ScriptSha256 = "";
@@ -188,6 +191,9 @@ namespace PenguinWall
             entry.Style = Str(map, "style") ?? "";
             entry.StyleTier = Str(map, "styleTier") ?? "";
             entry.AudioReactive = Dbl(map, "audioReactive");
+            object moodValue;
+            entry.Mood = map.TryGetValue("mood", out moodValue) ? moodValue as Dictionary<string, object> : null;
+            entry.MoodAt = Num(map, "moodAt");
             entry.Contract = Str(map, "contract") ?? "";
             entry.Sha256 = Str(map, "sha256") ?? "";
             entry.ScriptSha256 = Str(map, "scriptSha256") ?? "";
@@ -225,6 +231,8 @@ namespace PenguinWall
             map["style"] = entry.Style;
             map["styleTier"] = entry.StyleTier;
             map["audioReactive"] = entry.AudioReactive;
+            map["mood"] = entry.Mood;
+            map["moodAt"] = entry.MoodAt;
             map["contract"] = entry.Contract;
             map["sha256"] = entry.Sha256;
             map["scriptSha256"] = entry.ScriptSha256;
@@ -982,6 +990,136 @@ namespace PenguinWall
             return squeezed;
         }
 
+        // ---------------------------------------------------------------- M29 · 情绪画像
+
+        /// <summary>
+        /// 手改入口的形状门（M29 C1）：面板发来的 mood 对象在这儿收口才进库。比 Pass 1 的
+        /// validateMood 宽——数值越界钳进 0–1 而不是整份拒收（用户手滑不该丢画像）；但
+        /// label / 三色 palette / sections / motifs 这四样缺任何一样仍回 null（不存半成品）。
+        /// sections 按 start 排序、丢掉重叠段（时间单调）；motifs 收字符串或 {keyword,visual}。
+        /// </summary>
+        public static Dictionary<string, object> SanitizeMood(Dictionary<string, object> raw)
+        {
+            if (raw == null) return null;
+            string label = Str(raw, "label");
+            if (string.IsNullOrEmpty(label)) return null;
+            if (label.Length > 40) label = label.Substring(0, 40);
+
+            object paletteRaw;
+            if (!raw.TryGetValue("palette", out paletteRaw) || !(paletteRaw is System.Collections.IList)) return null;
+            System.Collections.IList paletteList = (System.Collections.IList)paletteRaw;
+            if (paletteList.Count != 3) return null;
+            List<object> palette = new List<object>();
+            foreach (object color in paletteList)
+            {
+                string hex = NormalizeHex(Convert.ToString(color, CultureInfo.InvariantCulture));
+                if (hex == null) return null;
+                palette.Add(hex);
+            }
+
+            object sectionsRaw;
+            if (!raw.TryGetValue("sections", out sectionsRaw) || !(sectionsRaw is System.Collections.IList)) return null;
+            List<Dictionary<string, object>> sections = new List<Dictionary<string, object>>();
+            foreach (object item in (System.Collections.IList)sectionsRaw)
+            {
+                Dictionary<string, object> sm = item as Dictionary<string, object>;
+                if (sm == null) continue;
+                string name = Str(sm, "name");
+                if (string.IsNullOrEmpty(name)) name = Str(sm, "label");
+                double start = Dbl(sm, "start");
+                double end = Dbl(sm, "end");
+                if (string.IsNullOrEmpty(name) || start < 0 || end <= start) continue;
+                Dictionary<string, object> one = new Dictionary<string, object>();
+                one["name"] = name.Length > 40 ? name.Substring(0, 40) : name;
+                one["start"] = start;
+                one["end"] = end;
+                one["intensity"] = Clamp01(Dbl(sm, "intensity"));
+                sections.Add(one);
+            }
+            if (sections.Count == 0) return null;
+            sections.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+            {
+                return Convert.ToDouble(a["start"], CultureInfo.InvariantCulture)
+                    .CompareTo(Convert.ToDouble(b["start"], CultureInfo.InvariantCulture));
+            });
+            List<object> monotonic = new List<object>();
+            double lastEnd = -1;
+            foreach (Dictionary<string, object> one in sections)
+            {
+                double start = Convert.ToDouble(one["start"], CultureInfo.InvariantCulture);
+                if (start < lastEnd) continue;   // 重叠段丢掉，保时间单调
+                monotonic.Add(one);
+                lastEnd = Convert.ToDouble(one["end"], CultureInfo.InvariantCulture);
+            }
+
+            object motifsRaw;
+            if (!raw.TryGetValue("motifs", out motifsRaw) || !(motifsRaw is System.Collections.IList)) return null;
+            List<object> motifs = new List<object>();
+            foreach (object item in (System.Collections.IList)motifsRaw)
+            {
+                string keyword = null;
+                string visual = "";
+                if (item is string) keyword = ((string)item).Trim();
+                else
+                {
+                    Dictionary<string, object> mm = item as Dictionary<string, object>;
+                    if (mm != null) { keyword = Str(mm, "keyword"); visual = Str(mm, "visual") ?? ""; }
+                }
+                if (string.IsNullOrEmpty(keyword)) continue;
+                Dictionary<string, object> one = new Dictionary<string, object>();
+                one["keyword"] = keyword.Length > 60 ? keyword.Substring(0, 60) : keyword;
+                one["visual"] = visual.Length > 200 ? visual.Substring(0, 200) : visual;
+                motifs.Add(one);
+                if (motifs.Count >= 12) break;
+            }
+            if (motifs.Count == 0) return null;
+
+            Dictionary<string, object> mood = new Dictionary<string, object>();
+            mood["label"] = label;
+            mood["valence"] = Clamp01(Dbl(raw, "valence"));
+            mood["arousal"] = Clamp01(Dbl(raw, "arousal"));
+            mood["palette"] = palette;
+            mood["sections"] = monotonic;
+            mood["motifs"] = motifs;
+            string labelEn = Str(raw, "labelEn");
+            if (!string.IsNullOrEmpty(labelEn)) mood["labelEn"] = labelEn.Length > 40 ? labelEn.Substring(0, 40) : labelEn;
+            string basis = Str(raw, "basis");
+            if (!string.IsNullOrEmpty(basis)) mood["basis"] = basis.Length > 600 ? basis.Substring(0, 600) : basis;
+            string source = Str(raw, "source");
+            if (!string.IsNullOrEmpty(source)) mood["source"] = source.Length > 20 ? source.Substring(0, 20) : source;
+            double bpm = Dbl(raw, "bpm");
+            if (bpm > 0) mood["bpm"] = Math.Round(bpm);
+            object avoidRaw;
+            if (raw.TryGetValue("avoid", out avoidRaw) && avoidRaw is System.Collections.IList)
+            {
+                List<object> avoid = new List<object>();
+                foreach (object item in (System.Collections.IList)avoidRaw)
+                {
+                    string text = item is string ? ((string)item).Trim() : null;
+                    if (!string.IsNullOrEmpty(text)) avoid.Add(text.Length > 80 ? text.Substring(0, 80) : text);
+                    if (avoid.Count >= 8) break;
+                }
+                if (avoid.Count > 0) mood["avoid"] = avoid;
+            }
+            return mood;
+        }
+
+        private static double Clamp01(double value)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value)) return 0;
+            return Math.Min(1, Math.Max(0, value));
+        }
+
+        /// <summary>#rgb / #rrggbb -> 小写 #rrggbb；别的一律 null（与 core/mood.mjs 同一口径）。</summary>
+        private static string NormalizeHex(string raw)
+        {
+            string text = (raw ?? "").Trim().ToLowerInvariant();
+            if (System.Text.RegularExpressions.Regex.IsMatch(text, "^#[0-9a-f]{6}$")) return text;
+            if (System.Text.RegularExpressions.Regex.IsMatch(text, "^#[0-9a-f]{3}$"))
+                return "#" + text[1] + text[1] + text[2] + text[2] + text[3] + text[3];
+            return null;
+        }
+
         // ---------------------------------------------------------------- panel payload
 
         /// <summary>面板要的库状态（M18 用；不含路径，只有库里认识的那几个字段）。</summary>
@@ -1008,6 +1146,8 @@ namespace PenguinWall
                 row["style"] = entry.Style;
                 row["styleTier"] = entry.StyleTier;
                 row["audioReactive"] = entry.AudioReactive;
+                row["mood"] = entry.Mood;
+                row["moodAt"] = entry.MoodAt;
                 row["hint"] = entry.Hint;
                 row["contract"] = entry.Contract;
                 row["sha256"] = entry.Sha256;

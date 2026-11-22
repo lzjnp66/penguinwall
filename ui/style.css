@@ -951,6 +951,34 @@ select {
   font-family: inherit; font-size: 12px; outline: none;
 }
 .lyb-rename input:focus { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.07); }
+
+/* M29 · 情绪画像：列表徽标 / 详情色板·段落·母题 / 手改表单 */
+.lyb-flag.mood { background: rgba(255, 122, 26, 0.16); color: #ffb066; }
+.lyb-mood-label { color: #ffb066; }
+.lyb-mood-src { color: var(--muted); }
+.lyb-swatch {
+  display: inline-block; width: 14px; height: 14px; border-radius: 3px;
+  margin-right: 4px; vertical-align: -2px; border: 1px solid var(--line-strong);
+}
+.lyb-sec, .lyb-motif {
+  display: inline-block; margin: 0 6px 2px 0; padding: 1px 7px;
+  border-radius: 9px; background: rgba(255, 255, 255, 0.06); font-size: 11px;
+}
+.lyb-mood-edit {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding: 10px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
+.lyb-mood-edit label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+.lyb-mood-edit input {
+  width: 116px; height: 30px; padding: 0 9px;
+  border: 1px solid var(--line); border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04); color: var(--text);
+  font-family: inherit; font-size: 12px; outline: none;
+}
+.lyb-mood-edit input:focus { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.07); }
+.lyb-mood-edit-actions { display: flex; gap: 6px; align-items: flex-end; }
+.lyb-mood-note { flex-basis: 100%; font-size: 11px; color: var(--muted); }
+
 .lyb-empty { color: var(--muted); font-size: 12.5px; line-height: 1.7; padding: 6px 2px 4px; }
 .lyb-empty-row { color: var(--muted); font-size: 12px; padding: 16px 8px; text-align: center; }
 

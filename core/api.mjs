@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, search, llm, playlists, audio }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, search, llm, mood, playlists, audio }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -211,6 +211,24 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             const failed = { ok: false, error: String((error && error.message) || error) };
             if (error && Array.isArray(error.attempts)) failed.attempts = error.attempts;
             send(res, 502, failed);
+          }
+          return;
+        }
+
+        // ---- M29 C1 · Pass 1 情绪画像：歌词（+ M22 真音频摘要）-> 一份 JSON 画像 ----
+        // 坏 JSON / 上游错误不重试不烧 token：边车直接退启发式（日志 mood: fallback heuristic），
+        // 所以这个路由几乎总是 200；只有「没填地址/模型/密钥」这类前置错误才 502。
+        case '/v1/llm/mood': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!mood) { send(res, 503, { ok: false, error: '情绪画像未启用' }); return; }
+          const request = await readJson(req, 16 * 1024 * 1024);
+          if (!request) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          try {
+            const result = await mood.analyse(request);
+            send(res, 200, result);
+          } catch (error) {
+            console.error('mood: failed: ' + ((error && error.message) || error));
+            send(res, 502, { ok: false, error: String((error && error.message) || error) });
           }
           return;
         }

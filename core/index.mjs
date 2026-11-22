@@ -21,6 +21,7 @@ import { createResolver } from './resolve.mjs';
 import { createLyricApi } from './lyric-api.mjs';
 import { createSearch } from './search.mjs';
 import { createLlm } from './llm.mjs';
+import { createMood } from './mood.mjs';
 import { createPlaylists } from './playlists.mjs';
 import { createAudio, audioSettings } from './audio.mjs';
 
@@ -74,9 +75,11 @@ const search = createSearch({ lookup: resolver.lookup, log });
 // 大模型只干一件事：歌词 + 参考渲染器 -> 一版新脚本。key 由内核放在请求体里传过来。
 // M24：提示词外置（assets/prompts/），音频摘要从 M22 分析缓存取真值——把 audio 递进去。
 const llm = createLlm({ log, audio });
+// M29 C1 · Pass 1 情绪画像：歌词 + M22 真音频摘要 -> 画像 JSON；坏 JSON 退启发式不烧 token。
+const mood = createMood({ log, audio });
 // 歌单：链接解析 / .lxmc 导入 / 我的喜欢。存进同一个 sqlite。
 const playlists = createPlaylists({ store, lookup: resolver.lookup, log });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, search, llm, playlists, audio });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, search, llm, mood, playlists, audio });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }

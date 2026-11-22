@@ -51,6 +51,10 @@ namespace PenguinWall
         private Dictionary<string, object> _autoStyle;   // 面板要看的判断依据（null=还没决定/关着）
         // 这次生成是为哪首歌（M19）：落盘时定文件名与绑定，回来时判断"要不要立刻换上"。
         private Dictionary<string, object> _generatingTrack;
+        // M29 C1：这次生成要随库条目落定的情绪画像（null=这次没有画像：llm_mood_pass=0、
+        // Pass 1 没给出可用形状、或库关着）。只是元数据，不参与匹配/去重/D11 优先级。
+        private Dictionary<string, object> _pendingMood;
+        private long _pendingMoodAt;
 
         // 「AI 写动画」：一次只跑一单，状态就一行字，推回页面。
         private bool _llmBusy;
@@ -532,6 +536,16 @@ namespace PenguinWall
                         || message.ContainsKey("hint"))
                         SaveLlmConfig(message, false);
                     RegenerateForEntry(Str(message, "id"));
+                    break;
+
+                // M29 C1 · 画像三件事里的两件：手改（只改元数据，不重写动画）与重新分析（重跑 Pass 1）。
+                case "libraryMoodSet":
+                    SetLibraryMood(Str(message, "id"),
+                        message.ContainsKey("mood") ? message["mood"] as Dictionary<string, object> : null);
+                    break;
+
+                case "libraryMoodReanalyse":
+                    ReanalyseLibraryMood(Str(message, "id"));
                     break;
 
                 case "llmConfig":
@@ -2260,12 +2274,84 @@ namespace PenguinWall
             request["trackKey"] = SongKey.TrackKey(track);
             request["prompt"] = _engine.Config.Get("llm_prompt", "");
 
+            // M29 C1 · Pass 1 情绪画像：ini llm_mood_pass=0 回单段（M24 行为，只发一次请求）。
+            // 开着时：这首歌已有画像（绑定/歌名档条目）就默认复用——「重新分析情绪」按钮才重跑
+            // Pass 1（v1 §6.6 缓存语义）；没有画像先问边车要 Pass 1（坏 JSON 在那边退启发式，
+            // 不重试烧 token），拿到再发 Pass 2。Pass 2 带画像写渲染器属 C2，本轮画像只入库。
+            _pendingMood = null;
+            _pendingMoodAt = 0;
+            bool moodPass = _engine.Config.GetBool("llm_mood_pass", true);
+            if (moodPass && _library != null && _library.Enabled)
+            {
+                LyricEntry cached = FindSongEntry(track);
+                if (cached != null && cached.Mood != null)
+                {
+                    _pendingMood = cached.Mood;
+                    _pendingMoodAt = cached.MoodAt;
+                    Log.Write("mood: reuse cached profile for \"" + cached.SongTitle
+                              + "\" (label=" + MoodLabelOf(cached.Mood) + ")");
+                    BeginAnimation(request, track, model, profile.Id, lines, referencePath);
+                    return;
+                }
+                Dictionary<string, object> moodRequest = new Dictionary<string, object>();
+                moodRequest["base"] = baseUrl;
+                if (key.Length > 0) moodRequest["key"] = key;   // 本地接口没有密钥：不发 Authorization
+                moodRequest["keyRequired"] = keyRequired;
+                moodRequest["model"] = model;
+                moodRequest["song"] = song;
+                moodRequest["lyrics"] = doc;
+                moodRequest["trackKey"] = SongKey.TrackKey(track);
+                moodRequest["timeoutMs"] = request["timeoutMs"];
+                _llmBusy = true;
+                _llmStatus = "正在分析情绪…（Pass 1，" + model + "）";
+                Log.Write("mood: pass1 asking " + model + " (no cached profile for this song)");
+                SendState();
+                _engine.Core.GenerateMood(moodRequest, delegate(Dictionary<string, object> result, string error)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        Dictionary<string, object> mood = null;
+                        if (error == null && result != null)
+                        {
+                            object moodRaw;
+                            if (result.TryGetValue("mood", out moodRaw))
+                                mood = LyricLibrary.SanitizeMood(moodRaw as Dictionary<string, object>);
+                            if (mood != null)
+                            {
+                                string source = Str(result, "source");
+                                if (!string.IsNullOrEmpty(source)) mood["source"] = source;
+                            }
+                        }
+                        if (mood != null)
+                        {
+                            _pendingMood = mood;
+                            _pendingMoodAt = NowMs();
+                            Log.Write("mood: pass1 done source=" + (Str(result, "source") ?? "?")
+                                      + " label=" + MoodLabelOf(mood));
+                        }
+                        else
+                        {
+                            Log.Write("mood: pass1 no usable profile (" + (error ?? "bad shape")
+                                      + "), generating without one");
+                        }
+                        BeginAnimation(request, track, model, profile.Id, lines, referencePath);
+                    }));
+                });
+                return;
+            }
+            BeginAnimation(request, track, model, profile.Id, lines, referencePath);
+        }
+
+        /// <summary>把拼好的生成请求发出去（M29 起 Pass 1 之后也走这儿；单段时就是原来的尾段）。</summary>
+        private void BeginAnimation(Dictionary<string, object> request, Dictionary<string, object> track,
+            string model, string profileId, int lines, string referencePath)
+        {
             _generatingTrack = track;
             _llmBusy = true;
             _llmStatus = "正在生成…（" + model + "，一般 20–90 秒）";
-            Log.Write("llm: provider " + profile.Id + " keyRequired=" + keyRequired
-                      + " key=" + (key.Length > 0 ? "stored" : "none"));
-            Log.Write("llm: asking " + model + " at " + baseUrl + " ref=" + Path.GetFileName(referencePath)
+            Log.Write("llm: provider " + profileId + " keyRequired=" + _llm.KeyRequired(profileId)
+                      + " key=" + ((_llm.Key(profileId) ?? "").Length > 0 ? "stored" : "none"));
+            Log.Write("llm: asking " + model + " at " + (_llm.Current.Base ?? "") + " ref=" + Path.GetFileName(referencePath)
                       + " lyrics=" + lines + " lines clockHz=" + _engine.ClockHz);
             SendState();
             Toast("已发给 " + model + "，写回来会自动保存并换上", "info");
@@ -2273,8 +2359,38 @@ namespace PenguinWall
             _engine.Core.GenerateAnimation(request, delegate(Dictionary<string, object> result, string error)
             {
                 // The sidecar answers on a pool thread; the panel lives on the UI thread.
-                Dispatcher.BeginInvoke(new Action(delegate { OnAnimationResult(result, error, model, profile.Id); }));
+                Dispatcher.BeginInvoke(new Action(delegate { OnAnimationResult(result, error, model, profileId); }));
             });
+        }
+
+        /// <summary>
+        /// M29：这首歌的专属条目（绑定优先，其次歌名；**绝不拿默认档**——默认动画的画像属于
+        /// 它自己那首歌）。画像缓存按歌走，不碰 Resolve 的 D11 优先级。
+        /// </summary>
+        private LyricEntry FindSongEntry(Dictionary<string, object> track)
+        {
+            if (_library == null || !_library.Enabled || track == null) return null;
+            string trackKey = SongKey.TrackKey(track);
+            if (trackKey.Length > 0)
+            {
+                LyricEntry bound = _library.FindByTrackKey(trackKey);
+                if (bound != null && _library.Exists(bound)) return bound;
+            }
+            string titleKey = SongKey.TitleKey(Str(track, "name"));
+            return titleKey.Length > 0 ? _library.FindByTitleKey(titleKey) : null;
+        }
+
+        private static string MoodLabelOf(Dictionary<string, object> mood)
+        {
+            if (mood == null) return "?";
+            object label;
+            return mood.TryGetValue("label", out label) && label != null
+                ? Convert.ToString(label, CultureInfo.InvariantCulture) : "?";
+        }
+
+        private static long NowMs()
+        {
+            return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
         }
 
         // ---------------------------------------------------------------- 动画库视图（M18）
@@ -2542,6 +2658,167 @@ namespace PenguinWall
             });
         }
 
+        /// <summary>
+        /// M29 C1 · 手改画像：面板把整份 mood 发过来，SanitizeMood 收口（越界钳制、缺四样拒收），
+        /// 标 source=manual 落库。只改元数据——不重写动画、不动绑定（Pass 2 带画像属 C2）。
+        /// </summary>
+        private void SetLibraryMood(string entryId, Dictionary<string, object> raw)
+        {
+            if (!LibraryUsable()) return;
+            LyricEntry entry = _library.FindById(entryId);
+            if (entry == null)
+            {
+                Toast("这一条不在了：按「整理索引」重扫一遍", "warn");
+                SendState();
+                return;
+            }
+            Dictionary<string, object> mood = LyricLibrary.SanitizeMood(raw);
+            if (mood == null)
+            {
+                Toast("画像没保存：字段不完整（要有情绪词、三个 #rrggbb 色、段落、母题）", "warn");
+                return;
+            }
+            mood["source"] = "manual";
+            entry.Mood = mood;
+            entry.MoodAt = NowMs();
+            _library.Save();
+            AfterLibraryChange("mood edited for " + entry.File + " (label=" + MoodLabelOf(mood) + ")");
+            Toast("情绪画像已保存：" + MoodLabelOf(mood), "info");
+        }
+
+        /// <summary>
+        /// M29 C1 · 「重新分析情绪」：对库里一条重跑 Pass 1（v1 §6.6——再生成默认复用画像，
+        /// 只有这个按钮重跑）。正在放的就是它 → 用内存里的词；否则问边车取词。手动动作，
+        /// 不受 llm_mood_pass=0 限制（那个开关管的是生成时要不要自动带 Pass 1）。
+        /// </summary>
+        private void ReanalyseLibraryMood(string entryId)
+        {
+            if (!LibraryUsable()) return;
+            if (_llmBusy)
+            {
+                Toast("上一版还在写，等它回来", "info");
+                return;
+            }
+            LyricEntry entry = _library.FindById(entryId);
+            if (entry == null)
+            {
+                Toast("这一条不在了：按「整理索引」重扫一遍", "warn");
+                SendState();
+                return;
+            }
+            Dictionary<string, object> track = TrackOfEntry(entry);
+            if (track == null)
+            {
+                Toast("这一条没有绑定任何歌：先放一遍那首歌，再来重新分析", "warn");
+                return;
+            }
+            LlmProfile profile = _llm.Current;
+            string key = _llm.Key(profile.Id) ?? "";
+            if ((profile.Base ?? "").Length == 0)
+            {
+                Toast("还没填接口地址：设置 → 歌词 → AI 写动画 → 接口", "warn");
+                return;
+            }
+            if ((profile.Model ?? "").Length == 0)
+            {
+                Toast("还没填模型名：设置 → 歌词 → AI 写动画 → 模型", "warn");
+                return;
+            }
+            if (key.Length == 0 && _llm.KeyRequired(profile.Id))
+            {
+                Toast("先填密钥（DPAPI 加密存在 data\\llm-keys.dat，不进日志，也不回页面）", "warn");
+                return;
+            }
+            if (_engine.Core == null || !_engine.Core.Ready)
+            {
+                Toast("边车没在跑（要 node.exe）：模型调用是边车发出去的", "warn");
+                return;
+            }
+
+            if (IsSameSong(track, _now) && LineCount(_engine.LyricDoc) > 0)
+            {
+                AskMood(entry, track, _engine.LyricDoc, profile, key);
+                return;
+            }
+            string source = Str(track, "source") ?? "";
+            string id = Str(track, "id") ?? "";
+            _llmStatus = "正在取《" + (Str(track, "name") ?? id) + "》的歌词…";
+            SendState();
+            Log.Write("mood: reanalyse \"" + entry.SongTitle + "\" needs its own lyrics (" + source + ":" + id + ")");
+            _engine.Core.ResolveLyric(source, id, delegate(Dictionary<string, object> lyric, string error)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (lyric == null || LineCount(lyric) == 0)
+                    {
+                        _llmStatus = "这首歌还没有歌词，先放一遍再分析"
+                                   + (string.IsNullOrEmpty(error) ? "" : "（" + error + "）");
+                        Log.Write("mood: no lyrics for \"" + entry.SongTitle + "\": " + (error ?? "empty doc"));
+                        Toast(_llmStatus, "warn");
+                        SendState();
+                        return;
+                    }
+                    AskMood(entry, track, lyric, profile, key);
+                }));
+            });
+        }
+
+        /// <summary>发一次 Pass 1 并把画像写回那条库条目（重新分析专用；生成链路走 StartGeneration）。</summary>
+        private void AskMood(LyricEntry entry, Dictionary<string, object> track,
+            Dictionary<string, object> doc, LlmProfile profile, string key)
+        {
+            Dictionary<string, object> song = new Dictionary<string, object>();
+            song["name"] = Str(track, "name");
+            song["singer"] = Str(track, "singer");
+            Dictionary<string, object> request = new Dictionary<string, object>();
+            request["base"] = profile.Base ?? "";
+            if (key.Length > 0) request["key"] = key;
+            request["keyRequired"] = _llm.KeyRequired(profile.Id);
+            request["model"] = profile.Model ?? "";
+            request["song"] = song;
+            request["lyrics"] = doc;
+            request["trackKey"] = SongKey.TrackKey(track);
+            request["timeoutMs"] = _engine.Config.GetInt("llm_timeout", 300) * 1000;
+            _llmBusy = true;
+            _llmStatus = "正在重新分析情绪…（Pass 1，" + profile.Model + "）";
+            Log.Write("mood: reanalyse asking " + profile.Model + " for \"" + entry.SongTitle + "\"");
+            SendState();
+            _engine.Core.GenerateMood(request, delegate(Dictionary<string, object> result, string error)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _llmBusy = false;
+                    Dictionary<string, object> mood = null;
+                    if (error == null && result != null)
+                    {
+                        object moodRaw;
+                        if (result.TryGetValue("mood", out moodRaw))
+                            mood = LyricLibrary.SanitizeMood(moodRaw as Dictionary<string, object>);
+                        if (mood != null)
+                        {
+                            string source = Str(result, "source");
+                            if (!string.IsNullOrEmpty(source)) mood["source"] = source;
+                        }
+                    }
+                    if (mood == null)
+                    {
+                        _llmStatus = "没成功：" + (error ?? "边车没有给出可用的画像");
+                        Log.Write("mood: reanalyse failed: " + (error ?? "bad shape"));
+                        Toast(_llmStatus, "warn");
+                        SendState();
+                        return;
+                    }
+                    entry.Mood = mood;
+                    entry.MoodAt = NowMs();
+                    _library.Save();
+                    _llmStatus = "情绪画像已更新：" + MoodLabelOf(mood)
+                        + (Str(result, "source") == "heuristic" ? "（启发式回落）" : "（模型分析）");
+                    AfterLibraryChange("mood reanalysed for " + entry.File + " (label=" + MoodLabelOf(mood) + ")");
+                    Toast(_llmStatus, "info");
+                }));
+            });
+        }
+
         /// <summary>库条目 -> 一首歌的身份（trackKeys 里第一个 source:id）。</summary>
         private static Dictionary<string, object> TrackOfEntry(LyricEntry entry)
         {
@@ -2576,6 +2853,11 @@ namespace PenguinWall
             _llmBusy = false;
             Dictionary<string, object> track = _generatingTrack;
             _generatingTrack = null;
+            // M29 C1：Pass 1 画像（或复用的缓存）在这儿随条目落定；失败/单段时是 null。
+            Dictionary<string, object> mood = _pendingMood;
+            long moodAt = _pendingMoodAt;
+            _pendingMood = null;
+            _pendingMoodAt = 0;
 
             if (error != null)
             {
@@ -2682,6 +2964,16 @@ namespace PenguinWall
                     Log.Write("library: generated " + entry.File + " for \"" + entry.SongTitle + "\""
                               + (songKey.Length > 0 ? " (bound " + songKey + ")" : " (not bound: nothing is playing)"));
                 }
+            }
+
+            // M29 C1：画像进库条目（可显示、可手改、可重新分析）。只是元数据：不改匹配、
+            // 不改去重、不碰 D11 优先级；库关着（entry=null）时画像丢弃，老行为不变。
+            if (entry != null && mood != null)
+            {
+                entry.Mood = mood;
+                entry.MoodAt = moodAt;
+                _library.Save();
+                Log.Write("mood: profile attached to " + entry.File + " (label=" + MoodLabelOf(mood) + ")");
             }
 
             long bytes = new FileInfo(file).Length;

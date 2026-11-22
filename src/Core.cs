@@ -526,6 +526,20 @@ namespace PenguinWall
         /// </summary>
         public void GenerateAnimation(Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
         {
+            LlmPost("/v1/llm/animation", request, done);
+        }
+
+        /// <summary>
+        /// M29 C1 · Pass 1 情绪画像：同一份档案/超时口径，路由换成 /v1/llm/mood。
+        /// 边车那边坏 JSON 会退启发式（几乎总是 200），这里只管把结果或错误交回 UI 线程。
+        /// </summary>
+        public void GenerateMood(Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
+        {
+            LlmPost("/v1/llm/mood", request, done);
+        }
+
+        private void LlmPost(string route, Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
+        {
             string payload = _json.Serialize(request);
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -543,7 +557,7 @@ namespace PenguinWall
                     if (sidecarMs < 5000) sidecarMs = 5000;
                     if (sidecarMs > 600000) sidecarMs = 600000;
                 }
-                int status = Post("/v1/llm/animation", payload, sidecarMs + AnimationGraceMs, out body);
+                int status = Post(route, payload, sidecarMs + AnimationGraceMs, out body);
                 if (status == 200)
                 {
                     result = Json(body);
