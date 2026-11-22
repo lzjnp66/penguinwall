@@ -8,7 +8,7 @@ import http from 'node:http';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { endpointOf, modelsUrlOf, stripFences, checkScript, lyricText, buildMessages, createLlm,
-  describeUpstream, nextModel } from '../llm.mjs';
+  describeUpstream, nextModel, moodUsable, moodPromptBlock } from '../llm.mjs';
 
 const GOOD = [
   "// penguin.lyric/1",
@@ -525,5 +525,113 @@ test('filterModels: a complete model id means "selected", not "search" - the ful
   assert.deepEqual(pick('   '), models);
   // 不在列表里的完整名字不算「选中」：仍按搜索词过滤（无命中就是空）
   assert.deepEqual(pick('openai/gpt-4o-turbo'), []);
+});
+
+// ---------------------------------------------------------------- M29 C2 · Pass 2 带画像注入
+
+const MOOD_C2 = {
+  label: '燃', labelEn: 'driving', valence: 0.62, arousal: 0.88, bpm: 132,
+  palette: ['#0b1d3a', '#3fa9f5', '#ffd166'],
+  sections: [
+    { name: '主歌', start: 0, end: 42, intensity: 0.35 },
+    { name: '副歌', start: 42, end: 128, intensity: 0.95 },
+  ],
+  motifs: [{ keyword: '海阔天空', visual: '横向速度线 + 云层推进' }],
+  avoid: ['满屏随机粒子', '彩虹渐变'],
+};
+
+test('moodUsable: 四样缺一不可（label/palette3/sections/motifs）', () => {
+  assert.equal(moodUsable(MOOD_C2), true);
+  assert.equal(moodUsable(null), false);
+  assert.equal(moodUsable({}), false);
+  for (const key of ['label', 'palette', 'sections', 'motifs']) {
+    const broken = JSON.parse(JSON.stringify(MOOD_C2));
+    delete broken[key];
+    assert.equal(moodUsable(broken), false, key + ' 缺了就不合格');
+  }
+  const badColor = JSON.parse(JSON.stringify(MOOD_C2));
+  badColor.palette[1] = '不是色值';
+  assert.equal(moodUsable(badColor), false);
+  const twoColors = JSON.parse(JSON.stringify(MOOD_C2));
+  twoColors.palette.pop();
+  assert.equal(moodUsable(twoColors), false);
+});
+
+test('buildMessages: 没有画像时 user message 与 M24 原样一致（不注入）', () => {
+  const base = { song: { name: '夜色', singer: '企鹅' }, lyrics: doc(['第一句']), reference: GOOD };
+  const without = buildMessages(base).find((m) => m.role === 'user').content;
+  assert.ok(!without.includes('已确认的情绪设定'));
+  assert.ok(!without.includes('// MOOD:'));
+  const broken = JSON.parse(JSON.stringify(MOOD_C2));
+  delete broken.sections;
+  const withBad = buildMessages(Object.assign({}, base, { mood: broken })).find((m) => m.role === 'user').content;
+  assert.equal(withBad, without, '不合格画像 = 没有画像，整段不出现');
+});
+
+test('buildMessages: 画像四字段原样进 user message（palette/sections/motifs/label）', () => {
+  const user = buildMessages({ lyrics: doc(['第一句']), reference: GOOD, mood: MOOD_C2 })
+    .find((m) => m.role === 'user').content;
+  assert.ok(user.includes('已确认的情绪设定'));
+  assert.ok(user.includes('必须遵守'));
+  assert.ok(user.includes(JSON.stringify(MOOD_C2)), '画像 JSON 原样（v1 §6.6 第 3 步）');
+  for (const field of ['palette', 'sections', 'motifs', 'label']) {
+    assert.ok(user.includes(field), field + ' 在 user message 里');
+  }
+  assert.ok(user.includes('"#3fa9f5"') && user.includes('0.95') && user.includes('海阔天空'));
+});
+
+test('buildMessages: Pass 2 五条要求照 v1 §6.6（palette 限定/arousal/sections 对表/motifs/avoid）', () => {
+  const user = buildMessages({ lyrics: doc(['第一句']), mood: MOOD_C2 })
+    .find((m) => m.role === 'user').content;
+  assert.match(user, /色彩只用 palette/);
+  assert.match(user, /禁止彩虹渐变/);
+  assert.match(user, /arousal/);
+  assert.match(user, /words\[\]/);
+  assert.match(user, /intensity/);
+  assert.match(user, /doc\.lines\[\]\.start/);
+  assert.match(user, /motifs/);
+  assert.match(user, /视觉母题/);
+  assert.match(user, /满屏随机粒子、彩虹渐变/);
+  assert.match(user, /不要复述情绪分析/);
+});
+
+test('moodPromptBlock: // MOOD: 头用画像真值（有 bpm 带 BPM，没 bpm 省略）', () => {
+  assert.ok(moodPromptBlock(MOOD_C2).includes('// MOOD: 燃 · 132 BPM · 副歌加强'));
+  const noBpm = JSON.parse(JSON.stringify(MOOD_C2));
+  delete noBpm.bpm;
+  const block = moodPromptBlock(noBpm);
+  assert.ok(block.includes('// MOOD: 燃 · 副歌加强'));
+  const headerLine = block.split('\n').find((l) => l.includes('// MOOD:')).split('（')[0];
+  assert.ok(!headerLine.includes('BPM'), '没 bpm 时头里不带 BPM 段');
+});
+
+test('buildMessages: 画像只进 user，system（内置 v1）原样不动', () => {
+  const plain = buildMessages({ lyrics: doc(['第一句']) });
+  const withMood = buildMessages({ lyrics: doc(['第一句']), mood: MOOD_C2 });
+  assert.equal(withMood[0].content, plain[0].content, 'system 不因画像改变');
+  assert.ok(!plain[0].content.includes('已确认的情绪设定'));
+});
+
+test('generate: request.mood 真的随请求发出去（假接口收到四字段）', async () => {
+  let seenBody = null;
+  const server = await fakeServer((count, body) => {
+    seenBody = body;
+    return { json: { model: 'fake-model-1', choices: [{ message: { role: 'assistant', content: GOOD }, finish_reason: 'stop' }] } };
+  });
+  try {
+    const llm = createLlm({ log: () => { } });
+    const result = await llm.generate({
+      base: server.url + '/v1', key: 'test-key', model: 'fake-model-1',
+      lyrics: doc(['第一句']), reference: GOOD, mood: MOOD_C2, retry: false,
+    });
+    assert.ok(result.script.includes('penguinLyric'));
+    const user = seenBody.messages.find((m) => m.role === 'user').content;
+    for (const field of ['palette', 'sections', 'motifs', 'label']) {
+      assert.ok(user.includes(field), field + ' 随请求到了模型');
+    }
+    assert.ok(user.includes('已确认的情绪设定'));
+  } finally {
+    await server.close();
+  }
 });
 

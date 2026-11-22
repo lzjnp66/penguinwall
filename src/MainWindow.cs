@@ -2277,7 +2277,8 @@ namespace PenguinWall
             // M29 C1 · Pass 1 情绪画像：ini llm_mood_pass=0 回单段（M24 行为，只发一次请求）。
             // 开着时：这首歌已有画像（绑定/歌名档条目）就默认复用——「重新分析情绪」按钮才重跑
             // Pass 1（v1 §6.6 缓存语义）；没有画像先问边车要 Pass 1（坏 JSON 在那边退启发式，
-            // 不重试烧 token），拿到再发 Pass 2。Pass 2 带画像写渲染器属 C2，本轮画像只入库。
+            // 不重试烧 token），拿到再发 Pass 2。Pass 2 带画像写渲染器（C2）：BeginAnimation
+            // 把 _pendingMood 随请求交给边车注入 user message，画像同时随条目落库。
             _pendingMood = null;
             _pendingMoodAt = 0;
             bool moodPass = _engine.Config.GetBool("llm_mood_pass", true);
@@ -2346,6 +2347,15 @@ namespace PenguinWall
         private void BeginAnimation(Dictionary<string, object> request, Dictionary<string, object> track,
             string model, string profileId, int lines, string referencePath)
         {
+            // M29 C2 · Pass 2 带画像：确认过的画像（Pass 1 新分析 / 缓存复用 / 手改）随请求
+            // 原样交给边车，注入 user message 的「已确认的情绪设定」段（palette/sections/
+            // motifs/label 四样 + 首行 // MOOD: 要求，v1 §6.6 第 3 步）。null = 单段或这次
+            // 没有画像——不注入，M24 行为原样。
+            if (_pendingMood != null)
+            {
+                request["mood"] = _pendingMood;
+                Log.Write("mood: pass2 with profile (label=" + MoodLabelOf(_pendingMood) + ")");
+            }
             _generatingTrack = track;
             _llmBusy = true;
             _llmStatus = "正在生成…（" + model + "，一般 20–90 秒）";

@@ -24,10 +24,11 @@ node tests\m23\run.mjs          :: M23 分析驱动自动风格（真 exe+真边
 node tests\m23\run.mjs --dry    :: m23 静态自检（不动用户目录、不起程序）
 node tests\m24\run.mjs          :: M24 提示词外置 + 失败重试（假 OpenAI 接口 + 沙箱真边车 + 真 exe GUI 四跑，S14+B27+R14+Z9，零 token、不打真网关、不跑真生成；要 ffmpeg，R 组要音源脚本 + 网络取词）
 node tests\m24\run.mjs --dry    :: m24 静态自检（不动用户目录、不起程序）
-node tests\m29\run.mjs          :: M29 C1 情绪画像 Pass 1 + 库字段 + 面板（假 OpenAI + 沙箱真边车 + 真 exe GUI 六跑，S8+B20+R19+Z9，零 token、不打真网关、不跑真生成；要 ffmpeg，R 组要音源脚本 + 网络取词）
+node tests\m29\run.mjs          :: M29 C1+C2 情绪画像 + 两段式（假 OpenAI + 沙箱真边车 + 真 exe GUI，S11+B26+R23+Z9，零 token、不打真网关、不跑真生成；要 ffmpeg，R 组要音源脚本 + 网络取词）
 node tests\m29\run.mjs --dry    :: m29 静态自检（不动用户目录、不起程序）
 node tests\m29\pass1-diag.mjs --shots 2 :: M29 Pass 1 真网关诊断/验证（烧 token，预算闸 ≤5 发/轮，见专节）
-node tests\m29\run-real.mjs      :: M29 C2 真生成验收（烧 token，悲/燃 2 首 × Pass1+Pass2 共 4 请求，15–25 分钟；🚨 驱动文件 m29-real-drive.js / m29-seek.js 本轮未入库、待 C2 收口时补齐——补齐前此入口跑不完整，别当可用套件排期）
+node tests\m29\run-real.mjs      :: M29 C2 真生成验收（烧 token，悲/燃 2 首 × Pass1+Pass2 共 4 请求，15–25 分钟；驱动 m29-real-drive.js / m29-seek.js 已随 C2 收口入库，入口完整可用；🚨 绝不绑短 shell 超时，见下方事故复盘）
+node tests\m29\run-real.mjs --preflight :: 真生成预检（零 token：网关 /models + 选歌取词核对，不动用户目录）
 node tests\m33\vault-fault.mjs  :: m33 Bug2：vault 写失败时迁移不删 ini 密钥（沙箱+假密钥+只读注入，约 1.5 分钟，可重复跑）
 node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须保全 llm.json 档案（沙箱+假密钥，约 1 分钟）
 node tests\m16b\run.mjs         :: 再跑某一套验收（自包含的那套，随时可跑）
@@ -68,7 +69,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `m22` | M22 音频反应两段验收。**C1 `run.mjs`** 边车音频分析+缓存（`core/audio.mjs` + `audio_analysis` 表 + 两个路由，契约 `docs/M25-plan.md` §4.4）：POST analyse→analyzing→轮询 GET analysis 到 ready（frames/fps/bands/version/data 形状）、缓存复用、**fps 作废重析**（30→25 与 force）、schema 含 `fps integer not null`+sha256/mtime 指纹列、无 ffmpeg 只记 `audio: no ffmpeg, beat layer only` 不崩、`audio_reactive=0`/`--no-audio` 不分析**连表都不建**、用户数据零触碰。**C2 `run-c2.mjs`** 内核同频分发真程序（`src/Audio.cs` + `SetClock` 新门 + 搭车下发）：30s 内 `penguin-clock`≈900 帧（桌面 ack clocks 斜率）、面板/桌面 `audioIndex` 逐帧=floor(pos/1000*clockHz)、seek 60s 后 ai≈1800 跟上、暂停 ai/energy 极差 0、**桌面层与面板同源**（暂停窗内桌面 ack 与面板回报逐值相等）、改频 30→60 过渡期旧缓存行按自己的 fps 服务（`FrameAt` 用缓存行 fps 不是当前 ClockHz）、老渲染器无报错、歌词关+`enableAudio()` 订阅门放行、`--no-audio`（门退回仅歌词、连 audioPending 都没有）vs `audio_reactive=0`（时钟照发帧帧 audioPending）行为差异、**K5/K6 软关+内置渲染器 drift `audio=words` 退档实证（C3 追加）**、无 ffmpeg 降级不崩；**像素随能量变化（C3 起 P 组真跑，原 SKIP 已转 PASS）**：内置渲染器 + `makeEnergyTrack` 64s 响/轻交替轨，同一音轨同一 8s 截图时刻两跑（对照跑自然播到响段、seek 跑钉在轻段 20s），`--lyric-shot` 出图、`m30/px.mjs` ffmpeg 解 rgba 数底部粒子柱窄带彩色像素（响段 ≥1.8 倍且差 ≥500）+ 整帧差异 ≥0.5%；drift 日志 `audio=bands`（ack 可选 audioMode）证明渲染器真在用音频。**C3 `run-c3.mjs`** 渲染器侧：静态定档（映射/门限照 v1 §5.6 与 M21、契约不升版本、教程字段齐全、25Hz 旧口径对齐、llm.mjs 零触碰）+ headless Edge 沙盒（CDP 实时驱动）七阶段喂字段验四档降级（bands→beat→words→static）、audioPending 清零不乱动、暂停冻结、恢复、老渲染器零报错、rAF 回调 p95<2ms 性能代理 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`）+ **Edge**（C3 沙盒，`PENGUIN_EDGE` 可覆盖）。C1：node 直跑部署副本 `core/index.mjs`，`--db/--cache/--lx-folder/--ini` 全指沙箱，音轨 `makeClickTrack` 现造 30s，不起 GUI，用户实例在跑也不冲突。C2：真 exe 十跑（主跑/改频/老渲染器/订阅/硬关/软关/软关歌词 K5/无 ffmpeg/像素响/像素轻），音轨现造 95s+64s，**用户 core.db/-shm/-wal 与 data\cache 整体字节盾挪开放回**（测试写沙箱新库），ini/lx/lyric/llm/ini.bak 全 shield；**不需要网络/音源脚本**（本地 WAV，避开 §4.5 第 8 条 5XX 崩溃路径）；用户实例在跑则退出（不杀用户进程）。C3：不起真 exe，沙盒页与渲染器副本进 out/sandbox-c3/，自起的 Edge 自己关 | **是** |
 | `m23` | M23 分析驱动自动风格（`run.mjs`：S 静态 8 + B 真边车 7 + R 真程序 37 + Z 现场 8）：三条合成轨落 lively/calm/steady 三档、日志写清判断依据、条目 `audioReactive` 落盘、面板详情/own bar 可见、桌面探针逐帧收强度；**优先级保护专门断言**（bound/title siSeen=0 + skipped 日志 + 有绑定条目不当候选）、`auto_style=0` 回旧行为、老渲染器 pin 住零报错、`--no-audio` 连分析都没有 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`）；真 exe 多跑（lively/calm/steady/bound-title/软关/老渲染器/--no-audio），音轨 `makeStyleTrack` 现造三条；用户 `lyric\` 整体挪 `out/backup/` 跑完原样放回，tier 候选/绑定/歌名条目都是现造 fixture；**不需要网络/音源脚本**（本地 WAV，避开 §4.5 第 8 条 5XX 崩溃路径）；用户实例在跑则退出（不杀用户进程）；约 5 分钟 | **是** |
 | `m24` | M24 提示词外置 + 失败重试（`run.mjs`：S 静态 14 + B 真边车 27 + R 真程序 14 + Z 现场 9）：模板逐项断言（版本头/八段/音频字段/硬性降级/性能预算/输出格式/契约/占位符）、语法错重试一次并最终落盘（恰好两次请求 + 「上次的问题：」+ system/user 原样）、契约缺≥2 标记重试且第二次仍失败才报失败、缺 1 标记不重试、`llm_prompt=animation-v1` 回内置、模板缺失自动回内置（`llm: prompt builtin`）、`{{clockHz}}` 30/60 真值（非法 45 回落 30）、音频就绪喂真摘要/没就绪不编数字、日志无 key 硬断言 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`，B 组音频摘要用本地合成轨 `makeStyleTrack`，不打网络音源分析）；**R 组要部署 `lx\` 音源脚本 + 网络**（`--music-lx wy:347230` 取词，与 m16b 同路）；LLM 是 127.0.0.1 假接口，**不打真网关、不跑真生成、零 token**；用户 `lyric\` 整体盾挪 `out/backup/` 跑完原样放回；用户实例在跑则退出（不杀用户进程） | 否（R 组要音源脚本+网络） |
-| `m29` | M29 C1 情绪画像 Pass 1 + 库字段 + 面板（`run.mjs`：S 静态 8 + B 真边车 20 + R 真程序 19 + Z 现场 9）：画像形状与取值范围（valence/arousal 0–1、palette 3 色合法、sections 单调、motifs 非空）、坏 JSON 退启发式 + 日志原文 `mood: fallback heuristic` + 只发一次、没音频按歌词估写明依据/有音频喂真摘要不编数字、燃/悲两档 arousal 差>0.4 色相差>60°、animation 单段不变、`llm_mood_pass=0` 只发一次请求硬断言、开着两段 600+8000 画像落库、复用只发一次、面板三件事真程序驱动（显示/手改/重新分析）、D11 绑定/歌名档不受影响、日志无 key 硬断言 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`，B 组音频摘要用本地合成轨 `makeStyleTrack`）；**R 组要部署 `lx\` 音源脚本 + 网络**（`--music-lx wy:347230` 取词，与 m16b/m24 同路）；LLM 是 127.0.0.1 假接口，**不打真网关、不跑真生成、零 token**；用户 `lyric\` 整体盾挪 `tests/m29/backup/` 跑完原样放回（幂等）；用户实例在跑则退出（不杀用户进程）。**Pass 2 带画像生成与真生成验收属 C2** | 否（R 组要音源脚本+网络） |
+| `m29` | M29 C1+C2 情绪画像 + 两段式（**🚧 代码交付、真生成验收被 H27 阻塞，未标 ✅**）。`run.mjs` 假模型轮 **ALL PASS 69/69**（S11+B26+R23+Z9）：画像形状/取值、坏 JSON 退启发式只发一次、没音频按歌词估写明依据、燃/悲 arousal 差>0.4 色相差>60°（启发式口径）、`llm_mood_pass=0` 只发一次、两段 2000+8000 画像落库、复用只发一次、面板三件事、D11 优先级保护、日志无 key；**C2 注入断言**（B9/S9–S11 等）：画像四字段原样进 Pass 2 user message、五条要求照 v1、`// MOOD:` 头真值、无画像不注入、system 原样、请求真带 mood、复用缓存照样注入。`run-real.mjs` 真生成验收（烧 token，悲/燃 2 首 × Pass1+Pass2 共 4 请求，驱动已入库）：2026-11-22 实测 Pass 1 两发 `source=pass1` 合格、**Pass 2 两发 ~302s 死于 undici headersTimeout（H27，HANDOFF §4.5 第 12 条）**，像素/色相/落库断言未跑到，套件 15/21（Z8 误报已修）——详见下方 C2 收尾轮专节 | 部署就绪（**先 build.cmd**）+ **ffmpeg**；假模型轮 R 组要部署 `lx\` 音源脚本 + 网络；真生成要本机 Magpie 网关（3425）+ 网络 + 15–25 分钟，**绝不绑短 shell 超时**；用户 lyric\/data\cache/ini/llm*/core.db* 全 shield（挪盘版）；用户实例在跑则退出（不杀用户进程） | 否（R 组/真生成要音源脚本+网络） |
 | `m16b` | AI 服务商/模型/DPAPI 密钥迁移 | 部署就绪即可。假接口只打 127.0.0.1，断言不依赖音乐/网络/音源脚本；`LEGACY_KEY`/`PANEL_KEY` 是测试自造假密钥（fixture，可入库） | **是** |
 | `m18` | 动画库页（导入/绑定/默认/改名/整理） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**（真放 `wy:347230` / `wy:186016`） | 否 |
 | `m19` | AI 生成按歌命名/去重/重新生成 | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |
@@ -281,7 +282,8 @@ node tests\m29\pass1-diag.mjs --reset-budget             :: 销账（零请求�
 | m24（回归，提示词链路直接受影响） | **ALL PASS 64/64** | `tests/m24/out/acceptance-run-m29.log`（M24_EXIT=0） |
 
 **M29 Pass 1 修复轮（H26，预算闸轮标记 `2026-11-23-pass1-fix`，本次 `fix:` 提交；⚠️ 本提交含 M29 C2 未提交的
-Pass2 注入改动——`run.mjs`/`run-real.mjs` 与 C2 混在同文件，下表 B9/S9–S11 等断言依赖工作区未提交的 C2 改动）：**
+Pass2 注入改动——`run.mjs`/`run-real.mjs` 与 C2 混在同文件，下表 B9/S9–S11 等断言依赖工作区未提交的 C2 改动。
+2026-11-22 C2 收尾轮补记：C2 已随本次 `M29:` C2 提交入库，该警示解除）：**
 
 | 套件 | 结果 | 日志 |
 | --- | --- | --- |
@@ -293,6 +295,42 @@ Pass2 注入改动——`run.mjs`/`run-real.mjs` 与 C2 混在同文件，下表
 | --dry / build | `run.mjs --dry` 通过；`build.cmd` BUILD OK + DEPLOYED | 本轮真跑 |
 
 **其余套件（m10/m14/m18/m19/m22/m23/m25/m26/m28/m30/m31/m33）按约定留到 M24→M29→M20 都完成后收尾统一跑**（用户已同意的测试口径）——**不是漏跑，不写已验证**。**未跑项（属 C2）**：Pass 2 带画像生成（提示词注入 palette/sections/motifs + `// MOOD:` 头 + 对照表）、真生成（烧 token）、主歌 vs 副歌截图强度对比、5 首主观记录。**收尾修一个测试驱动 bug（产品无关）**：D11 观察驱动首跑 54/56——`--music-lx` 只在 `SeedQueueFromOptions` 设 `_now`，不走 `PlayTrack/SyncLyricLibrary`，库不解析（matchedBy停初始「内置」）→ 驱动改经面板「播放」命令重放当前曲目（`PlayFromPanel -> PlayTrack -> SyncLyricLibrary`）触发真解析，重跑 56/56 全绿。
+
+**M29 C2 收尾轮（2026-11-22，本次 `M29:` C2 提交；🚧 代码交付、真生成验收被 H27 阻塞，M29 未标 ✅）：**
+
+回归链 `tests/m29/out/regression-chain-c2.sh`（临时脚本，out/ 不入库）五套串行真跑 + core 单测，进度文件 `regression-chain-progress.txt` 已 `CHAIN_DONE`。**逐个真实数字（全部读日志尾部实测，不预写）：**
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| m29 假模型 | **ALL PASS 69/69**（S11+B26+R23+Z9，含 C2 Pass2 注入断言） | `tests/m29/out/acceptance-run-m29-c2.log`（M29_EXIT=0） |
+| core 单测 | **106/106**（pass 106 / fail 0） | `tests/m29/out/regression-core-test-c2.log` |
+| m16b（回归） | **ALL PASS 43/43**（本轮读日志尾部补上断言数，上轮只确认 EXIT=0） | `tests/m16b/out/acceptance-run-m29c2.log`（M16B_EXIT=0） |
+| m24（回归） | **ALL PASS 64/64** | `tests/m24/out/acceptance-run-m29c2.log`（M24_EXIT=0） |
+| m14（回归） | **ALL PASS 26/26** | `tests/m14/out/acceptance-run-m29c2.log`（M14_EXIT=0） |
+| m19（回归） | **41/49，8 FAIL（M19_EXIT=1）——不写通过**。根因：套件假服务器按 M19 单段式「每生成一发」排 behavior 队列（run1 `['bySong','evolve']`、run2 `['bySong','evolve2','currentA','401']`，耗尽默认 bySong），**M29 C1 起每首新歌多一发 Pass 1 画像请求（无缓存时）把队列整体顶错位**：run1 Pass 1 吃掉 bySong → A 首发生成拿到 evolve、重写拿到默认 bySong（FAIL「文件里是第二次那版内容」）；run2 Pass 1 B 吃掉 bySong → B 生成拿 evolve2、regen A 拿 currentA（返回 A 当前正文 → 同哈希复用不重写，FAIL mtime/正文哈希两条）、dedupe 拿 401（FAIL 状态行 + 级联「绑 B」「换桌面到 A」两条）；run3 队列已空 → 401 用例拿到默认 bySong 生成成功（FAIL「401 报成一句人话」「401 不动索引」两条）。8 条失败全部由此派生，逐条可对账 `run1.log`/`run2.log`/`run3.log` 的 `mood: pass1 asking` / `mood: reuse cached profile` 行；产品侧各环节日志按设计走（Pass 1 不合格退启发式 `mood: fallback heuristic`、缓存复用不重发、同内容复用不重写、401 不写文件）。**属套件口径未跟上两段式，不是产品回归证据；修套件（给 Pass 1 留槽或按 system 识别 mood 请求）+ 复跑归 M29 收尾轮——复跑前 m19 覆盖的绑定/去重/401 路径本轮无有效验证** | `tests/m19/out/acceptance-run-m29c2.log`（M19_EXIT=1） |
+
+**真生成 4 发实测**（`run-real.mjs`，真 Magpie 网关 qwen3.8-flash，预算恰好 4 发、B1/B2 硬断言无扩大无重试，全程日志无 key B3 85146 chars；日志 `tests/m29/out/real-gen-{ran,bei}.log`/`real-console.log`/`real-summary.json`）：
+
+| 发 | 耗时 | finish/source | tokens |
+| --- | --- | --- | --- |
+| 燃 wy:347230 Pass 1 | **63.2s** | `finish=stop` **source=pass1**，label=燃 valence=0.48 arousal=0.72 palette=[#10233f,#ffcf6b,#f2f7ff] | 28816/4142（reasoning 3402，正文 1315ch） |
+| 燃 Pass 2 | **302.3s** | **失败 `Headers Timeout Error`**，无 usage 无产物 | — |
+| 悲 wy:65538 Pass 1 | **35.9s** | `finish=stop` **source=pass1**，label=怅 valence=0.34 arousal=0.26 palette=[#223044,#c99a62,#efe6d8] | 36383/2312（reasoning 1795，正文 1047ch） |
+| 怅 Pass 2 | **302.1s** | **失败 `Headers Timeout Error`**，无 usage 无产物 | — |
+
+两发 Pass 2 都真触发 C2 注入（`mood: pass2 with profile (label=…)` + `llm: prompt animation-v2`），生成期间音乐已暂停。**Pass 1 没退启发式，H26 修复在真模型上成立。**
+
+**H27 阻塞（HANDOFF §4.4 + §4.5 第 12 条，本轮不修）**：`core/llm.mjs` chat 走 `stream:false` + 原生 fetch，超时只靠 AbortSignal；**undici 自带 300s `headersTimeout` 独立生效且先触发**——网关非流式响应头要等模型写完才发，>300s 必死。**M31 钳制上限 300→600 对非流式 >300s 是死代码**；该错误 `name != AbortError` 被归「连不上模型接口」，M31 超时文案分支也没走到。修法方向：chat 改 `node:https` request 或 `stream:true`+SSE（零 npm 下无公开 undici Agent，`process.getBuiltinModule('undici')` 实测不可用）。**修 + 复跑需再 4 发，超本轮预算，待用户批准。**
+
+**因此主副歌截图像素断言、跨首截图色相、产物落库都没跑到——没有 PASS 原文，不写已验证。** 真套件终值 **15/21（6 FAIL：G-ran-a/d、G-bei-a/d、H1 缺截图、Z8）**，这是 Z8 修前真跑值，不改写成通过。
+
+**跨首色相两个口径分开写**：画像层（真 Pass 1）arousal 差 **0.46>0.4** ✓；主歌 vs 副歌 intensity 画像里已分明（燃 0.32–0.42 vs 0.78–0.80、怅 0.28/0.34 vs 0.68/0.72）；**palette 色相差 [0]0.5° / [1]7.9° / [2]179.6°——真模型两首都选深蓝+暖金，主色色相差远小于 60°，「色相差>60°」这条真模型没达成**。假模型轮的 168° 是启发式数字，两个口径不混写。
+
+**Z8 FAIL 定性为测试口径误报（已修）**：`core/lx.mjs writeCache()` 每次 fork lx-host 无条件刷新 `lx\.cache\星海音乐源.js`（程序自身运行时行为，用户放歌同路径），sha256 与源逐字节一致（1f1aa475…）仅 mtime 变。`run-real.mjs` Z8 已修：排除程序自有 `.cache` + 加「缓存副本与源逐字节一致」正向断言。
+
+**2 首口径（如实）**：v1「5 首主观记录」本轮只计划 2 首（悲/燃，token/时间成本，用户已知情批准 4 发），**因 H27 实际 0 首完成完整生成**——不写 5 首已做，也不写 2 首已做。
+
+**现场（真套件 Z1–Z7/Z9 PASS + 本轮链后复核）**：`llm-keys.dat` **284→284**（只 stat 不读内容）、用户 `llm.json`（active=magpie 双档案）/ini/core.db* 逐字节原样、用户库 **9 张表** schema 不变、`audio_analysis` 行数 0→0、用户 `lyric\` 6 份逐 sha256+大小+mtime 原位（真生成产物全在沙箱，零污染；26 首歌单在用户 core.db 内，Z4 哈希原样即证）、无残留进程（链后 node/penguin 进程清查为空）。另：开跑前撞过一次顶层 Fatal（上轮被杀遗留空壳 `backup/real/`）——清空壳 + `restoreShieldOrphans()` 归位 ini/llm.json/keys 孤儿，挪盘盾兜底生效，零数据丢失。
 
 **未真跑清单（前置不具备或本轮未安排，不写已验证）：**
 
@@ -321,6 +359,15 @@ Pass2 注入改动——`run.mjs`/`run-real.mjs` 与 C2 混在同文件，下表
 `music: tick … playing=True` 之后），或改用稳态相邻差的中位数。**本轮不改 m25 套件**
 （模块纪律）；若再因此假失败，如实报「第几遍全绿 + 引用上述证据」，不改判据凑绿。
 同步登记在 `HANDOFF.md` §4.5 第 11 条。
+
+**m19 套件 behavior 队列未给 M29 Pass 1 留位（M29 C2 收尾轮发现，本轮不修）**：m19 假服务器
+按 M19 单段式「每生成一发 chat」排 behavior 队列（`behaviors.shift()`，耗尽默认 bySong）；
+M29 C1 起**每首新歌多一发 Pass 1 画像请求**（无缓存时），队列整体错位——C2 收尾轮回归
+**41/49（8 FAIL）**全由此派生（逐条对账见上方「M29 C2 收尾轮」表）。**是套件口径未跟上
+两段式，不是产品回归证据**；产品侧 Pass 1 退启发式/缓存复用/同内容复用/401 不写文件各环节
+日志按设计走。**修法方向**（归 M29 收尾轮）：假服务器按 system 提示识别 mood 请求单独应答
+（不占 behavior 槽），或队列给每首新歌的 Pass 1 留位；修后复跑 m19 才算恢复验证。
+**本轮不改 m19 套件**（模块纪律），失败如实报 41/49，不改判据凑绿。
 
 ## 沙箱边车坑登记（M23 记入，测试侧已修）
 

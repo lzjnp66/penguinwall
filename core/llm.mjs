@@ -10,6 +10,10 @@
  * 不再硬编码 25 Hz（M25 起的债务，本轮还）。语法错或契约缺 ≥2 个标记时自动重试一次：
  * 同一提示词 + 一句「上次的问题：…」，第二次还不行才失败（最多一次，避免烧 token）。
  *
+ * M29 C2：request.mood 是 Pass 1（或缓存/手改）的情绪画像——合格时原样注入 user message
+ * 的「已确认的情绪设定」段（palette/sections/motifs/label 四样 + 首行 // MOOD: 要求，
+ * v1 §6.6 第 3 步）；对照表在外置模板里。没有画像 = M24 行为原样，llm_mood_pass=0 回单段。
+ *
  * 走边车的原因和搜索一样：页面在 file:// 上，直连模型接口要过 CORS 和 key 落在页面里
  * 两道坎；node 这边 fetch 一下最干净，key 也只在内核 -> 边车的回环请求里出现一次。
  */
@@ -202,11 +206,58 @@ export function lyricText(doc) {
   return text;
 }
 
+// ---------------------------------------------------------------- M29 C2 · Pass 2 带画像
+
+/**
+ * 画像能不能进 Pass 2（轻量门；完整校验在 mood.mjs validateMood / 内核 SanitizeMood）。
+ * 四样缺一不可：label / palette(3 色) / sections / motifs——缺了就当没有画像，
+ * 注入整段不出现，M24 单段行为原样（回滚语义不受影响）。
+ */
+export function moodUsable(mood) {
+  if (!mood || typeof mood !== 'object' || Array.isArray(mood)) return false;
+  if (typeof mood.label !== 'string' || !mood.label.trim()) return false;
+  if (!Array.isArray(mood.palette) || mood.palette.length !== 3
+      || mood.palette.some((c) => !/^#[0-9a-f]{6}$/i.test(String(c)))) return false;
+  if (!Array.isArray(mood.sections) || !mood.sections.length) return false;
+  if (!Array.isArray(mood.motifs) || !mood.motifs.length) return false;
+  return true;
+}
+
+/**
+ * Pass 2 的画像注入段（v1 §6.6 第 3 步）：画像 JSON **原样**放进 user message，
+ * 写成「已确认的情绪设定，必须遵守」，五条要求照 v1 原文措辞——色彩只用 palette、
+ * 运动跟 arousal、按 sections 的 intensity 分段（切换点对得上 doc.lines[].start）、
+ * motifs 挑 2–3 个做视觉母题、规避 avoid；首行 `// MOOD:` 头（内核 ReadStyleLine
+ * 已认它，写进 @penguin-layer 条目后动画库列表直接可见）。
+ * 「情绪 → 视觉」对照表在外置模板里（assets/prompts/lyric-animation.md），这里不重复。
+ */
+export function moodPromptBlock(mood) {
+  const header = '// MOOD: ' + mood.label
+    + (Number(mood.bpm) > 0 ? ' · ' + Math.round(Number(mood.bpm)) + ' BPM' : '')
+    + ' · 副歌加强';
+  const avoid = Array.isArray(mood.avoid) && mood.avoid.length
+    ? mood.avoid.join('、') : '（画像没列，按常识避开满屏随机粒子与彩虹渐变）';
+  return [
+    '已确认的情绪设定（情绪画像 JSON，必须遵守）：',
+    JSON.stringify(mood),
+    '',
+    '按这份画像画（硬性要求，优先于你自己的风格判断）：',
+    '- 色彩只用 palette 里的三个色值：主色 + 一个强调色，禁止彩虹渐变。',
+    '- 运动幅度/速度跟 arousal 走（当前 ' + mood.arousal + '）：慢歌留白、快歌敢快；用词时间（words[]）做脉冲，而不是整行闪。',
+    '- 按 sections 的 intensity 分段加强度：副歌最亮、主歌收敛、尾奏淡出；段落切换点对得上 doc.lines[].start，别整首一个样子。',
+    '- 曲意：从 motifs 里挑 2–3 个词做视觉母题（雨→下落粒子、奔跑→横向速度线、转身→画面左推），别只按情绪套模板。',
+    '- 规避 avoid 里列出的俗套：' + avoid + '。',
+    '- 脚本首行写：' + header + '（label/BPM 按画像真值；最后一段可换成贴合这份 sections 的短语）。',
+    '- 照契约写代码，不要复述情绪分析。',
+  ].join('\n');
+}
+
 /**
  * 组装发给模型的两条 message。也导出，测试不必连网就能核对提示词。
  * system 可传入渲染好的外置模板（M24）；不传就是内置 v1，老行为不变。
+ * mood（M29 C2）：合格画像进 user message 的「已确认的情绪设定」段；没有/不合格不注入。
  */
-export function buildMessages({ song, lyrics, reference, referenceName, hint, system }) {
+export function buildMessages({ song, lyrics, reference, referenceName, hint, system, mood }) {
   const header = [];
   if (song && (song.name || song.singer)) {
     header.push('歌：' + [song.name, song.singer].filter(Boolean).join(' - '));
@@ -222,6 +273,8 @@ export function buildMessages({ song, lyrics, reference, referenceName, hint, sy
 
   const user = [
     header.join('\n'),
+    // M29 C2：画像（Pass 1 产物或缓存/手改）原样进 user message；没有画像整段不出现。
+    ...(moodUsable(mood) ? ['', moodPromptBlock(mood)] : []),
     '',
     '歌词文档（lyra.lyric.v1，时间是秒）：',
     lyricText(lyrics) || '（这首歌没有歌词文档，请按通用的逐行歌词写，行时间从 doc 不存在时也不许崩）',

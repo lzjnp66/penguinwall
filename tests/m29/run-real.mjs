@@ -227,7 +227,26 @@ function lyricInventory(dir) {
   return map;
 }
 const lyricBefore = lyricInventory(lyricRoot);
-const lxBefore = JSON.stringify(lyricInventory(lxRoot));
+// Z8 口径修正（2026-11-22 C2 收尾真跑实测）：core/lx.mjs writeCache() 每次 fork lx-host 都
+// 无条件刷新 <lx>\.cache\<脚本>.js——程序自身运行时行为（用户平时放歌同路径），不是测试污染。
+// 本轮真跑 Z8 只抓到该缓存文件 mtime 刷新，sha256 与源脚本逐字节一致（1f1aa475…）。
+// 严格清单因此排除程序自有 .cache 运行时目录，另加正向断言：缓存副本必须与源脚本逐字节一致
+// （真污染藏进 .cache 也会被抓）。其余文件仍 sha256+大小+mtime 全严格。
+function lxInventory(dir) {
+  const map = lyricInventory(dir);
+  delete map['.cache/'];
+  return map;
+}
+function lxCacheCopiesOk() {
+  const cacheDir = path.join(lxRoot, '.cache');
+  if (!fs.existsSync(cacheDir)) return true;
+  for (const name of fs.readdirSync(cacheDir)) {
+    const src = path.join(lxRoot, name);
+    if (fs.existsSync(src) && sha(path.join(cacheDir, name)) !== sha(src)) return false;
+  }
+  return true;
+}
+const lxBefore = JSON.stringify(lxInventory(lxRoot));
 function userDbSchema() {
   if (!fs.existsSync(dataDir + '/core.db')) return null;
   const db = new DatabaseSync(dataDir + '/core.db', { readOnly: true });
@@ -331,6 +350,9 @@ function writeIni() {
     llm_mood_pass: '1',
     // 预算保护：关换模型重试（4 请求口径）。质量重试若被上游逼出，计数断言会抓住。
     llm_magpie_retry: '0',
+    // M29 C2 收尾：默认 300s 不够——上轮燃 Pass 2（带画像注入，提示词更长）撞 300s 超时失败；
+    // M31 锚的 174.6s 是无画像单样本。沙箱 ini 提到边车钳制上限 600s（只改沙箱，用户 ini 有盾）。
+    llm_timeout: '600',
   };
   fs.writeFileSync(iniPath, Object.keys(map).map((k) => k + '=' + map[k]).join('\r\n') + '\r\n', 'utf8');
 }
@@ -448,7 +470,9 @@ async function main() {
     writeIni();   // 每跑重置：上一跑应用动画写进的 lyric_layer 不许泄漏（R5a 教训）
     const drive = driveFor('m29-real-drive.js', { __M29_BASE: GATEWAY, __M29_MODEL: MODEL });
     const music = ['--music-lx', 'wy:' + song.id + ':320k', '--music-volume', '0'];
-    const genLog = await run('real-gen-' + tag, music.concat(['--eval-file', drive, '--seconds', '780']), 780);
+    // llm_timeout=600 后单 Pass 合法上限 600s，两 Pass 串行最坏 ~1200s+启动：
+    // 跑窗 780→1400（驱动安全计数同步 1320s），正常完成仍会 quit 早退，不白等。
+    const genLog = await run('real-gen-' + tag, music.concat(['--eval-file', drive, '--seconds', '1400']), 1400);
     allLogs.push(genLog);
     const rec = { tag, id: song.id, name: song.name || '347230(海阔天空)' };
     summary.songs.push(rec);
@@ -625,7 +649,8 @@ const lyricAfter = lyricInventory(lyricRoot);
 check(JSON.stringify(lyricAfter) === JSON.stringify(lyricBefore),
   'Z7 用户 lyric\\ 逐文件 sha256+大小+mtime 原位（6 份文件零污染，真生成产物全在沙箱）',
   Object.keys(lyricBefore).join(','));
-check(JSON.stringify(lyricInventory(lxRoot)) === lxBefore, 'Z8 lx\\ 原位');
+check(JSON.stringify(lxInventory(lxRoot)) === lxBefore && lxCacheCopiesOk(),
+  'Z8 lx\\ 原位（排除程序自有 .cache 运行时目录；缓存副本与源脚本逐字节一致）');
 check(!userInstanceRunning(), 'Z9 无残留 penguin-wall 进程');
 if (!restoreOk) {
   failures++; failed.push('shield 还原失败（db 或 llm 文件）');

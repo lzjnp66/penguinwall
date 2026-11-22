@@ -554,6 +554,10 @@ namespace PenguinWall
                 return null;
             }
             FillFileFacts(entry);
+            // M29 C2：首行 // STYLE: / // MOOD: 当场读进条目——v1 §6.6 要求画像头
+            // 「动画库列表直接可见」，不能等下次重建索引才出现（导入路径走 ApplyHeader，
+            // 生成路径此前漏了这一手，C2 验收 R2h 抓住）。
+            entry.Style = ReadStyleLine(path);
             if (fresh) _entries.Add(entry);
             Save();
             return entry;
