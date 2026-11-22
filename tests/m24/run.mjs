@@ -29,7 +29,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn, execFileSync, execSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { shieldIni, shieldLlm, shieldDataBaks } from '../lib/ini.mjs';
+import { shieldIni, shieldLlm, shieldDataBaks, shieldDb } from '../lib/ini.mjs';
 import {
   exe, deploy, iniPath, dataDir, lxRoot, lyricRoot, ffmpeg,
   llmKeysPath as llmKeys, llmJsonPath as jsonPath,
@@ -206,37 +206,7 @@ function shieldDir(live, name) {
     },
   };
 }
-function shieldDb() {
-  const saved = DB_FILES.map((f) => (fs.existsSync(f) ? fs.readFileSync(f) : null));
-  for (const f of DB_FILES) {
-    if (!fs.existsSync(f)) continue;
-    try { fs.rmSync(f, { force: true }); }
-    catch (error) { throw new Fatal('挪不走用户库 ' + f + ': ' + error.code + '（原件还在原位，整套停）'); }
-  }
-  return {
-    restore() {
-      let allOk = true;
-      DB_FILES.forEach((f, i) => {
-        for (let attempt = 1; attempt <= 6; attempt++) {
-          try {
-            if (saved[i] === null) { fs.rmSync(f, { force: true }); }
-            else fs.writeFileSync(f, saved[i]);
-            const ok = saved[i] === null ? !fs.existsSync(f)
-              : fs.existsSync(f) && fs.readFileSync(f).equals(saved[i]);
-            if (ok) return;
-          } catch (error) { /* EPERM/EBUSY：程序刚退出，重试 */ }
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400 * attempt);
-        }
-        allOk = false;
-        if (saved[i] !== null) {
-          fs.writeFileSync(f + '.rescue', saved[i]);
-          console.log('shieldDb: FAIL ' + f + ' 还原失败——原件字节已存到 ' + f + '.rescue，请人工拷回');
-        }
-      });
-      return allOk;
-    },
-  };
-}
+// 用户 core.db/-shm/-wal 字节盾：用 lib 挪盘版 shieldDb（2026-11-22 事故后本地内存版退役）。
 const lyricShield = shieldDir(lyricRoot, 'lyric');
 const dbShield = shieldDb();
 const cacheShield = shieldDir(path.join(dataDir, 'cache'), 'cache');

@@ -33,12 +33,24 @@ node tests\m28\run.mjs          :: 编码矩阵（fixture 缺了自动现造）
 node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不起程序）
 ```
 
+> 🚨 **长套件超时警示（2026-11-22 事故复盘，必读）**：真生成类长套件（如 `m29/run-real.mjs`，
+> 预计 **15–25 分钟**）**绝不许绑短 shell 超时**。当天给 run-real 设了 600s 超时，shell 到点
+> 连进程树一起杀，套件 `finally` 从未执行——旧版 shield 把原件读进内存再删盘，用户
+> core.db / llm-keys.dat / ini 的原件字节随进程一起丢失。跑长套件：**要么不设超时，要么给足
+> （≥40 分钟）并有人盯着**；被杀后先看套件 out/ 日志与 `tests/out/shield-parked/manifest.json`
+> 再重跑。shield 已改「挪盘」语义兜底（见下），但兜底只保原件不丢，不保半途测试现场可续。
+
 - **只跑部署副本** `E:\penguin-wall2\penguin-wall.exe`，不跑 `bin\`（HANDOFF H1）。
 - 跑前确认用户自己的实例已托盘退出：脚本会 `tasklist` 检查，**绝不杀用户进程**。
-- 每套都是「备份 → 临时改 → 跑 → 原样放回」：ini / lx\ / lyric\ / data\llm* 全程shield，
-  `data\llm-keys.dat` 只 stat 字节数不读内容（用户那份 284 字节），被覆盖就用
-  `tests/lib/restore-llm-key.mjs` 还原（**H22 起档案保全：只修密钥库，`llm.json` 的
-  profiles/active 不动**）；自起的进程（测试程序/记事本/白底窗/win 服务）自己关。
+- 每套都是「备份 → 临时改 → 跑 → 原样放回」：ini / lx\ / lyric\ / data\llm* / core.db* 全程
+  shield。**2026-11-22 起 `tests/lib/ini.mjs` 的 shieldIni/shieldLlm/shieldDb 一律「挪盘」语义**：
+  原件 rename 进 `tests/out/shield-parked/`（manifest.json 记账），不再读进内存再删盘——
+  进程被杀原件仍在盘上；套件启动建盾时 `restoreShieldOrphans()` 先把上轮遗留的原件自动归位
+  （幂等；归位时原位若有来历不明的文件挪进 `leftovers/` 保留，绝不删）。各套件**不许再自带
+  内存版 shieldDb 副本**，统一从 lib 导入。`data\llm-keys.dat` 只 stat 字节数不读内容
+  （用户那份 284 字节），被覆盖就用 `tests/lib/restore-llm-key.mjs` 还原（**H22 起档案保全：
+  只修密钥库，`llm.json` 的 profiles/active 不动**）；自起的进程（测试程序/记事本/白底窗/win
+  服务）自己关。
 - 日志、截图、临时 fixture、运行时生成的驱动一律进 `tests/mNN/out/`（.gitignore 挡掉）；
   要入库的静态驱动与 fixture 生成代码留在套件目录。
 

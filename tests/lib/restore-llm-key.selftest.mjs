@@ -11,6 +11,9 @@
 //     ② ini 的 llm_key 被程序收走、密钥库被正确还原（DPAPI 解出来就是那把假密钥）；
 //     ③ 连跑两遍结果一致（可重复跑）；
 //     ④ shieldLlm() 挪走/放回逐字节一致（H22 加固后的常规路径）。
+//     ⑤ 模拟进程被杀（2026-11-22 事故回归）：子进程建盾（ini/llm/db 挪盘）后 SIGKILL 自己，
+//        不走任何收尾——断言原件字节仍在盘上（shield-parked/），重启套件时孤儿自动归位、
+//        逐字节一致，归位幂等，随后建盾/收尾整圈照常。
 // 用户真部署只 stat/哈希核对「未被碰过」，不读密钥库内容。全程假密钥，可入库。
 //
 // 跑法：node tests/lib/restore-llm-key.selftest.mjs
@@ -203,7 +206,7 @@ assertProfiles('第二遍');
 console.log('\n---- 3) shieldLlm() 挪走/放回（H22 加固后的常规路径） ----');
 // env.mjs 在 import 时读 PENGUIN_DEPLOY：先指到沙箱再动态 import，绝不碰真部署。
 process.env.PENGUIN_DEPLOY = sandbox;
-const { shieldLlm } = await import('./ini.mjs');
+const { shieldLlm, shieldIni, shieldDb, restoreShieldOrphans } = await import('./ini.mjs');
 // 前面哪遍失败留了残缺现场也不让本段崩：缺什么补什么（都是假数据）。
 if (!fs.existsSync(sandboxJson)) fs.writeFileSync(sandboxJson, JSON.stringify(FIXTURE_JSON), 'utf8');
 if (!fs.existsSync(sandboxVault)) fs.writeFileSync(sandboxVault, LEFTOVER_VAULT);
@@ -231,6 +234,83 @@ check(restored2 === true && !fs.existsSync(sandboxJson) && !fs.existsSync(sandbo
 // 放回第二遍还原后的现场，供人工检查沙箱。
 fs.writeFileSync(sandboxJson, jsonBytes);
 fs.writeFileSync(sandboxVault, vaultBytes);
+
+console.log('\n---- 3.5) 模拟进程被杀：原件必须还在盘上，重启套件自动归位（11-22 事故回归） ----');
+// 假用户库三件套（沙箱假数据，可入库）。
+const sandboxIni = path.join(sandbox, 'penguin-wall.ini');
+const dbNames = ['core.db', 'core.db-shm', 'core.db-wal'];
+const dbBytes = {};
+for (const n of dbNames) {
+  dbBytes[n] = Buffer.from('FAKE-USER-' + n.toUpperCase() + '-BYTES-0123456789');
+  fs.writeFileSync(path.join(sandboxData, n), dbBytes[n]);
+}
+const iniBytes = fs.readFileSync(sandboxIni);
+const originals = Object.assign({
+  'penguin-wall.ini': iniBytes, 'llm.json': jsonBytes, 'llm-keys.dat': vaultBytes,
+}, dbBytes);
+const liveOf = (n) => (n === 'penguin-wall.ini' ? sandboxIni : path.join(sandboxData, n));
+const parkDir = path.join(testsRoot, 'out', 'shield-parked');
+const manifestFile = path.join(parkDir, 'manifest.json');
+const entriesNow = () => { try { return JSON.parse(fs.readFileSync(manifestFile, 'utf8')).entries; } catch (e) { return []; } };
+
+// 子进程：建盾（ini/llm/db 全挪盘）后直接 SIGKILL 自己——finally/restore 一律没机会跑。
+const killerScript = path.join(out, 'kill-shield-child.mjs');
+const marker = path.join(out, 'kill-shield-marker.txt');
+fs.rmSync(marker, { force: true });
+fs.writeFileSync(killerScript, [
+  "import fs from 'node:fs';",
+  "import { pathToFileURL } from 'node:url';",
+  "const { shieldIni, shieldLlm, shieldDb } = await import(pathToFileURL(process.argv[2]).href);",
+  'shieldIni(); shieldLlm(); shieldDb();',
+  "fs.writeFileSync(process.argv[3], 'shields-built-then-killed');",
+  "process.kill(process.pid, 'SIGKILL');",
+].join('\n') + '\n', 'utf8');
+const killer = spawn(process.execPath, [killerScript, path.join(here, 'ini.mjs'), marker], {
+  env: Object.assign({}, process.env, { PENGUIN_DEPLOY: sandbox }),
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let killerLog = '';
+killer.stdout.on('data', (c) => { killerLog += c; });
+killer.stderr.on('data', (c) => { killerLog += c; });
+const killerExit = await new Promise((resolve) => {
+  let done = false;
+  const finish = (v) => { if (!done) { done = true; resolve(v); } };
+  killer.on('exit', (code, signal) => finish({ code, signal }));
+  setTimeout(() => { try { killer.kill(); } catch (e) { } finish({ code: -1, signal: 'timeout' }); }, 20000);
+});
+fs.writeFileSync(path.join(out, 'kill-shield-child.log'), killerLog, 'utf8');
+check(fs.existsSync(marker), '被杀子进程：盾已建好（marker 在）', JSON.stringify(killerExit));
+check(killerExit.signal === 'SIGKILL' || killerExit.code !== 0, '被杀子进程：确实死于非命（没走收尾）');
+// 核心回归：进程死了，原件字节必须还在盘上（旧内存版这里就没了）。
+let parkedAll = true;
+for (const n of Object.keys(originals)) {
+  const parked = path.join(parkDir, (n === 'penguin-wall.ini' ? 'ini' : n.startsWith('core.db') ? 'db' : 'llm') + '__' + n);
+  if (!fs.existsSync(parked) || !fs.readFileSync(parked).equals(originals[n])) parkedAll = false;
+}
+check(parkedAll, '被杀后：6 份原件字节都还在 shield-parked/（逐字节等于原件）');
+check(Object.keys(originals).every((n) => !fs.existsSync(liveOf(n))), '被杀后：原位已被挪空（测试现场）');
+check(entriesNow().length === 6, '被杀后：manifest 记着 6 笔账', entriesNow().length);
+
+// 「重启套件」：建盾前孤儿自动归位（这里直接调归位入口，等价于下一轮套件启动的第一步）。
+const restoredCount = restoreShieldOrphans();
+check(restoredCount === 6, '重启归位：6 份原件全部自动归位', restoredCount);
+let backAll = true;
+for (const n of Object.keys(originals))
+  if (!fs.existsSync(liveOf(n)) || !fs.readFileSync(liveOf(n)).equals(originals[n])) backAll = false;
+check(backAll, '重启归位：原位逐字节等于原件（ini/llm.json/假密钥库/db 三件套）');
+check(entriesNow().length === 0, '重启归位：账已销清');
+check(restoreShieldOrphans() === 0, '重启归位：幂等（再跑一遍无事发生）');
+// 归位后套件照常开跑：建盾 → 收尾整圈。
+const sIni = shieldIni(); const sLlm = shieldLlm(); const sDb = shieldDb();
+check(!fs.existsSync(sandboxIni) && !fs.existsSync(sandboxJson) && !fs.existsSync(path.join(sandboxData, 'core.db')),
+  '归位后再建盾：照常挪空');
+const okIni = sIni.restore(); const okLlm = sLlm.restore(); const okDb = sDb.restore();
+check(okIni === true && okLlm === true && okDb === true, '归位后收尾：三盾 restore() 全 true');
+let cycleAll = true;
+for (const n of Object.keys(originals))
+  if (!fs.existsSync(liveOf(n)) || !fs.readFileSync(liveOf(n)).equals(originals[n])) cycleAll = false;
+check(cycleAll, '归位后整圈：原件逐字节无损');
+check(entriesNow().length === 0, '整圈后：账销清，无残留条目');
 
 console.log('\n---- 4) 用户真部署未被碰过 ----');
 check(sizeOf(realKeys) === realKeysBefore, '真部署 llm-keys.dat 字节数不变（只 stat）',
