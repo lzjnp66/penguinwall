@@ -15,11 +15,20 @@
  * v1 §6.6 第 3 步）；对照表在外置模板里。没有画像 = M24 行为原样，llm_mood_pass=0 回单段。
  *
  * 走边车的原因和搜索一样：页面在 file:// 上，直连模型接口要过 CORS 和 key 落在页面里
- * 两道坎；node 这边 fetch 一下最干净，key 也只在内核 -> 边车的回环请求里出现一次。
+ * 两道坎；node 这边发请求最干净，key 也只在内核 -> 边车的回环请求里出现一次。
+ *
+ * H27：chat（Pass 2 生成 / Pass 1 画像）改走 node:http/https（transportJson），不再用
+ * 原生 fetch——fetch 底层 undici 自带 300s headersTimeout，非流式响应头要等模型写完才发，
+ * >300s 必被它先掐断，llm_timeout 钳到 600 也轮不到生效（M29 真生成两发 ~302s 实测）。
+ * transportJson 保持 stream:false 与响应 JSON 形状不变，超时完全由 llm_timeout 说话。
+ * GET /models 与 test() 的 ping 仍走 fetch：它们是固定短超时的快请求（2–60s / 30s），
+ * 远小于 undici 的 300s headersTimeout，那一层永远不可能先触发，不构成 H27 风险。
  */
 
 import vm from 'node:vm';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 
 /** 回一个整份渲染器的上限：再长多半是模型在复读，存下来也跑不动。 */
@@ -324,6 +333,72 @@ function needBaseAndKey(request) {
   return { base: request && request.base, key, keyRequired };
 }
 
+// ---------------------------------------------------------------- H27 · chat 传输层
+
+/**
+ * 一次 HTTP(S) 请求，回 { status, ok, body }（body 是文本，JSON 解析留给调用方——
+ * upstreamError / 质量重试 / 换模型那套逻辑原样不动）。按 endpoint 协议选 node:http /
+ * node:https（magpie 回环网关是 http，公网服务商是 https）。
+ *
+ * 为什么不用原生 fetch（H27）：undici 的 headersTimeout 默认 300s 且独立于 AbortSignal，
+ * 非流式 chat 的响应头要等模型写完才发——llm_timeout>300 的请求先被 undici 掐死，
+ * 报成 Headers Timeout Error（name 不是 AbortError，连 M31 的超时文案分支都走不到）。
+ * node:http/https 客户端没有这层隐式上限，这里自管**一个整体超时 timer**：连接、
+ * 等响应头、收正文全程受控，到点销毁请求并以 name='AbortError' 拒绝——与 fetch
+ * AbortSignal 的识别口径一致，M31 的超时分支（不重试 + 人话文案）照常生效。
+ *
+ * 句柄纪律：agent:false 一次性连接；成功/超时/出错都走同一个 finish() 收口——
+ * 清 timer + request.destroy()，socket 必关，不留悬挂句柄；settled 门保证后续的
+ * error/aborted 事件不会造成二次 reject（无未处理 rejection）。
+ * 注意：timer 用全局 setTimeout(fn, timeoutMs) 注册（m31 的计时器捕获靠它读钳制值）。
+ * 不做自动重定向：OpenAI 兼容接口直接应答；3xx 会按 HTTP 错误进 upstreamError 说人话。
+ */
+export function transportJson(url, { method = 'POST', headers = {}, body = null, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    let target;
+    try { target = new URL(String(url)); }
+    catch (error) { reject(new Error('接口地址不对：' + url)); return; }
+    const mod = target.protocol === 'http:' ? http : (target.protocol === 'https:' ? https : null);
+    if (!mod) { reject(new Error('接口地址要以 http:// 或 https:// 开头：' + url)); return; }
+    const payload = body === null || body === undefined ? null : Buffer.from(String(body), 'utf8');
+    let settled = false;
+    let request = null;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (request) request.destroy();   // 超时/出错/完成一律收口 socket
+      if (error) reject(error); else resolve(value);
+    };
+    const timer = setTimeout(() => {
+      const error = new Error('请求超时（' + timeoutMs + 'ms 没完成）');
+      error.name = 'AbortError';        // 与 fetch AbortSignal 同一识别口径
+      finish(error);
+    }, timeoutMs);
+    try {
+      request = mod.request(target, {
+        method,
+        headers: payload ? Object.assign({ 'content-length': payload.length }, headers) : headers,
+        agent: false,
+      });
+    } catch (error) { finish(error); return; }
+    request.on('response', (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('aborted', () => finish(new Error('连接中断（响应没传完）')));
+      response.on('error', (error) => finish(error));
+      response.on('end', () => finish(null, {
+        status: response.statusCode,
+        ok: response.statusCode >= 200 && response.statusCode < 300,
+        body: Buffer.concat(chunks).toString('utf8'),
+      }));
+    });
+    request.on('error', (error) => finish(error));
+    if (payload) request.write(payload);
+    request.end();
+  });
+}
+
 export function createLlm({ log, promptFile = defaultPromptFile(), audio = null }) {
   // ---- M24 · 外置提示词：按 mtime 重读；读不到（缺失/无版本头/IO 错）回内置 v1 ----
   let promptCache = { mtimeMs: -1, version: null, body: null };
@@ -385,18 +460,18 @@ export function createLlm({ log, promptFile = defaultPromptFile(), audio = null 
       max_tokens: maxTokens,
     };
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    // H27：chat 走 transportJson（node:http/https），超时完全由 llm_timeout 说话——
+    // 不再有 undici 的隐式 300s headersTimeout；stream:false 与响应 JSON 形状不变。
     let response;
     let body;
     try {
-      response = await fetch(endpoint, {
+      response = await transportJson(endpoint, {
         method: 'POST',
         headers: Object.assign({ 'content-type': 'application/json' }, authHeaders(key)),
         body: JSON.stringify(payload),
-        signal: controller.signal,
+        timeoutMs,
       });
-      body = await response.text();
+      body = response.body;
     } catch (error) {
       if (error && error.name === 'AbortError') {
         // M31 决策：超时**不纳入** M16.5 的自动换模型重试（retryable 恒 false）——
@@ -412,8 +487,6 @@ export function createLlm({ log, promptFile = defaultPromptFile(), audio = null 
       }
       const reason = (error && (error.cause && error.cause.message)) || (error && error.message) || error;
       throw new Error('连不上模型接口 ' + endpoint + '：' + reason);
-    } finally {
-      clearTimeout(timer);
     }
 
     if (!response.ok) throw upstreamError(response.status, body, endpoint);

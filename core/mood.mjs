@@ -19,7 +19,7 @@
  * 用来定性失败是「JSON 截断 / reasoning 混入 / 格式不符 / 校验过严」；key 绝不进日志。
  */
 
-import { endpointOf, lyricText, audioSummaryOf, NO_AUDIO_SUMMARY } from './llm.mjs';
+import { endpointOf, lyricText, audioSummaryOf, NO_AUDIO_SUMMARY, transportJson } from './llm.mjs';
 
 /**
  * Pass 1 只要一份小 JSON。v1 §6.6 原估 max_tokens=600（约为写脚本那次的 5–10%），
@@ -491,7 +491,7 @@ function clampNumber(value, min, max, fallback) {
 /**
  * Pass 1 调用器。任何失败（连不上 / HTTP 错 / 200 包错误 / 坏 JSON / 校验不合格）都
  * **只发一次请求**然后退启发式——不重试、不换模型（v1 §6.6：不重试烧 token）。
- * key 只在 fetch 头里出现一次，绝不进日志。
+ * key 只在请求头里出现一次，绝不进日志。
  */
 export function createMood({ log, audio = null }) {
   async function analyse(request) {
@@ -529,11 +529,12 @@ export function createMood({ log, audio = null }) {
       };
     };
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    // H27：Pass 1 也是受 llm_timeout（可达 600s）控制的非流式 chat，与 Pass 2 同走
+    // transportJson（node:http/https）——undici 的隐式 300s headersTimeout 不再掺和；
+    // 超时错误 name='AbortError'，下面的「超时（…s 没回话）」分类照走，退启发式不重试。
     let response, body;
     try {
-      response = await fetch(endpoint, {
+      response = await transportJson(endpoint, {
         method: 'POST',
         headers: Object.assign({ 'content-type': 'application/json' }, key ? { authorization: 'Bearer ' + key } : {}),
         body: JSON.stringify({
@@ -543,16 +544,14 @@ export function createMood({ log, audio = null }) {
           temperature: clampNumber(request && request.temperature, 0, 2, 0.4),
           max_tokens: MOOD_MAX_TOKENS,
         }),
-        signal: controller.signal,
+        timeoutMs,
       });
-      body = await response.text();
+      body = response.body;
     } catch (error) {
-      clearTimeout(timer);
       return fallback(error && error.name === 'AbortError'
         ? '超时（' + (timeoutMs / 1000).toFixed(0) + 's 没回话）'
         : ((error && (error.cause && error.cause.message)) || (error && error.message) || error));
     }
-    clearTimeout(timer);
 
     if (!response.ok) return fallback('HTTP ' + response.status + '：' + snippet(body));
     let json;

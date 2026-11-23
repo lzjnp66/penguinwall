@@ -12,6 +12,7 @@ M32 把七套历史验收（m10 / m14 / m16b / m18 / m19 / m26 / m28）与 m30 �
 ```bat
 build.cmd                       :: 先构建并部署到 PENGUIN_DEPLOY（默认 E:\penguin-wall2）
 node tests\m31\run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 + 真网关 smoke，约 7 分钟含 300 秒真超时）
+node tests\m31\h27.mjs          :: H27 传输层验收（S 静态 7 + T2 超时分类 7 + T3 mood 4 + T1 决定性 5 + T4 健康 4 + Z 现场 4 = 31 条；沙箱真边车 + 假接口故意延迟响应头 305s + llm_timeout=600 证「>300s 隐式上限已消失」，约 5.5 分钟主要是那一次 305s 真等待；不起 exe、零 token、不写用户目录；🚨 后台跑+轮询，绝不绑短 shell 超时；带现场断言，须等别的套件跑完再跑）
 node tests\m33\run.mjs          :: m33 Bug1（M34 改写版 20 条）：原生 select 选中后仍列全部模型（假接口 6 模型 + GUI 面板驱动，约 1 分钟，不烧 token；判据变更登记见下）
 node tests\m34\run.mjs          :: M34 模型选择器原生化 + 动效无障碍（S 静态 19 + D 沙盒 40 + R 真程序两跑 19 + Z 现场 9 = 87 条；headless Edge CDP 可信按键/媒体模拟 + 假 6 模型 + 本地点击轨，约 3 分钟，零 token、不打真网关）
 node tests\m34\run.mjs --dry    :: m34 静态定档（不起浏览器/真程序，含部署哈希核对）
@@ -75,7 +76,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `m29` | M29 C1+C2 情绪画像 + 两段式（**🚧 代码交付、真生成验收被 H27 阻塞，未标 ✅**）。`run.mjs` 假模型轮 **ALL PASS 69/69**（S11+B26+R23+Z9）：画像形状/取值、坏 JSON 退启发式只发一次、没音频按歌词估写明依据、燃/悲 arousal 差>0.4 色相差>60°（启发式口径）、`llm_mood_pass=0` 只发一次、两段 2000+8000 画像落库、复用只发一次、面板三件事、D11 优先级保护、日志无 key；**C2 注入断言**（B9/S9–S11 等）：画像四字段原样进 Pass 2 user message、五条要求照 v1、`// MOOD:` 头真值、无画像不注入、system 原样、请求真带 mood、复用缓存照样注入。`run-real.mjs` 真生成验收（烧 token，悲/燃 2 首 × Pass1+Pass2 共 4 请求，驱动已入库）：2026-11-22 实测 Pass 1 两发 `source=pass1` 合格、**Pass 2 两发 ~302s 死于 undici headersTimeout（H27，HANDOFF §4.5 第 12 条）**，像素/色相/落库断言未跑到，套件 15/21（Z8 误报已修）——详见下方 C2 收尾轮专节 | 部署就绪（**先 build.cmd**）+ **ffmpeg**；假模型轮 R 组要部署 `lx\` 音源脚本 + 网络；真生成要本机 Magpie 网关（3425）+ 网络 + 15–25 分钟，**绝不绑短 shell 超时**；用户 lyric\/data\cache/ini/llm*/core.db* 全 shield（挪盘版）；用户实例在跑则退出（不杀用户进程） | 否（R 组/真生成要音源脚本+网络） |
 | `m16b` | AI 服务商/模型/DPAPI 密钥迁移 | 部署就绪即可。假接口只打 127.0.0.1，断言不依赖音乐/网络/音源脚本；`LEGACY_KEY`/`PANEL_KEY` 是测试自造假密钥（fixture，可入库） | **是** |
 | `m18` | 动画库页（导入/绑定/默认/改名/整理） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**（真放 `wy:347230` / `wy:186016`） | 否 |
-| `m19` | AI 生成按歌命名/去重/重新生成 | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |
+| `m19` | AI 生成按歌命名/去重/重新生成（**H27 轮起假服务器按请求内容分派**，抗 M29 两段式与未来请求增删，产品判据一字未动，变更登记见下） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |
 | `m26` | 设置页 UI 重排（两种窗口尺寸） | 部署就绪；**使用者自备音源脚本**（`findLxSource`，缺则整套 SKIP）。不放歌 | 否（要音源脚本） |
 | `m28` | 编码矩阵 + 面板 facts | 部署就绪；**ffmpeg/ffprobe**（fixture 现造与探测）；第 8 例大视频**使用者自备**（`PENGUIN_BIG_VIDEO`，缺则该例如实 SKIP，其余照跑） | 基本是（大视频例可选） |
 | `m30` | 歌词置顶层（开关/穿透/让路） | 部署就绪；**使用者自备音源脚本 + 网络 + ffmpeg**；csc 可选（缺了 F 全屏组 SKIP）；约 5 分钟无人抢前台的桌面环境。详见 `m30/README.md` | 否 |
@@ -384,6 +385,20 @@ SELECT 适配**未真验**，判据变更登记里已如实标注）；m10/m14/m
 library.json + .bak 逐 sha256 原位、`lx\` 星海音乐源.js 原位、`ini.bak-20261117-205133` 原位、
 shield manifest 空、无残留 penguin-wall/node 进程。
 
+**H27 轮（2026-11-23，M29 收尾第一步：H27 传输层修复 + m19 假服务器按内容分派，本次 `H27:` 提交；真生成复跑另派未跑）：**
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| m31/h27（新套件，H27 传输层验收） | **ALL PASS 31/31**（S 静态 7 + T2 超时分类 7 + T3 mood 4 + T1 决定性 5 + T4 健康 4 + Z 现场 4；沙箱真边车〔部署副本〕+ 127.0.0.1 假接口，不起 exe、零 token、不写用户目录）。**T1 决定性证明**：假服务器故意延迟**响应头 305s**（> undici 隐式上限 300s）+ `timeoutMs=600000` → **305.0s 后 HTTP 200 拿到 733 字符脚本、恰好一发**（T1b 实测 305.0s，不是提前返回的假证明）；旧传输同场景已实测必死 ~302s（H27 真生成证据），同场景由死变活 = 「>300s 隐式上限已消失、600 真生效」。**T2**：挂死接口 5s 档 **5020ms** 触发，文案「想了 5 秒还没写完…llm_timeout…更快的模型」、`kind=timeout`/`retryable:false`/恰好一次尝试、绝不落「连不上模型接口」、服务端看到 socket close。**T3**：mood 慢响应头 1.2s 成功 source=pass1（ms=1216）、挂死 5s 退启发式「超时（5s 没回话）」只发一次（5010ms）。**T4**：超时与 305s 长请求后下一发照常成功、边车全程同一 pid、无 unhandled rejection、stdin EOF 后 exit 0。**Z**：keys 284→284、llm.json/ini 逐字节、lyric/lx 清单不变、无 exe 残留。**首轮 26/31 如实记**：与 m19/m29 GUI 链并行跑，Z 组 4 条撞上别套盾挂着/exe 在跑全是假失败，T1d 扫全量日志把 T2 的预期超时算了进来（套件 bug）——修 T1d 日志窗口 + 加 preflight tasklist 守卫后**单独重跑 31/31**（HANDOFF H30 登记） | `tests/m31/out/acceptance-run-h27-final.log`（H27_EXIT=0；首轮 `acceptance-run-h27.log` 保留） |
+| core 单测 | **114/114**（104 旧 + 10 新 `llm-transport.test.mjs`：延迟响应头成功/超时 name=AbortError+socket 销毁/协议选模块结构断言+openssl 运行时自签回环 TLS（缺 openssl 如实跳过 TLS 子断言）/非 http(s) 可读报错/generate fetch 间谍零调用/M31 超时文案分支〔计时器捕获 5000〕/钳 600 注册 600000ms timer/mood 超时分类/mood fetch 间谍零调用/无残留 Socket 句柄+无未处理 rejection） | `tests/m31/out/regression-core-unit-h27.log`（UNIT_EXIT=0） |
+| m19（假服务器改按内容分派后复跑） | **ALL PASS 49/49**（M19_EXIT=0；绑定/去重/401 路径恢复有效验证——上轮 41/49 期间无有效验证）。run1 Pass 1 `mood: pass1 asking`→合格画像 `finish=stop`、重写拿 evolve 1；run2 B 首发 bySong、regen A 拿 evolve 2（mtime/正文哈希真变）、dedupe 拿 currentA 同哈希复用绑 B；run3 复用缓存画像 → Pass 2 吃 401 →「没成功：模型接口拒绝了这个 Key（HTTP 401）：invalid api key」、文件索引零变化。产品判据一字未动 | `tests/m19/out/acceptance-run-h27.log`（run1/2/3.log 同目录） |
+| m29 假模型轮（回归） | **ALL PASS 69/69**（M29_EXIT=0；新传输下两段式/注入/复用/D11 全过） | `tests/m29/out/acceptance-run-h27.log` |
+| m24（回归） | **ALL PASS 64/64**（M24_EXIT=0；质量重试/回滚/注入链路在新传输下全过） | `tests/m24/out/acceptance-run-h27.log` |
+| m31（回归） | **ALL PASS 48/48**（M31_EXIT=0；**GUI B 组 300s 真超时走新传输**——默认 300 端到端、文案/单发/无 retry 照过；计时器捕获钳制探针 300000/600000/5000 照过；A/C 组与真网关 smoke 照过） | `tests/m31/out/acceptance-run-m31-h27.log` |
+| m16b（回归） | **ALL PASS 43/43**（M16B_EXIT=0） | `tests/m16b/out/acceptance-run-h27.log` |
+
+**m19/m29/m31 驱动上轮（M34）加的 SELECT 分支（setInput 适配）本轮真跑真验**（上轮如实标注未真验，本轮三套全绿补上）。**其余套件（m10/m14/m18/m22/m23/m25/m26/m28/m30/m33/m34）按约定留收尾统一跑——不是漏跑**。**未跑项**：真生成 4 发复跑（收尾第二步，另派，需用户批准预算）、CPU 增量（无自动化口径）。**现场（本轮全部套件跑完后复核）**：`llm-keys.dat` **284→284**（只 stat）、用户 `llm.json`（active=magpie 双档案）/ini/core.db+wal+shm 逐字节原样（sha256 前后一致）、用户库 **9 张表**、歌单 `list__name_love` **26 首**（readOnly）、用户 `lyric\` 4 份 ai-lyric + library.json + .bak 逐 sha256 原位、`lx\` 原位、`ini.bak-*` 原位、shield manifest 空、各套件本地 `out/backup/`/`user-baks/` 无遗留、无残留进程。
+
 ## 已知套件缺陷登记（M22 C3 记入，本轮不修）
 
 **m25 套件 `clocks` 斜率把死时间算进均值（A7/C4 偶发假失败）**：m25 的桌面实收帧率判据
@@ -399,14 +414,16 @@ shield manifest 空、无残留 penguin-wall/node 进程。
 （模块纪律）；若再因此假失败，如实报「第几遍全绿 + 引用上述证据」，不改判据凑绿。
 同步登记在 `HANDOFF.md` §4.5 第 11 条。
 
-**m19 套件 behavior 队列未给 M29 Pass 1 留位（M29 C2 收尾轮发现，本轮不修）**：m19 假服务器
-按 M19 单段式「每生成一发 chat」排 behavior 队列（`behaviors.shift()`，耗尽默认 bySong）；
-M29 C1 起**每首新歌多一发 Pass 1 画像请求**（无缓存时），队列整体错位——C2 收尾轮回归
-**41/49（8 FAIL）**全由此派生（逐条对账见上方「M29 C2 收尾轮」表）。**是套件口径未跟上
-两段式，不是产品回归证据**；产品侧 Pass 1 退启发式/缓存复用/同内容复用/401 不写文件各环节
-日志按设计走。**修法方向**（归 M29 收尾轮）：假服务器按 system 提示识别 mood 请求单独应答
-（不占 behavior 槽），或队列给每首新歌的 Pass 1 留位；修后复跑 m19 才算恢复验证。
-**本轮不改 m19 套件**（模块纪律），失败如实报 41/49，不改判据凑绿。
+**m19 套件 behavior 队列未给 M29 Pass 1 留位（M29 C2 收尾轮发现）—— ✅ H27 轮已修（2026-11-23）**：
+原缺陷：m19 假服务器按 M19 单段式「每生成一发 chat」排 behavior 队列（`behaviors.shift()`，
+耗尽默认 bySong）；M29 C1 起**每首新歌多一发 Pass 1 画像请求**（无缓存时），队列整体错位——
+C2 收尾轮回归 **41/49（8 FAIL）**全由此派生（逐条对账见上方「M29 C2 收尾轮」表）。**是套件
+口径未跟上两段式，不是产品回归证据**；产品侧 Pass 1 退启发式/缓存复用/同内容复用/401 不写
+文件各环节日志按设计走。**修法（H27 轮，取「按内容分派」而非「留位」）**：位置队列对请求
+数量变化天生脆弱（M29 加一发就崩，以后再加还会崩），整个删掉，改按请求特征分派——
+Pass 1 按 system「情绪分析师」/user「情绪画像 JSON」识别回固定合格画像（不占 Pass 2 状态），
+Pass 2 按「歌 + 盘上状态」幂等阶梯，401 场景全局拒；**产品判据一字未动**，复跑 **49/49**
+（`tests/m19/out/acceptance-run-h27.log`，M19_EXIT=0）。详见下方「H27 轮判据/驱动变更登记」。
 
 ## 沙箱边车坑登记（M23 记入，测试侧已修）
 
@@ -447,12 +464,61 @@ shieldLlm 还原」的套件（m23/m31 跑时程序没建库、还原是新建�
 | m33「选中后仍全部」「直接换」「共 N」 | **改写（等价强度）** | datalist→真 select：模型 option 数恒 == 6（选中前后不变；空值时另带 1 条 disabled 占位「（选择模型）」，总 option 数 7，选中后占位消失回 6——占位不是模型）、换值即提交（change→cmd llmModel，不用先清空）、小字原样「共 N 个模型」 |
 | m33 新增 | **新增（原生化新契约）** | label[for]/name 关联、button>selectedcontent 触发器、可聚焦（GUI 验前半段，真按键在 m34 沙盒） |
 | `core/test/llm.test.mjs` 2 条 filterModels 单测（106→104） | **退役 + 登记** | 选项与当前值无关，原 bug 结构性不可能；新判据在 DOM 层（m33 GUI + m34 沙盒）。退役两条：「选中完整 id 返回全列表」「部分词收窄」，`node --test` 真跑 104/104 |
-| 七套驱动 `setInput`（m16b/m24/m19/m29×3/m31） | **适配（判据不变）** | 驱动说新元素的语言：SELECT 分支设值 + input/change 走用户挑选的同一条提交路；m16b 选择器改 `#llmModelSelect option`。**m19/m29/m31 本轮未跑，适配未真验（如实标注，归收尾轮）**；m16b/m24 本轮真跑全绿 |
+| 七套驱动 `setInput`（m16b/m24/m19/m29×3/m31） | **适配（判据不变）** | 驱动说新元素的语言：SELECT 分支设值 + input/change 走用户挑选的同一条提交路；m16b 选择器改 `#llmModelSelect option`。m16b/m24 M34 轮真跑全绿；**m19/m29/m31 的 SELECT 分支已在 H27 轮（2026-11-23）真跑真验**（m19 49/49、m29 69/69、m31 48/48，见 H27 轮真跑记录） |
 | m28 盾内 ini 补 `ffmpeg_path`（收尾轮） | **前置补全（判据不变）** | 盾内 ini 全新、本机 PATH 无 ffmpeg，`MediaProbe` 找 ffprobe 只看 ini `ffmpeg_path` 旁边与 PATH → probe 全组 `no ffprobe`（首跑 29/42，13 FAIL 全由此派生，播放本身全过）。照 m22 writeIni 做法 `shield.ensure('ffmpeg_path', env.ffmpeg)`，重跑 42/42。产品行为正确，非回归 |
 | m26 驱动「库里挑一张不是当前的卡」（收尾轮） | **适配（判据不变）+ 补盾** | 旧驱动拿一份 NodeList 连点：首卡点击触发 `renderAll()` 重建网格后，后续节点全脱离文档、click 冒泡不到 document 委托——只有第一张真被点中；首卡恰是当前壁纸（库排序 OriginRank 本地=0 + 标题序，首卡=参数演示=当前）就误报 `no applicable card: every card is already current`（56/58 的两条 FAIL）。**修法**：快照 id 序、每轮按 id（`CSS.escape`）重查活节点再点，并先打印 `lib-order first=… current=…` 实证；另照 m22/m34 纪律补 `shieldDb`+`shieldLlm`（本套起真边车，用户库/密钥档案零触碰）。**产品行为正确，非 M34 回归**；重跑 **58/58**（`tests/m26/out/run1360.log`/`run1080.log`） |
 
 m33 改写版 20 条（静态 2 + GUI 13 + 现场 5）与 m34 沙盒 D-P1..P7 共同承接 Bug1 的等价强度；
 typeahead/键盘选择/picker 开合的真可信事件证据在 m34（`Input.dispatchKeyEvent`，不是合成事件）。
+
+## H27 轮判据/驱动变更登记（2026-11-23，m19 假服务器改按内容分派 + 新增 h27 套件）
+
+**m19 假服务器：位置队列 → 按请求内容分派（产品判据一字未动，49 条断言原样）**。
+病灶：`behaviors.shift()` 按 M19 单段式「每生成一发 chat」排队，M29 C1 起每首新歌多一发
+Pass 1 画像请求（无缓存时）把队列整体顶错位（41/49）。**取「按内容分派」而非「给 Pass 1
+留位」**：位置队列对请求数量变化天生脆弱，M29 加一发就崩、以后再加还会崩；按请求特征
+判定结构性抗未来增删。分派规则（`tests/m19/run.mjs` 假服务器注释同步）：
+
+| 请求特征 | 应答 | 对应原 behavior |
+| --- | --- | --- |
+| system 含「情绪分析师」（mood.mjs MOOD_SYSTEM）或 user 含「现在输出这份情绪画像 JSON」 | 固定合格画像 JSON（过 validateMood；m19 不断言画像取值，只要求合格让 Pass 1→缓存→Pass 2 注入整条链按设计走），**不消耗 Pass 2 场景状态** | （新增，M29 两段式） |
+| Pass 2，歌 A：盘上无 `A.js` | bySong（正文带歌名） | bySong |
+| Pass 2，歌 A：有文件、无 `// evolve 1` | evolve（另起一版） | evolve |
+| Pass 2，歌 A：有 `// evolve 1` | evolve2 | evolve2 |
+| Pass 2，歌 B：盘上无 `B.js` | bySong | bySong |
+| Pass 2，歌 B：有文件（去重场景） | currentA（把 A 现在那份正文原样回去） | currentA |
+| `scenario='reject401'`（run3 前切换）：画像与写脚本一律拒 | 401 invalid api key | 401 |
+
+幂等阶梯按「歌 + 盘上状态」判定，不依赖请求序号；同一场景重复请求回同一内容（最坏触发
+产品去重，不会错位）。`behaviors` 数组整个删除。**49 条产品断言（绑定/去重/401/重写/
+只存不换/截图）一字未改**，复跑 49/49。**驱动侧**：无改动（SELECT 分支沿用上轮适配，本轮真验）。
+
+**新增 `tests/m31/h27.mjs`（31 条）与 `core/test/llm-transport.test.mjs`（10 条）**：判据与
+证明口径见上方 H27 轮真跑记录与 HANDOFF §4.4 H27。要点：T1 用**一次 305s 真等待**证
+「>300s 隐式上限已消失」（N=1，不拖爆套件）；钳制端用计时器捕获证 600000ms 注册（不真等
+600s）。**协议选模块的证明改两层（收尾提交轮，零密钥入库纪律）**：① **无证书结构断言必跑**——
+间谍替换 node:http/https 的 `request`，https URL 必须命中 node:https、http URL 必须命中
+node:http（打回环 1 端口必拒连，只证模块选择，不需要证书）；② 回环 TLS 子断言用 **openssl
+运行时生成自签证书**到 `os.tmpdir`（仓库外，`-days 1`，跑完整目录删除，私钥全程不打印）。
+**仓库不再放任何 `.key`/`.crt`**——测试自签证书也不例外：避免触发密钥扫描器、不给「零密钥
+入库」纪律留例外口子（原 `core/test/fixtures/h27-localhost.{crt,key}` 已删、不入库）。
+**openssl 不可用时跳过 TLS 子断言并以 `t.diagnostic` 如实标注原因**，结构断言照跑，绝不因
+缺 openssl 让整条测试失败或静默放宽。本机实测 openssl 可用（`/ucrt64/bin/openssl`，
+OpenSSL 3.5.9，TLS 子断言真跑）；最小 PATH 模拟缺失也实测：10/10 过 + 跳过标注如实出现。
+h27 套件带现场断言，**preflight 有 tasklist 守卫，
+须等别的套件跑完串行跑**（H30 教训）。
+
+**收尾提交轮重跑（2026-11-23，夹具改运行时生成之后）**：core `node --test core/test/`
+**114/114**（skipped 0，TLS 子断言真跑；`E:\nodejs\node.exe` v26.13.0）、h27 **ALL PASS 31/31**
+（`tests/m31/out/acceptance-run-h27-commit.log`，H27_EXIT=0；T1 实测 305.0s / 733 字符 / 恰好一发）。
+**after 快照**（`tests/out/h27/scene-after.json`）与 before 基线**逐字段一致**（除 tag/at）：
+keys **284→284**（只 stat）、llm.json **506B** active=magpie + legacy 双档案、core.db **9 张表** /
+`list__name_love` **26 首**（`readOnly:true`）、lyric\\ 4 脚本 + library.json + .bak 逐 sha256 原位、
+lx 原位、ini.bak-20261117-205133 原位、盾 manifest 空、各套件本地 `out/backup/` 与 `user-baks/` 全空
+（`tests/m29/backup/real` 为空目录；`shield-parked/leftovers/` 5 份来历不明文件按 lib 纪律保留未删）、
+无残留 penguin-wall/node 进程。**ini 口径澄清**：实测 **396B**（sha `a50fb66e…` 与 before 基线及
+h27-final 日志逐字节一致）；上文 431B 是 M34 收尾轮的旧值，H27 轮开跑前 ini 就已是当前 sha——
+不是本轮改动，逐字节原样判据成立。
 
 ## 浏览器支持策略与 UI 取证口径（M34/M35 起，2026-11-22 拍板）
 

@@ -66,11 +66,34 @@ const entryFor = (state, title) => {
 };
 
 // ---------------------------------------------------------------- 假 OpenAI 接口
-// 每次 chat 消耗一条 behavior：bySong（正文带歌名）/ evolve（另起一版）/
-// currentA（把 A 现在那份正文原样回去）/ 401。
-let behaviors = [];
+// H27 轮改造（M29 收尾）：**按请求内容分派，不再按位置排 behavior 队列**。
+// 病灶：M29 C1 起每首新歌多一发 Pass 1 画像请求（无缓存时），按 M19 单段式排的
+// 位置队列被整体顶错位（上轮 41/49，8 FAIL 全由此派生，产品日志按设计走）。
+// 位置队列对「请求数量变化」天生脆弱；按请求特征分派结构性抗未来增删请求。
+// 分派规则（产品判据一字不动，只改假服务器怎么决定回什么）：
+//   - Pass 1 画像：system 含「情绪分析师」（mood.mjs MOOD_SYSTEM）或 user 索要
+//     「情绪画像 JSON」→ 回固定合格画像（过 validateMood），不消耗 Pass 2 的场景状态；
+//   - Pass 2 写脚本：按「歌 + 盘上状态」的幂等阶梯（不依赖请求序号）：
+//       A：无文件 → bySong；有文件无 evolve 1 → evolve；有 evolve 1 → evolve2；
+//       B：无文件 → bySong；有文件 → currentA（去重场景：把 A 现在那份正文原样回去）；
+//   - 401 场景（run3 前 scenario='reject401'）：画像与写脚本一律拒——key 不对是全局的。
+let scenario = 'normal';   // 'normal' | 'reject401'
 let lastTitle = '';
 const seen = [];
+
+// 固定合格画像（形状照 m29 假模型 fixture；m19 不断言画像取值，只要求它合格、
+// 让产品侧 Pass 1 → 缓存 → Pass 2 注入整条链按设计走）。
+const MOOD_REPLY = {
+  label: '燃', labelEn: 'driving', valence: 0.62, arousal: 0.88, bpm: 132,
+  palette: ['#0b1d3a', '#3fa9f5', '#ffd166'],
+  sections: [
+    { name: '主歌', start: 0, end: 42, intensity: 0.35 },
+    { name: '副歌', start: 42, end: 128, intensity: 0.95 },
+  ],
+  motifs: [{ keyword: '海阔天空', visual: '横向速度线 + 云层推进' }],
+  avoid: ['满屏随机粒子', '彩虹渐变'],
+  basis: 'm19 假模型 fixture：固定画像（验收用，不是真分析）',
+};
 
 const server = await new Promise((resolve) => {
   const s = http.createServer((req, res) => {
@@ -85,29 +108,51 @@ const server = await new Promise((resolve) => {
         res.end(JSON.stringify({ data: [{ id: 'm19-model' }] }));
         return;
       }
-      const behavior = behaviors.shift() || 'bySong';
-      const user = (entry.body && entry.body.messages && entry.body.messages[1] && entry.body.messages[1].content) || '';
+      const messages = (entry.body && entry.body.messages) || [];
+      const system = String((messages[0] && messages[0].content) || '');
+      const user = String((messages[1] && messages[1].content) || '');
       const match = user.match(/歌：([^\n]+)/);
       const songLine = match ? match[1] : '';
       lastTitle = songLine.split(' - ')[0].trim();
+      const answer = (content) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          model: 'm19-model',
+          choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }],
+        }));
+      };
 
-      if (behavior === '401') {
+      if (scenario === 'reject401') {
         res.writeHead(401, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: { message: 'invalid api key' } }));
         return;
       }
-      let body = sample + '\n// song: ' + lastTitle + '\n';
-      if (behavior === 'evolve') body = sample + '\n// song: ' + lastTitle + '\n// evolve 1\n';
-      if (behavior === 'evolve2') body = sample + '\n// song: ' + lastTitle + '\n// evolve 2\n';
-      if (behavior === 'currentA') {
-        const file = path.join(lyricDir, (globalThis.aFile || '') );
-        body = fs.existsSync(file) ? stripHeader(fs.readFileSync(file, 'utf8')) : sample + '\n// song: ' + lastTitle + '\n';
+
+      // Pass 1 画像请求：按内容识别，回合格画像，绝不触碰 Pass 2 的场景状态。
+      if (system.indexOf('情绪分析师') >= 0 || user.indexOf('现在输出这份情绪画像 JSON') >= 0) {
+        answer(JSON.stringify(MOOD_REPLY));
+        return;
       }
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({
-        model: 'm19-model',
-        choices: [{ message: { role: 'assistant', content: '```js\n' + body + '```' }, finish_reason: 'stop' }],
-      }));
+
+      // Pass 2 写脚本：歌 + 盘上状态的幂等阶梯。
+      const titleA = SONG_A.key.split(':')[1];
+      const titleB = SONG_B.key.split(':')[1];
+      const ownFile = path.join(lyricDir, lastTitle + '.js');
+      const exists = fs.existsSync(ownFile);
+      const current = exists ? fs.readFileSync(ownFile, 'utf8') : '';
+      let body;
+      if (lastTitle === titleB && exists) {
+        // 去重场景：B 已有自己那份，这次把 A 现在那份正文原样回去。
+        const file = path.join(lyricDir, (globalThis.aFile || ''));
+        body = fs.existsSync(file) ? stripHeader(fs.readFileSync(file, 'utf8')) : sample + '\n// song: ' + lastTitle + '\n';
+      } else if (!exists) {
+        body = sample + '\n// song: ' + lastTitle + '\n';
+      } else if (current.indexOf('// evolve 1') < 0) {
+        body = sample + '\n// song: ' + lastTitle + '\n// evolve 1\n';
+      } else {
+        body = sample + '\n// song: ' + lastTitle + '\n// evolve 2\n';
+      }
+      answer('```js\n' + body + '```');
     });
   });
   s.listen(0, '127.0.0.1', () => resolve({ url: 'http://127.0.0.1:' + s.address().port, close: () => new Promise((d) => s.close(d)) }));
@@ -230,7 +275,7 @@ try {
   ini.ensure('lyric_library', '1');
 
   // ---------------------------------------------------------------- 1) 放 A，生成
-  behaviors = ['bySong', 'evolve'];
+  scenario = 'normal';   // A：无文件→bySong，重写→evolve（盘上状态阶梯，见假服务器注释）
   const drive1 = writeDriver('drive-1.js', [
     'steps.push(function () { post("nav " + openSettings()); });',
     'steps.push(function () { post("provider " + setProvider("custom")); });',
@@ -314,7 +359,7 @@ try {
     fs.existsSync(shotOwn) ? Math.round(fs.statSync(shotOwn).size / 1024) + ' KB' : 'missing');
 
   // ---------------------------------------------------------------- 2) 放 B：另一份、另一条绑定
-  behaviors = ['bySong', 'evolve2', 'currentA', '401'];
+  scenario = 'normal';   // B 首发→bySong；regen A（已有 evolve 1）→evolve2；B 再发→currentA 去重
   const entryAId = (savedEntries().filter((one) => one.file === fileA)[0] || {}).id || '';
   const mtimeABefore = fs.statSync(path.join(lyricDir, fileA)).mtimeMs;
   const hashABefore = libA ? libA.scriptSha256 : '';
@@ -400,6 +445,7 @@ try {
   check(layerOf().indexOf(fileA) >= 0, '去重那次直接把桌面换到 A 那份（内容一模一样）', layerOf());
 
   // ④ 401：只留一行原因
+  scenario = 'reject401';   // key 不对是全局的：画像与写脚本一律 401
   const filesBefore401 = lyricFiles().join(',');
   const entriesBefore401 = JSON.stringify(savedEntries());
   const drive3 = writeDriver('drive-3.js', [
