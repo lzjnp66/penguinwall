@@ -17,6 +17,13 @@
  *   `mood: pass1 diag finish=<finish_reason> contentChars=N reasoningChars=N usage=<JSON>`
  *   `mood: pass1 raw(Nch): <脱敏+截断的原始 content（头700+尾500，换行转义）>`
  * 用来定性失败是「JSON 截断 / reasoning 混入 / 格式不符 / 校验过严」；key 绝不进日志。
+ *
+ * 配色分离提示词（2026-11-23，M29 收尾第二步）：上轮真 Pass 1 两首（燃/怅）都选
+ * 「深蓝主色 + 暖金强调」，palette 色相差 [0]0.5°/[1]7.9°/[2]179.6°，主色差远小于
+ * v1 §6.6 的 60° 判据。修法是改提示词让配色真正区分情绪（MOOD_SYSTEM 加「配色分离」
+ * 硬约束：主色色相按 arousal/valence 落情绪区、强调色与主色环形差 ≥90°、basis 写明
+ * 主色色相度数），**判据 ≥60° 一字不动**；示例 JSON 同步换成合规的暖主色样例。
+ * 启发式 LABEL_PALETTES 不改（回落路径，其 palette[1] 分离本就过 B5b 判据）。
  */
 
 import { endpointOf, lyricText, audioSummaryOf, NO_AUDIO_SUMMARY, transportJson } from './llm.mjs';
@@ -381,9 +388,14 @@ export function heuristicMood({ song, lyrics, analysis } = {}) {
 const MOOD_SYSTEM = `你是「企鹅壁纸」的情绪分析师。读一首歌的歌词与（可选的）音频摘要，只输出一份情绪画像 JSON：不写代码、不解释、不要 markdown 围栏。
 
 字段与取值（硬约束）：
-{"label":"一个中文情绪词（悲/静/甜/怅/燃/躁 之一，也可自拟）","labelEn":"英文对应词","valence":0.5,"arousal":0.5,"bpm":120,"palette":["#0b1d3a","#ff7a1a","#ffd166"],"sections":[{"name":"主歌","start":0,"end":42,"intensity":0.35}],"motifs":[{"keyword":"歌词里的词","visual":"对应的视觉母题"}],"avoid":["俗套做法"],"basis":"判断依据"}
+{"label":"一个中文情绪词（悲/静/甜/怅/燃/躁 之一，也可自拟）","labelEn":"英文对应词","valence":0.48,"arousal":0.72,"bpm":120,"palette":["#ff7a1a","#1f6f8f","#f2f7ff"],"sections":[{"name":"主歌","start":0,"end":42,"intensity":0.35}],"motifs":[{"keyword":"歌词里的词","visual":"对应的视觉母题"}],"avoid":["俗套做法"],"basis":"判断依据（含主色色相与情绪区）"}
 - valence=明暗倾向（0 冷郁，1 暖亮），arousal=唤醒度（0 平静，1 激烈），都必须是 0–1 的数字。
-- palette 恰好 3 个 #rrggbb 色值（主色 + 强调色 + 点缀），禁止彩虹渐变。
+- palette 恰好 3 个 #rrggbb 色值：palette[0]=主色、palette[1]=强调色、palette[2]=点缀，禁止彩虹渐变。
+- 配色分离（硬约束：色相由情绪决定，不许凭个人审美把每首歌都配成同一个样子）：
+  - 主色 palette[0] 的色相 H（HSV 色相，0–360°）必须落在情绪区：arousal≥0.6 → 暖区 H∈[0,60]（红/橙/金）且饱和度 S≥0.55；arousal≤0.4 → 冷区 H∈[180,270]（青/蓝/蓝紫）且 S≤0.60；0.4<arousal<0.6 → valence≥0.5 用暖粉区 H∈[300,360]，valence<0.5 用灰绿区 H∈[90,180]。
+  - 强调色 palette[1] 与主色的色相差（环形差 min(|ΔH|,360−|ΔH|)）≥90°，形成冷暖对撞；点缀 palette[2] 用近白或近黑（S≤0.15）。
+  - 「深蓝底 + 暖金强调」不是万能模板：高唤起（arousal≥0.6）的歌主色必须是暖色，深蓝只能当强调色；低唤起（arousal≤0.4）的歌主色必须是冷色，暖金只能当强调色。这样不同情绪的歌主色色相自然拉开 ≥60°。
+  - basis 里写明主色色相度数与所在情绪区（例：「主色 H=28° 暖区，arousal 0.72≥0.6」）。
 - sections 按时间顺序覆盖全曲（单位秒）：start<end、相邻不重叠、intensity 0–1（副歌最高、主歌收敛、尾奏淡出）。
 - motifs 1–6 个：keyword 必须来自歌词或歌名，visual 写怎么画（雨→下落粒子、奔跑→横向速度线、转身→画面左推）。
 - 有音频摘要时：BPM/能量/亮度一律用摘要里的真值，不许编数字。

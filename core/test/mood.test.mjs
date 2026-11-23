@@ -303,6 +303,30 @@ test('buildMoodMessages：有音频喂真摘要；歌名/专辑/时长进 user',
   assert.ok(!messages[1].content.includes('这次没有音频数据'));
 });
 
+test('buildMoodMessages：配色分离硬约束进 system（M29 收尾第二步：主色按情绪落色相区，判据 ≥60° 不动）', () => {
+  const messages = buildMoodMessages({ song: { name: '测试歌' }, lyrics: doc(['一句歌词']), hasAudio: false });
+  const system = messages[0].content;
+  // 可执行的分区规则（不是空泛形容词）：高唤起暖区 / 低唤起冷区 / 中间按 valence 分
+  assert.ok(system.includes('配色分离'));
+  assert.ok(system.includes('arousal≥0.6 → 暖区 H∈[0,60]'));
+  assert.ok(system.includes('arousal≤0.4 → 冷区 H∈[180,270]'));
+  assert.ok(system.includes('valence≥0.5 用暖粉区 H∈[300,360]'));
+  assert.ok(system.includes('valence<0.5 用灰绿区 H∈[90,180]'));
+  // 强调色与主色环形差 ≥90°；点名禁掉「深蓝底+暖金」万能模板；basis 要写主色色相
+  assert.ok(system.includes('≥90°'));
+  assert.ok(system.includes('深蓝底 + 暖金强调'));
+  assert.ok(system.includes('主色色相度数'));
+  // 示例 JSON 自身合规：arousal 0.72 的样例主色必须是暖色（H∈[0,60]），别再示范深蓝主色
+  const example = system.match(/"palette":\["(#[0-9a-f]{6})"/);
+  assert.ok(example, '示例 palette 可解析');
+  const hex = example[1];
+  const r = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  assert.ok(h >= 0 && h <= 60, '示例主色应在暖区，实际 H=' + h.toFixed(1));
+});
+
 // ---------------------------------------------------------------- 回环请求（假接口）
 
 test('analyse：合格 JSON -> source=pass1；线上 max_tokens=2000、恰好一次请求、带 Authorization', async () => {

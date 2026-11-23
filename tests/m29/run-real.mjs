@@ -17,7 +17,10 @@
 //     产物 // MOOD: 头 + ≥1 个 palette 色值 + ≥1 个 sections 强度数字（v1 半自动判据）；
 //     主歌 vs 副歌截图（--lyric-shot + px.mjs ffmpeg 解 rgba）：副歌 ink 像素 ≥1.25 倍且差 ≥200、
 //     整帧通道差>24 像素 ≥0.5%、均值/方差至少一项更高（阈值跑前定死，不事后调）。
-//   H 跨首：悲/燃副歌截图色相直方图 L1 距离 ≥0.3（v1 直方图距离阈值）。
+//   H 跨首：H1 悲/燃副歌截图色相直方图 L1 距离 ≥0.3（v1 直方图距离阈值）；
+//     H2 画像层 palette 色相差 ≥60°（v1 §6.6 判据的执行断言，2026-11-23 收尾第二步补——
+//     上轮只在报告里手算 [0]0.5°/[1]7.9°/[2]179.6° 未达成；主色[0]与强调色[1]都核，
+//     环形差 min(|ΔH|,360−|ΔH|)，与 run.mjs B5b/单测同一公式。判据本身一字未动）。
 //   B 预算：全部跑合计恰好 4 次生成请求；截图跑零 LLM 请求。
 //   Z 现场：llm-keys.dat 284→284、llm.json/ini/core.db* 逐字节、用户 lyric\ 逐文件 sha256 原位、
 //     lx\ 原位、无残留进程。
@@ -442,6 +445,18 @@ function hueL1(a, b) {
   for (let i = 0; i < 12; i++) d += Math.abs(a.hist[i] - b.hist[i]);
   return d;
 }
+/** HSV 色相（与 run.mjs hueOf / mood.test.mjs 同一公式）。 */
+function hueOf(hex) {
+  const r = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  if (d === 0) return 0;
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+function hueDiff(a, b) {
+  const d = Math.abs(hueOf(a) - hueOf(b));
+  return Math.min(d, 360 - d);
+}
 /** 主歌/副歌截图点：强度最低/最高且 ≥6s 的段取中点（前后留 2s）。 */
 function pickShots(mood) {
   const pool = mood.sections.filter((s) => s.end - s.start >= 6);
@@ -588,6 +603,22 @@ async function main() {
       'H1 悲/燃副歌截图色相直方图 L1 距离 ≥0.3（跑前定死阈值）', dist.toFixed(3));
   } else {
     check(false, 'H1 悲/燃色相直方图距离（缺截图，无法比较）');
+  }
+
+  // ---- H2 画像层跨首色相（v1 §6.6「色相差 >60°」的执行断言；主色[0]与强调色[1]都核）----
+  if (ran && ran.mood && bei && bei.mood
+      && Array.isArray(ran.mood.palette) && Array.isArray(bei.mood.palette)) {
+    const diffs = [0, 1, 2].map((i) => hueDiff(ran.mood.palette[i], bei.mood.palette[i]));
+    summary.totals.paletteHueDiffs = diffs.map((d) => +d.toFixed(1));
+    summary.totals.paletteHues = {
+      ran: ran.mood.palette.map((c) => +hueOf(c).toFixed(1)),
+      bei: bei.mood.palette.map((c) => +hueOf(c).toFixed(1)),
+    };
+    check(diffs[0] >= 60 && diffs[1] >= 60,
+      'H2 跨首画像 palette 色相差 ≥60°（主色[0]与强调色[1]都核；环形差，判据一字未动）',
+      '[0]' + diffs[0].toFixed(1) + '° [1]' + diffs[1].toFixed(1) + '° [2]' + diffs[2].toFixed(1) + '°');
+  } else {
+    check(false, 'H2 跨首画像 palette 色相差（缺画像，无法比较）');
   }
 
   // ---- B 预算：全部跑合计恰好 4 次生成请求 ----

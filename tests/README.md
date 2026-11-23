@@ -73,7 +73,7 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `m22` | M22 音频反应两段验收。**C1 `run.mjs`** 边车音频分析+缓存（`core/audio.mjs` + `audio_analysis` 表 + 两个路由，契约 `docs/M25-plan.md` §4.4）：POST analyse→analyzing→轮询 GET analysis 到 ready（frames/fps/bands/version/data 形状）、缓存复用、**fps 作废重析**（30→25 与 force）、schema 含 `fps integer not null`+sha256/mtime 指纹列、无 ffmpeg 只记 `audio: no ffmpeg, beat layer only` 不崩、`audio_reactive=0`/`--no-audio` 不分析**连表都不建**、用户数据零触碰。**C2 `run-c2.mjs`** 内核同频分发真程序（`src/Audio.cs` + `SetClock` 新门 + 搭车下发）：30s 内 `penguin-clock`≈900 帧（桌面 ack clocks 斜率）、面板/桌面 `audioIndex` 逐帧=floor(pos/1000*clockHz)、seek 60s 后 ai≈1800 跟上、暂停 ai/energy 极差 0、**桌面层与面板同源**（暂停窗内桌面 ack 与面板回报逐值相等）、改频 30→60 过渡期旧缓存行按自己的 fps 服务（`FrameAt` 用缓存行 fps 不是当前 ClockHz）、老渲染器无报错、歌词关+`enableAudio()` 订阅门放行、`--no-audio`（门退回仅歌词、连 audioPending 都没有）vs `audio_reactive=0`（时钟照发帧帧 audioPending）行为差异、**K5/K6 软关+内置渲染器 drift `audio=words` 退档实证（C3 追加）**、无 ffmpeg 降级不崩；**像素随能量变化（C3 起 P 组真跑，原 SKIP 已转 PASS）**：内置渲染器 + `makeEnergyTrack` 64s 响/轻交替轨，同一音轨同一 8s 截图时刻两跑（对照跑自然播到响段、seek 跑钉在轻段 20s），`--lyric-shot` 出图、`m30/px.mjs` ffmpeg 解 rgba 数底部粒子柱窄带彩色像素（响段 ≥1.8 倍且差 ≥500）+ 整帧差异 ≥0.5%；drift 日志 `audio=bands`（ack 可选 audioMode）证明渲染器真在用音频。**C3 `run-c3.mjs`** 渲染器侧：静态定档（映射/门限照 v1 §5.6 与 M21、契约不升版本、教程字段齐全、25Hz 旧口径对齐、llm.mjs 零触碰）+ headless Edge 沙盒（CDP 实时驱动）七阶段喂字段验四档降级（bands→beat→words→static）、audioPending 清零不乱动、暂停冻结、恢复、老渲染器零报错、rAF 回调 p95<2ms 性能代理 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`）+ **Edge**（C3 沙盒，`PENGUIN_EDGE` 可覆盖）。C1：node 直跑部署副本 `core/index.mjs`，`--db/--cache/--lx-folder/--ini` 全指沙箱，音轨 `makeClickTrack` 现造 30s，不起 GUI，用户实例在跑也不冲突。C2：真 exe 十跑（主跑/改频/老渲染器/订阅/硬关/软关/软关歌词 K5/无 ffmpeg/像素响/像素轻），音轨现造 95s+64s，**用户 core.db/-shm/-wal 与 data\cache 整体字节盾挪开放回**（测试写沙箱新库），ini/lx/lyric/llm/ini.bak 全 shield；**不需要网络/音源脚本**（本地 WAV，避开 §4.5 第 8 条 5XX 崩溃路径）；用户实例在跑则退出（不杀用户进程）。C3：不起真 exe，沙盒页与渲染器副本进 out/sandbox-c3/，自起的 Edge 自己关 | **是** |
 | `m23` | M23 分析驱动自动风格（`run.mjs`：S 静态 8 + B 真边车 7 + R 真程序 37 + Z 现场 8）：三条合成轨落 lively/calm/steady 三档、日志写清判断依据、条目 `audioReactive` 落盘、面板详情/own bar 可见、桌面探针逐帧收强度；**优先级保护专门断言**（bound/title siSeen=0 + skipped 日志 + 有绑定条目不当候选）、`auto_style=0` 回旧行为、老渲染器 pin 住零报错、`--no-audio` 连分析都没有 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`）；真 exe 多跑（lively/calm/steady/bound-title/软关/老渲染器/--no-audio），音轨 `makeStyleTrack` 现造三条；用户 `lyric\` 整体挪 `out/backup/` 跑完原样放回，tier 候选/绑定/歌名条目都是现造 fixture；**不需要网络/音源脚本**（本地 WAV，避开 §4.5 第 8 条 5XX 崩溃路径）；用户实例在跑则退出（不杀用户进程）；约 5 分钟 | **是** |
 | `m24` | M24 提示词外置 + 失败重试（`run.mjs`：S 静态 14 + B 真边车 27 + R 真程序 14 + Z 现场 9）：模板逐项断言（版本头/八段/音频字段/硬性降级/性能预算/输出格式/契约/占位符）、语法错重试一次并最终落盘（恰好两次请求 + 「上次的问题：」+ system/user 原样）、契约缺≥2 标记重试且第二次仍失败才报失败、缺 1 标记不重试、`llm_prompt=animation-v1` 回内置、模板缺失自动回内置（`llm: prompt builtin`）、`{{clockHz}}` 30/60 真值（非法 45 回落 30）、音频就绪喂真摘要/没就绪不编数字、日志无 key 硬断言 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`，B 组音频摘要用本地合成轨 `makeStyleTrack`，不打网络音源分析）；**R 组要部署 `lx\` 音源脚本 + 网络**（`--music-lx wy:347230` 取词，与 m16b 同路）；LLM 是 127.0.0.1 假接口，**不打真网关、不跑真生成、零 token**；用户 `lyric\` 整体盾挪 `out/backup/` 跑完原样放回；用户实例在跑则退出（不杀用户进程） | 否（R 组要音源脚本+网络） |
-| `m29` | M29 C1+C2 情绪画像 + 两段式（**🚧 代码交付、真生成验收被 H27 阻塞，未标 ✅**）。`run.mjs` 假模型轮 **ALL PASS 69/69**（S11+B26+R23+Z9）：画像形状/取值、坏 JSON 退启发式只发一次、没音频按歌词估写明依据、燃/悲 arousal 差>0.4 色相差>60°（启发式口径）、`llm_mood_pass=0` 只发一次、两段 2000+8000 画像落库、复用只发一次、面板三件事、D11 优先级保护、日志无 key；**C2 注入断言**（B9/S9–S11 等）：画像四字段原样进 Pass 2 user message、五条要求照 v1、`// MOOD:` 头真值、无画像不注入、system 原样、请求真带 mood、复用缓存照样注入。`run-real.mjs` 真生成验收（烧 token，悲/燃 2 首 × Pass1+Pass2 共 4 请求，驱动已入库）：2026-11-22 实测 Pass 1 两发 `source=pass1` 合格、**Pass 2 两发 ~302s 死于 undici headersTimeout（H27，HANDOFF §4.5 第 12 条）**，像素/色相/落库断言未跑到，套件 15/21（Z8 误报已修）——详见下方 C2 收尾轮专节 | 部署就绪（**先 build.cmd**）+ **ffmpeg**；假模型轮 R 组要部署 `lx\` 音源脚本 + 网络；真生成要本机 Magpie 网关（3425）+ 网络 + 15–25 分钟，**绝不绑短 shell 超时**；用户 lyric\/data\cache/ini/llm*/core.db* 全 shield（挪盘版）；用户实例在跑则退出（不杀用户进程） | 否（R 组/真生成要音源脚本+网络） |
+| `m29` | M29 C1+C2 情绪画像 + 两段式（**🚧 H27 已修、收尾第二步真生成复跑已跑（2026-11-23）：Pass 1 两发合格且配色分离提示词起效（palette 色相差 [0]175.0°/[1]171.8°/[2]176.9° 全 ≥60°），但 Pass 2 两首都没写出合格脚本（疑似 max_tokens 截断 + 悲撞内核 660s 等待窗），像素/落库断言未达成，套件 13/22，仍未标 ✅**——详见下方「M29 收尾第二步」专节）。`run.mjs` 假模型轮 **ALL PASS 69/69**（S11+B26+R23+Z9）：画像形状/取值、坏 JSON 退启发式只发一次、没音频按歌词估写明依据、燃/悲 arousal 差>0.4 色相差>60°（启发式口径）、`llm_mood_pass=0` 只发一次、两段 2000+8000 画像落库、复用只发一次、面板三件事、D11 优先级保护、日志无 key；**C2 注入断言**（B9/S9–S11 等）：画像四字段原样进 Pass 2 user message、五条要求照 v1、`// MOOD:` 头真值、无画像不注入、system 原样、请求真带 mood、复用缓存照样注入。`run-real.mjs` 真生成验收（烧 token，悲/燃 2 首 × Pass1+Pass2 共 4 请求，驱动已入库）：2026-11-22 实测 Pass 1 两发 `source=pass1` 合格、**Pass 2 两发 ~302s 死于 undici headersTimeout（H27，HANDOFF §4.5 第 12 条）**，像素/色相/落库断言未跑到，套件 15/21（Z8 误报已修）——详见下方 C2 收尾轮专节 | 部署就绪（**先 build.cmd**）+ **ffmpeg**；假模型轮 R 组要部署 `lx\` 音源脚本 + 网络；真生成要本机 Magpie 网关（3425）+ 网络 + 15–25 分钟，**绝不绑短 shell 超时**；用户 lyric\/data\cache/ini/llm*/core.db* 全 shield（挪盘版）；用户实例在跑则退出（不杀用户进程） | 否（R 组/真生成要音源脚本+网络） |
 | `m16b` | AI 服务商/模型/DPAPI 密钥迁移 | 部署就绪即可。假接口只打 127.0.0.1，断言不依赖音乐/网络/音源脚本；`LEGACY_KEY`/`PANEL_KEY` 是测试自造假密钥（fixture，可入库） | **是** |
 | `m18` | 动画库页（导入/绑定/默认/改名/整理） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**（真放 `wy:347230` / `wy:186016`） | 否 |
 | `m19` | AI 生成按歌命名/去重/重新生成（**H27 轮起假服务器按请求内容分派**，抗 M29 两段式与未来请求增删，产品判据一字未动，变更登记见下） | 部署就绪；**部署 `lx\` 音源脚本 + 网络**；LLM 是假接口，`KEY` 为自造假密钥（fixture，可入库） | 否 |
@@ -399,7 +399,93 @@ shield manifest 空、无残留 penguin-wall/node 进程。
 
 **m19/m29/m31 驱动上轮（M34）加的 SELECT 分支（setInput 适配）本轮真跑真验**（上轮如实标注未真验，本轮三套全绿补上）。**其余套件（m10/m14/m18/m22/m23/m25/m26/m28/m30/m33/m34）按约定留收尾统一跑——不是漏跑**。**未跑项**：真生成 4 发复跑（收尾第二步，另派，需用户批准预算）、CPU 增量（无自动化口径）。**现场（本轮全部套件跑完后复核）**：`llm-keys.dat` **284→284**（只 stat）、用户 `llm.json`（active=magpie 双档案）/ini/core.db+wal+shm 逐字节原样（sha256 前后一致）、用户库 **9 张表**、歌单 `list__name_love` **26 首**（readOnly）、用户 `lyric\` 4 份 ai-lyric + library.json + .bak 逐 sha256 原位、`lx\` 原位、`ini.bak-*` 原位、shield manifest 空、各套件本地 `out/backup/`/`user-baks/` 无遗留、无残留进程。
 
+**M29 收尾第二步（2026-11-23，本次 `M29:` 提交；真生成 4 发复跑 + 色相提示词；🚧 仍未标 ✅）：**
+
+**任务 A 色相判据——改提示词，不放宽判据**：上轮真 Pass 1 两首都选「深蓝主色 + 暖金强调」
+（palette 色相差 [0]0.5°/[1]7.9°/[2]179.6°，主色差远小于 60°）。本轮改 `core/mood.mjs`
+`MOOD_SYSTEM`：加「配色分离」硬约束——主色 palette[0] 色相按情绪落区（arousal≥0.6 → 暖区
+H∈[0,60] 且 S≥0.55；arousal≤0.4 → 冷区 H∈[180,270] 且 S≤0.60；中间按 valence 分暖粉区
+[300,360]/灰绿区 [90,180]），强调色 palette[1] 与主色环形差 ≥90°，点缀近白/近黑（S≤0.15），
+点名禁「深蓝底+暖金」万能模板，basis 必须写明主色色相度数与情绪区；示例 JSON 同步换成
+合规暖主色样例。**判据 ≥60° 一字未动**；启发式 LABEL_PALETTES 不改（回落路径）。
+`assets/prompts/lyric-animation.md` 本轮未碰（Pass 2 模板「色彩只用 palette」原样，画像分离
+后自然传导；version 仍 animation-v2，m24 判据不受影响）。单测 +1（提示词分区规则进 system
+断言 + 示例主色自合规），core **115/115**。
+
+**真生成复跑（预算计划 4 发；产品 M24 质量重试自动逼出 2 发，实际 6 发，如实报不静默）**：
+`run-real.mjs`，真 Magpie 网关 qwen3.8-flash，沙箱 `llm_timeout=600`，预检零 token 通过
+（网关 /models 200、燃 wy:347230 46 行、悲 wy:65538 好久不见 50 行冷词「孤」）。
+日志 `tests/m29/out/real-gen-{ran,bei}.log` / `real-console.log` / `real-summary.json`。
+
+| 发 | 耗时 | finish/source | tokens p/c | 产物 | 结果 |
+| --- | --- | --- | --- | --- | --- |
+| 燃 Pass 1 | **47.1s** | `finish=stop` **source=pass1** | 29221/2876（reasoning 2278） | 画像 1146ch | ✅ label=燃 valence=0.46 arousal=0.68 palette=[#e8561a,#1f4f8f,#f2f7ff]，basis 自述「主色 H=18° 暖区，arousal 0.68≥0.6，强调色 H=214° 差 164°」 |
+| 燃 Pass 2 首发 | **299.5s** | finish 未落日志（Pass 2 无诊断日志，见缺陷登记） | 38816/34238 | 22107ch | ❌ `problem=syntax`「Unexpected end of input」→ 产品质量重试 |
+| 燃 Pass 2 质量重试 | **196.7s** | 同上 | 41168/24530 | 23037ch | ❌ 仍 `syntax`「Unexpected end of input」→ 面板「没成功：模型两次都没写对」 |
+| 悲 Pass 1 | **52.5s** | `finish=stop` **source=pass1** | 36788/3246（reasoning 2532） | 画像 1239ch | ✅ label=怅 valence=0.45 arousal=0.32 palette=[#5c7f94,#c97b3f,#f5f2ec]，basis 自述「主色 H≈202° 冷区 S≈0.38 符合 arousal≤0.4；强调色 H≈26° 环形差≈176°」 |
+| 悲 Pass 2 首发 | **536.7s** | 同上 | 46358/34681 | 22209ch | ❌ `problem=syntax` → 产品质量重试 |
+| 悲 Pass 2 质量重试 | **≥123.4s 未完成** | — | — | — | ❌ 内核等待窗到点：`llm: failed: 边车没有响应（ready）`（asking→failed 恰 660.1s = llm_timeout 600 + 60s 宽限；**边车本身没崩**，重试请求还在飞，exe 退出边车随 stdin EOF 停止） |
+
+**H27 修复在真生成上成立**：燃 Pass 2 首发 299.5s、悲首发 536.7s（>300s）都正常拿到完整
+响应体，不再有 `Headers Timeout Error`——旧传输同场景必死 ~302s（上轮证据）。
+
+**真实色相差（画像层，真 Pass 1 输出，HSV 环形差）**：燃 hues 17.5/214.3/216.9、
+怅 hues 202.5/26.1/40.0 → **[0] 175.0° / [1] 171.8° / [2] 176.9°，三个口径全部 ≥60° ✅**
+（上轮 [0]0.5°/[1]7.9°；假模型轮 168° 是启发式数字，口径分开不混写）。两首 basis 都引用了
+分区规则原文——**提示词起效有直接证据**。但 **arousal 差 0.68−0.32=0.36 < 0.4，本轮未达成**
+（上轮 0.46；模型判断逐轮有波动，判据不动，如实记）。
+
+**套件终值 13/22（9 FAIL，REAL_EXIT=1）**：G-ran-a/b/d、G-bei-a/b/d（生成失败无产物无条目）、
+H1（缺截图）、H2（缺落库画像）、B2（质量重试 ×2）。**主副歌像素断言（G-h/i/j）与截图跑
+（G-g）因无产物根本没跑到**；落库断言（G-d/e/f）未达成；H2 是本轮新加的执行断言（见下），
+要求画像真落库，本轮 FAIL 如实。**「5 首主观」：计划 2 首，实际完成 0 首完整生成**（上轮也是 0）。
+**B1 计数口径缺口如实记**：B1 按 `llm: asking` 行计数（质量重试不另打 asking），本轮 B1 PASS
+（2+2）但**实际网关请求 6 发**——G-b（retry=1×2）与 B2 已抓住重试，预算未被静默扩大；
+修法（pass2 计数 = asking + quality retry）归下一轮，见缺陷登记。
+
+**新发现（产品侧，本轮不修，HANDOFF §4.5 第 13/14 条）**：① Pass 2 带画像输出三次都
+~22–23k chars 处以「Unexpected end of input」告终，**疑似 max_tokens=8000 正文截断**
+（H26 已证该网关 max_tokens 记在正文上；22k chars JS ≈ 8000 token 量级）——但 **Pass 2
+没有 Pass 1 那样的 finish_reason/usage 诊断日志，截断定性证据不足，不猜死**；修法方向：
+先给 Pass 2 加同款 diag 日志再定性，然后决定是否提 maxTokens（钳制上限 32000 内）。
+② 内核动画等待「llm_timeout + 60s 宽限」在发生质量重试时不够：悲首发 536.7s + 重试，
+660s 窗到点报「边车没有响应（ready）」（边车没崩，是内核先放弃）；修法方向：等待窗计入
+一次质量重试，或边车 generate 总时长自律。
+
+**回归（本轮逐个真跑，串行，H30 纪律）**：core **115/115**（114+1 提示词断言，
+`E:\nodejs\node.exe` v26.13.0，日志 `tests/out/m29-close2/core-unit.log`）、m29 假模型
+**69/69**（`tests/out/m29-close2/m29-fake.log`）、m19 **49/49**（`m19.log`）、m24 **64/64**
+（`m24.log`），EXIT 全 0。**m22 C1/C2/C3 本轮不跑**：渲染相关零改动（`assets/lyric/`、
+`src/` 渲染路径、`core/audio.mjs` 逐字节未动，本轮只改 `core/mood.mjs` 提示词与测试侧），
+按任务条件不触发；其余套件留收尾统一跑，不是漏跑。
+
+**现场（Z1–Z9 全 PASS + 独立 after 快照 `tests/out/m29-close2/scene-after.json`）**：
+keys **284→284**（只 stat）、用户 llm.json **506B**（active=magpie + legacy 双档案）/
+ini **396B sha `a50fb66ebfc9…`**（H31 后新基线，before/after 逐字节一致）/core.db* 逐字节、
+**9 张表**、歌单 `list__name_love` **26 首**（readOnly）、用户 lyric\ 6 份逐 sha256+大小+mtime
+原位、lx\ 原位（.cache 副本与源逐字节一致）、ini.bak-20261117-205133 原位、shield manifest 空、
+各套件本地 out/backup/ 与 user-baks/ 无遗留（m29/backup/real 空壳已清）、无残留
+penguin-wall/node 进程。**全程无盾不起 exe（H31）**：互斥核用 tasklist，所有 exe 跑都在
+shieldIni 挪盘盾内。
+
+**M29 收尾第二步判据/驱动变更登记（2026-11-23）**：
+
+| 对象 | 处理 | 理由 |
+| --- | --- | --- |
+| `core/mood.mjs` MOOD_SYSTEM | **改提示词（产品）** | 配色分离硬约束（任务 A 用户决定：改提示词让模型真正区分情绪，判据 ≥60° 一字不动）；示例 JSON 换合规暖主色样例 |
+| `core/test/mood.test.mjs` | **+1 条（114→115）** | 分区规则进 system 断言 + 示例主色自合规（暖区 H∈[0,60]） |
+| `run-real.mjs` H2 | **新增执行断言（21→22 条）** | v1 §6.6「色相差 >60°」此前只在报告里手算；H2 对**落库画像**的 palette[0] 与 [1] 都核环形差 ≥60°（公式与 run.mjs B5b/单测同一），H1 截图直方图原判据不动。本轮 FAIL（缺落库画像）如实；画像层真实数字从 Pass 1 diag 日志单独报（175.0/171.8/176.9） |
+| `run-real.mjs` B1 计数 | **缺口登记，本轮不改** | asking 行不含质量重试发（见上），修法归下一轮 |
+| `assets/prompts/lyric-animation.md` | **未碰** | version 仍 animation-v2；Pass 2「色彩只用 palette」原样传导分离结果 |
+
 ## 已知套件缺陷登记（M22 C3 记入，本轮不修）
+
+**run-real B1 请求计数按 `llm: asking` 行，不含质量重试发（M29 收尾第二步发现，本轮不修）**：
+M24 质量重试在边车内部再发一次网关请求，但不另打 `llm: asking` 行——B1「合计恰好 4 请求」
+按 asking 计数会漏算重试发（2026-11-23 实测：B1 PASS 2+2，实际网关 6 发）。重试本身被
+G-b（`retry=1`）与 B2（`llm: quality retry` 出现即 FAIL）抓住，预算不会被静默扩大，但 B1
+的「恰好 4」语义失真。**修法方向**：pass2 计数 = `llm: asking` + `llm: quality retry` 行数，
+归下一轮动 run-real 时修（模块纪律）；本轮 13/22 是修前真跑值，不改写。
 
 **m25 套件 `clocks` 斜率把死时间算进均值（A7/C4 偶发假失败）**：m25 的桌面实收帧率判据
 拿「首条 drift 的 clocks → 末条 drift 的 clocks」对时间戳求斜率，但**首条 drift 出现在
@@ -529,6 +615,12 @@ h27-final 日志逐字节一致）；上文 431B 是 M34 收尾轮的旧值，H2
 
 ## 红线（每轮验收都守）
 
+- 🚨 **无盾不许起 exe（H31，2026-11-23 事故）**：任何情况下不得在未挂 ini 盾
+  （`tests/lib/ini.mjs` `shieldIni()` 挪盘版）的情况下启动部署副本
+  `E:\penguin-wall2\penguin-wall.exe`——哪怕只是「起来看一眼」「核单实例互斥」。
+  程序退出时把窗口/当前壁纸等界面状态写回真 ini，无盾启动 = 改写用户配置
+  （事故实证：ini 431B→396B，HANDOFF §4.4 H31）。**核互斥用
+  `tasklist /FI "IMAGENAME eq penguin-wall.exe"`，不许用启动程序的方式核。**
 - `lx\*.js` 音源脚本（常带卡密）、`data\llm-keys.dat` / `llm.json`、`penguin-wall.ini` 及
   `.bak-*`（含明文 key）、用户 `lyric\` AI 动画、用户壁纸、含隐私的真实截图：**一律不入库**。
 - 不杀用户进程；只跑部署副本不跑 `bin\`；收尾 ini 无 `lyric_topmost`/`audio_reactive`/
