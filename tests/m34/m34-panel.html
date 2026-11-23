@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>m34 panel sandbox</title>
+<!-- M34 面板沙盒（静态入库；run.mjs 拷进 out/sandbox-panel/ 与真实 ui 三件同目录）。
+     先装 chrome.webview 桩（捕获面板发出的命令、可注入内核消息），再 fetch 真 index.html
+     整个 document.write 进来——测的是仓库里那份真 markup/真 app.js/真 style.css，不是副本。
+     window 全局在 document.open 后保留，桩与 rAF 计数器活过重写。
+     run.mjs 经 headless Edge 的 CDP 驱动：可信按键（Input.dispatchKeyEvent）验原生键盘、
+     Emulation.setEmulatedMedia 验 prefers-reduced-motion 轴、Runtime.evaluate 采 DOM/计算样式。 -->
+<script>
+(function () {
+  window.__sent = [];        // 面板 postMessage 出来的命令（{cmd:...}）
+  window.__errors = [];      // 页面错误（app.js 自己的 error handler 也会 log 进 __sent）
+  window.__listeners = [];
+  window.__rafCount = 0;     // rAF 回调计数（播放条插值循环的行为判据）
+  window.addEventListener('error', function (e) { window.__errors.push(String(e.message).slice(0, 200)); });
+  window.addEventListener('unhandledrejection', function (e) { window.__errors.push('rejection: ' + String(e.reason).slice(0, 200)); });
+
+  window.chrome = {
+    webview: {
+      addEventListener: function (type, fn) { if (type === 'message') window.__listeners.push(fn); },
+      postMessage: function (text) { try { window.__sent.push(JSON.parse(text)); } catch (e) { } }
+    }
+  };
+  window.__deliver = function (m) {
+    for (var i = 0; i < window.__listeners.length; i++) {
+      try { window.__listeners[i]({ data: m }); } catch (e) { window.__errors.push('deliver: ' + String(e).slice(0, 160)); }
+    }
+  };
+  window.__sentSince = function (n) { return window.__sent.slice(n); };
+
+  // rAF 包装：数回调（不改变时序）。app.js 的 progressLoop 每帧经全局 rAF 重新请求。
+  var origRaf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = function (fn) {
+    return origRaf(function (ts) { window.__rafCount++; fn(ts); });
+  };
+
+  // WCAG 相对亮度/对比度（计算样式取证用；rgba 先按给定背景混成实色）。
+  function lin(c) { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  function parse(color) {
+    var m = String(color).match(/rgba?\(([^)]+)\)/);
+    if (!m) return null;
+    var p = m[1].split(',').map(function (x) { return parseFloat(x); });
+    return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+  }
+  function blend(fg, bg) {
+    return { r: fg.r * fg.a + bg.r * (1 - fg.a), g: fg.g * fg.a + bg.g * (1 - fg.a), b: fg.b * fg.a + bg.b * (1 - fg.a), a: 1 };
+  }
+  function lum(c) { return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b); }
+  window.__contrast = function (fgColor, bgColor) {
+    var fg = parse(fgColor), bg = parse(bgColor);
+    if (!fg || !bg) return -1;
+    if (fg.a < 1) fg = blend(fg, bg);
+    var l1 = lum(fg), l2 = lum(bg);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+
+  // 加载真 index.html（同目录的真 style.css / app.js 随之生效）。
+  fetch('index.html').then(function (r) { return r.text(); }).then(function (html) {
+    document.open();
+    document.write(html);
+    document.close();
+    window.__loaded = true;
+  }).catch(function (e) { window.__errors.push('load index.html: ' + String(e)); });
+})();
+</script>

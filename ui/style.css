@@ -119,7 +119,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 .rail-status:hover { background: rgba(255, 255, 255, 0.045); color: var(--text); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #5b6274; box-shadow: 0 0 0 0 rgba(69, 224, 192, 0.5); }
-.dot.on { background: var(--accent); animation: pulse 3s infinite; }
+/* M34：脉冲是持续动画——默认静态，只在系统允许动效且用户没按暂停时启用（见文末 motion 块） */
+.dot.on { background: var(--accent); }
 .dot.warn { background: #f0a44c; }
 .dot.off { background: #6b7280; }
 @keyframes pulse {
@@ -186,10 +187,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   align-items: center;
   justify-content: center;
   gap: 7px;
-  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+  /* M34：色彩/边框过渡保留；按压缩放是位移类，挪进文末 motion 块 opt-in */
+  transition: background 0.15s, border-color 0.15s;
 }
 .btn:hover { background: var(--panel-2); border-color: var(--line-strong); }
-.btn:active { transform: scale(0.98); }
 .btn.icon { width: 36px; padding: 0; }
 .btn.icon svg { width: 17px; height: 17px; }
 .btn.primary { background: linear-gradient(180deg, #4ee8c7, #33c3a7); border-color: transparent; color: #06231d; font-weight: 600; }
@@ -227,9 +228,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   border-radius: var(--radius);
   overflow: hidden;
   cursor: pointer;
-  transition: transform 0.16s ease, border-color 0.16s, box-shadow 0.16s;
+  /* M34：边框/阴影过渡保留；悬浮上浮是位移类，挪进文末 motion 块 opt-in */
+  transition: border-color 0.16s, box-shadow 0.16s;
 }
-.card:hover { transform: translateY(-2px); border-color: var(--line-strong); box-shadow: var(--shadow); }
+.card:hover { border-color: var(--line-strong); box-shadow: var(--shadow); }
 .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
 
 .thumb { position: relative; aspect-ratio: 16 / 9; background: #0a0c11; overflow: hidden; }
@@ -433,7 +435,8 @@ select {
 .switch span { position: absolute; inset: 0; border-radius: 999px; background: #2a3140; transition: background 0.16s; }
 .switch span::after {
   content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
-  border-radius: 50%; background: #9aa6b8; transition: transform 0.16s, background 0.16s;
+  /* M34：滑钮位置（translateX）是状态本身，永远直接到位；滑动过渡挪进 motion 块 */
+  border-radius: 50%; background: #9aa6b8; transition: background 0.16s;
 }
 .switch input:checked + span { background: var(--accent-soft); box-shadow: inset 0 0 0 1px rgba(69, 224, 192, 0.5); }
 .switch input:checked + span::after { transform: translateX(18px); background: var(--accent); }
@@ -511,7 +514,7 @@ select {
 .llm-field input:focus { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.07); }
 .llm-field input::placeholder { color: #5f6a7d; }
 
-/* 服务商一行（下拉 + 两个按钮）；模型名用 datalist，能挑也能手打 */
+/* 服务商一行（下拉 + 两个按钮）；模型名 M34 起是原生 select（见下方 base-select 块） */
 .llm-provider { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-top: 10px; }
 .llm-provider .llm-field { flex: 0 1 320px; }
 .llm-provider .btn { flex: 0 0 auto; }
@@ -522,8 +525,43 @@ select {
   font-family: inherit; font-size: 12px; outline: none;
 }
 .llm-select:focus { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.07); }
+
+/* M34 · 模型选择器原生化（modern-web-guidance branded-select-styling）：
+   select 与 ::picker(select) 都要 opt-in appearance:base-select；触发器是内嵌的
+   <button><selectedcontent>（app.js 只在 CSS.supports 通过时才放）。picker 渲染在
+   top layer——z-index 冲突与边缘裁切一并消失，不需要 anchor positioning。
+   不支持的运行时这些规则整体无效，优雅退化成系统下拉（不报错、无 polyfill）。
+   base-select 不再按最长选项自动撑宽：宽度由 .llm-field 的 flex 约束（指南提醒）。 */
+.llm-model-select,
+.llm-model-select::picker(select) {
+  appearance: base-select;
+}
+.llm-model-select {
+  /* 触发器沿用 .llm-select 的底色/边框/字号；目标尺寸用 min-block-size 兜底（≥24px） */
+  min-block-size: 24px;
+  cursor: pointer;
+}
+.llm-model-select::picker(select) {
+  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 4px;
+  box-shadow: var(--shadow);   /* 阴影只给真正浮起来的：picker 是三处之一 */
+}
+.llm-model-select::picker-icon { color: var(--muted); }
+.llm-model-select option {
+  padding: 6px 10px;
+  border-radius: 4px;
+  color: var(--text);          /* 正文对比 ≥4.5:1（#e9eef7 on #171c26） */
+  font-size: 12px;
+  cursor: pointer;
+}
+.llm-model-select option:hover { background: rgba(255, 255, 255, 0.07); }
+.llm-model-select option::checkmark { color: var(--accent); }
+.llm-model-select option:checked { color: var(--accent); }
+
 .llm-note { display: block; margin-top: 8px; font-size: 11px; color: var(--muted); }
-/* 模型那一格下面的一行计数（聚合中转几百个模型时才知道自己看的是哪一截） */
+/* 模型那一格下面的一行计数（M34 起永远是「共 N 个模型」，没有「匹配 N / M」） */
 .llm-model-note { display: block; margin-top: 8px; font-size: 11px; color: var(--muted); }
 /* 这首歌自己的动画（M19）：一句说明 + 一颗「重写这一份」。要压在 `.row .info span/b{display:block}`
    之上（那边把 .info 里所有 span、b 都当段落画），否则句子会被拆成三行。 */
@@ -543,14 +581,16 @@ select {
 
 .toast {
   position: fixed; left: 50%; bottom: 26px;
-  transform: translate(-50%, 20px);
+  /* M34：默认只淡入（opacity 过渡保留）；20px 上浮是位移类，挪进 motion 块。
+     静止时停在终态 translate(-50%,0)，不会留在半截位置。 */
+  transform: translate(-50%, 0);
   background: rgba(17, 22, 31, 0.96);
   border: 1px solid var(--line-strong);
   color: var(--text);
   padding: 10px 18px; border-radius: 999px;
   font-size: 12.5px; box-shadow: var(--shadow);
   opacity: 0; pointer-events: none;
-  transition: opacity 0.2s, transform 0.2s;
+  transition: opacity 0.2s;
   max-width: 70vw; text-align: center;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -1027,4 +1067,34 @@ select {
   /* 平台 chips 挪到名字下面一整行，名字才有完整宽度 */
   .lx-card-head { flex-wrap: wrap; }
   .lx-chips { flex: 1 1 100%; justify-content: flex-start; margin-top: 2px; }
+}
+
+/* ------------------------------------------------------------------ motion (M34)
+   动效无障碍（modern-web-guidance motion + WCAG 2.2.2），两条轴任何一条说停就停：
+   ① 系统 prefers-reduced-motion —— 位移/缩放/旋转/持续动画**默认静态**，只在
+      no-preference 里 opt-in（不是先声明再 animation:none 事后取消）；
+   ② 用户「暂停动画」按钮（ini ui_motion=0）—— app.js 给根挂 .motion-off。
+   色彩/背景/ opacity 过渡不在这里，永远保留。**没有全局 animation-duration:0.01ms**
+   （指南点名那样会更刺眼）。canvas 里的渲染器动画 CSS 管不到，由 lyric-layer.js /
+   layer-template.js 自己读 matchMedia + 时钟消息的 motion 字段（两条同样生效）。 */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.motion-off) .dot.on { animation: pulse 3s infinite; }
+  :root:not(.motion-off) .btn { transition: background 0.15s, border-color 0.15s, transform 0.1s; }
+  :root:not(.motion-off) .btn:active { transform: scale(0.98); }
+  :root:not(.motion-off) .card { transition: transform 0.16s ease, border-color 0.16s, box-shadow 0.16s; }
+  :root:not(.motion-off) .card:hover { transform: translateY(-2px); }
+  :root:not(.motion-off) .switch span::after { transition: transform 0.16s, background 0.16s; }
+  :root:not(.motion-off) .toast { transform: translate(-50%, 20px); transition: opacity 0.2s, transform 0.2s; }
+  :root:not(.motion-off) .toast.show { transform: translate(-50%, 0); }
+}
+
+/* M34：可见的「暂停动画」按钮（标题栏工具区，所有视图都在）。
+   目标尺寸 ≥24×24 用 min-block-size + padding 实现，不用固定宽高（内容能撑大目标）。 */
+#btnMotion {
+  height: auto;
+  min-block-size: 28px;
+  min-inline-size: 24px;
+  padding: 4px 10px;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }

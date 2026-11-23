@@ -12,7 +12,9 @@ M32 把七套历史验收（m10 / m14 / m16b / m18 / m19 / m26 / m28）与 m30 �
 ```bat
 build.cmd                       :: 先构建并部署到 PENGUIN_DEPLOY（默认 E:\penguin-wall2）
 node tests\m31\run.mjs          :: Magpie 原生适配（假接口 + GUI 三跑 + 真网关 smoke，约 7 分钟含 300 秒真超时）
-node tests\m33\run.mjs          :: m33 Bug1：模型下拉选中后仍列全部（假接口 6 模型 + GUI 面板驱动，约 1 分钟，不烧 token）
+node tests\m33\run.mjs          :: m33 Bug1（M34 改写版 20 条）：原生 select 选中后仍列全部模型（假接口 6 模型 + GUI 面板驱动，约 1 分钟，不烧 token；判据变更登记见下）
+node tests\m34\run.mjs          :: M34 模型选择器原生化 + 动效无障碍（S 静态 19 + D 沙盒 40 + R 真程序两跑 19 + Z 现场 9 = 87 条；headless Edge CDP 可信按键/媒体模拟 + 假 6 模型 + 本地点击轨，约 3 分钟，零 token、不打真网关）
+node tests\m34\run.mjs --dry    :: m34 静态定档（不起浏览器/真程序，含部署哈希核对）
 node tests\m25\run.mjs          :: M25 C1+C2：内核下发频率 + 面板手感（已交付，最终 ALL PASS 57/57、F CPU 增量 1 SKIP；clock_hz 白名单/回落 warn、music_tick_ms clamp、10s musicTick≈40、clockHz/clocks 协议字段、老渲染器兼容；A4 插值误差 p95<50ms、A5 rAF 回调 JS p95<2ms、D1-D4 交互不回跳、E 默认档 vs 回滚档截图〔保守对照：插值仍开〕；约 6 分钟，要网络+音源脚本）
 node tests\m25\run.mjs --dry    :: m25 静态自检（不动用户目录、不起程序）
 node tests\m22\run.mjs          :: M22 C1：边车音频分析+缓存（真边车+沙箱库+本地合成点击轨，不起 GUI、不打网络音源，约 30 秒）
@@ -64,7 +66,8 @@ node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不�
 | `m10` | 音源脚本管理 + 歌词渲染器注入 | 部署就绪；**使用者自备音源脚本**（`findLxSource`，缺则整套 SKIP）。不放歌，网络非硬前置 | 否（要音源脚本） |
 | `m14` | AI 写动画整条链（假 OpenAI 接口） | 部署就绪；**部署 `lx\` 已装可用音源脚本 + 网络**（真放 `wy:347230` 取词）；LLM 接口是 127.0.0.1 假接口，不用真密钥 | 否 |
 | `m31` | Magpie 原生适配（预设空 key 双路通、占位符 3425、超时默认 300/钳 600、超时不重试且文案人话） | 部署就绪；**GUI 三跑要网络 + 部署 `lx\` 音源脚本**（`--music-lx wy:347230` 取词，与 m16b 同路）；真网关 smoke 要本机 Magpie 网关在 3425（缺则如实 SKIP）；LLM 是 127.0.0.1 假接口，不用真密钥；约 7 分钟（含 300 秒真超时等待，不烧 token）；**真生成不跑** | 否（GUI 要网络取词） |
-| `m33` | 两个 bug 修复验收：`run.mjs` 模型下拉选中后仍列全部（Bug1，H23）；`vault-fault.mjs` 密钥库写失败时迁移不删 ini 密钥（Bug2，§4.5 第 9 条） | 部署就绪即可。`run.mjs`：假接口造 6 个模型 + GUI 面板驱动，**不需要网络/音源、不跑真生成、零 token**，约 1 分钟；`vault-fault.mjs`：沙箱部署（系统临时目录，H1）+ 一眼假的测试密钥 + 只读 `llm-keys.dat` 注入写失败，**绝不碰用户真密钥**（真部署只 stat/哈希核对），要 powershell（DPAPI 解沙箱假密钥库），约 1.5 分钟，可重复跑 | **是** |
+| `m33` | 两个 bug 修复验收：`run.mjs` 模型选择器选中后仍列全部模型（Bug1，H23；**M34 起改写为原生 select 口径 20 条**：静态 2 + GUI 13 + 现场 5，判据变更登记见下）；`vault-fault.mjs` 密钥库写失败时迁移不删 ini 密钥（Bug2，§4.5 第 9 条） | 部署就绪即可。`run.mjs`：假接口造 6 个模型 + GUI 面板驱动，**不需要网络/音源、不跑真生成、零 token**，约 1 分钟；`vault-fault.mjs`：沙箱部署（系统临时目录，H1）+ 一眼假的测试密钥 + 只读 `llm-keys.dat` 注入写失败，**绝不碰用户真密钥**（真部署只 stat/哈希核对），要 powershell（DPAPI 解沙箱假密钥库），约 1.5 分钟，可重复跑 | **是** |
+| `m34` | M34 模型选择器原生化 + 动效无障碍（**✅ 已交付，ALL PASS 87/87**，日志 `m34/out/full-run-2.log`）：S 静态 19（原生化契约/退役零残留/motion 分发链/CSS 门结构/渲染器两轴/教程字段/部署哈希/llm.mjs 未碰）+ D 沙盒 40（面板 24：CDP 可信按键 picker 开合/键盘选择/typeahead 单字符与多字符缓冲、`Emulation.setEmulatedMedia` OS 减弱轴、`CSS.supports` stub 退化不报错、rAF 门控开→停→tick 级位置、目标尺寸/对比度/焦点环/色彩过渡仍在；渲染器 16：内置/模板各 7（ini 轴 × OS 轴独立生效、粒子柱停、文字终态全不透明、换行终态、renderPulse=0）+ 老渲染器 2）+ R 真程序两跑 19（假 6 模型 + 60s 本地点击轨：R1 暂停→恢复→再暂停 drift `motion=1→0→1→0` + ini `ui_motion=0` 收尾；R2 重启记得暂停态 + 点击恢复 drift `0→1` + ini `ui_motion=1`）+ Z 现场 9 | 部署就绪（**先 build.cmd，S 逐文件哈希核对部署与仓库一致**）+ **Edge**（headless 沙盒，`PENGUIN_EDGE` 可覆盖）+ **ffmpeg**（点击轨现造）；**不需要网络/音源脚本、不打真网关、零 token**；用户 ini/llm*/core.db*/ini.bak 走 lib 挪盘盾，lx/lyric/cache 整目录挪盘盾；约 3 分钟；用户实例在跑则等待退出（不杀用户进程） | **是** |
 | `m25` | M25 下发频率 + 播放条（**✅ 已交付，最终 ALL PASS 57/57、1 SKIP**，C1 `8a7d959` + C2 `b84fcfb`，日志 `m25/out/acceptance-run-c2.log`）：`clock_hz` 白名单 25/30/50/60 默认 30、非法回落 warn；`music_tick_ms` 默认 250 clamp 100..1000；A3 10s `musicTick`=40/10040ms；`penguin-clock`/`musicTick` 带 `clockHz`、ack 可选 `clocks` 透传（只加不改，老渲染器实测无报错）；30/60Hz 各跑一次（桌面 clocks 斜率 28.4/58.7Hz）+ 回滚档 25/1000（ticks=10、clocks 22.7Hz）。**C2 判据已真跑**：A4 面板侧插值误差 err95=16.4ms/errMax=17.8ms（p95<50ms，§8.5）、A5 rAF 回调内 JS 耗时 paint95=0.1ms/paintMax=0.5ms（p95<2ms，§8.6）、D1-D4 交互不回跳全零（§5.4，单独 D 跑开 INTERACT 门）、E 默认档 vs 回滚档四张截图 E1–E4 全 PASS（§8.7 **保守对照：回滚档只降基准更新频率、插值仍开，真实差异被低估而非高估**，不加 debug 键，视觉对比留人工）；**F CPU 增量无可靠自动化口径，如实 SKIP(未验证)** | 部署就绪；**使用者自备音源脚本 + 网络**（`--music-lx wy:347230` 真放歌取词）；约 6 分钟；档位全走 shieldIni 临时 ini（无 CLI 覆盖，§8.8） | 否（要音源脚本+网络） |
 | `m22` | M22 音频反应两段验收。**C1 `run.mjs`** 边车音频分析+缓存（`core/audio.mjs` + `audio_analysis` 表 + 两个路由，契约 `docs/M25-plan.md` §4.4）：POST analyse→analyzing→轮询 GET analysis 到 ready（frames/fps/bands/version/data 形状）、缓存复用、**fps 作废重析**（30→25 与 force）、schema 含 `fps integer not null`+sha256/mtime 指纹列、无 ffmpeg 只记 `audio: no ffmpeg, beat layer only` 不崩、`audio_reactive=0`/`--no-audio` 不分析**连表都不建**、用户数据零触碰。**C2 `run-c2.mjs`** 内核同频分发真程序（`src/Audio.cs` + `SetClock` 新门 + 搭车下发）：30s 内 `penguin-clock`≈900 帧（桌面 ack clocks 斜率）、面板/桌面 `audioIndex` 逐帧=floor(pos/1000*clockHz)、seek 60s 后 ai≈1800 跟上、暂停 ai/energy 极差 0、**桌面层与面板同源**（暂停窗内桌面 ack 与面板回报逐值相等）、改频 30→60 过渡期旧缓存行按自己的 fps 服务（`FrameAt` 用缓存行 fps 不是当前 ClockHz）、老渲染器无报错、歌词关+`enableAudio()` 订阅门放行、`--no-audio`（门退回仅歌词、连 audioPending 都没有）vs `audio_reactive=0`（时钟照发帧帧 audioPending）行为差异、**K5/K6 软关+内置渲染器 drift `audio=words` 退档实证（C3 追加）**、无 ffmpeg 降级不崩；**像素随能量变化（C3 起 P 组真跑，原 SKIP 已转 PASS）**：内置渲染器 + `makeEnergyTrack` 64s 响/轻交替轨，同一音轨同一 8s 截图时刻两跑（对照跑自然播到响段、seek 跑钉在轻段 20s），`--lyric-shot` 出图、`m30/px.mjs` ffmpeg 解 rgba 数底部粒子柱窄带彩色像素（响段 ≥1.8 倍且差 ≥500）+ 整帧差异 ≥0.5%；drift 日志 `audio=bands`（ack 可选 audioMode）证明渲染器真在用音频。**C3 `run-c3.mjs`** 渲染器侧：静态定档（映射/门限照 v1 §5.6 与 M21、契约不升版本、教程字段齐全、25Hz 旧口径对齐、llm.mjs 零触碰）+ headless Edge 沙盒（CDP 实时驱动）七阶段喂字段验四档降级（bands→beat→words→static）、audioPending 清零不乱动、暂停冻结、恢复、老渲染器零报错、rAF 回调 p95<2ms 性能代理 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`）+ **Edge**（C3 沙盒，`PENGUIN_EDGE` 可覆盖）。C1：node 直跑部署副本 `core/index.mjs`，`--db/--cache/--lx-folder/--ini` 全指沙箱，音轨 `makeClickTrack` 现造 30s，不起 GUI，用户实例在跑也不冲突。C2：真 exe 十跑（主跑/改频/老渲染器/订阅/硬关/软关/软关歌词 K5/无 ffmpeg/像素响/像素轻），音轨现造 95s+64s，**用户 core.db/-shm/-wal 与 data\cache 整体字节盾挪开放回**（测试写沙箱新库），ini/lx/lyric/llm/ini.bak 全 shield；**不需要网络/音源脚本**（本地 WAV，避开 §4.5 第 8 条 5XX 崩溃路径）；用户实例在跑则退出（不杀用户进程）。C3：不起真 exe，沙盒页与渲染器副本进 out/sandbox-c3/，自起的 Edge 自己关 | **是** |
 | `m23` | M23 分析驱动自动风格（`run.mjs`：S 静态 8 + B 真边车 7 + R 真程序 37 + Z 现场 8）：三条合成轨落 lively/calm/steady 三档、日志写清判断依据、条目 `audioReactive` 落盘、面板详情/own bar 可见、桌面探针逐帧收强度；**优先级保护专门断言**（bound/title siSeen=0 + skipped 日志 + 有绑定条目不当候选）、`auto_style=0` 回旧行为、老渲染器 pin 住零报错、`--no-audio` 连分析都没有 | 部署就绪（**先 build.cmd**）+ **ffmpeg**（`PENGUIN_FFMPEG`）；真 exe 多跑（lively/calm/steady/bound-title/软关/老渲染器/--no-audio），音轨 `makeStyleTrack` 现造三条；用户 `lyric\` 整体挪 `out/backup/` 跑完原样放回，tier 候选/绑定/歌名条目都是现造 fixture；**不需要网络/音源脚本**（本地 WAV，避开 §4.5 第 8 条 5XX 崩溃路径）；用户实例在跑则退出（不杀用户进程）；约 5 分钟 | **是** |
@@ -345,6 +348,42 @@ Pass2 注入改动——`run.mjs`/`run-real.mjs` 与 C2 混在同文件，下表
   不会主动产出这两档——由 C3 沙盒喂合成时钟验证渲染器侧行为（真程序侧四档日志见
   run-c2 的 F/K/J/L/P 组与 C3 沙盒结果 JSON）。
 
+**M34 收尾轮（2026-11-23，本次 `M34:` 提交；m26 定论 + 剩余回归 + 文档补齐）：**
+
+**开跑前现场修复（如实记）**：上一轮后台回归链随 agent 触顶一起死（`tests/out/m34-regression/exits.txt`
+停在 `M22C1_EXIT=0`，m22-c2 只跑到 `run c2-noaudio (pid=7216)` 无汇总），盾挂了一半——用户已调
+`restoreShieldOrphans()` 归位 lib manifest 里的 6 项（keys/llm.json/ini/core.db×3）并核实。本轮开跑前
+又查出 **m22-c2 的本地 `shieldDir` 备份（不在 lib manifest 里）还压着用户资产**：`tests/m22/out/backup/`
+里的 `lx\`（星海音乐源.js+.cache）、`lyric\`（4 份 ai-lyric + library.json + .bak + removed/）、
+`data\cache\audio`（5 份），以及 `tests/m22/out/user-baks/` 里的 `penguin-wall.ini.bak-20261117-205133`
+（shieldDataBaks 挪走的用户回滚备份）。按 lib 纪律 rename 归位；原位冲突的 `lyric\library.json` 是
+c2 测试残留（内容指向 m22-probe.js），挪进 `shield-parked/leftovers/` 保留未删。归位后基线：
+keys **284B**（只 stat）、llm.json **506B**（active=magpie + legacy 双档案）、ini **431B**、
+core.db **9 张表**、歌单 `list__name_love` **26 首**（readOnly 实证）。
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| m26（**定论**） | 首跑 **56/58（2 FAIL）**：「库里挑到一张还不是当前的壁纸」「按钮点得下去」，驱动报 `no applicable card: every card is already current`。**实证为驱动脆弱，非产品回归**：库排序 `Library.cs` OriginRank（本地=0）+ 标题 CurrentCultureIgnoreCase 序，首卡=参数演示；盾内 ini 无 current，`Engine.Start` 回退 `Items[0]` → 当前壁纸也是参数演示。运行时探针原文：`probe: lib-order n=20 first=E:\penguin-wall2\wallpapers\参数演示\index.html current=E:\penguin-wall2\wallpapers\参数演示\index.html head3=参数演示 \| 极光雪原 \| 全景视差`。旧驱动拿一份 NodeList 连点，首卡点击触发 `renderAll()` 重建网格后后续节点全脱离文档、click 冒泡不到 document 委托——只有第一张（恰是当前）被点中。**修法（测试侧，判据不变）**：快照 id 序、每轮按 id（`CSS.escape`）重查活节点再点 + 先打印首卡/当前身份；另补 `shieldDb`+`shieldLlm`（本套起真边车，照 m22/m34 纪律用户库/密钥零触碰）。重跑 **ALL PASS 58/58，M26_EXIT=0**：`probe: picked=E:\penguin-wall2\wallpapers\极光雪原\index.html applyShown=true badgeShown=false` → `probe: badge shown=已应用到桌面 h=36 applyShown=false applyDisabled=true` | `tests/m26/out/run1360.log` / `run1080.log`，控制台 `tests/out/m34-close/m26.log` |
+| m22 C2（回归） | **ALL PASS 61/61，M22C2_EXIT=0**（F 主跑 30Hz / G 改频 / H 老渲染器 / I 订阅门 / J --no-audio / K 软关 / L 无 ffmpeg / P 像素 + Z 现场；上一轮死在 J 组，本轮完整跑完） | `tests/out/m34-close/m22-c2.log` |
+| m22 C3（回归） | **ALL PASS 40/40，M22C3_EXIT=0**（静态 14 + 沙盒 22 + 现场 4） | `tests/out/m34-close/m22-c3.log` |
+| m28（回归，**预防性**） | M34 动了 `src/Sources.cs`/`Surface.cs`（Motion 门），grep 确认 m28 无图片/渐变直接断言，预防性跑。首跑 **29/42（13 FAIL，M28_EXIT=1）**——13 条全派生自同一个**套件前置缺口**：盾内 ini 全新、无 `ffmpeg_path`，本机 PATH 也没有 ffmpeg，`MediaProbe` 找不到 ffprobe（10 条 probe 断言直接 `no ffprobe`，VP9/AV1「一次失败都没有」、损坏文件 probe 原话、面板 facts 3 条派生）；播放本身全过（含大视频）。产品行为正确（没 ffprobe 就如实说「没有探测」，两条解码路照常）。**修法（测试侧，判据不变）**：照 m22 writeIni 做法 `shield.ensure('ffmpeg_path', env.ffmpeg)`。重跑 **ALL PASS 42/42，M28R2_EXIT=0**（大视频 Gargantua 真跑：`video: probe … codec=h264 profile=Main 1920x1080 duration=107.96s audio=aac`） | 首跑 `tests/out/m34-close/m28.log`，重跑 `tests/out/m34-close/m28-r2.log` |
+| m34（本模块验收） | **ALL PASS 87/87，EXIT=0**（S19 + D 面板 24 + D 渲染器 16 + R19 + Z9；上一轮真跑，本轮重 build 后 `--dry` 复核静态组含 S12 部署哈希）。第一遍 76/86 的 10 条失败全是测试侧口径/时序（占位项计数、Escape 后焦点落 body、typeahead 缓冲窗 ~1s、沙盒无内核回推、ack 采样竞态、hex 变量解析、transition 简写、`__sent` 末条过滤），**未放宽任何产品判据**（H28/H29 登记） | `tests/m34/out/full-run-2.log` |
+| core 单测（回归） | **104/104**（106−2：filterModels 两条随 `ui/llm-models.js` 退役，见判据变更登记；上一轮真跑） | `tests/out/m34-regression/core.log` |
+| m33 改写版（回归） | **20/20**（静态 2 + GUI 13 + 现场 5，承接 Bug1 等价强度；上一轮真跑） | `tests/out/m34-regression/m33.log` |
+| m16b（回归） | **43/43**（setInput SELECT 适配真验；上一轮真跑） | `tests/out/m34-regression/m16b.log` |
+| m24（回归） | **64/64**（setInput SELECT 适配真验；上一轮真跑） | `tests/out/m34-regression/m24.log` |
+| m22 C1（回归） | **39/39**（上一轮真跑，日志尾实测 `ALL PASS (39/39)`） | `tests/out/m34-regression/m22-c1.log` |
+
+**未跑项（不写已验证）**：m19/m29/m31 本轮不跑（归 M29 收尾轮；七套驱动里的 m19/m29×3/m31 setInput
+SELECT 适配**未真验**，判据变更登记里已如实标注）；m10/m14/m18/m23/m25/m30 本轮未安排；真生成
+（烧 token，约定不跑）、CPU 增量 <5%（无可靠自动化口径，沿用 M22/M23 登记）。
+
+**现场（本轮全部套件跑完后复核）**：`llm-keys.dat` **284→284**（只 stat 不读内容）、用户 `llm.json`
+506B（active=magpie + legacy 双档案）/ini 431B 逐字节原样（sha256 前后一致）、用户 `core.db`+wal
+逐字节原样、**9 张表**、歌单 `list__name_love` **26 首**（readOnly）、用户 `lyric\` 4 份 ai-lyric +
+library.json + .bak 逐 sha256 原位、`lx\` 星海音乐源.js 原位、`ini.bak-20261117-205133` 原位、
+shield manifest 空、无残留 penguin-wall/node 进程。
+
 ## 已知套件缺陷登记（M22 C3 记入，本轮不修）
 
 **m25 套件 `clocks` 斜率把死时间算进均值（A7/C4 偶发假失败）**：m25 的桌面实收帧率判据
@@ -394,6 +433,26 @@ shieldLlm 还原」的套件（m23/m31 跑时程序没建库、还原是新建�
 **另如实记**：M24 轮过程中一次 EPERM 曾使密钥库暂为 268B 测试库，**已从 `.rescue` 逐字节还原
 284B 并补 Hidden 属性、rescue 已删**，最终 Z1 实证 284→284。
 **教训：Windows 上覆盖写隐藏文件先删再写/先删再拷，EPERM 重试救不了。**
+
+## M34 判据变更登记（2026-11-23，模型格原生化 + 动效无障碍）
+
+模型格从 `<input>+<datalist>` 换成原生 `<select>+appearance:base-select` 后，「按搜索词过滤」
+这件事不存在了——选项永远来自完整模型列表、与当前值无关，Bug1 从结构上不可能再发生。
+原判据分三类处理（**退役是失去对象，不是放宽**）：
+
+| 对象 | 处理 | 理由 |
+| --- | --- | --- |
+| m33 纯函数直调 7 条（filterModels 规则） | **退役** | `ui/llm-models.js` 整个退役（文件已删、零引用），函数不存在了，Bug1 判据对象消失 |
+| m33「部分词收窄到 2 条」「大写完整 id 也算选中」 | **退役** | 模型格不再是文本输入，没有搜索词语义；找模型靠浏览器原生 typeahead，真键盘跳转改在 m34 沙盒用 CDP 可信事件验（D-P6：单字符 c/e + 多字符缓冲 alpha/t） |
+| m33「选中后仍全部」「直接换」「共 N」 | **改写（等价强度）** | datalist→真 select：模型 option 数恒 == 6（选中前后不变；空值时另带 1 条 disabled 占位「（选择模型）」，总 option 数 7，选中后占位消失回 6——占位不是模型）、换值即提交（change→cmd llmModel，不用先清空）、小字原样「共 N 个模型」 |
+| m33 新增 | **新增（原生化新契约）** | label[for]/name 关联、button>selectedcontent 触发器、可聚焦（GUI 验前半段，真按键在 m34 沙盒） |
+| `core/test/llm.test.mjs` 2 条 filterModels 单测（106→104） | **退役 + 登记** | 选项与当前值无关，原 bug 结构性不可能；新判据在 DOM 层（m33 GUI + m34 沙盒）。退役两条：「选中完整 id 返回全列表」「部分词收窄」，`node --test` 真跑 104/104 |
+| 七套驱动 `setInput`（m16b/m24/m19/m29×3/m31） | **适配（判据不变）** | 驱动说新元素的语言：SELECT 分支设值 + input/change 走用户挑选的同一条提交路；m16b 选择器改 `#llmModelSelect option`。**m19/m29/m31 本轮未跑，适配未真验（如实标注，归收尾轮）**；m16b/m24 本轮真跑全绿 |
+| m28 盾内 ini 补 `ffmpeg_path`（收尾轮） | **前置补全（判据不变）** | 盾内 ini 全新、本机 PATH 无 ffmpeg，`MediaProbe` 找 ffprobe 只看 ini `ffmpeg_path` 旁边与 PATH → probe 全组 `no ffprobe`（首跑 29/42，13 FAIL 全由此派生，播放本身全过）。照 m22 writeIni 做法 `shield.ensure('ffmpeg_path', env.ffmpeg)`，重跑 42/42。产品行为正确，非回归 |
+| m26 驱动「库里挑一张不是当前的卡」（收尾轮） | **适配（判据不变）+ 补盾** | 旧驱动拿一份 NodeList 连点：首卡点击触发 `renderAll()` 重建网格后，后续节点全脱离文档、click 冒泡不到 document 委托——只有第一张真被点中；首卡恰是当前壁纸（库排序 OriginRank 本地=0 + 标题序，首卡=参数演示=当前）就误报 `no applicable card: every card is already current`（56/58 的两条 FAIL）。**修法**：快照 id 序、每轮按 id（`CSS.escape`）重查活节点再点，并先打印 `lib-order first=… current=…` 实证；另照 m22/m34 纪律补 `shieldDb`+`shieldLlm`（本套起真边车，用户库/密钥档案零触碰）。**产品行为正确，非 M34 回归**；重跑 **58/58**（`tests/m26/out/run1360.log`/`run1080.log`） |
+
+m33 改写版 20 条（静态 2 + GUI 13 + 现场 5）与 m34 沙盒 D-P1..P7 共同承接 Bug1 的等价强度；
+typeahead/键盘选择/picker 开合的真可信事件证据在 m34（`Input.dispatchKeyEvent`，不是合成事件）。
 
 ## 浏览器支持策略与 UI 取证口径（M34/M35 起，2026-11-22 拍板）
 

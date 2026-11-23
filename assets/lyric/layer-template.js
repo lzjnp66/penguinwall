@@ -14,6 +14,9 @@
  *    M22 起 penguin-clock 可选带音频字段：bands[8]/energy/beat/audioIndex（分析就绪）
  *    或 audioPending:true（分析中/软关）；--no-audio 与老内核什么都不带。
  *    M23 起再可选带 styleIntensity（自动风格强度 0.5..1.4，缺省=1，老内核没有就忽略）。
+ *    M34 起再可选带 motion（1=动效开，0=用户按了「暂停动画」，缺省=1）。动效无障碍
+ *    两条轴任何一条说停就停：系统 prefers-reduced-motion（matchMedia）与 motion 字段；
+ *    停的只是装饰动效（粒子柱/呼吸/beat/换行上浮），文字照常画且停在终态（全不透明）。
  * 2. 每秒回一条 'penguin-ack'，至少带 positionMs / seen / version —— 内核靠它量
  *    「页面时间 vs 播放器时间」的漂移，日志里的 `music: page drift=` 就是它。
  * 3. 暴露 window.penguinLyric.setDoc / setClock / position / hasDoc。
@@ -58,7 +61,23 @@
     clock.playing = !!message.playing;
     clock.duration = Number(message.durationMs) || 0;
     clock.seen = true;
+    // M34（可选字段，老内核没有）：用户「暂停动画」按钮的状态（ini ui_motion）。
+    if (typeof message.motion === 'number' || typeof message.motion === 'boolean')
+      motionIni = message.motion !== 0 && message.motion !== false;
     updateAudio(message);
+  }
+
+  // ---- 动效无障碍（M34） --------------------------------------------------------
+  // canvas 动画由 JS 驱动，CSS 媒体查询管不到：这里自己读两条轴——系统
+  // prefers-reduced-motion（matchMedia 每帧实时读）与用户暂停（motion 字段）。
+  // 任何一条说停，装饰动效（粒子柱/呼吸/beat/换行上浮淡入）就停；歌词文字与已唱
+  // 高亮是必要内容照常画，元素停在终态（全不透明，不留 opacity:0）。缺省动效开。
+  var motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  var motionIni = true;
+  var lastRenderPulse = 0;
+
+  function motionOn() {
+    return motionIni && !(motionQuery && motionQuery.matches);
   }
 
   var doc = null;
@@ -264,6 +283,7 @@
   // bands → 8 个粒子柱：高度 = 频段值 × 上限，色相按段序从青到紫。
   // 这一版左对齐（与歌词同侧），画在屏幕底部一条窄带里，不碰文字区。
   function drawAudioBars(w, h) {
+    if (!motionOn()) return;   // M34：粒子柱是持续动画，动效暂停/系统减弱时不画
     if (audio.mode !== 'bands') return;
     var bw = Math.round(w * 0.045), gap = Math.round(w * 0.012);
     var x0 = Math.round(w * 0.08);
@@ -306,14 +326,19 @@
     var line = doc.lines[idx];
     // 脉冲来源按降级链选：真频段（bands/beat 档）用音频能量与节拍包络，
     // words 档（audioPending / 无音频字段）退回 M21 词时间。同一个 0..1 量纲，门限共用。
-    var pulse = ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t)) * audio.intensity;   // M23 强度
+    // M34：动效暂停/系统减弱时脉冲归零——呼吸缩放、渐变增亮、beat 击打全停。
+    var pulse = motionOn()
+      ? ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t)) * audio.intensity   // M23 强度
+      : 0;
+    lastRenderPulse = pulse;   // M34：门控后真正画出去的脉冲（audio() 快照可验动效是否真停）
     var size = Math.max(18, Math.round(h * 0.052));
     var left = Math.round(w * 0.08);
     var y = Math.round(h * 0.74);
     var maxWidth = w * 0.84;
 
-    // 换行时轻微上浮淡入
-    var age = Math.min(1, (now() - shownAt) / 180);
+    // 换行时轻微上浮淡入。M34：动效暂停/系统减弱时直接停在终态（age=1：全不透明、
+    // 不上浮）——绝不把文字留在 opacity:0.15 的半截状态。
+    var age = motionOn() ? Math.min(1, (now() - shownAt) / 180) : 1;
     var rise = (1 - age) * size * 0.5;
     ctx.globalAlpha = 0.15 + 0.85 * age;
     y += rise;
@@ -423,6 +448,8 @@
         positionMs: p,
         // M22：当前降级档位（bands/beat/words/static），可选字段，老内核不认识就忽略。
         audioMode: audio.mode,
+        // M34：当前动效状态（两条轴合成后），可选字段，老内核不认识就忽略。
+        motion: motionOn() ? 1 : 0,
         index: currentIndex(p / 1000),
         offsetMs: doc ? doc.offsetMs : null,
         lines: doc ? doc.lines.length : 0,
@@ -454,7 +481,9 @@
         mode: audio.mode, pending: audio.pending, audioIndex: audio.index,
         energy: Math.round(audio.energy * 255), bands: bands,
         pulse: +((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : 0).toFixed(4),
-        intensity: audio.intensity   // M23：当前自动风格强度（快照只加不改）
+        intensity: audio.intensity,   // M23：当前自动风格强度（快照只加不改）
+        motion: motionOn() ? 1 : 0,   // M34：动效两条轴合成后的状态（快照只加不改）
+        renderPulse: +lastRenderPulse.toFixed(4)   // M34：门控后真正画出去的脉冲（0=动效真停了）
       };
     },
     hasDoc: function () { return !!doc; }

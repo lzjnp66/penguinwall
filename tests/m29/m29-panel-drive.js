@@ -7,6 +7,22 @@
   function setInput(field, value) {
     var el = q('[data-llm="' + field + '"]');
     if (!el) return false;
+    // M34：模型格已是原生 <select>——值不在选项里就先补一条（等价内核合并手打名字），
+    // 再选中 + change，走用户挑选的同一条提交路。其余格仍是 <input>，走原路。
+    if (el.tagName === 'SELECT') {
+      var found = false;
+      for (var i = 0; i < el.options.length; i++) if (el.options[i].value === value) { found = true; break; }
+      if (!found) {
+        var opt = document.createElement('option');
+        opt.value = value;
+        opt.textContent = value;
+        el.appendChild(opt);
+      }
+      el.value = value;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
     var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     setter.call(el, value);
     el.dispatchEvent(new Event('input', { bubbles: true }));

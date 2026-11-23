@@ -49,8 +49,8 @@
 
 内核不关心你怎么画，只认这四条（缺一条就白屏或者日志会喊）：
 
-1. **监听两条消息**：`penguin-clock`（播放位置，频率 = ini `clock_hz`，默认 30 Hz，消息带 `clockHz`；M22 起可选带音频字段，见 5.7）和 `penguin-lyric`（整份文档，换歌/重挂载时重发）。来自 `window.chrome.webview` 的 `message` 事件。
-2. **每秒回一条 `penguin-ack`**，至少带 `version` / `positionMs` / `seen`。内核拿它量「页面时间 vs 播放器时间」的漂移，也是判断「渲染器真的跑起来了」的唯一证据。
+1. **监听两条消息**：`penguin-clock`（播放位置，频率 = ini `clock_hz`，默认 30 Hz，消息带 `clockHz`；M22 起可选带音频字段，见 5.7；M34 起可选带 `motion`，见 5.8）和 `penguin-lyric`（整份文档，换歌/重挂载时重发）。来自 `window.chrome.webview` 的 `message` 事件。
+2. **每秒回一条 `penguin-ack`**，至少带 `version` / `positionMs` / `seen`。内核拿它量「页面时间 vs 播放器时间」的漂移，也是判断「渲染器真的跑起来了」的唯一证据。可选字段 `audioMode`（5.7）与 `motion`（5.8）随 ack 上报，内核只在带了的时候追加进 drift 日志——只加不改，老渲染器不带也完全正常。
 3. **暴露 `window.penguinLyric`**：`{ version, setDoc, setClock, position, hasDoc }`。
 4. **`VERSION` 保持 `'penguin.lyric/1'`**。以后契约升级会换号，日志里 `lyric: page renderer <版本>` 会先把不匹配喊出来（现在只会记录，不阻断）。
 
@@ -164,7 +164,7 @@ curl "http://127.0.0.1:<port>/v1/lyric?token=<token>&source=wy&id=347230"
 
 ## 4. 时钟：怎么用才不漂
 
-- 内核按 ini **`clock_hz`**（默认 **30 Hz**，白名单 25/30/50/60，非法值 warn 回落 30）推一次 `{positionMs, playing, durationMs, clockHz}`（30 Hz 即约 33 ms 一条，暂停/拖动时也推）。**频率别写死**——读消息里的 `clockHz`，页面永远不猜。
+- 内核按 ini **`clock_hz`**（默认 **30 Hz**，白名单 25/30/50/60，非法值 warn 回落 30）推一次 `{positionMs, playing, durationMs, clockHz}`（30 Hz 即约 33 ms 一条，暂停/拖动时也推；M34 起还可选带 `motion`，见 5.8）。**频率别写死**——读消息里的 `clockHz`，页面永远不猜。
 - 你**不要**自己用 `setInterval` 累加时间——一暂停、一拖进度就全歪。正确做法：收到就记下 `pos` 和当时的 `performance.now()`，之后用 `pos + (now - at)` 插值（见骨架的 `position()`）。
 - 页面卡住（比如满屏粒子掉帧）时插值会继续走，恢复后下一拍就被纠正——这就是这套设计的价值。
 - 回执里的 `positionMs` 要和 `position()` 同源，内核才量得准。
@@ -279,6 +279,7 @@ var at    = window.penguinLyric.beat(12.75);  // 第 12.75 秒的 0..1
 | `audioPending` | `true`（只在没结果时出现） | 分析中 / `audio_reactive=0` / 分析失败：**没有任何音频值**，页面退回词时间节拍层。带它时 `bands/energy/beat/audioIndex` 都不存在 |
 | `clockHz` | `25/30/50/60` | 时钟消息频率（M25 起任何阶段都在）。**别用它当分析帧率**——改频过渡期缓存行可能还是旧 fps，对表一律用 `audioIndex` 与 `positionMs` 的关系 |
 | `styleIntensity` | `number` **0.5–1.4**（M23 起，可选） | 分析驱动自动风格给这首歌定的强度乘数：内核按 BPM/能量/亮度挑了默认档后，把它搭在音频字段一起下发（只在分析就绪且有决定时出现）。内置渲染器把它乘在脉冲与粒子柱高度上；你的渲染器不认识就忽略（=1，原样）。`auto_style=0` / 分析没就绪 / 老内核都没有这个字段 |
+| `motion` | `0` 或 `1`（M34 起，可选） | 用户「暂停动画」开关（ini `ui_motion`，默认 1）：标题栏按钮一点，内核不重建表面、不打断音乐，下一拍时钟就带上新的值。这是动效无障碍两条轴之一（另一条是系统 `prefers-reduced-motion`，页面自己读），语义与接法见 5.8。老内核没有这个字段（=1，原样） |
 
 **订阅方式**：歌词渲染器**默认已订阅**（内核把「歌词开」就算订阅），什么都不用做就能收到音频字段。普通网页壁纸要自己调 `window.penguin.enableAudio()`（桥会暴露 `window.penguin.audio` 最近一帧与 `penguin:audio` 事件，细节见 `docs/wallpaper-guide.md` 的音频反应一节）。`--no-audio` 是硬关：不请求分析、不下发任何音频字段、连节拍层也不开，时钟门退回 M22 之前「仅歌词」；ini `audio_reactive=0` 是软关：时钟照发、帧帧 `audioPending:true`，页面走词时间节拍层。两种关法行为不同，别混。
 
@@ -302,7 +303,7 @@ var at    = window.penguinLyric.beat(12.75);  // 第 12.75 秒的 0..1
 
 内核侧每一步都有日志：`audio: request … (fps 30)` → `audio: pending … (analyzing), beat layer only` → `audio: ready … frames @30fps`；软关 `audio: off (audio_reactive=0), beat layer only`；硬关 `audio: off (--no-audio), analysis and beat layer disabled`；无 ffmpeg `audio: no ffmpeg, beat layer only`。渲染器侧当前档位随 `penguin-ack` 的可选字段 `audioMode`（`bands/beat/words/static`）上报，内核记进 drift 日志（`music: page drift=… audio=bands`）——排查「画面为什么没跟着音乐」先看这两个。
 
-**只读快照**：内置渲染器与模板都暴露 `window.penguinLyric.audio()` → `{mode, pending, audioIndex, energy, bands, pulse}`（energy/bands 是平滑后的 0–255，pulse 是当前合成脉冲 0..1）。自测和验收靠它，自己的渲染器也可以照这个套路开一个。
+**只读快照**：内置渲染器与模板都暴露 `window.penguinLyric.audio()` → `{mode, pending, audioIndex, energy, bands, pulse, intensity, motion, renderPulse}`（energy/bands 是平滑后的 0–255，pulse 是当前合成脉冲 0..1；`intensity` 是 M23 的风格强度乘数；`motion` 是 M34 两条动效轴合成后的 0/1；`renderPulse` 是 M34 **门控后真正画出去的脉冲**——动效停着时它必须是 0，`pulse` 则照常报合成值，两个数分开才能验「动效真的停了」而不是「音乐分析停了」）。自测和验收靠它，自己的渲染器也可以照这个套路开一个。快照只加字段不改旧字段。
 
 **性能预算**（v1 §5.8/§6.1，写渲染器时照着守）：
 
@@ -311,6 +312,25 @@ var at    = window.penguinLyric.beat(12.75);  // 第 12.75 秒的 0..1
 - 局部清屏、文字宽度按行缓存、`shadowBlur`/`filter` 只在关键字上开、粒子柱这类满屏元素用裸 `fillRect`。
 - 验收口径：30 Hz 消息 + 页面重绘的 **CPU 增量 < 5%**、播放不卡（真机实测项）；自动化代理判据是渲染器 rAF 回调（含 draw）**p95 < 2 ms**（`tests/m22/run-c3.mjs` 沙盒实测）。
 - 只在播放时发音频字段；暂停时内核继续发同一帧（`playing:false`），冻结与否由页面决定——内置实现选择冻结。
+
+### 5.8 动效暂停与系统减弱动态（M34）：两条轴，任何一条说停就停
+
+canvas 里的动画是 JS 驱动的，CSS 媒体查询管不到——渲染器要**自己**读两条轴：
+
+1. **系统「减弱动态效果」**：`window.matchMedia('(prefers-reduced-motion: reduce)')`，**每帧实时读**（系统设置一变立刻生效，别只在加载时缓存一次）。
+2. **用户「暂停动画」按钮**：标题栏那颗可见按钮（所有视图都在，文案在「暂停动画/播放动画」之间切换），状态落 ini **`ui_motion`**（默认 1，与 `audio_reactive` 是两个开关：后者关的是整条音频反应链，前者只关装饰动效）。内核把它搭在 `penguin-clock` 的可选字段 **`motion`**（0/1）下发——点按钮不重建表面、不重载页面、音乐不断，下一拍时钟就带上。老内核没有这个字段，按 1（开）处理。
+
+内置渲染器与模板的合成逻辑就一行：`motionOn() = motionIni && !matchMedia('(prefers-reduced-motion: reduce)').matches`。
+
+**停什么、留什么**（WCAG 2.2.2 + motion 指南的口径）：
+
+- **停**：装饰性持续动画——粒子柱、呼吸缩放、beat 击打、光晕脉冲。内置实现把合成脉冲直接归零（`pulse = 0`），粒子柱整条不画。
+- **留**：歌词文字、已唱高亮、翻译——这些是**必要内容**，照常画，而且停在**终态**（已唱部分全不透明，不留半截淡入）。换行也一样：动效停着时新行直接以终态出现。
+- **验**：`audio()` 快照的 `motion`（两条轴合成后的 0/1）与 `renderPulse`（门控后真正画出去的脉冲，停着时必须 0）；ack 的可选字段 `motion` 随每秒回执上报，内核记进 drift 日志（`music: page drift=… motion=0`）——排查「为什么画面不动了」先看这条，再分清是用户按了暂停还是系统开了减弱。
+
+契约不升版本：`motion`/`renderPulse` 都是可选加字段，老渲染器不认识 `motion` 就忽略（画面照常动，不算坏），不带 ack `motion` 内核也不追加日志。你自己写渲染器时照抄上面那一行合成逻辑即可。
+
+顺带一句（壁纸侧的同一开关）：WPF 图片壁纸的慢推与渐变壁纸的呼吸也归这颗按钮管（`ui_motion` && 系统 `ClientAreaAnimation`——后者就是 Chromium 映射 `prefers-reduced-motion` 的同一个 OS 设置）；**视频与网页内容本身不门**——那是内容，不是装饰。
 
 ---
 

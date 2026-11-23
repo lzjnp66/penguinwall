@@ -59,6 +59,10 @@ namespace PenguinWall
 
             PauseOnFullscreen = config.GetBool("pause_fullscreen", true);
             PauseOnMaximized = config.GetBool("pause_maximized", false);
+            // M34: the user's "pause animations" switch (ini ui_motion, default on). Separate
+            // from audio_reactive - that one kills the whole audio reaction, this one only
+            // stops decorative motion (lyric layer pulse/bars, image push, gradient breathe).
+            UiMotion = config.GetBool("ui_motion", true);
             // Lyrics on the desktop are on by default: play a song and they show up. The panel's
             // switch writes ini `lyrics`; --lyrics (or --no-lyrics) only overrides for this run.
             LyricsEnabled = options.NoLyrics ? false
@@ -120,6 +124,9 @@ namespace PenguinWall
 
         public Settings Config { get; private set; }
         public Options Options { get; private set; }
+        /// <summary>M34: ini ui_motion (default true). The user's "pause animations" switch;
+        /// the panel button writes it, the renderers get it as the clock's motion field.</summary>
+        public bool UiMotion { get; private set; }
         public MusicEngine Music { get; private set; }
         /// <summary>M22: the audio analysis cache the clock fields come from (src/Audio.cs).</summary>
         public Audio Audio { get; private set; }
@@ -235,6 +242,7 @@ namespace PenguinWall
                 _overlay = new LyricOverlay();
                 _overlay.SetClockHz(ClockHz);
                 _overlay.SetAudio(Audio);
+                _overlay.SetMotion(UiMotion);   // M34: the pause switch reaches the overlay too
                 if (_lyricDoc != null) _overlay.SetDoc(_lyricDoc);
                 RefreshOverlay();
                 SyncLyricDocToSurfaces();
@@ -499,6 +507,7 @@ namespace PenguinWall
                 if (source != null) source.Failed = OnSourceFailed;
                 if (source != null) source.ClockHz = ClockHz;   // M25: penguin-clock carries it
                 if (source != null) source.Audio = Audio;       // M22: the same cached frames for every screen
+                if (source != null) source.Motion = UiMotion;   // M34: penguin-clock carries it too
                 surface.Load(source);
             }
             // A page that was just created has no document yet: hand it what we already have
@@ -528,6 +537,7 @@ namespace PenguinWall
                 _overlay = new LyricOverlay();
                 _overlay.SetClockHz(ClockHz);
                 _overlay.SetAudio(Audio);
+                _overlay.SetMotion(UiMotion);   // M34: the pause switch reaches the overlay too
                 // A song may already be playing: seed the document so NavigationCompleted
                 // has something to hand the fresh page (the next ApplyLyricDoc would only
                 // come with the next song).
@@ -1009,6 +1019,24 @@ namespace PenguinWall
             Audio.SetClockHz(hz);   // M22: re-request at the new fps; old frames serve at their own fps meanwhile
             Log.Write("music: clock_hz=" + hz);
             Changed();
+        }
+
+        /// <summary>
+        /// M34: the panel's "pause animations" button (WCAG 2.2.2 - a visible control, not just
+        /// an ini key). Writes ini ui_motion and fans out to every source and the overlay; the
+        /// renderers see it as the next penguin-clock's motion field (no rebuild, no reload,
+        /// music never interrupts). The system's own reduced-motion preference is read page-side
+        /// (matchMedia) and, for the WPF sources, via SystemParameters.ClientAreaAnimation.
+        /// </summary>
+        public void SetUiMotion(bool on)
+        {
+            if (UiMotion == on) return;
+            UiMotion = on;
+            Config.Set("ui_motion", on);
+            Config.Save();
+            foreach (Surface surface in _surfaces) surface.SetMotion(on);
+            if (_overlay != null) _overlay.SetMotion(on);
+            Log.Write("ui: motion " + (on ? "on" : "off") + " (ui_motion=" + (on ? "1" : "0") + ")");
         }
 
         public void SetPauseRules(bool fullscreen, bool maximized)

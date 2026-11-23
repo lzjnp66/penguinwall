@@ -737,6 +737,16 @@ namespace PenguinWall
                     NotifyLyricTopmost();
                     break;
 
+                // M34: the visible "pause animations" button (WCAG 2.2.2). Writes ini ui_motion,
+                // separate from audio_reactive (that one kills the whole audio reaction).
+                case "uiMotion":
+                    bool motion = Bool(message, "value");
+                    _engine.SetUiMotion(motion);
+                    Toast(motion
+                        ? "动画已恢复（系统「减弱动态效果」开着时仍保持静止）"
+                        : "动画已暂停（桌面歌词动效与面板动画；音乐播放不受影响）", "info");
+                    break;
+
                 case "lyricRenderer":
                     // "builtin" 之外的都要求先选文件，走 lyricPick。
                     if ((Str(message, "value") ?? "") == "builtin")
@@ -3384,6 +3394,7 @@ namespace PenguinWall
                 : (!_options.NoMediaKeys && _engine.Config.GetBool("media_keys", true));
             settings["lyrics"] = _engine.LyricsEnabled;
             settings["lyricTopmost"] = _engine.LyricTopmost;
+            settings["uiMotion"] = _engine.UiMotion;   // M34: the pause button's state (ini ui_motion)
             settings["lyric"] = LyricPayload();
 
             Dictionary<string, object> state = new Dictionary<string, object>();

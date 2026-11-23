@@ -5,8 +5,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import vm from 'node:vm';
-import { readFileSync } from 'node:fs';
 import { endpointOf, modelsUrlOf, stripFences, checkScript, lyricText, buildMessages, createLlm,
   describeUpstream, nextModel, moodUsable, moodPromptBlock } from '../llm.mjs';
 
@@ -472,60 +470,13 @@ test('generate: when the retry fails as well, both model names land in the error
   }
 });
 
-test('filterModels (ui/llm-models.js): every word must match, vendor prefix counts, LIMIT is 200', () => {
-  // 面板里那份纯函数，用 vm 直接跑同一份文件——不做第二份实现。
-  const code = readFileSync(new URL('../../ui/llm-models.js', import.meta.url), 'utf8');
-  const sandbox = {};
-  vm.runInNewContext(code, sandbox);
-  const api = sandbox.PenguinLlm;
-  assert.ok(api && typeof api.filterModels === 'function', 'ui/llm-models.js exports PenguinLlm.filterModels');
-  assert.equal(api.LIMIT, 200);
-
-  const models = ['openai/gpt-4o', 'openai/gpt-4o-mini', 'anthropic/claude-3-5-sonnet', 'google/gemini-2.5-pro'];
-  // 函数跑在另一个 realm 里，回来的数组是那边的 Array：摊成本地的再比。
-  const pick = (query) => Array.from(api.filterModels(models, query));
-  assert.deepEqual(pick(''), models);
-  assert.deepEqual(pick('   '), models);
-  assert.deepEqual(pick('CLAUDE'), ['anthropic/claude-3-5-sonnet']);
-  assert.deepEqual(pick('anthropic/'), ['anthropic/claude-3-5-sonnet']);
-  assert.deepEqual(pick('gemini 2.5'), ['google/gemini-2.5-pro']);
-  assert.deepEqual(pick('gpt openai'), ['openai/gpt-4o', 'openai/gpt-4o-mini']);
-  assert.deepEqual(pick('nope'), []);
-
-  const many = Array.from({ length: 300 }, (_, i) => 'v/m' + i);
-  assert.equal(api.filterModels(many, '').length, 300, 'the full list stays; the panel only draws LIMIT of them');
-});
-
-test('filterModels: a complete model id means "selected", not "search" - the full list stays (m33)', () => {
-  // m33 修的 bug：面板把「模型格的当前值」当搜索词传进来。选中某个模型后 query 就是
-  // 那个完整 id，旧规则只匹配它自己 → 下拉永远只剩 1 条，切不到别的模型。
-  // 新规则：去首尾空格后与某个 id 完全相等（不分大小写）= 已选中，返回完整列表。
-  const code = readFileSync(new URL('../../ui/llm-models.js', import.meta.url), 'utf8');
-  const sandbox = {};
-  vm.runInNewContext(code, sandbox);
-  const api = sandbox.PenguinLlm;
-  const models = ['openai/gpt-4o', 'openai/gpt-4o-mini', 'anthropic/claude-3-5-sonnet', 'google/gemini-2.5-pro'];
-  const pick = (query) => Array.from(api.filterModels(models, query));
-
-  // 完整 id → 全部（带 vendor/ 前缀的完整 id 也算选中）
-  assert.deepEqual(pick('openai/gpt-4o'), models);
-  assert.deepEqual(pick('openai/gpt-4o-mini'), models);   // 是另一个 id 的前缀，也按「选中」算
-  assert.deepEqual(pick('anthropic/claude-3-5-sonnet'), models);
-  assert.deepEqual(pick('google/gemini-2.5-pro'), models);
-  // 大小写不敏感 + 首尾空格
-  assert.deepEqual(pick('OPENAI/GPT-4O'), models);
-  assert.deepEqual(pick('  openai/gpt-4o  '), models);
-  // 部分词（正在打字）仍按原规则收窄
-  assert.deepEqual(pick('gpt-4o-m'), ['openai/gpt-4o-mini']);
-  assert.deepEqual(pick('claude'), ['anthropic/claude-3-5-sonnet']);
-  assert.deepEqual(pick('gemini 2.5'), ['google/gemini-2.5-pro']);
-  assert.deepEqual(pick('gpt openai'), ['openai/gpt-4o', 'openai/gpt-4o-mini']);
-  // 空 query 仍返回全部
-  assert.deepEqual(pick(''), models);
-  assert.deepEqual(pick('   '), models);
-  // 不在列表里的完整名字不算「选中」：仍按搜索词过滤（无命中就是空）
-  assert.deepEqual(pick('openai/gpt-4o-turbo'), []);
-});
+// ---------------------------------------------------------------- 退役登记（M34，2026-11-23）
+// 原有两条 filterModels 单测（M16.5 过滤规则 + m33「完整 id = 已选中」）随 ui/llm-models.js
+// 一并退役：模型格改成原生 <select> + appearance:base-select 后，「按搜索词过滤模型」这件事
+// 不存在了——选项永远来自完整模型列表、与当前值无关，m33 Bug1（选中后下拉只剩 1 条）从结构上
+// 不可能再发生，纯函数判据失去对象。等价强度的新判据改在 DOM 层验：tests/m33/run.mjs（改写后）
+// 与 tests/m34/run.mjs 断言「option 数 == 网关模型总数」「选中后再展开仍见全部」「直接换另一个
+// 模型成功」「原生 typeahead 可跳转」。不是放宽判据，是判据对象换了层（纯函数 → 真 DOM）。
 
 // ---------------------------------------------------------------- M29 C2 · Pass 2 带画像注入
 

@@ -86,6 +86,10 @@
         <button class="btn ghost icon" id="btnNext" title="下一张">
           <svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7z"/><path d="M18 5v14"/></svg>
         </button>
+        <!-- M34：可见的动画暂停控件（WCAG 2.2.2）。文案在 暂停动画/播放动画 之间变，
+             按 motion 指南不加 aria-pressed；状态落 ini ui_motion，与 audio_reactive 分开。 -->
+        <button class="btn ghost tiny" id="btnMotion" aria-label="暂停动画"
+          title="暂停装饰动效（桌面歌词动画与面板动画；音乐播放不受影响）">暂停动画</button>
       </div>
     </header>
 
@@ -122,7 +126,6 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="llm-models.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -91,6 +91,12 @@ namespace PenguinWall
             foreach (LyricOverlayWindow window in _windows) window.SetAudio(audio);
         }
 
+        /// <summary>M34: both lyric layers eat the same pause switch, so both carry the same motion.</summary>
+        public void SetMotion(bool on)
+        {
+            foreach (LyricOverlayWindow window in _windows) window.SetMotion(on);
+        }
+
         /// <summary>Hide()/Show(), never opacity: a hidden overlay must not keep painting.</summary>
         public void SetVisible(bool visible, string why)
         {
@@ -128,6 +134,7 @@ namespace PenguinWall
         private double _durationMs;
         private int _clockHz = 30;      // M25: nominal rate, handed over by the engine
         private Audio _audio;           // M22: the engine's analysis cache (null until SetAudio)
+        private bool _motion = true;    // M34: the user's pause switch (ini ui_motion)
 
         public LyricOverlayWindow(WF.Screen screen)
         {
@@ -287,6 +294,11 @@ namespace PenguinWall
             _clockHz = hz;
         }
 
+        public void SetMotion(bool on)
+        {
+            _motion = on;   // the next PostClock carries it; the renderer also reads matchMedia
+        }
+
         public void SetAudio(Audio audio)
         {
             _audio = audio;
@@ -324,6 +336,7 @@ namespace PenguinWall
             message["playing"] = _playing;
             message["durationMs"] = Math.Round(_durationMs, 1);
             message["clockHz"] = _clockHz;   // M25: same shape as WebWallpaper.PostClock
+            message["motion"] = _motion ? 1 : 0;   // M34: same shape as WebWallpaper.PostClock
             // M22: the overlay hosts a lyric renderer - subscribed by default, same fields
             // (and the same cached frames) as the desktop layer and the panel tick.
             if (_audio != null) _audio.AddFields(message, _positionMs);

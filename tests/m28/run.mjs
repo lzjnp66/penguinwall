@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { shieldIni } from '../lib/ini.mjs';
-import { exe, bigVideo, ffprobe, nodeExe, suiteDir, outDir, escapeRx } from '../lib/env.mjs';
+import { exe, bigVideo, ffmpeg, ffprobe, nodeExe, suiteDir, outDir, escapeRx } from '../lib/env.mjs';
 
 const root = suiteDir(import.meta.url);
 const out = outDir(import.meta.url);
@@ -77,6 +77,10 @@ const shield = shieldIni();
 try {
   shield.ensure('folders', fixtures);
   shield.ensure('fps', '30');
+  // M34 收尾前置补全（测试侧，判据不变）：盾内 ini 是全新的，MediaProbe 找 ffprobe 只看
+  // ini ffmpeg_path 旁边与 PATH——本机 PATH 没有 ffmpeg，不写这行 probe 全组「no ffprobe」。
+  // 照 m22 writeIni 的做法把 env.mjs 的 ffmpeg 显式写进盾内 ini（用户 ini 有盾，不碰）。
+  shield.ensure('ffmpeg_path', ffmpeg.replace(/\//g, '\\'));
 
   // ---------------------------------------------------------------- 编码矩阵
   // 1. H.264：系统解码器能播，走 WPF，日志有 probe 与 opened

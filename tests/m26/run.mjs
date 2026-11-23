@@ -10,10 +10,13 @@
 //
 // 隔离：ini 整体备份/还原（window_width/height 临时改）；lx 目录整体挪到 lx-backup/，
 // 跑完清掉测试造的文件再原样放回；用户 ini 里可能有真 llm_key，摘掉三行。
+// M34 收尾补盾（测试侧，判据不变）：本套会起真边车，边车读写 core.db——照 m22/m34 纪律
+// 加 shieldDb + shieldLlm（lib 挪盘版），用户库/密钥档案一个字节不碰；「应用到桌面」写的是
+// 盾内临时 ini 的 current 键，用户 ini 的 current 不受影响。
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { shieldIni } from '../lib/ini.mjs';
+import { shieldIni, shieldLlm, shieldDb } from '../lib/ini.mjs';
 import { exe, iniPath, lxRoot, suiteDir, outDir } from '../lib/env.mjs';
 import { findLxSource, LX_PREP } from '../lib/lx-source.mjs';
 
@@ -130,6 +133,8 @@ async function run(tag, args) {
 
 // ---------------------------------------------------------------- 隔离
 const ini = shieldIni();
+const llmShield = shieldLlm();
+const dbShield = shieldDb();
 
 /** 用户的 lx 目录整体挪开（同盘改名），跑完清空测试造的文件再原样放回。 */
 function shieldLx() {
@@ -187,14 +192,24 @@ try {
   ini.ensure('window_height', '860');
 
   const drive1 = writeDriver('drive-1360.js', [
-    // 库里挑一张「不是当前」的卡：点一下，侧栏有「应用到桌面」就说明它还不是当前
+    // 库里挑一张「不是当前」的卡：点一下，侧栏有「应用到桌面」就说明它还不是当前。
+    // M34 收尾驱动适配（判据不变）：点卡触发 renderAll() 重建整个卡片网格，旧 NodeList
+    // 里后续节点全部脱离文档，click 冒泡不到 document 委托——只有第一张真被点中；
+    // 首卡恰是当前壁纸时就误报「every card is already current」。改为快照 id 序、
+    // 每轮按 id 重查活节点再点，并先打印首卡身份与当前壁纸供实证。
     'steps.push(function () {',
     '  if (!libraryReady()) { nav("library"); return false; }',
-    '  var cards = qa("[data-card]");',
+    '  var ids = qa("[data-card]").map(function (c) { return c.getAttribute("data-card"); });',
+    '  var using = q("[data-card] .using");',
+    '  var currentId = using ? using.closest("[data-card]").getAttribute("data-card") : "(none)";',
+    '  post("lib-order n=" + ids.length + " first=" + ids[0] + " current=" + currentId',
+    '    + " head3=" + ids.slice(0, 3).join(" | "));',
     '  var picked = null;',
-    '  for (var i = 0; i < cards.length; i++) {',
-    '    cards[i].click();',
-    '    if (shown(q("#btnApply"))) { picked = cards[i].getAttribute("data-card"); break; }',
+    '  for (var i = 0; i < ids.length; i++) {',
+    '    var card = q(\'[data-card="\' + CSS.escape(ids[i]) + \'"]\');',
+    '    if (!card) continue;',
+    '    card.click();',
+    '    if (shown(q("#btnApply"))) { picked = ids[i]; break; }',
     '  }',
     '  if (!picked) { post("no applicable card: every card is already current"); return; }',
     '  post("picked=" + picked + " applyShown=" + shown(q("#btnApply")) + " badgeShown=" + shown(q("#pvState")));',
@@ -517,6 +532,8 @@ try {
 } finally {
   await wait(800);
   ini.restore();
+  llmShield.restore();
+  dbShield.restore();
   lx.restore();
   for (const name of listing(path.join(lxRoot, 'removed'))) {
     if (removedBefore.indexOf(name) >= 0) continue;

@@ -5,6 +5,10 @@
  *       M22 起可选带音频字段：bands[8]/energy/beat/audioIndex（分析就绪）或 audioPending:true
  *       （分析中/软关）；--no-audio 与老内核什么都不带。映射与降级见下方 audio 段。
  *       M23 起再可选带 styleIntensity（自动风格强度 0.5..1.4，乘在脉冲/粒子柱上；缺省=1）。
+ *       M34 起再可选带 motion（1=动效开，0=用户按了「暂停动画」；缺省=1，老内核没有）。
+ *       动效无障碍两条轴任何一条说停就停：系统 prefers-reduced-motion（matchMedia 实时读）
+ *       与 motion 字段。停的只是装饰动效（粒子柱/呼吸缩放/beat 击打/光晕脉冲），歌词文字
+ *       与已唱高亮照常画（必要内容），元素停在终态（全不透明），见下方 motion 段。
  *   收 {"type":"penguin-lyric","doc":{schema,offsetMs,lines:[{text,start,end,words:[{text,start,end}]}]}}
  * 每秒回一条 {"type":"penguin-ack","positionMs":..} 让内核量漂移。
  *
@@ -41,7 +45,24 @@
     clock.pos = pos;
     clock.at = now();
     clock.seen = true;
+    // M34（可选字段，老内核没有）：用户「暂停动画」按钮的状态（ini ui_motion）。
+    if (typeof message.motion === 'number' || typeof message.motion === 'boolean')
+      motionIni = message.motion !== 0 && message.motion !== false;
     updateAudio(message);
+  }
+
+  // ---------------------------------------------------------------- motion (M34)
+  // 动效无障碍（WCAG 2.2.2 + motion 指南）：canvas 动画由 JS 驱动，CSS 媒体查询管不到，
+  // 这里自己读两条轴——① 系统 prefers-reduced-motion（matchMedia，每帧实时读，系统设置
+  // 变化立刻生效）；② 用户暂停（ini ui_motion，内核搭 penguin-clock 的 motion 字段下发）。
+  // 任何一条说停，装饰动效（粒子柱/呼吸缩放/beat 击打/光晕）就停；歌词文字与已唱高亮
+  // 是必要内容照常画，且停在终态（全不透明，不留 opacity:0）。缺省动效开（老内核兼容）。
+  var motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  var motionIni = true;
+  var lastRenderPulse = 0;
+
+  function motionOn() {
+    return motionIni && !(motionQuery && motionQuery.matches);
   }
 
   // ---------------------------------------------------------------- doc
@@ -206,6 +227,7 @@
   // bands → 8 个粒子柱：高度 = 频段值 × 上限，色相按段序从青到紫。
   // 只画在屏幕底部一条窄带里（歌词行在 0.80h，翻译约 0.85h，互不打架）。
   function drawAudioBars(w, h) {
+    if (!motionOn()) return;   // M34：粒子柱是持续动画，动效暂停/系统减弱时不画
     if (audio.mode !== 'bands') return;
     var bw = Math.round(w * 0.045), gap = Math.round(w * 0.012);
     var x0 = Math.round((w - (8 * bw + 7 * gap)) / 2);
@@ -312,7 +334,11 @@
     // 脉冲来源按降级链选：真频段（bands/beat 档）用音频能量与节拍包络，
     // words 档（audioPending / 无音频字段）退回 M21 词时间——这一句每唱到一个字
     // 就亮一下，行首最亮，字与字之间自然衰减。两档同一个 0..1 量纲，门限共用。
-    var pulse = ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t)) * audio.intensity;   // M23 强度
+    // M34：动效暂停/系统减弱时脉冲归零——呼吸缩放、光晕、beat 击打全停，文字停在终态。
+    var pulse = motionOn()
+      ? ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t)) * audio.intensity   // M23 强度
+      : 0;
+    lastRenderPulse = pulse;   // M34：门控后真正画出去的脉冲（audio() 快照可验动效是否真停）
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.font = fitFont(line.text, w * 0.9, size);
@@ -411,6 +437,8 @@
         // M22：当前降级档位（bands/beat/words/static），可选字段——内核记进 drift 日志，
         // 老内核不认识就忽略。验收靠它证明「渲染器真的在用音频」而不是只看内核下发。
         audioMode: audio.mode,
+        // M34：当前动效状态（两条轴合成后），可选字段——内核记进 drift 日志（motion=0/1）。
+        motion: motionOn() ? 1 : 0,
         index: currentIndex(p / 1000),
         offsetMs: doc ? doc.offsetMs : null,
         lines: doc ? doc.lines.length : 0,
@@ -445,7 +473,9 @@
         mode: audio.mode, pending: audio.pending, audioIndex: audio.index,
         energy: Math.round(audio.energy * 255), bands: bands,
         pulse: +((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : 0).toFixed(4),
-        intensity: audio.intensity   // M23：当前自动风格强度（快照只加不改）
+        intensity: audio.intensity,   // M23：当前自动风格强度（快照只加不改）
+        motion: motionOn() ? 1 : 0,   // M34：动效两条轴合成后的状态（快照只加不改）
+        renderPulse: +lastRenderPulse.toFixed(4)   // M34：门控后真正画出去的脉冲（0=动效真停了）
       };
     }
   };

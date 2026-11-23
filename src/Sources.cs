@@ -70,6 +70,39 @@ namespace PenguinWall
         /// </summary>
         public Audio Audio;
 
+        /// <summary>
+        /// M34: the user's "pause animations" switch (ini ui_motion), assigned when the source
+        /// is built and on Engine.SetUiMotion. Web pages get it as the clock's motion field
+        /// (the renderer combines it with its own prefers-reduced-motion matchMedia); the WPF
+        /// sources gate their decorative storyboards on it plus the OS animation preference
+        /// (SystemParameters.ClientAreaAnimation - the same setting Chromium maps to
+        /// prefers-reduced-motion). Video/web content itself is never gated: that is content,
+        /// not decoration.
+        /// </summary>
+        private bool _motion = true;
+        public bool Motion
+        {
+            get { return _motion; }
+            set
+            {
+                if (_motion == value) return;
+                _motion = value;
+                OnMotion(value);
+            }
+        }
+
+        /// <summary>M34: decorative-motion gate changed at runtime; sources with a storyboard answer.</summary>
+        protected virtual void OnMotion(bool on)
+        {
+        }
+
+        /// <summary>M34: WPF decorative animation allowed = user switch AND the OS animation
+        /// preference (the page-side equivalent is matchMedia("(prefers-reduced-motion: reduce)")).</summary>
+        protected static bool WpfMotionAllowed(bool userSwitch)
+        {
+            return userSwitch && SystemParameters.ClientAreaAnimation;
+        }
+
         /// <summary>The lyric document to draw. Sources without a lyric layer ignore it.</summary>
         public virtual void SetLyric(Dictionary<string, object> doc)
         {
@@ -114,11 +147,15 @@ namespace PenguinWall
 
     // ------------------------------------------------------------------ image
 
-    /// <summary>Still image with a very slow push so the desktop never looks frozen.</summary>
+    /// <summary>Still image with a very slow push so the desktop never looks frozen.
+    /// M34: the push (scale + pan) is decorative continuous motion - the "pause animations"
+    /// switch and the OS reduced-motion preference both stop it at the base transform.</summary>
     internal sealed class ImageWallpaper : WallpaperSource
     {
         private readonly Storyboard _board = new Storyboard();
         private readonly Canvas _canvas;
+        private bool _running;      // M34: storyboard begun and not stopped
+        private bool _suspended;    // M34: engine asked us to pause (fullscreen etc.)
 
         public ImageWallpaper(string path, double width, double height)
         {
@@ -180,22 +217,43 @@ namespace PenguinWall
 
         public override void Start()
         {
-            _board.Begin(_canvas, true);
+            _suspended = false;
+            if (WpfMotionAllowed(Motion)) { _board.Begin(_canvas, true); _running = true; }
         }
 
         public override void Suspend()
         {
-            _board.Pause(_canvas);
+            _suspended = true;
+            if (_running) _board.Pause(_canvas);
         }
 
         public override void Resume()
         {
-            _board.Resume(_canvas);
+            _suspended = false;
+            if (!WpfMotionAllowed(Motion)) return;
+            if (_running) _board.Resume(_canvas);
+            else { _board.Begin(_canvas, true); _running = true; }
+        }
+
+        /// <summary>M34: stop = base transform (scale 1, pan 0), the full still image - a final
+        /// state, never a half-zoomed frame. Start again only when the engine is not suspended.</summary>
+        protected override void OnMotion(bool on)
+        {
+            if (on)
+            {
+                if (!_running && !_suspended && WpfMotionAllowed(true)) { _board.Begin(_canvas, true); _running = true; }
+            }
+            else if (_running)
+            {
+                _board.Stop(_canvas);
+                _running = false;
+            }
         }
 
         public override void Dispose()
         {
             _board.Stop(_canvas);
+            _running = false;
         }
     }
 
@@ -661,6 +719,9 @@ namespace PenguinWall
             message["playing"] = _playing;
             message["durationMs"] = Math.Round(_durationMs, 1);
             message["clockHz"] = ClockHz;   // M25: the page never guesses the rate (additive, old renderers ignore it)
+            // M34: the user's pause switch (additive, old renderers ignore it). The renderer
+            // combines it with its own prefers-reduced-motion matchMedia - either one stops motion.
+            message["motion"] = Motion ? 1 : 0;
             // M22: optional audio fields, only for subscribers (additive, old renderers ignore
             // them; the contract stays penguin.lyric/1). Same cached frames as the panel tick.
             if (_audioSubscribed && Audio != null) Audio.AddFields(message, _positionMs);
@@ -765,12 +826,18 @@ namespace PenguinWall
                 object rawAudioMode;
                 if (message.TryGetValue("audioMode", out rawAudioMode) && rawAudioMode != null)
                     audioMode = " audio=" + Convert.ToString(rawAudioMode, CultureInfo.InvariantCulture);
+                // M34: optional motion = the renderer's effective motion state (user switch AND
+                // prefers-reduced-motion combined). Appended only when sent; old renderers don't.
+                string motion = "";
+                object rawMotion;
+                if (message.TryGetValue("motion", out rawMotion) && rawMotion != null)
+                    motion = " motion=" + Convert.ToString(rawMotion, CultureInfo.InvariantCulture);
                 Log.Write(string.Format(CultureInfo.InvariantCulture,
                     "music: page drift={0:+0;-0;0}ms (page={1:0}ms clock={2:0}ms playing={3} max={4:+0;-0;0}ms"
-                    + " index={5} lines={6} first={7} last={8} offset={9}{10}{11})",
+                    + " index={5} lines={6} first={7} last={8} offset={9}{10}{11}{12})",
                     drift, pageMs, clockMs, _playing, _maxDrift,
                     Str(message, "index"), Str(message, "lines"), Str(message, "first"),
-                    Str(message, "last"), Str(message, "offsetMs"), clocks, audioMode));
+                    Str(message, "last"), Str(message, "offsetMs"), clocks, audioMode, motion));
             }
         }
 
@@ -1207,11 +1274,15 @@ namespace PenguinWall
 
     // ------------------------------------------------------------------ fallback
 
-    /// <summary>When a file cannot be decoded: a slow dark gradient instead of a black screen.</summary>
+    /// <summary>When a file cannot be decoded: a slow dark gradient instead of a black screen.
+    /// M34: the opacity breathe is a persistent animation - gated like the image push; stopped
+    /// it rests at full opacity (the base value), never dimmed.</summary>
     internal sealed class GradientWallpaper : WallpaperSource
     {
         private readonly Canvas _canvas;
         private readonly Storyboard _board = new Storyboard();
+        private bool _running;      // M34
+        private bool _suspended;    // M34
 
         public GradientWallpaper(double width, double height, int fps)
         {
@@ -1240,22 +1311,43 @@ namespace PenguinWall
 
         public override void Start()
         {
-            _board.Begin(_canvas, true);
+            _suspended = false;
+            if (WpfMotionAllowed(Motion)) { _board.Begin(_canvas, true); _running = true; }
         }
 
         public override void Suspend()
         {
-            _board.Pause(_canvas);
+            _suspended = true;
+            if (_running) _board.Pause(_canvas);
         }
 
         public override void Resume()
         {
-            _board.Resume(_canvas);
+            _suspended = false;
+            if (!WpfMotionAllowed(Motion)) return;
+            if (_running) _board.Resume(_canvas);
+            else { _board.Begin(_canvas, true); _running = true; }
+        }
+
+        /// <summary>M34: Stop removes the animation and the canvas rests at its base opacity
+        /// (1.0) - a final state, not the 0.55 trough of the breathe.</summary>
+        protected override void OnMotion(bool on)
+        {
+            if (on)
+            {
+                if (!_running && !_suspended && WpfMotionAllowed(true)) { _board.Begin(_canvas, true); _running = true; }
+            }
+            else if (_running)
+            {
+                _board.Stop(_canvas);
+                _running = false;
+            }
         }
 
         public override void Dispose()
         {
             _board.Stop(_canvas);
+            _running = false;
         }
     }
 }

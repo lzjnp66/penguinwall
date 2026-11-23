@@ -31,7 +31,7 @@
     current: null,
     paused: false,
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
-    settings: { fps: 30, clockHz: 30, musicTickMs: 250, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true, lyricTopmost: false,
+    settings: { fps: 30, clockHz: 30, musicTickMs: 250, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true, lyricTopmost: false, uiMotion: true,
                 lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false,
                          ai: { base: "", model: "", keySet: false, hint: "", busy: false, status: "" } } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
@@ -51,6 +51,43 @@
   var lyricMoodEdit = null;    // M29：正在手改画像的条目 id（null = 没在改）
   var lastStageId = null;
   var toastTimer = null;
+
+  // ------------------------------------------------------------------ motion (M34)
+  // 动效无障碍两条轴，任何一条说停就停（motion 指南 + WCAG 2.2.2）：
+  //   ① 系统 prefers-reduced-motion（matchMedia，实时读）；
+  //   ② 用户「暂停动画」按钮（ini ui_motion，内核随 state 推 uiMotion）。
+  // 停的是装饰动效（状态点脉冲、卡片悬浮位移、按钮按压缩放、toast 上浮、播放条 60fps
+  // 插值、桌面歌词层的粒子柱/呼吸/beat）；色彩/背景过渡保留，播放条位置退到 tick 级
+  // 更新（位置是必要信息，不是装饰），焦点与选中指示不受影响。
+  var motionMql = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+
+  function uiMotionOn() { return S.settings.uiMotion !== false; }   // 老内核没这字段 = 默认开
+  function motionAllowed() { return uiMotionOn() && !(motionMql && motionMql.matches); }
+
+  /** 把两条轴的合成结果落到 DOM：根类名给 CSS 用，按钮文案给用户看。
+      按钮文案在「暂停动画/播放动画」之间变——按 motion 指南，文案变的按钮不再加
+      aria-pressed（否则读屏会念出「已按下 的 播放按钮」这种怪话）。 */
+  function applyMotion() {
+    document.documentElement.classList.toggle("motion-off", !motionAllowed());
+    var btn = $("btnMotion");
+    if (btn) {
+      var on = uiMotionOn();
+      var label = on ? "暂停动画" : "播放动画";
+      btn.textContent = label;
+      btn.setAttribute("aria-label", label);
+      btn.title = on
+        ? "暂停装饰动效（桌面歌词动画与面板动画；音乐播放不受影响）"
+        : "恢复装饰动效（系统「减弱动态效果」开着时仍然保持静止）";
+    }
+    if (!motionAllowed() && rafId) {
+      // 暂停时停在终态：把当前位置画一次再收掉 rAF，不留半截动画。
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+      if (!musicDragging) paintPosition(interpPos());
+    } else if (motionAllowed()) {
+      ensureProgressLoop();
+    }
+  }
 
   // ------------------------------------------------------------------ helpers
 
@@ -453,9 +490,6 @@
 
   var LLM_FIELDS = ["provider", "base", "model", "key", "hint"];
   var LLM_COMMANDS = { base: "llmBase", model: "llmModel", key: "llmKey", hint: "llmHint" };
-  var LLM_MODELS_ID = "llmModelChoices";
-  // 一次最多画多少个模型名（聚合中转常常几百条）。除了枚举之外不做什么——真要找就打字。
-  var LLM_MODELS_SHOWN = (window.PenguinLlm && window.PenguinLlm.LIMIT) || 200;
 
   function llmAi() {
     var ai = (S.settings.lyric && S.settings.lyric.ai) || {};
@@ -492,50 +526,51 @@
     return null;
   }
 
-  /** 模型格里的字 -> 命中的模型名（规则在 llm-models.js，和单测共用一份）。 */
-  function llmModelsMatching(query) {
+  /** 模型格下面那行小字：一共多少个模型（M34 起原生 select 永远列全部，没有「匹配 N / M」）。 */
+  function llmModelNote() {
     var ai = llmAi();
     var all = (ai.provider && ai.provider.models) || [];
-    return window.PenguinLlm ? window.PenguinLlm.filterModels(all, query) : all.slice();
+    return all.length ? "共 " + all.length + " 个模型" : "";
   }
 
-  /** 模型格下面那行小字：一共多少、匹配多少、只列了前几个。 */
-  function llmModelNote(query) {
+  /** M34：运行时特性检测——WebView2 Chromium 157 支持 base-select；被降级时退系统下拉不报错。
+      在每次渲染时读（不是加载时缓存），运行时降级/测试注入 stub 都能立刻生效。 */
+  function baseSelectSupported() {
+    return !!(window.CSS && CSS.supports && CSS.supports("appearance", "base-select"));
+  }
+
+  /** 模型格（M34）：原生 <select> + appearance:base-select（branded-select-styling 指南）。
+      不手写 combobox/ARIA——role/键盘/焦点/top-layer/表单集成都是浏览器自带的。
+      选项永远来自完整模型列表、与当前值无关（m33 Bug1「选中后只剩 1 条」从结构上不可能再发生）；
+      当前值不在列表里时补一条（内核 ModelChoices 本就会合并手打名字，这里是防御）。
+      不做文本搜索：当前网关 6 个模型，原生 typeahead 够用（涨到几十个再另立模块）。 */
+  function llmModelSelectHtml() {
     var ai = llmAi();
     var all = (ai.provider && ai.provider.models) || [];
-    if (!all.length) return "";
-    var matched = llmModelsMatching(query);
-    // 命中数 == 总数（含「完整模型 id = 已选中」，规则在 llm-models.js）时用「共 N 个」
-    // 那套措辞——选中一个模型后不该显示「匹配 6 / 6」这种怪话（m33）。
-    if (!query || matched.length === all.length) {
-      return matched.length > LLM_MODELS_SHOWN
-        ? "共 " + all.length + " 个模型，先列前 " + LLM_MODELS_SHOWN + " 个——在模型格里继续输入可以缩小范围"
-        : "共 " + all.length + " 个模型";
+    var value = (llmDraft && llmDraft.model) || "";
+    var options = all.slice();
+    if (value && options.indexOf(value) < 0) options.unshift(value);
+    var html = '<label class="llm-field llm-model-field" for="llmModelSelect"><em>模型</em>' +
+      '<select id="llmModelSelect" name="llmModel" class="llm-select llm-model-select" data-llm="model">';
+    // 触发器只在支持 base-select 时内嵌；不支持的解析器会忽略 button/selectedcontent，
+    // 但干脆不放，退化成纯 <select> 系统下拉最干净（指南的优雅退化路）。
+    if (baseSelectSupported()) html += "<button><selectedcontent></selectedcontent></button>";
+    if (!options.length) {
+      html += '<option value="" selected>（先刷新模型列表）</option>';
+    } else {
+      if (!value) html += '<option value="" selected disabled>（选择模型）</option>';
+      for (var i = 0; i < options.length; i++) {
+        html += '<option value="' + esc(options[i]) + '"' +
+          (options[i] === value ? " selected" : "") + ">" + esc(options[i]) + "</option>";
+      }
     }
-    return "匹配 " + matched.length + " / " + all.length + " 个模型" +
-      (matched.length > LLM_MODELS_SHOWN ? "，先列前 " + LLM_MODELS_SHOWN + " 个" : "");
+    return html + "</select></label>";
   }
 
-  function llmModelOptionsHtml(query) {
-    return llmModelsMatching(query).slice(0, LLM_MODELS_SHOWN).map(function (model) {
-      return '<option value="' + esc(model) + '"></option>';
-    }).join("");
-  }
-
-  /** 模型格里打字：只重画下拉和那行计数（整页重渲染会把光标弄丢）。 */
-  function refreshModelChoices() {
-    var query = (llmDraft && llmDraft.model) || "";
-    var list = $("llmModelChoices");
-    if (list) list.innerHTML = llmModelOptionsHtml(query);
-    var note = $("llmModelNote");
-    if (note) note.textContent = llmModelNote(query);
-  }
-
-  function llmFieldHtml(field, label, placeholder, type, listId) {
+  function llmFieldHtml(field, label, placeholder, type) {
     var value = llmDraft[field] || "";
     return '<label class="llm-field"><em>' + label + "</em>" +
       '<input type="' + (type || "text") + '" data-llm="' + field + '"' +
-        (listId ? ' list="' + listId + '"' : "") +
         ' value="' + esc(value) + '" placeholder="' + esc(placeholder) + '"' +
         ' spellcheck="false" autocomplete="off"></label>';
   }
@@ -590,7 +625,7 @@
         '<button class="btn ghost tiny" data-cmd="llmTest">测试连接</button>' +
       "</div>" +
       '<div class="llm-fields">' +
-        llmFieldHtml("model", "模型", "deepseek-chat", "text", LLM_MODELS_ID) +
+        llmModelSelectHtml() +
         llmFieldHtml("base", "接口", baseHint) +
         '<div class="llm-key-row">' +
           llmFieldHtml("key", "密钥", keyHint, "password") +
@@ -598,8 +633,7 @@
         "</div>" +
         llmFieldHtml("hint", "额外要求", "例：满屏大字 + 霓虹扫光，安静的段落静止") +
       "</div>" +
-      '<span class="llm-model-note" id="llmModelNote">' + esc(llmModelNote(llmDraft.model || "")) + "</span>" +
-      '<datalist id="' + LLM_MODELS_ID + '">' + llmModelOptionsHtml(llmDraft.model || "") + "</datalist>" +
+      '<span class="llm-model-note" id="llmModelNote">' + esc(llmModelNote()) + "</span>" +
       ownAnimationHtml(ai.busy) +
       (ai.status ? '<span class="warn-line">' + esc(ai.status) + "</span>" : "") +
       (ai.note ? '<span class="llm-note">' + esc(ai.note) + "</span>" : "") +
@@ -613,12 +647,12 @@
       "</div></div>";
   }
 
-  /** 输入时只动草稿：状态推送会把整页重渲染，靠草稿把用户刚打的值还原回去。 */
+  /** 输入时只动草稿：状态推送会把整页重渲染，靠草稿把用户刚打的值还原回去。
+      模型格是原生 select（M34）：选中即 input+change，change 走 onLlmCommit 落盘，
+      选项列表与当前值无关，不需要也不该在 input 时重画（重画会打断展开的 picker）。 */
   function onLlmInput(event) {
     var field = event.target.dataset.llm;
     if (llmDraft && LLM_FIELDS.indexOf(field) >= 0) llmDraft[field] = event.target.value;
-    // 模型格里打的字同时是下拉的过滤词（几百个模型时全靠它）。
-    if (field === "model") refreshModelChoices();
   }
 
   /** 离开一格：把这一格发给内核落盘（空着表示"不改"；密钥存下之后不再留在页面上）。 */
@@ -1729,9 +1763,12 @@
     }
   }
 
-  /** 播放条 rAF 循环：离开 music/player 或页面隐藏就自停（rafId=0），tick 到达再唤起。 */
+  /** 播放条 rAF 循环：离开 music/player 或页面隐藏就自停（rafId=0），tick 到达再唤起。
+      M34：动效暂停/系统减弱时不开连续插值（60fps 平滑位移属于持续动画），位置由
+      applyMusicTick 按 tick 画——必要信息照常更新，装饰性平滑停掉。 */
   function progressLoop() {
     rafId = 0;
+    if (!motionAllowed()) return;
     if (document.hidden || (view !== "music" && view !== "player") || !$("mFill")) return;
     if (!musicDragging) paintPosition(interpPos());   // 拖动期间 rAF 不画（§5.4）
     updateLyrics();
@@ -1741,6 +1778,7 @@
 
   function ensureProgressLoop() {
     if (rafId) return;
+    if (!motionAllowed()) return;
     if (document.hidden || (view !== "music" && view !== "player") || !$("mFill")) return;
     rafId = requestAnimationFrame(progressLoop);
   }
@@ -1818,7 +1856,13 @@
     if (tick.durationMs) S.music.durationMs = tick.durationMs;
     S.music.playing = !!tick.playing;
     setTickBase(pos, S.music.playing);   // tick 只给基准，位置交给 rAF 插值（§5.1）
-    ensureProgressLoop();
+    if (!motionAllowed()) {
+      // M34 动效暂停：不跑连续插值，tick 到就画一次（位置是必要信息，4Hz 离散更新）。
+      if (!musicDragging) paintPosition(interpPos());
+      updateLyrics();
+    } else {
+      ensureProgressLoop();
+    }
   }
 
   function applyMusicSearch(message) {
@@ -2273,6 +2317,7 @@
     if (selectedId && !itemById(selectedId)) selectedId = S.current;
 
     renderAll();
+    applyMotion();   // M34：uiMotion 随 state 到达（按钮点击/重启恢复都走这里）
     $("content").scrollTop = scrollTop;
     if (!hadItems && S.items.length) log("ui: library loaded " + S.items.length + " item(s)");
   }
@@ -2677,6 +2722,12 @@
     send({ cmd: "next" });
   });
 
+  // M34：可见的「暂停动画」控件（WCAG 2.2.2——ini 开关不算界面控件，
+  // prefers-reduced-motion 也不能替代它）。状态落 ini ui_motion，与 audio_reactive 分开。
+  $("btnMotion").addEventListener("click", function () {
+    send({ cmd: "setting", key: "uiMotion", value: !uiMotionOn() });
+  });
+
   $("railStatus").addEventListener("click", function () {
     view = "settings";
     renderAll();
@@ -2717,6 +2768,11 @@
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) ensureProgressLoop();
   });
+
+  // M34：系统「减弱动态效果」开关变化时实时跟进（另一条轴 ui_motion 随 state 推）。
+  if (motionMql && motionMql.addEventListener) {
+    motionMql.addEventListener("change", applyMotion);
+  }
 
   // ------------------------------------------------------------------ boot
 

@@ -1,19 +1,30 @@
 // M33 · Bug1 验收：模型下拉选中后只剩 1 个，切不到别的模型（已修）。
 //
-// 根因：ui/app.js 把 llmDraft.model（模型格的当前值）当搜索词传给 filterModels；
+// 根因（历史）：ui/app.js 把 llmDraft.model（模型格的当前值）当搜索词传给 filterModels；
 // 选中某个模型后 query = 完整模型 id，旧规则「每词都要出现在模型名里」只匹配它自己
 // → 下拉永远只剩 1 条（用户截图：拿到 6 个模型 / 匹配 1 / 6 个模型）。
-// 修法：规则落在纯函数层 ui/llm-models.js——query 去首尾空格后与某个 id 完全相等
-// （不分大小写）= 已选中，返回完整列表；部分词仍收窄；空 query 仍全部。
-// 面板小字跟着对：命中数 == 总数时用「共 N 个模型」，不再显示「匹配 6 / 6」。
+// 当时的修法：规则落在纯函数层 ui/llm-models.js（完整 id = 已选中 → 返回全列表）。
+//
+// ── M34 判据改写登记（2026-11-23，随模型格原生化）──────────────────────────────
+// 模型格换成原生 <select> + appearance:base-select 后，「按搜索词过滤」这件事不存在了：
+// 选项永远来自完整模型列表、与当前值无关——Bug1 从结构上不可能再发生。原判据分两类处理：
+//   改写（等价强度，对象从 datalist/纯函数换成真 select）：
+//     · 「选中完整 id 后仍列全部」→ 模型 option 数恒 == 网关模型总数 6（空值时另带 1 条
+//       disabled 占位「（选择模型）」，总 option 数 7；选中后占位消失回 6——占位不是模型）；
+//     · 「直接切另一个完整 id 成功」→ select 换值即提交，不用先清空；
+//     · 「小字 共 N 个模型」→ 原样保留（不再有「匹配 N / M」措辞）。
+//   退役（失去对象，不是放宽）：
+//     · 纯函数直调 7 条（filterModels 规则）——ui/llm-models.js 整个退役，函数不存在了；
+//     · 「部分词收窄到 2 条」「大写完整 id 也算选中」——模型格不再是文本输入，没有搜索词
+//       语义；找模型靠浏览器原生 typeahead（真键盘跳转在 tests/m34 沙盒里用 CDP 可信按键验）。
+//   新增（原生化带来的新契约）：label[for]/name 关联、button>selectedcontent 触发器、可聚焦。
+// 完整登记见 tests/README.md「M34 判据变更登记」。
 //
 // 手法：
-//   - 静态：两份产品文件的修法定档。
-//   - 纯函数直调（vm 加载面板同一份 llm-models.js）：完整 id / 大小写 / 首尾空格 /
-//     vendor/ 前缀 / 部分词 / 空 query / 不在列表里的名字，7 组规则。
+//   - 静态：原生化修法定档（select/base-select/CSS.supports/label/name，datalist 与过滤器零残留）。
 //   - GUI 真程序 + 面板驱动（假 OpenAI 接口造 6 个模型，不打真网关、不跑真生成）：
-//     刷新模型列表「拿到 6 个模型」→ 选中完整 id → datalist 仍是全部 6 条、
-//     小字「共 6 个模型」→ 输入部分词仍收窄「匹配 2 / 6」→ 再切另一个完整 id 仍 6 条。
+//     刷新模型列表「拿到 6 个模型」→ select 列全部 6 条 → 选中 FULL2 仍 6 条 →
+//     直接切 FULL1 仍 6 条 → 全程无「匹配 1 / 6」「匹配 6 / 6」。
 //
 // 前置：部署就绪（先 build.cmd）；GUI 跑不需要网络/音源（假接口在本机回环）。
 // 红线：不读/不打印密钥；data\llm.json 与 llm-keys.dat shield 后原样还原（逐字节核对）；
@@ -23,7 +34,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import vm from 'node:vm';
 import { spawn, execSync } from 'node:child_process';
 import { shieldIni, shieldLlm, shieldDataBaks } from '../lib/ini.mjs';
 import {
@@ -43,7 +53,7 @@ let checks = 0;
 const check = (ok, label, extra) => {
   checks++;
   if (!ok) failures++;
-  console.log((ok ? 'PASS ' : 'FAIL ') + label + (extra !== undefined ? '   [' + String(extra).slice(0, 260) + ']' : ''));
+  console.log((ok ? 'PASS ' : 'FAIL ') + label + (extra !== undefined ? '  [' + String(extra).slice(0, 260) + ']' : ''));
 };
 const line = (text, re) => (text.match(re) || [''])[0];
 
@@ -82,47 +92,31 @@ const lxBefore = inventory(lxRoot);
 console.log('scene: llm-keys.dat=' + keysBefore + ' bytes, llm.json sha=' + jsonHashBefore.slice(0, 12)
   + ', ini sha=' + iniHashBefore.slice(0, 12));
 
-// 假接口造的 6 个模型（排序后第一条是 vendor-a/model-one；「flash」恰好命中 2 条）。
+// 假接口造的 6 个模型（与历史 m33 同一份 fixture）。
 const MODELS = ['vendor-a/model-one', 'vendor-a/model-two', 'vendor-b/flash-x',
   'vendor-b/flash-y', 'vendor-c/plain', 'vendor-d/other'];
 const FULL1 = 'vendor-a/model-one';
 const FULL2 = 'vendor-b/flash-x';
 
-// ---------------------------------------------------------------- 1) 静态定档
-console.log('\n---- 1) 静态定档 ----');
-const pureSrc = fs.readFileSync(path.join(repoRoot, 'ui/llm-models.js'), 'utf8');
-check(pureSrc.includes('list[s].toLowerCase() === selected') && pureSrc.includes('text.trim().toLowerCase()'),
-  'llm-models.js: complete id (trimmed, case-insensitive) means selected -> full list',
-  line(pureSrc, /.*=== selected.*/));
+// ---------------------------------------------------------------- 1) 静态定档（M34 改写）
+console.log('\n---- 1) 静态定档（原生化） ----');
 const appSrc = fs.readFileSync(path.join(repoRoot, 'ui/app.js'), 'utf8');
-check(appSrc.includes('if (!query || matched.length === all.length)'),
-  'app.js: note says 共 N 个模型 when matched == all (no 匹配 6 / 6)',
-  line(appSrc, /.*matched.length === all.length.*/));
+const htmlSrc = fs.readFileSync(path.join(repoRoot, 'ui/index.html'), 'utf8');
+const cssSrc = fs.readFileSync(path.join(repoRoot, 'ui/style.css'), 'utf8');
+check(appSrc.includes('id="llmModelSelect"') && appSrc.includes('name="llmModel"')
+  && appSrc.includes('for="llmModelSelect"') && appSrc.includes('CSS.supports("appearance", "base-select")')
+  && appSrc.includes('<button><selectedcontent></selectedcontent></button>')
+  && !/datalist|filterModels|PenguinLlm|llmModelChoices/.test(appSrc),
+  'app.js: native select + label[for] + name + CSS.supports + selectedcontent trigger; datalist/filter zero residue',
+  line(appSrc, /.*llmModelSelect.*/));
+check(!fs.existsSync(path.join(repoRoot, 'ui/llm-models.js'))
+  && !htmlSrc.includes('llm-models.js')
+  && /\.llm-model-select,\s*\n\.llm-model-select::picker\(select\)\s*\{\s*\n\s*appearance: base-select;/.test(cssSrc),
+  'llm-models.js retired (no file, no script tag); select AND ::picker(select) both opt-in base-select',
+  line(cssSrc, /.*appearance: base-select.*/));
 
-// ---------------------------------------------------------------- 2) 纯函数直调（面板同一份文件）
-console.log('\n---- 2) 纯函数直调（vm 加载 ui/llm-models.js） ----');
-const sandbox = {};
-vm.runInNewContext(pureSrc, sandbox);
-const api = sandbox.PenguinLlm;
-const pick = (query) => Array.from(api.filterModels(MODELS, query));
-check(JSON.stringify(pick(FULL1)) === JSON.stringify(MODELS),
-  'pure: complete id -> all 6 (was 1 before the fix)', pick(FULL1).length + ' models');
-check(JSON.stringify(pick(FULL2)) === JSON.stringify(MODELS),
-  'pure: another complete id with vendor/ prefix -> all 6', pick(FULL2).length + ' models');
-check(JSON.stringify(pick(FULL1.toUpperCase())) === JSON.stringify(MODELS)
-  && JSON.stringify(pick('  ' + FULL1 + '  ')) === JSON.stringify(MODELS),
-  'pure: case-insensitive + surrounding whitespace still means selected');
-check(JSON.stringify(pick('flash')) === JSON.stringify(['vendor-b/flash-x', 'vendor-b/flash-y']),
-  'pure: partial word still narrows (flash -> 2)', pick('flash').join(','));
-check(JSON.stringify(pick('')) === JSON.stringify(MODELS) && JSON.stringify(pick('   ')) === JSON.stringify(MODELS),
-  'pure: empty query still returns all');
-check(pick('vendor-a/model-one-turbo').length === 0,
-  'pure: a full-looking name NOT in the list is still a search (no match -> empty)');
-check(JSON.stringify(pick('vendor-a model')) === JSON.stringify(['vendor-a/model-one', 'vendor-a/model-two']),
-  'pure: multi-word partial search unchanged');
-
-// ---------------------------------------------------------------- 3) GUI 真程序 + 面板驱动
-console.log('\n---- 3) GUI 真程序（假接口 6 个模型，不跑真生成） ----');
+// ---------------------------------------------------------------- 2) GUI 真程序 + 面板驱动
+console.log('\n---- 2) GUI 真程序（假接口 6 个模型，不跑真生成） ----');
 async function fakeServer(reply) {
   const seen = [];
   const server = http.createServer((req, res) => {
@@ -171,14 +165,13 @@ const DRIVER_HEAD = `
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   }
-  // 正在打字：只发 input（change 要等离开格子才发；提前发 change 等于把半截词
-  // 提交成模型名，内核会把手打名字并进列表，就不是「打字中」的场景了）。
-  function typeInput(field, value) {
-    var el = q('[data-llm="' + field + '"]');
+  // M34：模型格是原生 select——设值 + change 走的就是用户挑选的同一条提交路。
+  function selectModel(value) {
+    var el = q('#llmModelSelect');
     if (!el) return false;
-    var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-    setter.call(el, value);
+    el.value = value;
     el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
     return true;
   }
   function setProvider(id) {
@@ -190,22 +183,27 @@ const DRIVER_HEAD = `
   }
   function noteText() { var el = q('.llm-note'); return el ? el.textContent : ''; }
   function modelNote() { var el = q('#llmModelNote'); return el ? el.textContent : ''; }
-  function optionCount() { var el = q('#llmModelChoices'); return el ? el.querySelectorAll('option').length : -1; }
-  function valueOf(field) { var el = q('[data-llm="' + field + '"]'); return el ? (el.value || '') : ''; }
+  function optionCount() { var el = q('#llmModelSelect'); return el ? el.querySelectorAll('option').length : -1; }
+  function modelCount() {
+    var el = q('#llmModelSelect');
+    if (!el) return -1;
+    return Array.prototype.filter.call(el.querySelectorAll('option'), function (o) { return o.value !== ''; }).length;
+  }
+  function valueOfModel() { var el = q('#llmModelSelect'); return el ? (el.value || '') : ''; }
   function openSettings() {
     var nav = q('[data-view="settings"]');
     if (nav && !q('.llm-fields')) nav.click();
     return !!q('.llm-fields');
   }
   function click(sel) { var el = q(sel); if (!el || el.disabled) return false; el.click(); return true; }
-  function state() { return 'options=' + optionCount() + ' note=' + modelNote() + ' value=' + valueOf('model'); }
+  function state() { return 'options=' + optionCount() + ' models=' + modelCount() + ' note=' + modelNote() + ' value=' + valueOfModel(); }
   function waitFor(cond, fn, attempt) {
     attempt = attempt || 0;
     if (cond()) { fn(); return; }
     if (attempt >= 80) { post('waitFor timeout'); return; }
     setTimeout(function () { waitFor(cond, fn, attempt + 1); }, 500);
   }
-  var modelsReady = false, full2Done = false, partialDone = false, switchDone = false, upperDone = false;
+  var modelsReady = false, full2Done = false, switchDone = false;
   var steps = [];
   var at = 0;
   function tick() {
@@ -232,38 +230,42 @@ fs.writeFileSync(driveFile, DRIVER_HEAD + [
   '  var n = noteText();',
   '  if (n.indexOf("拿到 6") >= 0) {',
   '    post("models note=" + n);',
-  '    setTimeout(function () { post("initial " + state()); modelsReady = true; }, 1300);',
+  '    setTimeout(function () {',
+  '      var el = q("#llmModelSelect");',
+  '      var label = q(\'label[for="llmModelSelect"]\');',
+  '      var trigger = el && el.querySelector("button > selectedcontent");',
+  '      post("initial " + state() + " tag=" + (el ? el.tagName : "?")',
+  '        + " labelFor=" + (label ? 1 : 0) + " name=" + (el ? el.getAttribute("name") : "?")',
+  '        + " trigger=" + (trigger ? 1 : 0));',
+  '      modelsReady = true;',
+  '    }, 1300);',
   '    return;',
   '  }',
   '  if (attempt >= 40) { post("models never arrived note=" + n); return; }',
   '  click(\'[data-cmd="llmModels"]\');',
   '  setTimeout(function () { refresh(attempt + 1); }, 1500);',
   '});',
-  // 选中一个完整 id（用户选下拉/打全名都是这条路）：datalist 必须仍是全部 6 条。
+  // 选中一个完整 id：select 必须仍是全部 6 条（Bug1 的等价强度新判据）。
   'steps.push(function () { waitFor(function () { return modelsReady; }, function () {',
-  '  setInput("model", ' + JSON.stringify(FULL2) + ');',
+  '  selectModel(' + JSON.stringify(FULL2) + ');',
   '  setTimeout(function () { post("full2 " + state()); full2Done = true; }, 1300);',
   '}); });',
-  // 部分词（正在打字）：仍按原规则收窄到 2 条。
-  'steps.push(function () { waitFor(function () { return full2Done; }, function () {',
-  '  typeInput("model", "flash");',
-  '  setTimeout(function () { post("partial " + state()); partialDone = true; }, 1300);',
-  '}); });',
   // 再切另一个完整 id：不用先清空，直接切得动。
-  'steps.push(function () { waitFor(function () { return partialDone; }, function () {',
-  '  setInput("model", ' + JSON.stringify(FULL1) + ');',
+  'steps.push(function () { waitFor(function () { return full2Done; }, function () {',
+  '  selectModel(' + JSON.stringify(FULL1) + ');',
   '  setTimeout(function () { post("switch " + state()); switchDone = true; }, 1300);',
   '}); });',
-  // 大小写不敏感的完整 id 也算选中。
+  // 键盘可达的前半段：真能拿到焦点（真按键操作在 m34 沙盒用 CDP 可信事件验）。
   'steps.push(function () { waitFor(function () { return switchDone; }, function () {',
-  '  typeInput("model", ' + JSON.stringify(FULL1.toUpperCase()) + ');',
-  '  setTimeout(function () { post("upper " + state()); upperDone = true; }, 1300);',
-  '}); });',
-  'steps.push(function () { waitFor(function () { return upperDone; }, function () {',
-  '  var box = q(".llm-provider");',
-  '  if (box) box.scrollIntoView({ block: "center" });',
-  '  setInterval(function () { var again = q(".llm-provider"); if (again) again.scrollIntoView({ block: "center" }); }, 700);',
-  '  post("drive complete");',
+  '  var el = q("#llmModelSelect");',
+  '  if (el) el.focus();',
+  '  setTimeout(function () {',
+  '    post("focus=" + (document.activeElement === el ? 1 : 0));',
+  '    var box = q(".llm-provider");',
+  '    if (box) box.scrollIntoView({ block: "center" });',
+  '    setInterval(function () { var again = q(".llm-provider"); if (again) again.scrollIntoView({ block: "center" }); }, 700);',
+  '    post("drive complete");',
+  '  }, 600);',
   '}); });',
 ].join('\n') + '\n})();\n', 'utf8');
 
@@ -278,7 +280,7 @@ let log = '';
 try {
   fs.rmSync(logFile, { force: true });
   const child = spawn(exe, ['--no-tray', '--no-dialog', '--log', logFile,
-    '--eval-file', driveFile, '--ui-shot', shot, '--ui-shot-at', '30', '--seconds', '35'], { stdio: 'ignore' });
+    '--eval-file', driveFile, '--ui-shot', shot, '--ui-shot-at', '26', '--seconds', '31'], { stdio: 'ignore' });
   await new Promise((resolve) => {
     let done = false;
     const finish = () => { if (!done) { done = true; resolve(); } };
@@ -292,20 +294,21 @@ try {
   check(/probe: provider true/.test(log), 'GUI: provider switched to preset magpie', line(log, /probe: provider.*/));
   check(/probe: models note=拿到 6 个模型/.test(log), 'GUI: fake endpoint gave 6 models',
     line(log, /probe: models note.*/));
-  check(/probe: initial options=6 note=共 6 个模型/.test(log),
-    'GUI: right after refresh the datalist holds all 6 and the note says 共 6 个模型',
+  // 空值时多一条 disabled 占位（选择模型）：模型选项恒 6，总 option 数 7；选中后占位消失回 6。
+  check(/probe: initial options=7 models=6 note=共 6 个模型/.test(log),
+    'GUI: right after refresh the select holds all 6 models (+1 disabled placeholder) and the note says 共 6 个模型',
     line(log, /probe: initial.*/));
-  check(/probe: full2 options=6 note=共 6 个模型 value=vendor-b\/flash-x/.test(log),
+  check(/probe: initial .*tag=SELECT labelFor=1 name=llmModel trigger=1/.test(log),
+    'GUI: native SELECT with label[for], name and button>selectedcontent trigger (base-select opt-in)',
+    line(log, /probe: initial.*/));
+  check(/probe: full2 options=6 models=6 note=共 6 个模型 value=vendor-b\/flash-x/.test(log),
     'GUI: a selected complete id keeps ALL 6 options + 共 6 个模型 (the bug: was 1 + 匹配 1 / 6)',
     line(log, /probe: full2.*/));
-  check(/probe: partial options=2 note=匹配 2 \/ 6 个模型 value=flash/.test(log),
-    'GUI: typing a partial word still narrows to 2 with 匹配 2 / 6',
-    line(log, /probe: partial.*/));
-  check(/probe: switch options=6 note=共 6 个模型 value=vendor-a\/model-one/.test(log),
+  check(/probe: switch options=6 models=6 note=共 6 个模型 value=vendor-a\/model-one/.test(log),
     'GUI: switching straight to another complete id works without clearing first',
     line(log, /probe: switch.*/));
-  check(/probe: upper options=6 note=共 6 个模型/.test(log),
-    'GUI: an uppercase complete id also counts as selected', line(log, /probe: upper.*/));
+  check(/probe: focus=1/.test(log), 'GUI: the model select really takes focus (keyboard reachable)',
+    line(log, /probe: focus.*/));
   check(!log.includes('匹配 1 / 6') && !log.includes('匹配 6 / 6'),
     'GUI: no 匹配 1 / 6 or 匹配 6 / 6 anywhere in the log');
   check(/probe: drive complete/.test(log), 'GUI: driver ran to the end', line(log, /probe: drive complete.*/));
@@ -333,16 +336,16 @@ try {
   userBaks.restore();
 }
 
-// ---------------------------------------------------------------- 4) 现场完整性
-console.log('\n---- 4) 现场完整性 ----');
+// ---------------------------------------------------------------- 3) 现场完整性
+console.log('\n---- 3) 现场完整性 ----');
 const keysAfter = sizeOf(keysPath);
 check(keysBefore === 284 && keysAfter === 284, 'llm-keys.dat untouched: 284 -> 284 bytes',
   keysBefore + ' -> ' + keysAfter);
 check(sha(jsonPath) === jsonHashBefore, 'user data\\llm.json restored byte-for-byte',
   jsonHashBefore.slice(0, 12) + ' -> ' + sha(jsonPath).slice(0, 12));
 const iniNow = fs.existsSync(iniPath) ? fs.readFileSync(iniPath, 'utf8') : '';
-check(sha(iniPath) === iniHashBefore && !/^lyric_topmost=/m.test(iniNow),
-  'ini restored byte-for-byte, no lyric_topmost', iniHashBefore.slice(0, 12) + ' -> ' + sha(iniPath).slice(0, 12));
+check(sha(iniPath) === iniHashBefore && !/^lyric_topmost=/m.test(iniNow) && !/^ui_motion=/m.test(iniNow),
+  'ini restored byte-for-byte, no lyric_topmost/ui_motion', iniHashBefore.slice(0, 12) + ' -> ' + sha(iniPath).slice(0, 12));
 const baksNow = fs.existsSync(dataDir)
   ? fs.readdirSync(dataDir).filter((n) => /^penguin-wall\.ini\.bak-/.test(n)).sort() : [];
 check(JSON.stringify(baksNow) === JSON.stringify(baksBefore),

@@ -180,6 +180,12 @@ namespace PenguinWall
             if (_content != null) _content.ClockHz = hz;
         }
 
+        /// <summary>M34: the user's "pause animations" switch; no rebuild, no reload.</summary>
+        public void SetMotion(bool on)
+        {
+            if (_content != null) _content.Motion = on;
+        }
+
         /// <summary>Hands the parsed lyric document to whatever this screen is showing.</summary>
         public void SetLyric(System.Collections.Generic.Dictionary<string, object> doc)
         {
