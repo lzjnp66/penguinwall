@@ -257,13 +257,24 @@ await timeoutProbe('lower clamp (1000ms)', { timeoutMs: 1000 }, 5000);
 // ---------------------------------------------------------------- 3) 真网关 smoke（便宜；真生成不跑）
 console.log('\n---- 3) 真网关 smoke（test()，max_tokens:1） ----');
 const GATEWAY = 'http://127.0.0.1:3425/v1';
+// --no-gateway：整段真网关 smoke 跳过（含 GET /models）。M29 收尾第六步这种「零 token、
+// 不许打真网关」的轮次用——test() 会发 max_tokens:1 的真 chat，也算打网关。判据本身不改，
+// 只是如实 SKIP（缺前置口径），不带旗标的轮次行为一字不变。
+const noGateway = process.argv.includes('--no-gateway');
 let gatewayModels = [];
-try {
-  const listed = await llm.listModels({ base: GATEWAY, keyRequired: false, timeoutMs: 4000 });
-  gatewayModels = listed.models || [];
-  if (listed.warning && gatewayModels.length === 0) console.log('  gateway warning: ' + listed.warning);
-} catch (error) { console.log('  gateway unreachable: ' + error.message); }
-if (gatewayModels.length === 0) {
+if (noGateway) {
+  console.log('  --no-gateway: 本轮禁打真网关，smoke 整段跳过（如实 SKIP）');
+} else {
+  try {
+    const listed = await llm.listModels({ base: GATEWAY, keyRequired: false, timeoutMs: 4000 });
+    gatewayModels = listed.models || [];
+    if (listed.warning && gatewayModels.length === 0) console.log('  gateway warning: ' + listed.warning);
+  } catch (error) { console.log('  gateway unreachable: ' + error.message); }
+}
+if (noGateway) {
+  skip('gateway /models with preset semantics (keyRequired:false, no key)', '--no-gateway（本轮零 token 禁打真网关）');
+  skip('gateway test() with preset semantics', '--no-gateway（本轮零 token 禁打真网关）');
+} else if (gatewayModels.length === 0) {
   skip('gateway /models with preset semantics (keyRequired:false, no key)', '本机 3425 网关不可达');
   skip('gateway test() with preset semantics', '本机 3425 网关不可达');
 } else {

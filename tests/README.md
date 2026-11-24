@@ -832,9 +832,78 @@ arousal 燃 0.62 / 怅 0.26 差 **0.36<0.4**（H3 判据一字未动，连续两
 - `step4-budget.mjs`：轮次/上限/账本文件可配置，支持开新账留旧账。
 
 ### 仍待办
-- **定性截图跑为什么没用绑定档**（`writeIni()` 归零 `lyric_layer` 后应由 `SyncLyricLibrary` 按歌重应用；需查沙箱 library.json 的绑定键与 `--music-lx` id 是否对得上）。**这是下一步第一件事，先修测量再谈像素判据。**
+- ~~**定性截图跑为什么没用绑定档**~~ **已定性并修复（收尾第六步，见下节）：产品 bug——CLI 自动播放从不走 SyncLyricLibrary；沙箱没被重建、绑定键对得上，假设的产品意图成立但代码没执行。`lyric: asking` 是取词不是生成（读法纠正见下节）。**
 - 修好后重跑截图（**若产物已留档则零 token**；本轮产物已丢，需新预算 4 发重生成）。
 - **M29 仍 🚧**：像素 h/j 与 H1 未达成，「5 首主观」实际 **0** 首。
 
 ### 现场
 keys 284→284、ini 396B sha a50fb66ebfc9 逐字节、llm.json 506B 双档案零触碰、9 表 / 歌单 26 首、**用户 lyric 4 份原脚本 mtime 仍是 11月15/17 原位**、library.json/.bak/removed 原位、盾已归位、无残留进程。全程遵守 H31。
+
+## M29 收尾第六步（2026-11-24 深夜）—— 截图测量路径定性修复：**产品 bug**（CLI 自动播放不走 SyncLyricLibrary）+ shot-path 零 token 入口
+
+### 定性结论（原文证据，不是倾向判定）
+
+**是产品 bug，不是测试工装问题**：`--music-lx`/`--music` 命令行启动的歌从不经过动画库匹配，绑定档明明在库里却永远不应用，桌面停在内置渲染器——第五步截图量到的全是内置渲染器，G-*-g/h/j 与 H1 的 9 条失败全由此派生。
+
+1. **代码证据（调用图）**：`SyncLyricLibrary` 全部调用点只有三处——`PlayTrack`（面板播放，MainWindow.cs:1454）、`AfterLibraryChange`（2445）、`RebuildLibrary`（2625）。CLI 路径 `SeedQueueFromOptions`（MainWindow.cs:167-180）只把曲目塞进队列（`_now = track`），**从不调 SyncLyricLibrary**；`Engine.cs:284-333` 的 `--music-lx` 分支直接 `Music.Open(url)` + `core.ResolveLyric`，绕开 PlayTrack。
+2. **日志证据（截图跑）** `tests/m29/out/real-shot-ran-verse.log`：有 `library: 1 entry in E:\penguin-wall2\lyric, default=(none)`（绑定条目在沙箱库里），但**全日志无任何 `library: "…" -> …` Describe 行、无 `(bound wy:` 行**，且 `lyric: layer E:\penguin-wall2\assets\lyric\lyric-layer.js (21834 bytes…)`——用的是内置渲染器。
+3. **日志证据（生成跑对照）** `tests/m29/out/real-gen-ran.log`：那行 `(bound wy:347230)` 出自 `library: generated 347230.js for "347230" (bound wy:347230)`（MainWindow.cs:2991 的**生成完成消息**），不是 Resolve 的匹配行——生成跑同样没走过库匹配，动画是 `OnAnimationResult` 里 `SetLyricLayer(file)` 直接换上的。所以「生成跑有 bound 行」不能证明匹配链路好。
+4. **沙箱生命周期**：`run-real.mjs` 的 `shieldDir(lyricRoot,'lyric')` 只在套件开头建一次，`run()` 每次只 spawn exe、**不重建沙箱**——生成与截图之间沙箱没被清空。绑定持久化在 `library.json` 的 `trackKeys`（LyricLibrary.FromMap），匹配键 `SongKey.TrackKey = source:id`（**不含 quality 后缀**），与 `--music-lx wy:347230:320k` 完全对得上。`writeIni()` 注释「绑定档由 SyncLyricLibrary 按歌重新应用」的**假设作为产品意图成立，但产品在 CLI 路径根本不执行它**。
+5. **读法纠正（重要）**：`lyric: asking wy:347230` **不是「又要去生成」**——它是取歌词文本（Engine.cs:316 → `core.ResolveLyric` → 边车 `/v1/lyric`，零 token；随后日志 `lyric: doc 46 lines, 642 words, format=lrc` 即证）。生成的日志签名是 `llm: asking` / `mood: pass1 asking`。G-g 判据的零 LLM 子句（`!/llm: asking|mood: pass1 asking/`）其实一直通过，失败的只有 `(bound wy:` 子句。**任何播放（面板或 CLI）都会出现 lyric: asking，它是测量路径的正常组成，不是缺陷信号。**
+
+### 修法（产品一处，判据一字未放宽）
+
+`src/MainWindow.cs` `SeedQueueFromOptions` 末尾补 `SyncLyricLibrary(track)`：命令行启动的歌与面板播放一样走 M17「换歌换动画」。构造期调用安全：表面未建（ApplyAll 空转、LoadProperties(null) 返回空集）、`SendState` 有 `_uiReady` 守卫、`--lyric-layer` 钉住时 SelectLyricLayer 照旧不抢、桌面歌词关着也照样把正确的那份写进 ini（M17 原语义）。ini 先记下绑定档，`Engine.Start()` 建页面时 `BuildSource` 读到的就是它。`cmd //c build.cmd` → BUILD OK + DEPLOYED，部署哈希与 bin\ 一致（`1d06a8dd0acb…`）。
+
+### shot-path 零 token 入口（新增，可反复跑）
+
+```
+node tests/m29/shot-path.mjs        # 约 1–2 分钟，零 LLM 请求，不动用户资产
+node tests/m29/shot-path.mjs --dry  # 只静态检查
+```
+
+手法：造**已知内容的假产物**（penguin.lyric/1 契约 + 标记色块 #ff2fd6 + 随 positionMs 变宽的进度条 + 当前歌词行）+ 正确绑定的 `library.json`（trackKeys=["wy:347230"]）放进沙箱 lyric\，跑与 run-real 完全相同的截图驱动（m29-seek.js + --lyric-shot，verse=9250ms / chorus=60000ms 两点）。用户 llm.json/llm-keys.dat 全程 shield——沙箱没有任何 LLM 档案，结构上发不出请求。音乐流媒体走部署 lx\ 真音源（与 run.mjs R 组同路，音频流/歌词文本，不是 LLM）。
+
+断言 23 条：S-a `(bound wy:347230)` 出现 / S-b 零 LLM 零生成（llm: asking、mood: pass1 asking、reanalyse、library: generated 全无）/ S-c seek 到位 / S-d 无 music: failed / S-e PNG 非空 / S-f 标记色 ≥0.2% 像素（量的就是绑定档）/ S-g lyric: layer 指向沙箱 347230.js 且字节数与假产物一致，×2 位置；X1 同一份产物两处复用 / X2 两帧差 ≥0.1%（进度条+换行证明时钟真到了两个位置）；Z1-Z7 现场完整性。**注意 S-b 按「零 LLM」断言，不断言 `lyric: asking` 缺席**——理由见上面读法纠正（那是取词，零 token）。
+
+**实测 ALL PASS 23/23（EXIT=0，日志 `tests/m29/out/acceptance-shot-path-3.log`）**，关键 PASS 原文：
+
+```
+PASS S-verse-a 绑定档被应用（日志出现 (bound wy:347230)）  [library: "347230" -> 347230.js (bound wy:347230)]
+PASS S-verse-b 零 LLM 请求、零生成（llm: asking / mood: pass1 asking / reanalyse / generated 全无）
+PASS S-verse-f 假产物标记色 #ff2fd6 在画面里（≥0.2% 像素，量的就是绑定档）  [89434px 4.313% of 1920x1080]
+PASS S-chorus-a 绑定档被应用（日志出现 (bound wy:347230)）  [library: "347230" -> 347230.js (bound wy:347230)]
+PASS X2 两帧可测量地不同（进度条随 positionMs 变宽 + 歌词换行；≥0.1% 像素通道差>24）  [1.418%]
+```
+
+假 fixture 自己踩过的两个坑（都已修进 shot-path，产品无关）：① 注入时机是 `AddScriptToExecuteOnDocumentCreated`（body 还不存在），立即碰 `document.body` 当场崩（acks=0）——照内置层 lyric-layer.js:484 用 DOMContentLoaded 挂载；② 收发必须走 `window.chrome.webview` 通道（内核 PostWebMessageAsJson 下发、TryGetWebMessageAsString 收 ack）——`window` 的 message 事件收不到时钟，ack 发对象会被丢弃（内置层 419/432 行是正确写法；run.mjs GOOD fixture 的 window 通道其实收不到时钟，R 组判的是生成/面板不是时钟渲染，本轮未动它）。
+
+### D 项：上一轮留档改动核实（run-real.mjs 生成后拷 out/products/）
+
+逻辑正确：只读拷贝（copyFileSync 读沙箱写 out/，源目录逐文件原样）、不动沙箱与用户目录、lyric 目录不存在时 readdirSync 抛 ENOENT 被 catch 成 note 不炸、无 library.json 时产物照留索引跳过。scratch 逐行复刻验证 **5/5 ALL PASS**（scratch 跑完已删）。留档位置在生成跑结束后、断言之前——断言失败产物也已留档。
+
+### 判据/驱动变更登记（本轮）
+
+- **产品**：`src/MainWindow.cs` SeedQueueFromOptions 补 SyncLyricLibrary（上述修法）。**run-real.mjs 产品判据一字未动**（`(bound wy:`、零 LLM、seek 到位、无 failed 四条全保留）。
+- **新入口**：`tests/m29/shot-path.mjs`（23 断言，零 token，测量路径坏了立刻能发现）。
+- **tests/m31/run.mjs**：加 `--no-gateway` 旗标——整段真网关 smoke（含 GET /models 与 test() 的 max_tokens:1 真 chat）如实 SKIP。本轮「零 token 禁打真网关」铁律优先；不带旗标的轮次行为一字不变，判据本身未改。
+
+### 回归（逐个真跑，node v26.13.0 `E:\nodejs\node.exe`）
+
+| 套件 | 实数 | 日志 |
+| --- | --- | --- |
+| core 单测 | **123/123 EXIT=0** | `node --test core/test/`（v26.13.0） |
+| m29 假模型 | **69/69 EXIT=0** | `tests/m29/out/acceptance-run-*-shotpath.log` |
+| m24 | **64/64 EXIT=0** | `tests/m24/out/acceptance-run-*-shotpath.log` |
+| m19 | **49/49 EXIT=0** | `tests/m19/out/acceptance-run-*-shotpath.log` |
+| m31 | **46/46 + 2 SKIP EXIT=0** | `tests/m31/out/acceptance-run-*-shotpath.log` |
+| **shot-path（新）** | **23/23 EXIT=0** | `tests/m29/out/acceptance-shot-path-3.log` |
+
+**m31 的 2 SKIP 说明**：本轮新增 `--no-gateway` 旗标，跳过两条会发 `max_tokens:1` 真 chat 的 smoke——本轮铁律是零真网关请求。**判据一字未改**，不带旗标时行为与基线 48/48 一致。
+
+**零真请求**：本轮全程未打真网关、未跑真生成。
+
+### 仍待办（M29 仍 🚧）
+
+- **像素 h/j 与 H1 现在不能验**：第五步产物已丢，测量路径虽已修好，仍需**新预算 4 发重生成**再跑 run-real 才能拿到有效截图。第五步那批 ratio=0.91/0.69、L1=0.108 是无效测量，不许当产品结论、不许据此改渲染器或放宽阈值。
+- 「5 首主观」实际 0 首。

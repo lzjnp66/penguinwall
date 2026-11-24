@@ -175,6 +175,12 @@ namespace PenguinWall
             _queue = new List<Dictionary<string, object>> { track };
             _queueIndex = 0;
             _now = track;
+            // M29 修复：命令行启动的歌也是「换歌」——绑定动画必须在启动时就挑好（M17 语义）。
+            // 以前只有面板播放（PlayTrack）走 SyncLyricLibrary，--music-lx/--music 自动播放时
+            // 库里明明有这首歌的绑定档却永远不应用，桌面一直停在内置渲染器（第五步截图失真根因）。
+            // 构造期调用是安全的：表面还没建（ApplyAll 空转），ini 先记下正确的那份，
+            // Engine.Start() 建页面时 BuildSource 读到的就是它；--lyric-layer 钉住时照旧不抢。
+            SyncLyricLibrary(track);
         }
 
         private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
