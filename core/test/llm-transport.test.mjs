@@ -359,7 +359,7 @@ test('mood: Pass 1 成功也走 node:http（fetch 间谍零调用），画像照
     assert.equal(result.mood.label, '燃');
     assert.equal(fetchCalls, 0);
     assert.equal(server.seen.length, 1);
-    assert.equal(server.seen[0].body.max_tokens, 2000);
+    assert.equal(server.seen[0].body.max_tokens, 8000); // 第四步 2000->8000（flash 上游 reasoning+正文合计口径）
   } finally {
     globalThis.fetch = realFetch;
     await server.close();

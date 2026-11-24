@@ -1,15 +1,21 @@
 // M29 C2 · 真生成验收（烧 token，单独 opt-in；docs/upgrade-plan.md §2.9，权威 v1 §6.6）。
 //
-// 🚨 成本口径（收尾第三步更新，李先生已批）：本套件计划 4 次请求（悲/燃 × Pass1+Pass2），
-//    但**本轮真请求总上限 6 发**（含 pass2-diag 定性发与一切重试发）——共享账本
-//    step3-budget.mjs（out/step3-budget.json）。每首歌发前闸 used+2>6 即停（如实报告，
-//    不许静默扩量）；每跑完按日志逐发记账（asking + quality retry + 换模型 retry，
-//    上轮「计划 4 实际 6」的计数缺口本轮补上）。ini llm_magpie_retry=0 关换模型重试；
+// 🚨 成本口径（收尾第四步更新，李先生已批）：本套件计划 4 次请求（悲/燃 × Pass1+Pass2），
+//    **本轮真请求总上限 5 发**（4 验证 + 1 质量重试余量，含一切重试发）——账本
+//    step4-budget.mjs（out/step4-budget.json，计数口径照第三步那套逐发计数）。
+//    每首歌发前闸 used+2>5 即停（如实报告，不许静默扩量）；每跑完按日志逐发记账
+//    （asking + quality retry + 换模型 retry）。ini llm_magpie_retry=0 关换模型重试；
 //    M24 质量重试是产品行为关不掉，发生即计数。不扩大到 5 首；v1 的「5 首主观记录」
 //    本轮只做 2 首，原因（token/时间成本）如实进 PLAN.md。
 //
-// 链路：部署 exe + 真边车 + 真 Magpie 网关（http://127.0.0.1:3425/v1，预设 magpie 免 key 通道，
-//       模型 bailian-token-plan/qwen3.8-flash，单次实测 ~175s）。用户 llm.json 被 shield 挪走，
+// 模型（收尾第四步，李先生拍板换 flash 类）：沙箱档案模型 =
+//    bailian-token-plan/deepseek-v4.1-flash-1017（GET /models 核对的真实 id；裸 id
+//    deepseek-v4.1-flash-1017 不在列表里，provider 前缀是网关口径）。档案只有一个模型格，
+//    Pass 1 与 Pass 2 同走它（产品没有分 Pass 模型配置）——换模型对两 Pass 都生效，如实报。
+//    用户真 llm.json（506B active=magpie 双档案）一个字节不碰。
+//
+// 链路：部署 exe + 真边车 + 真 Magpie 网关（http://127.0.0.1:3425/v1，预设 magpie 免 key 通道）。
+//       用户 llm.json 被 shield 挪走，
 //       驱动经面板把网关地址/模型填进**沙箱**档案——用户配置一个字节不碰。
 // 隔离：用户 lyric\/data\core.db*/cache/ini/llm.json 全部 shield（照 run.mjs C1 手法），
 //       真生成写进沙箱 lyric\，收尾原样放回 + 逐文件 sha256 清单比对。
@@ -24,7 +30,7 @@
 //     H2 画像层 palette 色相差 ≥60°（v1 §6.6 判据的执行断言，2026-11-23 收尾第二步补——
 //     上轮只在报告里手算 [0]0.5°/[1]7.9°/[2]179.6° 未达成；主色[0]与强调色[1]都核，
 //     环形差 min(|ΔH|,360−|ΔH|)，与 run.mjs B5b/单测同一公式。判据本身一字未动）。
-//   B 预算：本轮真请求合计 ≤6（含定性发与重试发，共享账本逐发对账）；截图跑零 LLM 请求。
+//   B 预算：本轮真请求合计 ≤5（4 验证 + 1 质量重试余量，账本逐发对账）；截图跑零 LLM 请求。
 //   H3 画像 arousal：悲/燃差 >0.4（v1 §6.6 判据一字未动，收尾第三步补执行断言——
 //     上两轮只在报告里手算 0.46/0.36）。
 //   Z 现场：llm-keys.dat 284→284、llm.json/ini/core.db* 逐字节、用户 lyric\ 逐文件 sha256 原位、
@@ -47,7 +53,7 @@ import {
   suiteDir, outDir, sizeOf, nodeExe,
 } from '../lib/env.mjs';
 import { loadPng } from '../m30/px.mjs';
-import { readBudget, gate, record, STEP3_CAP } from './step3-budget.mjs';
+import { readBudget, gate, record, STEP4_CAP } from './step4-budget.mjs';
 
 const root = suiteDir(import.meta.url);
 const out = outDir(import.meta.url);
@@ -60,7 +66,9 @@ const sha = (file) => (fs.existsSync(file)
   ? crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') : '(absent)');
 
 const GATEWAY = process.env.PENGUIN_GATEWAY || 'http://127.0.0.1:3425/v1';
-const MODEL = process.env.PENGUIN_MODEL || 'bailian-token-plan/qwen3.8-flash';
+// 收尾第四步：换少思考的 flash 类模型（李先生拍板）。id 以 GET /models 实测为准：
+// 裸 id deepseek-v4.1-flash-1017 不存在，真实 id 带 provider 前缀（与 docs 记录一致）。
+const MODEL = process.env.PENGUIN_MODEL || 'bailian-token-plan/deepseek-v4.1-flash-1017';
 // 测试令牌纯 ASCII、运行时现造（只在本测试与它自己的沙箱边车之间共享，不是用户密钥；
 // 固定字面量会被脱敏机制改坏 -> ByteString 错，C1 的 TOKEN 占位符同坑）。
 const TOKEN = 'm29real-' + crypto.randomBytes(12).toString('hex');
@@ -190,11 +198,25 @@ async function preflight() {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10000);
   let res;
-  try { res = await fetch(GATEWAY.replace(/\/+$/, '') + '/models', { signal: controller.signal }); }
+  let body;
+  try {
+    res = await fetch(GATEWAY.replace(/\/+$/, '') + '/models', { signal: controller.signal });
+    body = await res.text();
+  }
   catch (error) { throw new Fatal('网关连不上 ' + GATEWAY + '：' + (error.message || error)); }
   finally { clearTimeout(timer); }
   if (res.status !== 200) throw new Fatal('网关 /models HTTP ' + res.status + '（要 200）');
-  console.log('gateway: ' + GATEWAY + ' /models HTTP 200, model=' + MODEL);
+  // 🚨 先验证再花钱（收尾第四步）：模型 id 必须在网关真实列表里——不在就停，如实报
+  //    实际列表，绝不凭猜拼 id 烧 token。GET /models 不计生成预算。
+  let ids = [];
+  try {
+    const json = JSON.parse(body);
+    ids = (Array.isArray(json.data) ? json.data : []).map((m) => String(m && m.id || '')).filter(Boolean);
+  } catch (error) { throw new Fatal('网关 /models 回来的不是 JSON：' + String(body).slice(0, 200)); }
+  if (ids.indexOf(MODEL) < 0) {
+    throw new Fatal('网关没有模型 ' + MODEL + '——停，不烧 token。实际列表：' + ids.join(', '));
+  }
+  console.log('gateway: ' + GATEWAY + ' /models HTTP 200, model=' + MODEL + '（id 在真实列表里，共 ' + ids.length + ' 个）');
 }
 
 if (preflightOnly) {
@@ -486,8 +508,8 @@ async function main() {
 
   const allLogs = [];
   const budgetAtStart = readBudget().used;
-  summary.budget = { cap: STEP3_CAP, usedAtStart: budgetAtStart };
-  console.log('budget: 本轮已用 ' + budgetAtStart + '/' + STEP3_CAP + '（含定性发），本套件计划 4 发');
+  summary.budget = { cap: STEP4_CAP, usedAtStart: budgetAtStart };
+  console.log('budget: 本轮已用 ' + budgetAtStart + '/' + STEP4_CAP + '，本套件计划 4 发（+1 质量重试余量）');
   for (const song of [songs.ran, songs.bei]) {
     const tag = song.tag;
     // 发前闸：再发 2 发（Pass1+Pass2）会超本轮总上限就停——如实报告，不许静默扩量。
@@ -518,7 +540,7 @@ async function main() {
     record(shotRequests, { phase: 'real-gen', tag, id: song.id, qualityRetries: nQuality, modelRetries: nModelRetry });
     rec.budgetUsed = readBudget().used;
     console.log('  budget: 本跑 ' + shotRequests + ' 发（质量重试 ' + nQuality + ' / 换模型 ' + nModelRetry
-      + '），本轮累计 ' + rec.budgetUsed + '/' + STEP3_CAP);
+      + '），本轮累计 ' + rec.budgetUsed + '/' + STEP4_CAP);
 
     const doneLine = line(genLog, /probe: done status=.*/);
     check(/probe: done status=(已换上|已存进动画库)/.test(genLog),
@@ -532,6 +554,32 @@ async function main() {
     rec.pass1Finish = fin1 ? fin1[1] : null;
     rec.pass2Finish = fin2 ? fin2[1] : null;
     console.log('  finish_reason: pass1=' + rec.pass1Finish + ' pass2=' + rec.pass2Finish);
+    // 收尾第四步：逐发 diag 提取（contentChars/reasoningChars/usage JSON）——换模型后
+    // 重点核 reasoning_tokens 是否真降下来（上轮 24302 vs 正文 8002）。质量重试会有
+    // 多条 diag，全收（pass2Diags），末条是最终尝试（pass2Diag）。
+    function diagParse(text) {
+      if (!text) return null;
+      const g = (re) => { const m = text.match(re); return m ? m[1] : null; };
+      let usage = null;
+      try { usage = JSON.parse(g(/usage=(\{.*\})\s*$/) || 'null'); } catch (e) { usage = null; }
+      return {
+        finish: g(/finish=(\S+)/),
+        contentChars: g(/contentChars=(\d+)/) !== null ? Number(g(/contentChars=(\d+)/)) : null,
+        reasoningChars: g(/reasoningChars=(\d+)/) !== null ? Number(g(/reasoningChars=(\d+)/)) : null,
+        maxTokens: g(/maxTokens=(\d+)/) !== null ? Number(g(/maxTokens=(\d+)/)) : null,
+        usage,
+        reasoningTokens: usage && usage.completion_tokens_details
+          ? Number(usage.completion_tokens_details.reasoning_tokens) : null,
+      };
+    }
+    rec.pass1Diag = diagParse(line(genLog, /mood: pass1 diag [^\n]*/));
+    rec.pass2Diags = (genLog.match(/llm: pass2 diag [^\n]*/g) || []).map(diagParse);
+    rec.pass2Diag = rec.pass2Diags.length ? rec.pass2Diags[rec.pass2Diags.length - 1] : null;
+    console.log('  diag: pass1 contentChars=' + (rec.pass1Diag && rec.pass1Diag.contentChars)
+      + ' reasoningTokens=' + (rec.pass1Diag && rec.pass1Diag.reasoningTokens)
+      + ' | pass2 contentChars=' + (rec.pass2Diag && rec.pass2Diag.contentChars)
+      + ' reasoningTokens=' + (rec.pass2Diag && rec.pass2Diag.reasoningTokens)
+      + '（' + rec.pass2Diags.length + ' 条 diag）');
     check(nPass1 === 1 && nPass2 === 1 && nRetry === 0,
       'G-' + tag + '-b 恰好 2 请求（Pass1×1 + Pass2×1，无换模型/质量/重新分析重试）',
       'pass1=' + nPass1 + ' pass2=' + nPass2 + ' retry=' + nRetry);
@@ -560,6 +608,7 @@ async function main() {
     const file = path.join(lyricRoot, entry.file);
     const script = read(file);
     rec.scriptBytes = sizeOf(file);
+    rec.scriptChars = script.length;
     rec.scriptFile = entry.file;
     rec.style = entry.style;
     const paletteHit = (entry.mood.palette || []).filter((c) => script.toLowerCase().includes(String(c).toLowerCase()));
@@ -668,9 +717,9 @@ async function main() {
     check(false, 'H3 悲/燃 arousal 差（缺画像，无法比较）');
   }
 
-  // ---- B 预算：本轮真请求合计 ≤6（含定性发与一切重试发），账本与日志逐发对账 ----
-  // （收尾第三步口径：李先生已批上限 6；上轮「B1 按 asking 计数 PASS 但实际 6 发」的
-  //  计数缺口本轮补上——重试发每条日志计 1，账本 used 与日志总数必须相等。）
+  // ---- B 预算：本轮真请求合计 ≤5（4 验证 + 1 质量重试余量），账本与日志逐发对账 ----
+  // （收尾第四步口径：李先生已批上限 5；计数口径照第三步那套——重试发每条日志计 1，
+  //  账本 used 与日志总数必须相等。）
   const all = allLogs.join('\n');
   const totalPass1 = countOf(all, /mood: pass1 asking/g);
   const totalPass2 = countOf(all, /llm: asking/g);
@@ -681,10 +730,10 @@ async function main() {
   summary.totals.requests = totalActual;
   summary.totals.requestBreakdown = { pass1: totalPass1, pass2: totalPass2, qualityRetry: totalQuality, modelRetry: totalModelRetry };
   summary.budget.usedAtEnd = budgetNow.used;
-  check(budgetNow.used <= STEP3_CAP && totalActual === budgetNow.used - budgetAtStart,
-    'B1 逐发计数：本轮真请求合计 ≤' + STEP3_CAP + '（含定性发与重试发），账本与日志一致',
+  check(budgetNow.used <= STEP4_CAP && totalActual === budgetNow.used - budgetAtStart,
+    'B1 逐发计数：本轮真请求合计 ≤' + STEP4_CAP + '（4 验证 + 1 质量重试余量），账本与日志一致',
     '本套件 pass1=' + totalPass1 + ' pass2=' + totalPass2 + ' 质量重试=' + totalQuality
-    + ' 换模型=' + totalModelRetry + '；本轮累计 ' + budgetNow.used + '/' + STEP3_CAP
+    + ' 换模型=' + totalModelRetry + '；本轮累计 ' + budgetNow.used + '/' + STEP4_CAP
     + (summary.budget.stoppedBefore ? '（预算闸停在 ' + summary.budget.stoppedBefore + ' 前）' : ''));
   check(!/llm: retry |llm: quality retry/.test(all),
     'B2 全程无换模型/质量重试（预算未被意外扩大）');

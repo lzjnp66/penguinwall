@@ -46,8 +46,18 @@ import { endpointOf, lyricText, audioSummaryOf, NO_AUDIO_SUMMARY, transportJson 
  *   不多烧 token；提示词仍要求 JSON 紧凑。不动 reasoning 参数（边车不发它，上游虽支持
  *   reasoning 档位但没有证据表明降档必要——截断与 reasoning 无关）；不换模型（现有模型
  *   的画像质量本身合格，燃=燃/悲=怅 判断都对）；不放宽 v1 字段约束（校验器没毛病）。
+ *
+ * 2026-11-24 收尾第四步再提 2000 → 8000。**上面那条「该网关把 max_tokens 记在正文上」
+ * 只对 qwen 那条上游成立，不能跨上游搬运**（HANDOFF §4.5 第 17 条）：
+ * - 证据（bailian-token-plan/deepseek-v4.1-flash-1017 @ 同一 magpie 网关，tests/m29/out/step4-*）：
+ *   燃 Pass 1 HTTP 502 空回复；悲 finish=length，usage reasoning 1846 + 正文 154 = 2000。
+ *   网关原话：the whole output spent on reasoning (the request's limit was 16000 tokens…)。
+ * - 结论：**这条上游把 max_tokens 记在 reasoning + 正文合计上**，思考先吃额度，
+ *   2000 档留给正文的不足 200 token，画像 JSON 必然写不完。
+ * - 修法：提到 8000（画像正文 ~700–900 token，其余留给该上游的 reasoning 开销）。
+ *   max_tokens 是上限不是消耗，对按正文计费的上游不多烧 token。
  */
-export const MOOD_MAX_TOKENS = 2000;
+export const MOOD_MAX_TOKENS = 8000;
 
 /** 情绪 → 默认三色（v1 §6.6 对照表的「下限提示」：冷郁/单色/暖粉/灰蓝琥珀/冷底亮橙/对撞色）。 */
 export const LABEL_PALETTES = {

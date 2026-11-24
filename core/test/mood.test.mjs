@@ -329,7 +329,7 @@ test('buildMoodMessages：配色分离硬约束进 system（M29 收尾第二步�
 
 // ---------------------------------------------------------------- 回环请求（假接口）
 
-test('analyse：合格 JSON -> source=pass1；线上 max_tokens=2000、恰好一次请求、带 Authorization', async () => {
+test('analyse：合格 JSON -> source=pass1；线上 max_tokens=8000、恰好一次请求、带 Authorization', async () => {
   const fake = await fakeServer(() => chatAnswer(JSON.stringify(canonical())));
   const logs = [];
   const mood = createMood({ log: (m) => logs.push(m) });
@@ -341,8 +341,9 @@ test('analyse：合格 JSON -> source=pass1；线上 max_tokens=2000、恰好一
   assert.ok(result.moodAt > 0);
   assert.equal(fake.seen.length, 1);
   assert.equal(fake.seen[0].body.max_tokens, MOOD_MAX_TOKENS);
-  // 2026-11-23：600 -> 2000（真网关两首 finish=length 正文 602 token 截断，证据见 mood.mjs 常量注释）。
-  assert.equal(fake.seen[0].body.max_tokens, 2000);
+  // 2026-11-23：600 -> 2000（qwen 上游按正文计，两首 finish=length 正文 602 token 截断）。
+  // 2026-11-24 第四步：2000 -> 8000（flash 上游按 reasoning+正文合计计，2000 被思考吃光；见 mood.mjs 注释与 §4.5 第 17 条）。
+  assert.equal(fake.seen[0].body.max_tokens, 8000);
   assert.equal(fake.seen[0].auth, 'Bearer ' + KEY);
   assert.ok(logs.some((l) => /^mood: pass1 m29-fake-model -> 燃/.test(l)));
   assert.ok(!logs.join('\n').includes(KEY), '日志无 key');

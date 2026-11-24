@@ -30,10 +30,10 @@ node tests\m24\run.mjs --dry    :: m24 静态自检（不动用户目录、不�
 node tests\m29\run.mjs          :: M29 C1+C2 情绪画像 + 两段式（假 OpenAI + 沙箱真边车 + 真 exe GUI，S11+B26+R23+Z9，零 token、不打真网关、不跑真生成；要 ffmpeg，R 组要音源脚本 + 网络取词）
 node tests\m29\run.mjs --dry    :: m29 静态自检（不动用户目录、不起程序）
 node tests\m29\pass1-diag.mjs --shots 2 :: M29 Pass 1 真网关诊断/验证（烧 token，预算闸 ≤5 发/轮，见专节）
-node tests\m29\pass2-diag.mjs    :: M29 收尾第三步 Pass 2 截断定性（烧 token，预留 2 发含产品质量重试；与 run-real 共享 step3 预算账 ≤6 发/轮，见专节；🚨 后台跑+轮询，首发+重试最坏 ~1260s）
+node tests\m29\pass2-diag.mjs    :: M29 收尾第三步 Pass 2 截断定性（烧 token，预留 2 发含产品质量重试；step3 预算账 ≤6 发/轮——第三步历史工具，第四步起 run-real 改用 step4 账 ≤5 发，两本账不混用；🚨 后台跑+轮询，首发+重试最坏 ~1260s）
 node tests\m31\wait-window.mjs   :: M29 收尾第三步内核等待窗验收（S 静态 4 + R 真程序 7 + Z 现场 5 = 16 条；llm_timeout=80 两发各 75s 质量重试跑满旧窗 140s 之外，零 token，约 3.5 分钟；要网络+音源脚本；🚨 后台跑+轮询，带现场断言须串行）
-node tests\m29\run-real.mjs      :: M29 C2 真生成验收（烧 token，悲/燃 2 首 × Pass1+Pass2 共 4 请求，15–25 分钟；驱动 m29-real-drive.js / m29-seek.js 已随 C2 收口入库，入口完整可用；🚨 绝不绑短 shell 超时，见下方事故复盘）
-node tests\m29\run-real.mjs --preflight :: 真生成预检（零 token：网关 /models + 选歌取词核对，不动用户目录）
+node tests\m29\run-real.mjs      :: M29 真生成验收（烧 token，悲/燃 2 首 × Pass1+Pass2 共 4 请求；收尾第四步起 step4 预算账 ≤5 发/轮（4 验证+1 质量重试余量），沙箱模型 bailian-token-plan/deepseek-v4.1-flash-1017（GET /models 预核对真实 id）；🚨 绝不绑短 shell 超时，见下方事故复盘）
+node tests\m29\run-real.mjs --preflight :: 真生成预检（零 token：网关 /models + 模型 id 在真实列表核对 + 选歌取词核对，不动用户目录）
 node tests\m33\vault-fault.mjs  :: m33 Bug2：vault 写失败时迁移不删 ini 密钥（沙箱+假密钥+只读注入，约 1.5 分钟，可重复跑）
 node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须保全 llm.json 档案（沙箱+假密钥，约 1 分钟）
 node tests\m16b\run.mjs         :: 再跑某一套验收（自包含的那套，随时可跑）
@@ -693,6 +693,66 @@ h27-final 日志逐字节一致）；上文 431B 是 M34 收尾轮的旧值，H2
 arousal 燃 0.62 / 怅 0.26 差 **0.36<0.4**（H3 判据一字未动，连续两轮 0.36 未达成，模型逐轮波动如实记）。
 主副歌像素 G-h/i/j、H1 截图直方图：无产物无截图，**未跑到**。「5 首主观」实际 **0 首**。
 
+## M29 收尾第四步判据/驱动变更登记（2026-11-24，换 flash 模型 + 提示词长度约束）
+
+李先生拍板：「模型可以换 deepseekv4.1falsh1017，其余按你想法来」。**网关模型 id 核对（GET /models，零生成预算）**：裸 id `deepseek-v4.1-flash-1017` **不在**网关列表里；真实 id 是 **`bailian-token-plan/deepseek-v4.1-flash-1017`**（provider 前缀是网关口径，与 `docs/upgrade-plan.md` §0.4 已记录的 id 逐字一致；display_name "DeepSeek V4.1 Flash 1017"，`reasoning_levels` 含 none/low——少思考类，正对第三步「reasoning 24302 vs 正文 8002」的病根）。网关共 6 个模型，run-real preflight 已把「id 必须在真实列表里」做成发前硬闸（不在就停、报实际列表，不烧 token）。**档案只有一个模型格，Pass 1 与 Pass 2 同走沙箱档案模型**（产品没有分 Pass 模型配置）——换模型对两 Pass 都生效，如实报；用户真 `llm.json`（506B active=magpie 双档案）一个字节不碰。
+
+产品改动本身引起的断言口径变化（**不是放宽判据**，逐条登记）：
+
+| 对象 | 旧口径 | 新口径 | 理由 |
+| --- | --- | --- | --- |
+| `assets/prompts/lyric-animation.md` | `version: animation-v2`，无长度约束 | `version: animation-v3`，加「长度预算」段（目标 ≤12000 字符、硬上限 16000，段落差异参数化复用、契约优先于长度、绝不中途截断）+ 自检清单一条 | 第三步实测完整脚本 >600s 撞 llm_timeout 钳制；用户现有 4 份脚本 15530/17405/22186/8954 chars（8954 那份也在用），长度约束是补一条本来就该有的。**现有硬契约一条未丢**（帧率预算/bands 语义/主色≤2/四标记/占位符/palette 限定，core 新单测逐项断言）；MOOD_SYSTEM 配色分离（第二步）在 `core/mood.mjs`，本轮未碰 |
+| `assets/prompts/lyric-animation-v2.md`（新增） | — | 旧版 v2 原样归档；`core/llm.mjs` `readArchivedPrompt`：ini `llm_prompt=animation-v2` 读它（只认 animation-vN 命名、版本头一致才认，读不到/不符落回外置默认——未知版本老行为不变），`animation-v1` 回内置语义不变 | 按项目惯例保留旧版可回退（`llm_prompt` 开关） |
+| `tests/m24/run.mjs` S1/B1a/B1b/R1d/R1f/R2 | 默认外置版本 `animation-v2` | `animation-v3` | 版本升级的口径同步，断言条数不变（64）；v1 回滚（B7/R3）与文件缺失回内置（B8）判据原样 |
+| `tests/m29/run.mjs` B6 | `promptVersion === 'animation-v2'` | `'animation-v3'` | 同上，条数不变（69） |
+| `tests/m29/run-real.mjs` 预算 | step3 账本 cap=6（定性 2+验证 4） | **step4 账本 cap=5**（验证 4 + 质量重试余量 1），`out/step4-budget.json`，计数口径照第三步那套（asking + quality retry + 换模型 retry 逐发计数，发前闸 used+2>5 即停） | 李先生已批本轮上限 5；两本账不混用（pass2-diag 是第三步历史工具） |
+| `tests/m29/run-real.mjs` 模型 | 沙箱档案 qwen3.8-flash（上两轮） | `bailian-token-plan/deepseek-v4.1-flash-1017`（GET /models 核对的真实 id） | 李先生拍板换 flash 类；只改沙箱档案 |
+| `tests/m29/run-real.mjs` preflight | 只核 /models HTTP 200 | **模型 id 必须在网关真实列表里**（不在即 Fatal 报实际列表，零 token） | 🚨 先验证再花钱 |
+| `tests/m29/run-real.mjs` 逐发记录 | finish/tokens/耗时 | 加 `pass1Diag`/`pass2Diags`（contentChars/reasoningChars/maxTokens/usage/reasoning_tokens 全提取，质量重试多条全收）+ `scriptChars` | 换模型后重点核 reasoning 是否真降、耗时是否 <600s |
+| `core/test/llm.test.mjs`（+4） | 119 条 | **123 条**：v3 长度预算在位 + 硬契约逐项不丢 + v2 归档原样（静态）、`llm_prompt=animation-v2` 回退归档（占位符照渲染/日志记版本）、归档缺失/版本头不符/未知版本落回外置默认、`animation-v1` 回内置语义不变 | 新机制的纯逻辑回归 |
+
+**判据不动清单**：主副歌像素 G-h/i/j 阈值（1.25 倍/差 200/通道差>24 ≥0.5%/均值方差）、H1 色相直方图 L1 ≥0.3、H2 palette 色相差 ≥60°、**H3 arousal 差 >0.4 一字未动**、MOOD_SYSTEM 配色分离提示词（色相分离绝不退回）、`llm_timeout` 钳制 5..600（M31 产品定档，本轮不改）、maxTokens 默认 16000（第三步修复不退回）。
+
+## M29 收尾第四步真跑记录（2026-11-24，node v26.13.0 `E:\nodejs\node.exe`）
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| core 单测（`node --test core/test/`） | **123/123**（119 旧 + 4 新 v3/归档回退） | 本轮终端实测（duration 5.4s） |
+| m29 假模型（C1+C2） | **ALL PASS 69/69**（B6 同步 animation-v3） | `tests/m29/out/acceptance-run-step4.log`（M29_EXIT=0） |
+| m24（提示词版本改了必跑） | **ALL PASS 64/64**（S1/B1/R1/R2 同步 animation-v3，v1 回滚/缺失回内置原样） | `tests/m24/out/acceptance-run-step4.log`（M24_EXIT=0） |
+| m19 | **ALL PASS 49/49** | `tests/m19/out/acceptance-run-step4.log`（M19_EXIT=0） |
+| m31 | **ALL PASS 48/48**（含 300s 真超时走 transportJson、双通道驱动） | `tests/m31/out/acceptance-run-step4.log`（M31_EXIT=0） |
+| wait-window | **ALL PASS 16/16** | `tests/m31/out/acceptance-run-wait-window-step4.log`（WW_EXIT=0） |
+| m22 渲染路径 | **零改动按条件不跑**（本轮只动 assets/prompts + core/llm.mjs 提示词选择 + MainWindow 一行注释；渲染器/assets/lyric/协议未碰） | — |
+| run-real 真生成（flash 模型 + v3 长度约束，预算 0/5 起） | **16/23（7 FAIL）**：两首 Pass 2 都 **HTTP 502 空回复**（~74s 跑完 16000 额度全被思考吃光，正文 0 字符）——该上游 max_tokens 记 **reasoning+正文合计**（H26 口径不适用，HANDOFF §4.5 第 17 条）；Pass 1 同病（燃 502 退启发式 label=甜 / 悲 finish=length reasoning 1846+正文 154=2000 截断退启发式 label=静）；无产物落库 → G-a/G-d ×2、H1/H2/H3（缺数据分支）FAIL；G-b/G-c ×2、B1/B2/B3、Z1–Z9 全 PASS。**预算 4/5（重试 0）** | `tests/m29/out/acceptance-run-real-step4.log`（REAL_EXIT=1）、`real-summary.json` |
+| step4-diag 第 5 发定性（余量 1 发改作定性，直连单发 max_tokens=32000，恰好 1 请求不触产品质量重试） | ✅ **HTTP 200 / 68.5s / finish=stop**：contentChars=**8423**（≤12000 达标）、reasoning_tokens=**13207**、completion=16348（=13207+正文 3141）、语法 ok 零 warning、四标记齐全、MOOD 头 + palette 3 色 + 6 强度值全命中——**32000 档 flash+v3 能产出完整合格脚本且 ≪600s** | `tests/m29/out/step4-diag-round1.log`（DIAG_EXIT=0）、`step4-diag-5.json` |
+
+回归串行跑（H30：带现场断言的套件一律串行），跑前 `tasklist` 无用户实例、跑后 keys 284 / ini 396B sha a50fb66e 不变。build.cmd → BUILD OK + DEPLOYED，部署哈希逐文件核过（lyric-animation.md 627ec16e5017 / lyric-animation-v2.md 446d0bb42853 / core/llm.mjs 005bd0447992 / exe 1385199d18e6，H28）。
+
+### 收尾第四步逐发计数表（账本 `out/step4-budget.json`，cap=5，含重试发）
+
+| # | 阶段 | 歌 | 耗时 | finish_reason | contentChars | reasoning_tokens | usage / 额度 | 结果 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | real-gen Pass 1 | 燃 347230 | 13.6s | （502 无 diag） | 0 | —（额度 2000 全被思考吃光） | 502 空回复 | 退启发式 label=甜 |
+| 2 | real-gen Pass 2 | 燃 347230 | 73.6s | （502 无 diag） | 0 | —（额度 16000 全被思考吃光） | 502「whole output spent on reasoning」 | 无产物 |
+| 3 | real-gen Pass 1 | 悲 65538 | 13.5s | **length** | 343 | **1846** | completion 2000=1846+154，prompt 27064 | JSON 截断退启发式 label=静 |
+| 4 | real-gen Pass 2 | 悲 65538 | 74.6s | （502 无 diag） | 0 | —（额度 16000 全被思考吃光） | 502 同上 | 无产物 |
+| 5 | step4-diag Pass 2（直连单发，max_tokens=32000） | 燃 347230 | **68.5s** | **stop** | **8423** | **13207** | completion 16348=13207+3141，prompt 30726，total 47074 | ✅ 完整合格脚本（语法 ok/四标记/MOOD 头/palette+intensity 全命中） |
+
+合计 **5/5**，质量重试 0 / 换模型重试 0，账本与日志逐发对账一致（B1 PASS）。**第 5 发口径如实登记**：批准的余量 1 发本为质量重试预留，重试未发生，改作「网关建议① raise max_tokens」定性（总账不超 5，直连单发保证恰好 1 请求）——不是静默扩量。
+
+### 换模型后 reasoning 与耗时对比上轮（qwen3.8-flash → deepseek-v4.1-flash-1017）
+
+- **token 速率 ~4 倍**：flash 16000 token ~74s（≈216 tok/s）、32000 档完整生成 16348 token 68.5s（≈239 tok/s）；qwen 上轮 16000 档两首 >600s 超时无响应（第三步 diag 发 32304 token 也 >570s）。**600s 时间瓶颈被换模型解决**（钳制/判据一字未动）。
+- **reasoning 绝对量下降**：qwen 第三步 diag reasoning 24302（正文 8002 截断）；flash 第 5 发 reasoning **13207** + 正文 3141（完整）——思考约减半，正文被 v3 长度约束压到 8423 chars（上轮 22–23k 的 ~38%）。
+- **但新瓶颈是 token 额度口径**：该上游 max_tokens 记 reasoning+正文合计（qwen 经同网关记正文、reasoning 另计——H26 口径不能跨上游搬运），默认 16000 被思考吃光 → 502 空回复；Pass 1 的 2000 同样不够。**修法①（llm_tokens=32000，ini 可配无需改产品代码）已被第 5 发证实对 Pass 2 成立**；Pass 1 需提 MOOD_MAX_TOKENS（产品常量，待批）或发 reasoning 降档参数（网关支持 none/low，形状待核）。
+- **arousal 与色相**：本轮两首 Pass 1 都退启发式（label 甜/静），真模型画像没产出——H2/H3 缺数据 FAIL（判据一字未动）；启发式画像也没落库（Pass 2 失败无条目）。上轮真画像色相分离 [0]173.2°/[1]168.6°/[2]179.1° 的提示词（MOOD_SYSTEM）本轮未碰、不退回。
+- **主副歌像素 G-h/i/j、H1 截图直方图、落库 G-d/e/f**：无产物无截图，**未跑到**。「5 首主观」实际 **0 首**（计划 2 首）。
+
+### run-real 剩余根因与下一轮修法（如实报，不预写）
+
+**M29 仍 🚧**。剩：① Pass 2 沙箱/用户 ini `llm_tokens=32000`（已验成立，ini 可配）；② Pass 1 `MOOD_MAX_TOKENS` 2000→足够（产品常量，需批准；或边车发 reasoning 降档参数——网关 supported_parameters 含 reasoning、levels 含 none/low，参数形状先核实不凭猜）；③ 修后复跑 run-real 4 发达成 G-d/e/f、G-h/i/j、H1/H2/H3（H3 arousal 差 >0.4 判据一字不动，真模型画像回来才有数）；④「5 首主观」按预算如实记。预算另批。
+
 ## 浏览器支持策略与 UI 取证口径（M34/M35 起，2026-11-22 拍板）
 
 - **运行时锁定 WebView2 Chromium 157**（实测 `157.0.4341.60`）。**允许 Newly/Limited availability 特性，不引入 polyfill、不写老浏览器兜底**；仍须 `CSS.supports` 特性检测以便降级时不报错。可用清单与理由见 `docs/upgrade-plan.md` §4。
@@ -715,3 +775,39 @@ arousal 燃 0.62 / 怅 0.26 差 **0.36<0.4**（H3 判据一字未动，连续两
   用户 `core.db` 是数据——真程序套件用字节盾挪开放回（m22 C2 起），`audio_analysis`
   由程序自己写，测试数据绝不入用户库。
 - 回滚 = 删 `tests/`（产品代码零改动）。
+## M29 第四步补修轮（2026-11-24 晚）—— token 额度提档 + 断言随定档对齐
+
+**产品改动（只改定档常数，判据一字未动）**：
+- `core/llm.mjs` `maxTokens` 钳制默认 **16000 → 32000**（钳制区间 256..32000 不变）
+- `src/MainWindow.cs` ini `llm_tokens` 默认 **16000 → 32000**（内核每次显式发 maxTokens，两处必须同步，否则边车默认不生效）
+- `core/mood.mjs` `MOOD_MAX_TOKENS` **2000 → 8000**
+
+**依据**：第四步定性发实测 `max_tokens=32000` 档 **68.5s / finish=stop / 8423 chars 完整合格脚本**（reasoning 13207 + 正文 3141）。该上游（`bailian-token-plan/deepseek-v4.1-flash-1017`）把 max_tokens 记在 **reasoning + 正文合计**上，16000 被思考吃光 → HTTP 502 空回复；2000 档的 Pass 1 同病。**口径不能跨上游搬运**（qwen 经同网关是记正文、reasoning 另计，见 HANDOFF §4.5 第 17 条）。
+
+### 判据变更登记（本轮）
+
+| 对象 | 处理 | 理由 |
+| --- | --- | --- |
+| `core/test/llm.test.mjs` 默认值断言 | 16000 → 32000（含测试名） | 跟随产品定档；**钳制上限 99999→32000、下限 1→256 两条判据原样保留** |
+| `core/test/llm.test.mjs` pass2 diag `maxTokens=` | 16000 → 32000 | 诊断行印的就是实际定档值 |
+| `core/test/mood.test.mjs` 线上 `max_tokens` | 2000 → 8000（含测试名与注释） | 同上；另一条用 `MOOD_MAX_TOKENS` 常量的断言自动跟随 |
+| `core/test/llm-transport.test.mjs` Pass 1 额度 | 2000 → 8000 | 同上 |
+| `tests/m29/run.mjs` R2b / R3a | 写死的 16000 → 32000 | 实测 `[8000,32000]`，断言写死旧值导致假失败；**请求条数、两段顺序、画像复用判据未动** |
+| `tests/m29/run.mjs` 标签文案 | 2000/16000 → 8000/32000（B1f/R4c/注释共 6 处） | 标签过期会误导后来人，随定档更正 |
+
+**没有退役任何断言，没有放宽任何阈值。**
+
+### 本轮真跑记录（逐个读日志尾核实）
+
+| 套件 | 首跑 | 终值 | 日志 |
+| --- | --- | --- | --- |
+| core 单测 | 119/123（4 条断言写死旧常数） | **123/123 EXIT=0** | `tests/out/core-step4-green.log` |
+| m29 假模型 | **67/69**（R2b/R3a 写死 16000） | **69/69 EXIT=0** | `tests/out/reg-step4-m29.log` → `reg-step4-m29-fix.log` |
+| m24 | — | **64/64 EXIT=0** | `tests/out/reg-step4-m24.log` |
+| m19 | — | **49/49 EXIT=0** | `tests/out/reg-step4-m19.log` |
+| m31 | — | **48/48 EXIT=0** | `tests/out/reg-step4-m31.log` |
+
+- `cmd //c build.cmd` **BUILD OK + DEPLOYED**；部署哈希核对：`core/llm.mjs` `f9e9c54d1388`、`core/mood.mjs` `a6af0f172d50`、`bin/penguin-wall.exe` 与部署同为 `0e1b7d9ec1e0`，全 **MATCH**（H28）。
+- **node 版本**：一律 `E:\nodejs\node.exe`（v26.13.0）；Alma PATH 里的 v24.22.3 跑 `--test` 目录形式会报错。
+- **真生成未复跑**：需用户批准预算；第四步末撞百炼 Token Plan **HTTP 429 insufficient_quota**（挂的是 agent 自身推理模型，产品侧 flash 调用在配额耗尽前是成功的）。**M29 仍 🚧**，像素/落库/H1/H2/H3 未达成，「5 首主观」实际 **0** 首。
+- 全程遵守 **H31**：未挂 ini 盾不起部署副本 exe，核互斥只用 `tasklist`。

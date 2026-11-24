@@ -12,7 +12,7 @@
 //     缺 1 个标记只是 warning 不重试；llm_prompt=animation-v1 回内置；读不到文件回内置
 //     且有 `llm: prompt builtin` 日志；音频就绪喂真摘要（BPM/包络/节拍密度/段落，<=2KB）、
 //     没就绪不编数字；日志无 key（硬断言）。
-//   R 真程序：默认外置 v2 落盘（库条目 prompt=animation-v2）、语法错重试后真落盘、
+//   R 真程序：默认外置 v2 落盘（库条目 prompt=animation-v3）、语法错重试后真落盘、
 //     ini llm_prompt=animation-v1 回内置（prompt=animation-v1）、clock_hz=60 注入 60、
 //     程序日志无 key（硬断言）。
 //   Z 现场完整性：llm-keys.dat 284->284（只 stat）、llm.json/ini/core.db* 逐字节、
@@ -369,8 +369,8 @@ async function main() {
   console.log('\n---- S) 静态：外置模板逐项断言（不只断言文件存在）----');
   const promptPath = deploy + '/assets/prompts/lyric-animation.md';
   const tpl = read(promptPath);
-  check(tpl.startsWith('version: animation-v2'),
-    'S1 模板首行带 version: animation-v2 头', line(tpl, /^version:.*/m));
+  check(tpl.startsWith('version: animation-v3'),
+    'S1 模板首行带 version: animation-v3 头', line(tpl, /^version:.*/m));
   const sections = ['角色与目标', '输入说明', '硬契约', '性能预算', '音频（可选）', '编排方法', '输出格式', '自检清单'];
   check(sections.every((s) => tpl.includes('# ' + s)),
     'S2 八段结构齐全（v1 §6.1）', sections.filter((s) => !tpl.includes('# ' + s)).join(',') || 'all present');
@@ -414,10 +414,10 @@ async function main() {
   const fake1 = await fakeServer(() => chatAnswer(GOOD));
   const b1 = await car.call('POST', '/v1/llm/animation', genBody(fake1));
   const sys1 = chatCalls(fake1)[0].body.messages[0].content;
-  check(b1.status === 200 && b1.json.ok === true && b1.json.promptVersion === 'animation-v2',
-    'B1a 默认走外置 v2（响应带 promptVersion=animation-v2）', 'status=' + b1.status);
-  check(lastPromptLog(car) === 'llm: prompt animation-v2',
-    'B1b 日志 llm: prompt animation-v2', lastPromptLog(car));
+  check(b1.status === 200 && b1.json.ok === true && b1.json.promptVersion === 'animation-v3',
+    'B1a 默认走外置 v2（响应带 promptVersion=animation-v3）', 'status=' + b1.status);
+  check(lastPromptLog(car) === 'llm: prompt animation-v3',
+    'B1b 日志 llm: prompt animation-v3', lastPromptLog(car));
   check(sys1.includes('每 30 Hz') && !sys1.includes('25 Hz') && !sys1.includes('{{'),
     'B1c {{clockHz}} 注入 30（线上提示词是 30 Hz 不是 25，占位符无残留）',
     line(sys1, /内核每 \d+ Hz/));
@@ -552,7 +552,7 @@ async function main() {
   console.log('\n---- R) 真程序：外置落盘 / 重试落盘 / v1 回滚 / 60Hz / 无 key ----');
   const rLogs = [];
 
-  // R1 默认：外置 v2，30Hz，库条目 prompt=animation-v2，真落盘
+  // R1 默认：外置 v2，30Hz，库条目 prompt=animation-v3，真落盘
   writeIni({});
   const fakeR1 = await fakeServer(() => chatAnswer(GOOD));
   const logR1 = await run('r1', MUSIC.concat(['--eval-file', driveFor(fakeR1.url), '--seconds', '40']), 40);
@@ -565,15 +565,15 @@ async function main() {
     'R1b 真程序请求注入 clockHz=30（不是 25）', line(sysR1, /内核每 \d+ Hz/));
   check(sysR1.includes('这次没有音频数据') && !sysR1.includes('BPM≈'),
     'R1c audio_reactive=0 没分析 -> 降级说明不编数字');
-  check(/llm: prompt animation-v2/.test(logR1) && /llm: asking .* clockHz=30/.test(logR1),
-    'R1d 程序日志 prompt animation-v2 + asking clockHz=30', line(logR1, /llm: asking .*/));
+  check(/llm: prompt animation-v3/.test(logR1) && /llm: asking .* clockHz=30/.test(logR1),
+    'R1d 程序日志 prompt animation-v3 + asking clockHz=30', line(logR1, /llm: asking .*/));
   const entriesR1 = libEntries();
-  const entryR1 = entriesR1.find((e) => e.prompt === 'animation-v2');
+  const entryR1 = entriesR1.find((e) => e.prompt === 'animation-v3');
   check(!!entryR1 && fs.existsSync(path.join(lyricRoot, entryR1.file))
     && read(path.join(lyricRoot, entryR1.file)).includes('penguinLyric'),
     'R1e 最终产物真落盘进动画库（文件在、内容对）', entryR1 && entryR1.file);
-  check(!!entryR1 && entryR1.prompt === 'animation-v2',
-    'R1f 库条目 prompt=animation-v2（library.json 索引如实记录）', entryR1 && entryR1.prompt);
+  check(!!entryR1 && entryR1.prompt === 'animation-v3',
+    'R1f 库条目 prompt=animation-v3（library.json 索引如实记录）', entryR1 && entryR1.prompt);
   await fakeR1.close();
 
   // R2 一次语法错 -> 重试 -> 真落盘
@@ -587,7 +587,7 @@ async function main() {
     'R2b 第二次带「上次的问题：…」', callsR2[1] && callsR2[1].body.messages[2].content.slice(0, 60));
   check(/llm: quality retry m24-fake-model after syntax/.test(logR2),
     'R2c 程序日志有 quality retry', line(logR2, /llm: quality retry.*/));
-  const entryR2 = libEntries().find((e) => e.prompt === 'animation-v2');
+  const entryR2 = libEntries().find((e) => e.prompt === 'animation-v3');
   check(/probe: done status=已换上/.test(logR2) && !!entryR2
     && read(path.join(lyricRoot, entryR2.file)).includes('penguin-ack'),
     'R2d 重试后最终产物真落盘并换上', line(logR2, /probe: done .*/));

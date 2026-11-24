@@ -6,7 +6,9 @@
  *
  * M24：提示词外置到 assets/prompts/lyric-animation.md（带 version: 头，按 mtime 重读），
  * 读不到回内置 v1（老行为不变），日志 `llm: prompt <version|builtin>`；ini llm_prompt=
- * animation-v1 是回滚开关。频率（{{clockHz}}）与音频摘要由内核/分析缓存注入真值，
+ * animation-v1 是回滚开关。M29 收尾第四步起默认模板 animation-v3（加长度预算：目标
+ * ≤12000 字符、硬上限 16000，压 Pass 2 正文 token 与生成时长），旧版原样归档在
+ * assets/prompts/lyric-animation-v2.md，ini llm_prompt=animation-v2 回退到它。频率（{{clockHz}}）与音频摘要由内核/分析缓存注入真值，
  * 不再硬编码 25 Hz（M25 起的债务，本轮还）。语法错或契约缺 ≥2 个标记时自动重试一次：
  * 同一提示词 + 一句「上次的问题：…」，第二次还不行才失败（最多一次，避免烧 token）。
  *
@@ -27,6 +29,7 @@
 
 import vm from 'node:vm';
 import fs from 'node:fs';
+import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import { fileURLToPath } from 'node:url';
@@ -424,10 +427,40 @@ export function createLlm({ log, promptFile = defaultPromptFile(), audio = null 
     }
   }
 
-  /** 选提示词并记日志 `llm: prompt <version|builtin>`。animation-v1 是显式回滚开关。 */
+  /**
+   * M29 收尾第四步：版本归档回退。默认模板升到 animation-v3（加长度预算）后，旧版
+   * 原样归档在默认模板旁边（lyric-animation-v2.md），ini llm_prompt=animation-v2 读它——
+   * 与 animation-v1 回内置同一条「显式版本回滚」语义。只认 animation-vN 命名（不拿
+   * 任意字符串拼路径）；归档的版本头必须与请求版本一致，读不到/不一致回 null，
+   * 落回外置默认模板（未知版本的老行为不变）。
+   */
+  function readArchivedPrompt(wanted) {
+    const match = String(wanted).match(/^animation-(v\d+)$/);
+    if (!match) return null;
+    try {
+      const file = path.join(path.dirname(promptFile), 'lyric-animation-' + match[1] + '.md');
+      const text = fs.readFileSync(file, 'utf8');
+      const nl = text.indexOf('\n');
+      const head = (nl < 0 ? text : text.slice(0, nl)).trim();
+      const version = head.match(/^version:\s*([A-Za-z0-9._-]+)$/);
+      if (!version || version[1] !== wanted) return null;
+      return { version: version[1], body: (nl < 0 ? '' : text.slice(nl + 1)).replace(/^\s*\n/, '') };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /** 选提示词并记日志 `llm: prompt <version|builtin>`。animation-v1 回内置；animation-v2 回 archived 旧模板。 */
   function pickPrompt(request) {
     const wanted = String((request && request.prompt) || '').trim();
     if (wanted !== BUILTIN_PROMPT_VERSION) {
+      if (wanted) {
+        const archived = readArchivedPrompt(wanted);
+        if (archived) {
+          if (log) log('llm: prompt ' + archived.version);
+          return { content: archived.body, version: archived.version };
+        }
+      }
       const external = readExternalPrompt();
       if (external) {
         if (log) log('llm: prompt ' + external.version);
@@ -610,9 +643,14 @@ export function createLlm({ log, promptFile = defaultPromptFile(), audio = null 
       // Pass 2 三次输出 22107/23037/22209 chars 全「Unexpected end of input」，疑似
       // 8000 正文 token 撞上限截断（与 H26 同类：该网关 max_tokens 记在正文上，
       // reasoning 另计）；定性证据见 pass2 diag 日志（tests/m29/out/）。
-      // 钳制 256..32000 不动；内核侧 MainWindow 的 ini llm_tokens 默认同步 16000
+      // 钳制 256..32000 不动；内核侧 MainWindow 的 ini llm_tokens 默认同步
       // （内核每次都显式发 maxTokens，两处都改才真生效）。
-      maxTokens: clampInt(request.maxTokens, 256, 32000, 16000),
+      // M29 收尾第四步（HANDOFF §4.5 第 17 条）：16000→32000（钳制上限）。
+      // 换 bailian-token-plan/deepseek-v4.1-flash-1017 后 600s 时间瓶颈已解（Pass 2 ~74s），
+      // 但**这条上游把 max_tokens 记在 reasoning+正文合计上**（qwen 那条只记正文，
+      // H26 口径不能跨上游搬运）：16000 被思考吃光 → HTTP 502 空回复、正文 0 字符。
+      // 定性实测：32000 档 68.5s 产出 8423 chars 完整合格脚本（tests/m29/out/step4-diag-*）。
+      maxTokens: clampInt(request.maxTokens, 256, 32000, 32000),
       temperature: clampNumber(request.temperature, 0, 2, 0.8),
       // M31 定档：默认 180→300 秒——qwen3.8-flash 实测单次 174.6s（reasoning 9710 tokens，
       // 2026-11-19），180 贴线，300 约 1.7 倍余量；上限 300→600 给更重的推理模型留空间。

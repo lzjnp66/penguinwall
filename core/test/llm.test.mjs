@@ -5,6 +5,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { endpointOf, modelsUrlOf, stripFences, checkScript, lyricText, buildMessages, createLlm,
   describeUpstream, nextModel, moodUsable, moodPromptBlock } from '../llm.mjs';
 
@@ -586,12 +590,15 @@ test('generate: request.mood 真的随请求发出去（假接口收到四字段
   }
 });
 
-// ---------------------------------------------------------------- M29 收尾第三步：Pass 2 诊断日志 + maxTokens 默认 16000
+// ---------------------------------------------------------------- M29 收尾第三步：Pass 2 诊断日志 + maxTokens 默认
 // HANDOFF §4.5 第 13 条：上轮三次 ~22k chars 输出全「Unexpected end of input」，疑似
 // max_tokens=8000 正文截断。修法两层：① generateOnce 每次有响应都落 diag（finish_reason +
 // usage + 脱敏原文头尾，口径照 mood.mjs Pass 1）；② 默认 8000→16000（钳制 256..32000 不动）。
+// 收尾第四步（§4.5 第 17 条）：默认再 16000→32000。flash 上游把 max_tokens 记在
+// reasoning+正文合计上，16000 被思考吃光返回 502 空回复；32000 档实测 68.5s / 8423 chars
+// 完整合格脚本。**本组断言随产品定档同步改值，钳制上下限判据一字未动。**
 
-test('generate: maxTokens 默认 16000（8000 截断修复），钳制 256..32000 不动', async () => {
+test('generate: maxTokens 默认 32000（第四步 token 口径修复），钳制 256..32000 不动', async () => {
   const server = await fakeServer(() => ({
     json: { model: 'm', choices: [{ message: { content: GOOD }, finish_reason: 'stop' }] },
   }));
@@ -601,7 +608,7 @@ test('generate: maxTokens 默认 16000（8000 截断修复），钳制 256..3200
     await llm.generate(Object.assign({}, base));
     await llm.generate(Object.assign({}, base, { maxTokens: 99999 }));
     await llm.generate(Object.assign({}, base, { maxTokens: 1 }));
-    assert.equal(server.seen[0].body.max_tokens, 16000, '不发 maxTokens 吃新默认 16000');
+    assert.equal(server.seen[0].body.max_tokens, 32000, '不发 maxTokens 吃新默认 32000');
     assert.equal(server.seen[1].body.max_tokens, 32000, '上限钳 32000 不动');
     assert.equal(server.seen[2].body.max_tokens, 256, '下限钳 256 不动');
   } finally {
@@ -626,7 +633,7 @@ test('generate: pass2 diag 每次有响应都落（finish_reason + usage + maxTo
     assert.match(diag, /finish=stop/);
     assert.match(diag, /contentChars=\d+/);
     assert.match(diag, /reasoningChars=40/);
-    assert.match(diag, /maxTokens=16000/);
+    assert.match(diag, /maxTokens=32000/);
     assert.match(diag, /usage=\{.*"completion_tokens":200.*\}/);
     const raw = logs.find((l) => l.startsWith('llm: pass2 raw('));
     assert.ok(raw, 'raw 行存在');
@@ -685,6 +692,115 @@ test('generate: pass2 diag 原文脱敏——key 一律 [redacted]，长文保�
     for (const l of logs) assert.ok(!l.includes(key), '任何日志行都不含 key');
   } finally {
     await server.close();
+  }
+});
+
+// ---------------------------------------------------------------- M29 收尾第四步 · v3 长度预算 + 版本归档回退
+
+test('prompt v3: 长度预算在位（12000/16000），硬契约一条不丢，v2 原样归档可回退', () => {
+  const tpl = fs.readFileSync(fileURLToPath(new URL('../../assets/prompts/lyric-animation.md', import.meta.url)), 'utf8');
+  assert.ok(tpl.startsWith('version: animation-v3'), '默认模板版本头 animation-v3');
+  assert.ok(tpl.includes('# 长度预算') && tpl.includes('12000') && tpl.includes('16000'),
+    '长度预算段：目标 ≤12000、硬上限 16000');
+  assert.ok(tpl.includes('语法完整') || tpl.includes('完整脚本'), '长度约束不许以截断换达标');
+  // 现有硬契约一条不许丢（帧率预算/bands 语义/主色≤2/四标记/占位符/画像 palette 限定）。
+  for (const marker of ['penguinLyric', 'penguin-clock', 'penguin-ack', 'penguin-lyric',
+    '30 fps', '2 ms', 'bands', '0–255', 'audioPending', '主色不超过两种',
+    '{{clockHz}}', '{{hasAudio}}', '{{audioSummary}}', '色彩只用 palette']) {
+    assert.ok(tpl.includes(marker), '硬契约仍在：' + marker);
+  }
+  const archive = fs.readFileSync(fileURLToPath(new URL('../../assets/prompts/lyric-animation-v2.md', import.meta.url)), 'utf8');
+  assert.ok(archive.startsWith('version: animation-v2'), '归档模板版本头 animation-v2');
+  assert.ok(!archive.includes('# 长度预算'), '归档是旧版原样（没有新加的长度预算）');
+  assert.ok(archive.includes('# 硬契约') && archive.includes('# 性能预算'), '归档旧版结构齐全');
+});
+
+/** 临时夹具目录：默认模板 v3 + 归档 v2，内容各带可辨认标记。 */
+function promptFixture({ archive = true, archiveVersion = 'animation-v2' } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'penguin-prompt-'));
+  fs.writeFileSync(path.join(dir, 'lyric-animation.md'),
+    'version: animation-v3\n\nV3-DEFAULT 时钟 {{clockHz}} Hz\n', 'utf8');
+  if (archive) {
+    fs.writeFileSync(path.join(dir, 'lyric-animation-v2.md'),
+      'version: ' + archiveVersion + '\n\nV2-ARCHIVE 时钟 {{clockHz}} Hz\n', 'utf8');
+  }
+  return { dir, promptFile: path.join(dir, 'lyric-animation.md'), cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('generate: llm_prompt=animation-v2 回退归档旧模板（版本头一致才认，占位符照渲染）', async () => {
+  const fixture = promptFixture();
+  const logs = [];
+  const server = await fakeServer(() => ({
+    json: { model: 'm', choices: [{ message: { content: GOOD }, finish_reason: 'stop' }] },
+  }));
+  try {
+    const llm = createLlm({ log: (t) => logs.push(t), promptFile: fixture.promptFile });
+    const result = await llm.generate({
+      base: server.url, key: 'sk-test', model: 'm', lyrics: doc(['x']), reference: GOOD,
+      prompt: 'animation-v2', timeoutMs: 5000,
+    });
+    assert.equal(result.promptVersion, 'animation-v2');
+    const system = server.seen[0].body.messages[0].content;
+    assert.ok(system.includes('V2-ARCHIVE 时钟 30 Hz'), 'system 用的是归档 v2 正文（占位符渲染真值）');
+    assert.ok(!system.includes('V3-DEFAULT'), '不是默认 v3');
+    assert.ok(logs.includes('llm: prompt animation-v2'), '日志记实际版本');
+  } finally {
+    await server.close();
+    fixture.cleanup();
+  }
+});
+
+test('generate: 归档缺失/版本头不符/未知版本都落回外置默认（老行为不变）', async () => {
+  const server = await fakeServer(() => ({
+    json: { model: 'm', choices: [{ message: { content: GOOD }, finish_reason: 'stop' }] },
+  }));
+  const cases = [
+    { opts: { archive: false }, prompt: 'animation-v2', why: '归档文件不存在' },
+    { opts: { archiveVersion: 'animation-v9' }, prompt: 'animation-v2', why: '归档版本头与请求不符' },
+    { opts: {}, prompt: 'animation-v9', why: '未知版本（没有对应归档）' },
+    { opts: {}, prompt: '', why: '不指定版本' },
+  ];
+  try {
+    for (const c of cases) {
+      const fixture = promptFixture(c.opts);
+      try {
+        const llm = createLlm({ log: () => {}, promptFile: fixture.promptFile });
+        const result = await llm.generate({
+          base: server.url, key: 'sk-test', model: 'm', lyrics: doc(['x']), reference: GOOD,
+          prompt: c.prompt, timeoutMs: 5000,
+        });
+        assert.equal(result.promptVersion, 'animation-v3', c.why + ' -> 外置默认 v3');
+        const system = server.seen[server.seen.length - 1].body.messages[0].content;
+        assert.ok(system.includes('V3-DEFAULT'), c.why + ' -> system 是默认模板');
+      } finally {
+        fixture.cleanup();
+      }
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test('generate: llm_prompt=animation-v1 仍回内置（归档机制不改 v1 回滚语义）', async () => {
+  const fixture = promptFixture();
+  const logs = [];
+  const server = await fakeServer(() => ({
+    json: { model: 'm', choices: [{ message: { content: GOOD }, finish_reason: 'stop' }] },
+  }));
+  try {
+    const llm = createLlm({ log: (t) => logs.push(t), promptFile: fixture.promptFile });
+    const result = await llm.generate({
+      base: server.url, key: 'sk-test', model: 'm', lyrics: doc(['x']), reference: GOOD,
+      prompt: 'animation-v1', timeoutMs: 5000,
+    });
+    assert.equal(result.promptVersion, 'animation-v1');
+    const system = server.seen[0].body.messages[0].content;
+    assert.ok(system.includes('内核每 25 Hz'), '内置 v1 老口径原样');
+    assert.ok(!system.includes('V2-ARCHIVE') && !system.includes('V3-DEFAULT'), '不碰外置/归档');
+    assert.ok(logs.includes('llm: prompt builtin'), 'builtin 日志');
+  } finally {
+    await server.close();
+    fixture.cleanup();
   }
 });
 
