@@ -54,6 +54,7 @@ import {
 } from '../lib/env.mjs';
 import { loadPng } from '../m30/px.mjs';
 import { readBudget, gate, record, STEP4_CAP } from './step4-budget.mjs';
+import { paletteHits } from './palette-match.mjs';
 
 const root = suiteDir(import.meta.url);
 const out = outDir(import.meta.url);
@@ -629,7 +630,8 @@ async function main() {
     rec.scriptChars = script.length;
     rec.scriptFile = entry.file;
     rec.style = entry.style;
-    const paletteHit = (entry.mood.palette || []).filter((c) => script.toLowerCase().includes(String(c).toLowerCase()));
+    // 第七步：改用 palette-match（接受等价 rgb()/rgba() 写法，仍逐通道比对画像真色值，判据未放宽）。
+    const paletteHit = paletteHits(entry.mood.palette, script);
     const intensityHit = (entry.mood.sections || []).filter((s) => {
       const v = String(s.intensity);
       return script.includes(v) || script.includes(v.replace(/^0/, ''));
