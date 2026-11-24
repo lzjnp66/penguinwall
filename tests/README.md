@@ -30,6 +30,8 @@ node tests\m24\run.mjs --dry    :: m24 静态自检（不动用户目录、不�
 node tests\m29\run.mjs          :: M29 C1+C2 情绪画像 + 两段式（假 OpenAI + 沙箱真边车 + 真 exe GUI，S11+B26+R23+Z9，零 token、不打真网关、不跑真生成；要 ffmpeg，R 组要音源脚本 + 网络取词）
 node tests\m29\run.mjs --dry    :: m29 静态自检（不动用户目录、不起程序）
 node tests\m29\pass1-diag.mjs --shots 2 :: M29 Pass 1 真网关诊断/验证（烧 token，预算闸 ≤5 发/轮，见专节）
+node tests\m29\pass2-diag.mjs    :: M29 收尾第三步 Pass 2 截断定性（烧 token，预留 2 发含产品质量重试；与 run-real 共享 step3 预算账 ≤6 发/轮，见专节；🚨 后台跑+轮询，首发+重试最坏 ~1260s）
+node tests\m31\wait-window.mjs   :: M29 收尾第三步内核等待窗验收（S 静态 4 + R 真程序 7 + Z 现场 5 = 16 条；llm_timeout=80 两发各 75s 质量重试跑满旧窗 140s 之外，零 token，约 3.5 分钟；要网络+音源脚本；🚨 后台跑+轮询，带现场断言须串行）
 node tests\m29\run-real.mjs      :: M29 C2 真生成验收（烧 token，悲/燃 2 首 × Pass1+Pass2 共 4 请求，15–25 分钟；驱动 m29-real-drive.js / m29-seek.js 已随 C2 收口入库，入口完整可用；🚨 绝不绑短 shell 超时，见下方事故复盘）
 node tests\m29\run-real.mjs --preflight :: 真生成预检（零 token：网关 /models + 选歌取词核对，不动用户目录）
 node tests\m33\vault-fault.mjs  :: m33 Bug2：vault 写失败时迁移不删 ini 密钥（沙箱+假密钥+只读注入，约 1.5 分钟，可重复跑）
@@ -171,6 +173,35 @@ node tests\m29\pass1-diag.mjs --reset-budget             :: 销账（零请求�
 - H26 实测证据与修法见 HANDOFF §4.4 H26 与 `core/mood.mjs` `MOOD_MAX_TOKENS` 注释
   （600→2000：两首都在 602 正文 token 处 `finish=length` 截断；修后两首 `finish=stop`、
   `source=pass1`，燃 label=燃/悲 label=怅）。
+
+## M29 Pass 2 截断定性（pass2-diag.mjs，烧 token，step3 共享预算闸）
+
+2026-11-23 收尾第三步（HANDOFF §4.5 第 13 条）的定性工具：真网关单发 Pass 2
+（`/v1/llm/animation`，带画像注入），拿 `llm: pass2 diag finish=… usage=…` + 脱敏原文头尾证据。
+只起沙箱边车（部署副本 core + 沙箱 db/cache/ini/lx 副本），不起 exe、不读不写用户
+llm.json/ini/core.db/lyric\（magpie 免 key 通道），不需要 shield，跑完核 `llm-keys.dat` 284 不变。
+画像用固定 fixture（照收尾第二步真燃画像形状），定性对象是**输出 token 上限**不是画像内容。
+
+```bat
+node tests\m29\pass2-diag.mjs                :: 定性 1 发（截断会逼出 M24 产品质量重试，预留 2 发）
+node tests\m29\pass2-diag.mjs --reset-budget :: 销账（零请求；新一轮开始前显式重置）
+```
+
+- **预算闸**：与 `run-real.mjs` 共享 `step3-budget.mjs` 账本（`out/step3-budget.json`），
+  本轮（收尾第三步）真请求合计 **≤6 发**（李先生已批：1 发定性 + 最多 4 发验证 + 质量重试余量）。
+  发前闸 used+2>6 拒跑；**每发都计数（含重试发），失败路径也记账**。
+- **round1 定性结论（2026-11-23，maxTokens 修复前，8000 档）**：燃 wy:347230 首发
+  **`finish=length`**，`contentChars=22784 reasoningChars=82550 maxTokens=8000`，
+  usage `completion_tokens=32304 = reasoning 24302 + 正文 8002`、`prompt_tokens=38542`、
+  `total_tokens=70846`——**正文恰好撞 8000 上限被截断，假设证实**（与 H26 同类：该网关
+  max_tokens 记在正文上，reasoning 另计）。raw 尾部戛然而止于 `function ack() { if (!window.chrome
+  || …postMessage)`（表达式中间），`problem=syntax` → 产品质量重试发出。
+  证据：`out/sidecar-p2diag/sidecar.log`、`out/pass2-diag-round1.log`。
+- **round1 harness 教训（已修）**：套件→边车跳超时设 660s，首发 ~500–600s 回来后质量重试
+  还在飞，套件自己先超时把边车带走（FATAL AbortError）——**长请求链每一跳的超时要按最坏
+  尝试数算（2×600s+宽限=1260s），不只按单发算**（H30 教训的延伸）；且 FATAL 路径漏记账
+  （账本 0 实际 2），已修成失败路径也按 retry 日志计数。两发都已补记入账。
+- **超时纪律**：首发+重试最坏 ~1260s，**后台跑+轮询，绝不绑短 shell 超时**。
 
 ## 真跑记录（M32 入库轮）
 
@@ -605,6 +636,62 @@ lx 原位、ini.bak-20261117-205133 原位、盾 manifest 空、各套件本地 
 无残留 penguin-wall/node 进程。**ini 口径澄清**：实测 **396B**（sha `a50fb66e…` 与 before 基线及
 h27-final 日志逐字节一致）；上文 431B 是 M34 收尾轮的旧值，H27 轮开跑前 ini 就已是当前 sha——
 不是本轮改动，逐字节原样判据成立。
+
+## M29 收尾第三步判据/驱动变更登记（2026-11-23，Pass 2 截断定性/修 + 内核等待窗）
+
+产品修复本身引起的断言口径变化（**不是放宽判据**，逐条登记）：
+
+| 对象 | 旧口径 | 新口径 | 理由 |
+| --- | --- | --- | --- |
+| `tests/m29/run.mjs` R2b/R3a | Pass 2 `max_tokens === 8000` | `max_tokens === 16000` | 修复本身：默认 8000 正文截断（pass2 diag `finish=length` 实证），`core/llm.mjs` 与 `MainWindow` ini `llm_tokens` 默认同步 8000→16000；钳制 256..32000 不动。断言条数不变（69） |
+| `tests/m29/run-real.mjs` B1 | 「合计恰好 4 请求」（只数 asking，上轮实际 6 发却 PASS 的计数缺口） | 「本轮真请求合计 ≤6（含定性发与一切重试发），账本与日志逐发对账」 | 李先生已批本轮上限 6；重试发每条日志计 1（`llm: quality retry` / `llm: retry`），共享账本 `step3-budget.mjs`（`out/step3-budget.json`）跨 harness 累计，发前闸 used+2>6 即停 |
+| `tests/m29/run-real.mjs` H3（新增） | 无（arousal 差只在报告里手算 0.46/0.36） | 悲/燃画像 arousal 差 >0.4 执行断言（与 run.mjs B5a 同一公式同一阈值，v1 §6.6 判据一字未动） | 补执行断言，不是新判据 |
+| `tests/m29/run-real.mjs` 跑窗 | `--seconds 1400` / 驱动安全计数 1320s | `--seconds 1950` / 1900s | 内核等待窗改 timeout×尝试数+宽限后，两 Pass 串行最坏 ~660+1260s+启动；正常完成仍 quit 早退 |
+| `tests/m29/pass2-diag.mjs`（新增） | — | 定性 harness：预留 2 发（首发+产品质量重试），套件→边车跳超时 1260s（2×600+宽限，round1 实测 660s 不够的教训），失败路径也记账 | 见下方专节 |
+| `tests/m31/wait-window.mjs`（新增） | — | S4+R7+Z5=16 条：等待窗推导式静态定档 + llm_timeout=80 两发各 75s 质量重试跑满旧窗 140s 之外的真程序证明 | HANDOFF §4.5 第 14 条修复的验收 |
+| `core/test/llm.test.mjs`（+4） | 115 条 | 119 条：maxTokens 默认 16000/钳制不动、pass2 diag 成功/截断两态、原文脱敏头尾 | 修复的纯逻辑回归 |
+| `tests/m31/run.mjs` `waitDone`（驱动，2026-11-24） | 链式 setTimeout 单通道轮询（900/2000ms） | **双通道**：轮询保留 + MutationObserver 盯 DOM 终态（消息事件/微任务不受隐藏页计时器节流影响）+ 心跳探针（每 15 次轮询报 hidden/status）+ visibilitychange 探针；finished 门保证音乐恢复恰好一次 | m31 第三步中跑 45/48 定性 (a) 测试侧（HANDOFF §4.5 第 15 条）：内核 300s 已 SendState 文案，隐藏页链式计时器 ~5 分钟进 intensive throttling，驱动 28s 里没醒来漏捕。**三条 B 组 UI 断言一字未动**，`probe: done status=` 口径不变 |
+| `tests/m29/m29-real-drive.js` tick（驱动，2026-11-24） | 同上单通道 | 同款双通道加固（终态判定挂 MutationObserver，暂停音乐/补点击/1900s 兜底仍走轮询），心跳留证据 | 真生成 Pass1+Pass2 可达数百秒，同一节流风险；G-a「面板结论」断言口径不变 |
+
+**测试侧口径修正（首跑 15/16 的 R4 假失败）**：wait-window R4「无『边车没有响应』」首跑扫全量日志，把启动时面板 bootstrap 快于边车就绪的正常噪声「边车没有响应（starting）」算了进来（H30 ②同类）；修成只扫生成窗（`llm: asking` 起），产品判据（生成期间内核不许先于边车放弃）不变。
+
+**判据不动清单**：主副歌像素 G-h/i/j 阈值（1.25 倍/差 200/通道差>24 ≥0.5%/均值方差）、H1 色相直方图 L1 ≥0.3、H2 palette 色相差 ≥60°、arousal 差 >0.4、MOOD_SYSTEM 配色分离提示词、`assets/prompts/lyric-animation.md`（version 仍 animation-v2）——全部一字未动。
+
+## M29 收尾第三步真跑记录（2026-11-23/24，node v26.13.0 `E:\nodejs\node.exe`）
+
+| 套件 | 结果 | 日志 |
+| --- | --- | --- |
+| core 单测（`node --test core/test/*.test.mjs`） | **119/119**（115 旧 + 4 新 maxTokens/pass2 diag） | `tests/m29/out/core-unit-step3.log` |
+| m29 假模型（C1+C2） | **ALL PASS 69/69**（R2b/R3a 同步 16000） | `tests/m29/out/acceptance-run-step3.log`（M29_EXIT=0） |
+| m19 | **ALL PASS 49/49** | `tests/m19/out/acceptance-run-step3.log`（M19_EXIT=0） |
+| m24 | **ALL PASS 64/64** | `tests/m24/out/acceptance-run-step3.log`（M24_EXIT=0） |
+| m31（第三步中跑，等待窗改后首跑） | **45/48（3 FAIL）**：B 组三条超时文案断言取空——定性 **(a) 测试侧**（HANDOFF §4.5 第 15 条：内核 19:15:04.360 已 SendState「没成功：想了 300 秒…」，隐藏页链式计时器节流致驱动 28s 没醒来；错误恰好 300.05s 到达，与 1260s 新窗无关） | `tests/m31/out/acceptance-run-step3.log`（M31_EXIT=1） |
+| m31（驱动双通道修后复跑，同一部署 exe 哈希 b20961… 未变，产品判据一字未动） | **ALL PASS 48/48**：B 组心跳全程健康（polls 15→135 每 30s、hidden=false），`19:27:37.106 llm: failed` → `19:27:37.138 probe: done via mutation after 298341ms`（32ms 捕获），三条文案断言全 PASS；现场 keys 284→284、llm.json/ini 逐字节原样 | `tests/m31/out/acceptance-run-step3-fix.log`（M31_EXIT=0） |
+| wait-window（上一轮） | **ALL PASS 16/16**，真程序 150.2s 跑完质量重试（旧窗 140s 必死场景） | `tests/m31/out/acceptance-run-wait-window-2.log`（WW_EXIT=0） |
+| wait-window（本轮复跑） | **ALL PASS 16/16** | `tests/m31/out/acceptance-run-wait-window-3.log`（WW_EXIT=0） |
+| run-real 真生成 4 发验证（2026-11-24，预算 2/6 起） | **16/23（7 FAIL）**：两首 Pass 1 合格（燃 35.1s / 怅 39.4s，`finish=stop`），**两首 Pass 2 都恰好撞 600s `llm_timeout` 上限**（600.05s/600.07s，「想了 600 秒还没写完」，无 finish_reason——超时无响应），无产物落库 → G-a/G-d ×2、H1/H2/H3（缺数据分支）FAIL；G-b/G-c ×2、B1/B2/B3、Z1–Z9 全 PASS。**预算 6/6 用尽，闸未触发（无重试发）** | `tests/m29/out/acceptance-run-real-step3.log`（REAL_EXIT=1）、`real-summary.json` |
+
+### 收尾第三步逐发计数表（共享账本 `out/step3-budget.json`，cap=6，含重试发）
+
+| # | 时间（UTC） | 阶段 | 歌 | 发数 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| 1–2 | 2026-11-24T10:49:32Z（补记） | pass2-diag 定性 | 燃 347230 | 2 | 首发 `finish=length` 正文 8002 撞 8000 上限（截断证实）+ 产品质量重试（被旧 harness 660s 窗带走，已补记） |
+| 3–4 | 2026-11-24T11:44:25Z | real-gen | 燃 347230 | 2 | Pass 1 `finish=stop`（35.1s）+ Pass 2 **600s 超时无响应**（16000 档） |
+| 5–6 | 2026-11-24T11:55:19Z | real-gen | 悲 65538 | 2 | Pass 1 `finish=stop`（39.4s）+ Pass 2 **600s 超时无响应**（16000 档） |
+
+合计 **6/6**，质量重试 0 / 换模型重试 0（本套件），账本与日志逐发对账一致（B1 PASS）。
+
+### run-real 剩余根因（如实报，不预写）
+
+**maxTokens 8000→16000 修掉了 token 截断，但完整输出的时间成本撞上了 `llm_timeout` 600s 钳制上限**：
+上轮 8000 档 Pass 2 在 299.5s/536.7s 回来（正文恰好 8002 token 被截断）；本轮 16000 档两首
+>600s 无响应（Pass 1 本轮 35.1/39.4s 比上轮 47.1/52.5s 更快，网关不是整体变慢——是完整脚本
+>8000 正文 token 的生成时间超过 600s）。600s 钳制是 M31 产品定档（判据不动），本轮无权改；
+提示词紧凑化/换更快模型/提钳制都是下一轮的产品决策（需批准 + 新预算）。**Pass 1 画像层色相
+分离提示词仍起效**（燃 [#d94a2b,#1f6f8f,#f2f7ff] / 怅 [#477f96,#d98e4a,#f4f2ef]，环形差
+[0]173.2°/[1]168.6°/[2]179.1° 全 ≥60°，参考手算——**H2 落库断言本身因无条目未达成**）；
+arousal 燃 0.62 / 怅 0.26 差 **0.36<0.4**（H3 判据一字未动，连续两轮 0.36 未达成，模型逐轮波动如实记）。
+主副歌像素 G-h/i/j、H1 截图直方图：无产物无截图，**未跑到**。「5 首主观」实际 **0 首**。
 
 ## 浏览器支持策略与 UI 取证口径（M34/M35 起，2026-11-22 拍板）
 

@@ -30,8 +30,10 @@ namespace PenguinWall
         /// <summary>The sidecar itself gives an ask 25 s; this has to outlast that.</summary>
         private const int LxTimeoutMs = 32000;
         /// <summary>M31: grace on top of the sidecar's own llm_timeout (clamped 5..600 s,
-        /// default 300 s), so the kernel never hangs up before the sidecar's answer or its
-        /// own timeout error arrives.</summary>
+        /// default 300 s) times the worst-case attempt count, so the kernel never hangs up
+        /// before the sidecar's answer or its own timeout error arrives. M29 step 3
+        /// (HANDOFF 4.5 item 14): the attempt count matters - an M24 quality retry is a
+        /// second full request, and the old "one timeout + grace" window cut it off.</summary>
         private const int AnimationGraceMs = 60000;
 
         private readonly Settings _config;
@@ -557,7 +559,41 @@ namespace PenguinWall
                     if (sidecarMs < 5000) sidecarMs = 5000;
                     if (sidecarMs > 600000) sidecarMs = 600000;
                 }
-                int status = Post(route, payload, sidecarMs + AnimationGraceMs, out body);
+                // M29 step 3 (HANDOFF 4.5 item 14): the window is sidecarMs * worst-case
+                // attempts + grace, NOT one timeout + grace. llm_timeout bounds EACH gateway
+                // request; the sidecar may lawfully issue more than one:
+                //   - /v1/llm/mood (Pass 1): never retries -> 1 attempt.
+                //   - /v1/llm/animation (Pass 2): M24 quality retry adds one request with the
+                //     same prompt (2 attempts); M16.5 model-switch retry (request "retry" on
+                //     and another model in "models") doubles that again (4 attempts).
+                // Last round a 536.7 s first Pass 2 request plus its quality retry hit the
+                // old 660.1 s window and the kernel gave up while the sidecar was still fine.
+                int attempts = 1;
+                if (route == "/v1/llm/animation")
+                {
+                    attempts = 2;   // M24 quality retry: at most one extra request
+                    object retryRaw, modelsRaw, modelRaw;
+                    bool retryOn = request != null && request.TryGetValue("retry", out retryRaw)
+                                   && retryRaw is bool && (bool)retryRaw;
+                    string[] models = null;
+                    if (request != null && request.TryGetValue("models", out modelsRaw))
+                        models = modelsRaw as string[];
+                    string model = null;
+                    if (request != null && request.TryGetValue("model", out modelRaw))
+                        model = modelRaw as string;
+                    if (retryOn && models != null)
+                    {
+                        for (int i = 0; i < models.Length; i++)
+                        {
+                            if (!string.IsNullOrEmpty(models[i]) && models[i] != model)
+                            {
+                                attempts = 4;   // model switch x quality retry
+                                break;
+                            }
+                        }
+                    }
+                }
+                int status = Post(route, payload, sidecarMs * attempts + AnimationGraceMs, out body);
                 if (status == 200)
                 {
                     result = Json(body);

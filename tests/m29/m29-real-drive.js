@@ -3,7 +3,8 @@
 // -> AI 写动画 -> 进入「正在分析情绪/正在生成」后**暂停音乐**（避开 core/fallback.mjs 的
 // 流媒体 5XX unhandled rejection 崩溃，HANDOFF §4.5 第 8 条，未修产品）-> 等结论 -> quit 早退。
 // 真网关单次 ~175s（qwen3.8-flash，reasoning 重）；沙箱 ini llm_timeout=600 后单 Pass 合法
-// 上限 600s，Pass 1 + Pass 2 串行最坏 ~1200s，安全计数 1320s（正常完成 quit 早退，不白等）。
+// 上限 600s；收尾第三步起内核等待窗 = timeout×尝试数+宽限（质量重试在窗内合法跑完），
+// Pass 1 + Pass 2 串行最坏 ~1920s，安全计数 1900s（正常完成 quit 早退，不白等）。
 (function () {
   var post = function (t) { window.chrome.webview.postMessage(JSON.stringify({ cmd: 'log', text: 'probe: ' + t })); };
   var raw = function (o) { window.chrome.webview.postMessage(JSON.stringify(o)); };
@@ -61,6 +62,29 @@
   function quit() { setTimeout(function () { raw({ cmd: 'quit' }); }, 800); }
   var paused = false;
   var started = Date.now();
+  // 驱动变更（M29 第三步 m31 回归定性同类加固，产品判据不动）：隐藏/被遮挡页的链式
+  // setTimeout 会进 Chromium intensive throttling（~5 分钟后每分钟才醒一次）——m31 B 组
+  // step3 实测因此漏捕「没成功」文案。真生成 Pass1+Pass2 可达数百秒，同一风险。修法：
+  // 轮询保留（暂停音乐/补点击/1900s 兜底仍靠它），终态判定加 MutationObserver 双通道
+  // （DOM 一变即查，不受计时器节流影响），finished 门保证 done/quit 恰好一次；心跳留证据。
+  var finished = false;
+  var polls = 0;
+  var mo = null;
+  var moStarted = false;
+  function finish(status, via) {
+    if (finished) return;
+    finished = true;
+    if (mo) mo.disconnect();
+    post('done via ' + via + ' after ' + (Date.now() - started) + 'ms, polls=' + polls + ', hidden=' + document.hidden);
+    post('done status=' + status);
+    quit();
+  }
+  function lookTerminal(via) {
+    if (finished) return;
+    var s = statusText();
+    if (s.indexOf('已换上') >= 0 || s.indexOf('已存进动画库') >= 0 || s.indexOf('没成功') >= 0) finish(s, via);
+  }
+  mo = new MutationObserver(function () { lookTerminal('mutation'); });
   var steps = [];
   steps.push(function () { post('nav ' + openSettings()); });
   steps.push(function () { post('provider ' + setProvider('magpie')); });
@@ -71,6 +95,12 @@
   });
   steps.push(function () { post('generate ' + click('[data-cmd="lyricAi"]')); });
   steps.push(function tick() {
+    if (finished) return;
+    if (!moStarted) {
+      mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+      moStarted = true;
+    }
+    polls++;
     var status = statusText();
     var busy = status.indexOf('正在生成') >= 0 || status.indexOf('正在分析情绪') >= 0;
     if (busy && !paused) {
@@ -78,17 +108,14 @@
       raw({ cmd: 'music', action: 'toggle' });
       post('music paused for generation (m31 缓解)');
     }
-    if (status.indexOf('已换上') >= 0 || status.indexOf('已存进动画库') >= 0 || status.indexOf('没成功') >= 0) {
-      post('done status=' + status);
-      quit();
-      return;
-    }
-    if (Date.now() - started > 1320000) {
-      post('done status=TIMEOUT(1320s)');
-      quit();
+    lookTerminal('poll');
+    if (finished) return;
+    if (Date.now() - started > 1900000) {
+      finish('TIMEOUT(1900s)', 'timeout');
       return;
     }
     if (!busy) click('[data-cmd="lyricAi"]');
+    if (polls % 15 === 0) post('wait heartbeat polls=' + polls + ' hidden=' + document.hidden + ' status=' + status);
     setTimeout(tick, 2000);
   });
   var at = 0;

@@ -586,3 +586,105 @@ test('generate: request.mood 真的随请求发出去（假接口收到四字段
   }
 });
 
+// ---------------------------------------------------------------- M29 收尾第三步：Pass 2 诊断日志 + maxTokens 默认 16000
+// HANDOFF §4.5 第 13 条：上轮三次 ~22k chars 输出全「Unexpected end of input」，疑似
+// max_tokens=8000 正文截断。修法两层：① generateOnce 每次有响应都落 diag（finish_reason +
+// usage + 脱敏原文头尾，口径照 mood.mjs Pass 1）；② 默认 8000→16000（钳制 256..32000 不动）。
+
+test('generate: maxTokens 默认 16000（8000 截断修复），钳制 256..32000 不动', async () => {
+  const server = await fakeServer(() => ({
+    json: { model: 'm', choices: [{ message: { content: GOOD }, finish_reason: 'stop' }] },
+  }));
+  try {
+    const llm = createLlm({ log: () => {} });
+    const base = { base: server.url + '/v1', key: 'k', model: 'm', lyrics: doc(['x']), reference: GOOD, retry: false };
+    await llm.generate(Object.assign({}, base));
+    await llm.generate(Object.assign({}, base, { maxTokens: 99999 }));
+    await llm.generate(Object.assign({}, base, { maxTokens: 1 }));
+    assert.equal(server.seen[0].body.max_tokens, 16000, '不发 maxTokens 吃新默认 16000');
+    assert.equal(server.seen[1].body.max_tokens, 32000, '上限钳 32000 不动');
+    assert.equal(server.seen[2].body.max_tokens, 256, '下限钳 256 不动');
+  } finally {
+    await server.close();
+  }
+});
+
+test('generate: pass2 diag 每次有响应都落（finish_reason + usage + maxTokens + 原文头尾）', async () => {
+  const logs = [];
+  const server = await fakeServer(() => ({
+    json: {
+      model: 'm',
+      choices: [{ message: { role: 'assistant', content: GOOD, reasoning_content: '想了很久'.repeat(10) }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 100, completion_tokens: 200, completion_tokens_details: { reasoning_tokens: 40 } },
+    },
+  }));
+  try {
+    const llm = createLlm({ log: (text) => logs.push(text) });
+    await llm.generate({ base: server.url + '/v1', key: 'k', model: 'm', lyrics: doc(['x']), reference: GOOD, retry: false });
+    const diag = logs.find((l) => l.startsWith('llm: pass2 diag '));
+    assert.ok(diag, 'diag 行存在');
+    assert.match(diag, /finish=stop/);
+    assert.match(diag, /contentChars=\d+/);
+    assert.match(diag, /reasoningChars=40/);
+    assert.match(diag, /maxTokens=16000/);
+    assert.match(diag, /usage=\{.*"completion_tokens":200.*\}/);
+    const raw = logs.find((l) => l.startsWith('llm: pass2 raw('));
+    assert.ok(raw, 'raw 行存在');
+    assert.ok(raw.includes('penguinLyric'), '原文头可见');
+    assert.ok(!raw.includes('\n'), '单行（换行已转义）');
+  } finally {
+    await server.close();
+  }
+});
+
+test('generate: finish=length 截断响应也落 diag（质量重试两发各有定性证据）', async () => {
+  const logs = [];
+  const server = await fakeServer(() => ({
+    json: {
+      model: 'm',
+      choices: [{ message: { content: 'function broken ( {' }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 900, completion_tokens: 8000 },
+    },
+  }));
+  try {
+    const llm = createLlm({ log: (text) => logs.push(text) });
+    await assert.rejects(() => llm.generate({
+      base: server.url + '/v1', key: 'sk-test-123', model: 'm', lyrics: doc(['x']), reference: GOOD, retry: false,
+    }), /两次都没写对/);
+    assert.equal(server.seen.length, 2, '质量重试恰好两发');
+    const diags = logs.filter((l) => l.startsWith('llm: pass2 diag '));
+    assert.equal(diags.length, 2, '每一发都有 diag');
+    for (const d of diags) {
+      assert.match(d, /finish=length/);
+      assert.match(d, /"completion_tokens":8000/);
+    }
+    const raws = logs.filter((l) => l.startsWith('llm: pass2 raw('));
+    assert.equal(raws.length, 2);
+    assert.ok(raws[0].includes('function broken'), '截断原文尾部可见（定性用）');
+  } finally {
+    await server.close();
+  }
+});
+
+test('generate: pass2 diag 原文脱敏——key 一律 [redacted]，长文保头 700 尾 500', async () => {
+  const logs = [];
+  const key = '{{SECRET_r80j8x91}}';
+  const content = '// ' + key + '\n' + GOOD + '\n// ' + 'x'.repeat(2000);
+  const server = await fakeServer(() => ({
+    json: { model: 'm', choices: [{ message: { content }, finish_reason: 'stop' }] },
+  }));
+  try {
+    const llm = createLlm({ log: (text) => logs.push(text) });
+    await llm.generate({ base: server.url + '/v1', key, model: 'm', lyrics: doc(['x']), reference: GOOD, retry: false });
+    const raw = logs.find((l) => l.startsWith('llm: pass2 raw('));
+    assert.ok(raw, 'raw 行存在');
+    assert.ok(!raw.includes(key), 'key 原文绝不进日志');
+    assert.ok(raw.includes('[redacted]'), 'key 被替换成 [redacted]');
+    assert.ok(raw.includes('中段省略'), '长文中段标省略量');
+    assert.ok(raw.includes('x'.repeat(100)), '尾部可见');
+    for (const l of logs) assert.ok(!l.includes(key), '任何日志行都不含 key');
+  } finally {
+    await server.close();
+  }
+});
+

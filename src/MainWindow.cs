@@ -2271,11 +2271,15 @@ namespace PenguinWall
             request["lyrics"] = doc;
             request["reference"] = reference;
             request["referenceName"] = Path.GetFileName(referencePath);
-            request["maxTokens"] = _engine.Config.GetInt("llm_tokens", 8000);
+            // M29 收尾第三步（HANDOFF §4.5 第 13 条）：默认 8000→16000，与 core/llm.mjs
+            // 同步——带画像 Pass 2 的完整脚本 ~22k chars 撞 8000 正文 token 上限被截断
+            // （定性证据 pass2 diag）。内核每次都显式发 maxTokens，只改边车默认不生效。
+            request["maxTokens"] = _engine.Config.GetInt("llm_tokens", 16000);
             request["temperature"] = _engine.Config.GetInt("llm_temperature100", 80) / 100.0;
             // M31 定档：默认 180→300 秒。qwen3.8-flash 实测单次 174.6s（reasoning 9710 tokens，
-            // 2026-11-19），180 贴线；300 约 1.7 倍余量。边车钳制 5..600 秒（core/llm.mjs 同步），
-            // 内核等待 = 这个值 + 60 秒宽限（Core.cs），不会先于边车挂断。
+            // 2026-11-19），180 贴线；300 约 1.7 倍余量。边车钳制 5..600 秒（core/llm.mjs 同步）。
+            // M29 收尾第三步起内核等待 = 这个值 × 最坏尝试数 + 60 秒宽限（Core.cs LlmPost，
+            // 质量重试/换模型重试都要有窗口跑完），不会先于边车挂断。
             request["timeoutMs"] = _engine.Config.GetInt("llm_timeout", 300) * 1000;
             // M24: 提示词外置——频率给真值（边车渲染 {{clockHz}}，还掉「每 25 Hz」硬编码债务），
             // trackKey 让边车从 M22 分析缓存取音频摘要（没就绪就不编数字）；

@@ -1,9 +1,12 @@
 // M29 C2 · 真生成验收（烧 token，单独 opt-in；docs/upgrade-plan.md §2.9，权威 v1 §6.6）。
 //
-// 🚨 成本口径（用户已报备）：只跑 悲/燃 两首，共 4 次请求（每首 Pass 1 + Pass 2）。
-//    不扩大到 5 首；v1 的「5 首主观记录」本轮只做 2 首，原因（token/时间成本）如实进 PLAN.md。
-//    质量重试/换模型重试不在计划内：ini llm_magpie_retry=0 关换模型重试；若上游逼出质量重试，
-//    请求计数断言会抓住并如实报告（不静默扩量）。
+// 🚨 成本口径（收尾第三步更新，李先生已批）：本套件计划 4 次请求（悲/燃 × Pass1+Pass2），
+//    但**本轮真请求总上限 6 发**（含 pass2-diag 定性发与一切重试发）——共享账本
+//    step3-budget.mjs（out/step3-budget.json）。每首歌发前闸 used+2>6 即停（如实报告，
+//    不许静默扩量）；每跑完按日志逐发记账（asking + quality retry + 换模型 retry，
+//    上轮「计划 4 实际 6」的计数缺口本轮补上）。ini llm_magpie_retry=0 关换模型重试；
+//    M24 质量重试是产品行为关不掉，发生即计数。不扩大到 5 首；v1 的「5 首主观记录」
+//    本轮只做 2 首，原因（token/时间成本）如实进 PLAN.md。
 //
 // 链路：部署 exe + 真边车 + 真 Magpie 网关（http://127.0.0.1:3425/v1，预设 magpie 免 key 通道，
 //       模型 bailian-token-plan/qwen3.8-flash，单次实测 ~175s）。用户 llm.json 被 shield 挪走，
@@ -21,7 +24,9 @@
 //     H2 画像层 palette 色相差 ≥60°（v1 §6.6 判据的执行断言，2026-11-23 收尾第二步补——
 //     上轮只在报告里手算 [0]0.5°/[1]7.9°/[2]179.6° 未达成；主色[0]与强调色[1]都核，
 //     环形差 min(|ΔH|,360−|ΔH|)，与 run.mjs B5b/单测同一公式。判据本身一字未动）。
-//   B 预算：全部跑合计恰好 4 次生成请求；截图跑零 LLM 请求。
+//   B 预算：本轮真请求合计 ≤6（含定性发与重试发，共享账本逐发对账）；截图跑零 LLM 请求。
+//   H3 画像 arousal：悲/燃差 >0.4（v1 §6.6 判据一字未动，收尾第三步补执行断言——
+//     上两轮只在报告里手算 0.46/0.36）。
 //   Z 现场：llm-keys.dat 284→284、llm.json/ini/core.db* 逐字节、用户 lyric\ 逐文件 sha256 原位、
 //     lx\ 原位、无残留进程。
 // 跑法：node tests/m29/run-real.mjs --preflight   （只验网关/选歌/取词，零 token，不动用户目录）
@@ -42,6 +47,7 @@ import {
   suiteDir, outDir, sizeOf, nodeExe,
 } from '../lib/env.mjs';
 import { loadPng } from '../m30/px.mjs';
+import { readBudget, gate, record, STEP3_CAP } from './step3-budget.mjs';
 
 const root = suiteDir(import.meta.url);
 const out = outDir(import.meta.url);
@@ -479,18 +485,40 @@ async function main() {
   writeIni();
 
   const allLogs = [];
+  const budgetAtStart = readBudget().used;
+  summary.budget = { cap: STEP3_CAP, usedAtStart: budgetAtStart };
+  console.log('budget: 本轮已用 ' + budgetAtStart + '/' + STEP3_CAP + '（含定性发），本套件计划 4 发');
   for (const song of [songs.ran, songs.bei]) {
     const tag = song.tag;
+    // 发前闸：再发 2 发（Pass1+Pass2）会超本轮总上限就停——如实报告，不许静默扩量。
+    // 质量重试是产品行为关不掉，发生在两首歌之间时下一首的闸会抓住。
+    try { gate(2, '真生成 ' + tag); }
+    catch (error) {
+      summary.budget.stoppedBefore = tag;
+      console.log('\nBUDGET-STOP ' + String(error.message || error));
+      break;
+    }
     console.log('\n---- G-' + tag + ') 真生成 wy:' + song.id + '（Pass 1 + Pass 2，计划 2 请求）----');
     writeIni();   // 每跑重置：上一跑应用动画写进的 lyric_layer 不许泄漏（R5a 教训）
     const drive = driveFor('m29-real-drive.js', { __M29_BASE: GATEWAY, __M29_MODEL: MODEL });
     const music = ['--music-lx', 'wy:' + song.id + ':320k', '--music-volume', '0'];
-    // llm_timeout=600 后单 Pass 合法上限 600s，两 Pass 串行最坏 ~1200s+启动：
-    // 跑窗 780→1400（驱动安全计数同步 1320s），正常完成仍会 quit 早退，不白等。
-    const genLog = await run('real-gen-' + tag, music.concat(['--eval-file', drive, '--seconds', '1400']), 1400);
+    // llm_timeout=600 后单 Pass 合法上限 600s；收尾第三步起内核等待窗 = timeout×尝试数+宽限
+    // （Pass 2 质量重试在窗内合法跑完），两 Pass 串行最坏 ~660+1260s+启动：跑窗 1400→1950
+    // （驱动安全计数同步 1900s），正常完成仍会 quit 早退，不白等。
+    const genLog = await run('real-gen-' + tag, music.concat(['--eval-file', drive, '--seconds', '1950']), 1950);
     allLogs.push(genLog);
     const rec = { tag, id: song.id, name: song.name || '347230(海阔天空)' };
     summary.songs.push(rec);
+    // 逐发记账（含重试发）：asking 各计 1，quality retry / 换模型 retry 每条日志 = 多发 1 请求。
+    // 请求已发生，立即落账（被杀也不丢账）；上轮「计划 4 实际 6」的计数缺口本轮补上。
+    const nQuality = countOf(genLog, /llm: quality retry /g);
+    const nModelRetry = countOf(genLog, /llm: retry /g);
+    const shotRequests = countOf(genLog, /mood: pass1 asking/g) + countOf(genLog, /llm: asking/g)
+      + nQuality + nModelRetry;
+    record(shotRequests, { phase: 'real-gen', tag, id: song.id, qualityRetries: nQuality, modelRetries: nModelRetry });
+    rec.budgetUsed = readBudget().used;
+    console.log('  budget: 本跑 ' + shotRequests + ' 发（质量重试 ' + nQuality + ' / 换模型 ' + nModelRetry
+      + '），本轮累计 ' + rec.budgetUsed + '/' + STEP3_CAP);
 
     const doneLine = line(genLog, /probe: done status=.*/);
     check(/probe: done status=(已换上|已存进动画库)/.test(genLog),
@@ -498,7 +526,12 @@ async function main() {
     const nPass1 = countOf(genLog, /mood: pass1 asking/g);
     const nPass2 = countOf(genLog, /llm: asking/g);
     const nRetry = countOf(genLog, /llm: retry |llm: quality retry|mood: reanalyse asking/g);
-    rec.requests = nPass1 + nPass2;
+    rec.requests = shotRequests;   // 含重试发（上轮只数 asking 的计数缺口已补）
+    const fin1 = genLog.match(/mood: pass1 diag finish=(\S+)/);
+    const fin2 = genLog.match(/llm: pass2 diag finish=(\S+)/);
+    rec.pass1Finish = fin1 ? fin1[1] : null;
+    rec.pass2Finish = fin2 ? fin2[1] : null;
+    console.log('  finish_reason: pass1=' + rec.pass1Finish + ' pass2=' + rec.pass2Finish);
     check(nPass1 === 1 && nPass2 === 1 && nRetry === 0,
       'G-' + tag + '-b 恰好 2 请求（Pass1×1 + Pass2×1，无换模型/质量/重新分析重试）',
       'pass1=' + nPass1 + ' pass2=' + nPass2 + ' retry=' + nRetry);
@@ -621,14 +654,38 @@ async function main() {
     check(false, 'H2 跨首画像 palette 色相差（缺画像，无法比较）');
   }
 
-  // ---- B 预算：全部跑合计恰好 4 次生成请求 ----
+  // ---- H3 画像 arousal：悲/燃差 >0.4（v1 §6.6 判据一字未动；收尾第三步补执行断言，
+  //      上两轮只在报告里手算 0.46/0.36。与 run.mjs B5a 同一公式同一阈值。）----
+  if (ran && ran.mood && bei && bei.mood
+      && typeof ran.mood.arousal === 'number' && typeof bei.mood.arousal === 'number') {
+    const diff = Math.abs(ran.mood.arousal - bei.mood.arousal);
+    summary.totals.arousalDiff = +diff.toFixed(2);
+    summary.totals.arousals = { ran: ran.mood.arousal, bei: bei.mood.arousal };
+    check(diff > 0.4,
+      'H3 悲/燃画像 arousal 差 >0.4（v1 §6.6 判据一字未动，模型逐轮波动如实记）',
+      '燃=' + ran.mood.arousal + ' 悲=' + bei.mood.arousal + ' 差=' + diff.toFixed(2));
+  } else {
+    check(false, 'H3 悲/燃 arousal 差（缺画像，无法比较）');
+  }
+
+  // ---- B 预算：本轮真请求合计 ≤6（含定性发与一切重试发），账本与日志逐发对账 ----
+  // （收尾第三步口径：李先生已批上限 6；上轮「B1 按 asking 计数 PASS 但实际 6 发」的
+  //  计数缺口本轮补上——重试发每条日志计 1，账本 used 与日志总数必须相等。）
   const all = allLogs.join('\n');
   const totalPass1 = countOf(all, /mood: pass1 asking/g);
   const totalPass2 = countOf(all, /llm: asking/g);
-  summary.totals.requests = totalPass1 + totalPass2;
-  check(totalPass1 === 2 && totalPass2 === 2,
-    'B1 真生成严格限量：合计恰好 4 请求（2×Pass1 + 2×Pass2，未扩大到 5 首）',
-    'pass1=' + totalPass1 + ' pass2=' + totalPass2);
+  const totalQuality = countOf(all, /llm: quality retry /g);
+  const totalModelRetry = countOf(all, /llm: retry /g);
+  const totalActual = totalPass1 + totalPass2 + totalQuality + totalModelRetry;
+  const budgetNow = readBudget();
+  summary.totals.requests = totalActual;
+  summary.totals.requestBreakdown = { pass1: totalPass1, pass2: totalPass2, qualityRetry: totalQuality, modelRetry: totalModelRetry };
+  summary.budget.usedAtEnd = budgetNow.used;
+  check(budgetNow.used <= STEP3_CAP && totalActual === budgetNow.used - budgetAtStart,
+    'B1 逐发计数：本轮真请求合计 ≤' + STEP3_CAP + '（含定性发与重试发），账本与日志一致',
+    '本套件 pass1=' + totalPass1 + ' pass2=' + totalPass2 + ' 质量重试=' + totalQuality
+    + ' 换模型=' + totalModelRetry + '；本轮累计 ' + budgetNow.used + '/' + STEP3_CAP
+    + (summary.budget.stoppedBefore ? '（预算闸停在 ' + summary.budget.stoppedBefore + ' 前）' : ''));
   check(!/llm: retry |llm: quality retry/.test(all),
     'B2 全程无换模型/质量重试（预算未被意外扩大）');
   check(!/sk-[A-Za-z0-9]{8}/.test(all) && !/Bearer /.test(all),

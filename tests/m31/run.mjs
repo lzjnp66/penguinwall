@@ -414,15 +414,50 @@ const tryGenerate = [
   '  setTimeout(function () { tryGenerate(attempt + 1); }, 2500);',
   '});',
 ];
+// 驱动变更（M29 第三步 m31 回归定性，产品判据一字不动）：B 组 300s 真超时等待里，
+// 隐藏/被遮挡页的链式 setTimeout 会进 Chromium intensive throttling（约 5 分钟后每分钟
+// 才醒一次）——step3 实测内核 19:15:04.360 已 SendState「没成功：…」，驱动 2s 轮询在
+// 剩余 28s 里一次都没醒来，三条 UI 断言取空。修法：轮询保留，但完成判定改双通道——
+// MutationObserver 盯 DOM（消息事件与微任务不受计时器节流影响，state 一到立刻捕获），
+// 另加心跳探针（每 15 次轮询报 hidden/status）与 visibilitychange 探针留时间戳证据。
+// complete 加 finished 门：音乐恢复（onDone）保证恰好一次。断言口径不变。
 const waitDone = (pollMs, onDone) => [
   'steps.push(function waitDone() {',
-  '  var s = statusText();',
-  '  if (s.indexOf("已换上") < 0 && s.indexOf("没成功") < 0) { setTimeout(waitDone, ' + pollMs + '); return; }',
-  '  post("done status=" + s);',
+  '  var finished = false;',
+  '  var polls = 0;',
+  '  var t0 = Date.now();',
+  '  var mo = null;',
+  '  function complete(s, via) {',
+  '    if (finished) return;',
+  '    finished = true;',
+  '    if (mo) mo.disconnect();',
+  '    post("done via " + via + " after " + (Date.now() - t0) + "ms, polls=" + polls + ", hidden=" + document.hidden);',
+  '    post("done status=" + s);',
   onDone || '',
-  '  var box = q(".llm-provider");',
-  '  if (box) box.scrollIntoView({ block: "center" });',
-  '  setInterval(function () { var again = q(".llm-provider"); if (again) again.scrollIntoView({ block: "center" }); }, 700);',
+  '    var box = q(".llm-provider");',
+  '    if (box) box.scrollIntoView({ block: "center" });',
+  '    setInterval(function () { var again = q(".llm-provider"); if (again) again.scrollIntoView({ block: "center" }); }, 700);',
+  '  }',
+  '  function look(via) {',
+  '    if (finished) return;',
+  '    var s = statusText();',
+  '    if (s.indexOf("已换上") >= 0 || s.indexOf("没成功") >= 0) complete(s, via);',
+  '  }',
+  '  mo = new MutationObserver(function () { look("mutation"); });',
+  '  mo.observe(document.body, { childList: true, subtree: true, characterData: true });',
+  '  document.addEventListener("visibilitychange", function () {',
+  '    post("visibility hidden=" + document.hidden + " at poll=" + polls);',
+  '    look("visibility");',
+  '  });',
+  '  function poll() {',
+  '    if (finished) return;',
+  '    polls++;',
+  '    look("poll");',
+  '    if (finished) return;',
+  '    if (polls % 15 === 0) post("wait heartbeat polls=" + polls + " hidden=" + document.hidden + " status=" + statusText());',
+  '    setTimeout(poll, ' + pollMs + ');',
+  '  }',
+  '  poll();',
   '});',
 ];
 

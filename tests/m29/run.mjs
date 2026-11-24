@@ -14,7 +14,7 @@
 //     motifs 非空）；坏 JSON -> 启发式且日志原文 mood: fallback heuristic、只发一次不重试；
 //     没音频按歌词估且写明依据、有音频喂真摘要不编数字；燃/悲两档 arousal 差 >0.4、色相差 >60°；
 //     /v1/llm/animation 单段行为不变；日志无 key（硬断言）。
-//   R 真程序：llm_mood_pass=0 只发一次请求（硬断言请求计数）；开着时两段（2000+8000）、
+//   R 真程序：llm_mood_pass=0 只发一次请求（硬断言请求计数）；开着时两段（2000+16000）、
 //     画像落进 library.json 条目；再生成复用缓存只发一次；面板三件事（显示/手改/重新分析）
 //     真程序驱动；D11 优先级不破坏（绑定/歌名档不受影响）；程序日志无 key（硬断言）。
 //   Z 现场完整性：llm-keys.dat 284->284（只 stat）、llm.json/ini/core.db* 逐字节、
@@ -669,15 +669,15 @@ async function main() {
     'R1c 无 Pass 1 日志且生成成功（M24 行为原样）', line(logR1, /probe: done .*/));
   await fakeR1.close();
 
-  // R2 llm_mood_pass=1：两段（2000 + 8000），画像落进 library.json 条目
+  // R2 llm_mood_pass=1：两段（2000 + 16000），画像落进 library.json 条目
   writeIni({ llm_mood_pass: '1' });
   const fakeR2 = await fakeServer(twoPassReply);
   const logR2 = await run('r2', MUSIC.concat(['--eval-file', driveFor('m29-drive.js', fakeR2.url), '--seconds', '45']), 45);
   rLogs.push(logR2);
   const callsR2 = chatCalls(fakeR2);
   check(callsR2.length === 2, 'R2a 开着且无缓存：恰好两次请求（Pass 1 + Pass 2）', 'calls=' + callsR2.length);
-  check(callsR2.length === 2 && callsR2[0].body.max_tokens === MOOD_MAX_TOKENS && callsR2[1].body.max_tokens === 8000,
-    'R2b 第一发 max_tokens=2000（画像），第二发 8000（脚本）',
+  check(callsR2.length === 2 && callsR2[0].body.max_tokens === MOOD_MAX_TOKENS && callsR2[1].body.max_tokens === 16000,
+    'R2b 第一发 max_tokens=2000（画像），第二发 16000（脚本，M29 收尾第三步 8000 截断修复）',
     callsR2.map((c) => c.body.max_tokens).join(','));
   const entryR2 = libEntries()[0];
   check(!!entryR2 && moodShapeOk(entryR2.mood) === '' && entryR2.mood.label === '燃'
@@ -712,7 +712,7 @@ async function main() {
   const logR3 = await run('r3', MUSIC.concat(['--eval-file', driveFor('m29-drive.js', fakeR3.url), '--seconds', '40']), 40);
   rLogs.push(logR3);
   const callsR3 = chatCalls(fakeR3);
-  check(callsR3.length === 1 && callsR3[0].body.max_tokens === 8000,
+  check(callsR3.length === 1 && callsR3[0].body.max_tokens === 16000,
     'R3a 有缓存再生成只发一次（复用画像，不重跑 Pass 1）', 'calls=' + callsR3.length);
   check(/mood: reuse cached profile/.test(logR3),
     'R3b 复用日志 mood: reuse cached profile', line(logR3, /mood: reuse .*/));

@@ -500,6 +500,21 @@ export function createLlm({ log, promptFile = defaultPromptFile(), audio = null 
 
     const choice = json && Array.isArray(json.choices) ? json.choices[0] : null;
     const raw = contentText(choice && (choice.message || choice));
+    // M29 收尾第三步（HANDOFF §4.5 第 13 条）：Pass 2 诊断日志，口径照 mood.mjs Pass 1——
+    // 每次有响应都落（成功/失败 alike）：finish_reason + usage + 脱敏截断原文。
+    // 「Unexpected end of input」可能是截断/混入/格式/校验四种根因，没有 finish_reason=length
+    // 与 usage 原文就不许猜死（H26 教训）。reasoning 单独在 message.reasoning_content，
+    // 只记长度不落原文。key 绝不进日志（rawForLog 见到 key 原文一律 [redacted]）。
+    const diagUsage = (json && json.usage) || null;
+    const diagFinish = (choice && choice.finish_reason) || '?';
+    const diagReasoning = String((choice && choice.message
+      && (choice.message.reasoning_content || choice.message.reasoning)) || '');
+    if (log) {
+      log('llm: pass2 diag finish=' + diagFinish + ' contentChars=' + raw.length
+        + ' reasoningChars=' + diagReasoning.length + ' maxTokens=' + maxTokens
+        + ' usage=' + usageForLog(diagUsage));
+      log('llm: pass2 raw(' + raw.length + 'ch): ' + (rawForLog(raw, key) || '（空）'));
+    }
     if (!raw.trim()) {
       const reason = json && json.error && (json.error.message || json.error);
       throw new Error('模型没有返回内容' + (reason ? '：' + reason : '') + '（finish_reason='
@@ -591,7 +606,13 @@ export function createLlm({ log, promptFile = defaultPromptFile(), audio = null 
       key: needed.key,
       model,
       messages: buildMessages(Object.assign({}, request, { system })),
-      maxTokens: clampInt(request.maxTokens, 256, 32000, 8000),
+      // M29 收尾第三步（HANDOFF §4.5 第 13 条）：默认 8000→16000。上轮真网关带画像
+      // Pass 2 三次输出 22107/23037/22209 chars 全「Unexpected end of input」，疑似
+      // 8000 正文 token 撞上限截断（与 H26 同类：该网关 max_tokens 记在正文上，
+      // reasoning 另计）；定性证据见 pass2 diag 日志（tests/m29/out/）。
+      // 钳制 256..32000 不动；内核侧 MainWindow 的 ini llm_tokens 默认同步 16000
+      // （内核每次都显式发 maxTokens，两处都改才真生效）。
+      maxTokens: clampInt(request.maxTokens, 256, 32000, 16000),
       temperature: clampNumber(request.temperature, 0, 2, 0.8),
       // M31 定档：默认 180→300 秒——qwen3.8-flash 实测单次 174.6s（reasoning 9710 tokens，
       // 2026-11-19），180 贴线，300 约 1.7 倍余量；上限 300→600 给更重的推理模型留空间。
@@ -905,6 +926,28 @@ function upstreamError(status, body, endpoint) {
 function snippet(text) {
   const flat = String(text || '').replace(/\s+/g, ' ').trim();
   return flat.length > 300 ? flat.slice(0, 300) + '…' : (flat || '（空）');
+}
+
+/**
+ * Pass 2 诊断日志的原文脱敏（M29 收尾第三步，口径照 mood.mjs rawForLog）：
+ * key 只出现在请求头，响应体理论上没有它；保险起见见到 key 原文一律换 [redacted]。
+ * 保头 700 + 尾 500 字符（中段标省略量）——头看格式/混入，尾看是否戛然而止（截断定性）。
+ * 换行转义成 \n 保持单行（边车日志按行收集）。
+ */
+function rawForLog(raw, key) {
+  let text = String(raw || '');
+  if (key) text = text.split(key).join('[redacted]');
+  const head = 700, tail = 500;
+  if (text.length > head + tail) {
+    text = text.slice(0, head) + '…[中段省略 ' + (text.length - head - tail) + ' 字符]…' + text.slice(-tail);
+  }
+  return text.replace(/\\/g, '\\\\').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+}
+
+/** usage 紧凑落日志（含 completion_tokens_details.reasoning_tokens，若上游给）。 */
+function usageForLog(usage) {
+  if (!usage || typeof usage !== 'object') return 'none';
+  try { return JSON.stringify(usage); } catch (error) { return 'unserializable'; }
 }
 
 function clampInt(value, min, max, fallback) {
