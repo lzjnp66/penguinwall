@@ -15,9 +15,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { outDir } from '../lib/env.mjs';
 
-export const STEP4_ROUND = 'm29-step4-20261124';
-export const STEP4_CAP = 5;
-const budgetFile = path.join(outDir(import.meta.url), 'step4-budget.json');
+// 2026-11-24 晚（第五步复跑）：轮次/上限/账本文件可用环境变量指定，**开新账而不是销旧账**——
+// 第四步那本 step4-budget.json（cap5 used5）是审计痕迹，必须原样留档。
+// 用法：PENGUIN_BUDGET_ROUND=m29-step5-20261124 PENGUIN_BUDGET_CAP=5 \
+//       PENGUIN_BUDGET_FILE=step5-budget.json node tests/m29/run-real.mjs
+export const STEP4_ROUND = process.env.PENGUIN_BUDGET_ROUND || 'm29-step4-20261124';
+export const STEP4_CAP = Number(process.env.PENGUIN_BUDGET_CAP || 5);
+const budgetFile = path.join(outDir(import.meta.url), process.env.PENGUIN_BUDGET_FILE || 'step4-budget.json');
 
 export function readBudget() {
   try {

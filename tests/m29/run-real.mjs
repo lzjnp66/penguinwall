@@ -545,6 +545,24 @@ async function main() {
     const doneLine = line(genLog, /probe: done status=.*/);
     check(/probe: done status=(已换上|已存进动画库)/.test(genLog),
       'G-' + tag + '-a 生成成功（面板结论）', doneLine);
+    // 🚨 第五步教训（2026-11-24）：真生成产物必须**立刻留档**。那一轮两首都生成成功
+    // （13.0KB/98.7s、11.7KB/113.6s，落库断言全过），但截图跑没读到绑定档 → 像素/色相
+    // 判据拿无效截图算，全部失真；而产物随 shieldDir 归位一起消失，**想重跑测量只能再烧
+    // 4 发**。这里生成一结束就把沙箱产物拷进 out/products/，之后测量失败可零 token 重跑，
+    // 也方便人工目检脚本质量。**留档只读拷贝，不动沙箱与用户目录。**
+    try {
+      const prodDir = path.join(out, 'products');
+      fs.mkdirSync(prodDir, { recursive: true });
+      let nProd = 0;
+      for (const f of fs.readdirSync(lyricRoot)) {
+        if (!/\.js$/i.test(f)) continue;
+        fs.copyFileSync(path.join(lyricRoot, f), path.join(prodDir, tag + '-' + f));
+        nProd++;
+      }
+      const idxSrc = path.join(lyricRoot, 'library.json');
+      if (fs.existsSync(idxSrc)) fs.copyFileSync(idxSrc, path.join(prodDir, tag + '-library.json'));
+      console.log('  products: 留档 ' + nProd + ' 份 → ' + prodDir + '（测量失败可零 token 重跑）');
+    } catch (e) { console.log('  note: 产物留档失败 ' + String(e.message || e)); }
     const nPass1 = countOf(genLog, /mood: pass1 asking/g);
     const nPass2 = countOf(genLog, /llm: asking/g);
     const nRetry = countOf(genLog, /llm: retry |llm: quality retry|mood: reanalyse asking/g);

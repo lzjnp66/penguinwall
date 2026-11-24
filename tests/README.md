@@ -811,3 +811,30 @@ arousal 燃 0.62 / 怅 0.26 差 **0.36<0.4**（H3 判据一字未动，连续两
 - **node 版本**：一律 `E:\nodejs\node.exe`（v26.13.0）；Alma PATH 里的 v24.22.3 跑 `--test` 目录形式会报错。
 - **真生成未复跑**：需用户批准预算；第四步末撞百炼 Token Plan **HTTP 429 insufficient_quota**（挂的是 agent 自身推理模型，产品侧 flash 调用在配额耗尽前是成功的）。**M29 仍 🚧**，像素/落库/H1/H2/H3 未达成，「5 首主观」实际 **0** 首。
 - 全程遵守 **H31**：未挂 ini 盾不起部署副本 exe，核互斥只用 `tasklist`。
+
+## M29 收尾第五步（2026-11-24 晚）—— 真生成首次成功，像素测量工装缺口暴露
+
+**预算**：新账 `out/step5-budget.json`（cap 5），**实发 4/5**（燃 2 + 悲 2，质量重试 0）。第四步那本 `step4-budget.json`（cap5 used5）**原样留档未销账**——`step4-budget.mjs` 改为轮次/上限/账本文件可经 `PENGUIN_BUDGET_ROUND` / `PENGUIN_BUDGET_CAP` / `PENGUIN_BUDGET_FILE` 指定，**开新账而不是删旧账**。
+
+### 🎯 首次达成（判据一字未动）
+- **两首都生成成功**：燃 `已换上 347230.js（13.0 KB，98.7 s）`、悲 `已换上 65538.js（11.7 KB，113.6 s）`，各**恰好 2 请求**（Pass1×1 + Pass2×1，无换模型/质量/重新分析重试）。token 额度提档（32000 / MOOD 8000）**端到端验证成立**。
+- **落库断言全过**：G-ran/bei-d 画像进库（燃 arousal=0.72 sections=11 / 怅 arousal=0.28 sections=9）、-e 产物 `// MOOD:` 头 + palette + sections 强度、-f 头进库条目 style。
+- **H2 跨首画像 palette 色相差 ≥60° PASS**。
+- **H3 arousal 差 >0.4 PASS（首次达成）**：燃 0.72 / 悲 0.28，差 **0.44**。前四轮都是 0.36 未达成。
+
+### 🚨 未达成 9 条，根因是**测量工装**不是产品质量
+- `G-*-g-verse` / `G-*-g-chorus` **截图跑判据失败**：日志只有 `probe: m29 seek positionMs=…`，**缺 `(bound wy:` 绑定档行**，且出现 `lyric: asking wy:347230`（又要去生成）。截图跑读的是 `library: 1 entry … default=(none)`，**没有用上刚生成的绑定产物**。
+- 因此 `G-ran-h`（verse=35782 chorus=32698 **ratio=0.91**）、`G-bei-h`（45112→31103 **0.69**）、`G-*-j`（均值/方差副歌更低）、`H1`（直方图 L1 **0.108** < 0.3）**全部是拿无效截图算出来的数**。**这些数字不能作为「副歌画面更弱」的产品结论**——测量对象就不对。
+- **产物没留档**：生成物写在 shieldDir 沙箱里，套件结束归位后**产物一并消失**，全盘 find 零命中 → **想重跑测量只能再烧 4 发**。
+
+### 本轮修复（工装，零产品判据改动）
+- `run-real.mjs`：生成一结束**立刻把沙箱产物与 library.json 拷进 `out/products/`**（只读拷贝，不动沙箱与用户目录），后续测量失败可**零 token 重跑**，也便于人工目检脚本质量。
+- `step4-budget.mjs`：轮次/上限/账本文件可配置，支持开新账留旧账。
+
+### 仍待办
+- **定性截图跑为什么没用绑定档**（`writeIni()` 归零 `lyric_layer` 后应由 `SyncLyricLibrary` 按歌重应用；需查沙箱 library.json 的绑定键与 `--music-lx` id 是否对得上）。**这是下一步第一件事，先修测量再谈像素判据。**
+- 修好后重跑截图（**若产物已留档则零 token**；本轮产物已丢，需新预算 4 发重生成）。
+- **M29 仍 🚧**：像素 h/j 与 H1 未达成，「5 首主观」实际 **0** 首。
+
+### 现场
+keys 284→284、ini 396B sha a50fb66ebfc9 逐字节、llm.json 506B 双档案零触碰、9 表 / 歌单 26 首、**用户 lyric 4 份原脚本 mtime 仍是 11月15/17 原位**、library.json/.bak/removed 原位、盾已归位、无残留进程。全程遵守 H31。
