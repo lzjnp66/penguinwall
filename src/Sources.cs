@@ -512,7 +512,21 @@ namespace PenguinWall
     /// draws (scene, video or image), so lyrics and picture never need two windows.
     /// </summary>
     internal sealed class WebWallpaper : WallpaperSource
+
     {
+        /// <summary>v1.1.1: 字幕底衬，作为**注入脚本的最前一段**——注入模式（lyric_topmost=0）下
+        /// 页面是用户或 WE 的壁纸页，渲染器（内置或 AI 生成的）只是往里塞一个画布，所以只有这一层
+        /// 能同时罩住所有渲染器。不设 z-index：底衬先挂进 body，渲染器的 canvas 后挂，DOM 顺序天然
+        /// 把它压在上面。关掉：ini lyric_scrim=0（与覆盖层共用 LyricOverlay.ScrimEnabled）。</summary>
+        private static readonly string LyricScrim = LyricOverlay.ScrimEnabled
+            ? "(function(){function mk(){if(!document.body)return;if(document.getElementById('penguin-scrim'))return;"
+              + "var d=document.createElement('div');d.id='penguin-scrim';"
+              + "d.style.cssText='position:fixed;left:0;right:0;bottom:0;height:48%;pointer-events:none;"
+              + "background:linear-gradient(to top,rgba(0,0,0,.62) 0%,rgba(0,0,0,.56) 55%,rgba(0,0,0,0) 100%)';"
+              + "document.body.appendChild(d);}"
+              + "if(document.body)mk();else document.addEventListener('DOMContentLoaded',mk);})();"
+            : "";
+
         private static Task<CoreWebView2Environment> _environment;
 
         private readonly Canvas _canvas;
@@ -617,7 +631,7 @@ namespace PenguinWall
                 // The lyric renderer, for pages that do not carry it themselves. Injected at the
                 // same moment, so it exists before the page starts drawing anything.
                 if (!string.IsNullOrEmpty(_extraScript))
-                    await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(_extraScript);
+                    await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(LyricScrim + _extraScript);
 
                 // The page tells us when it wants the top layer (a dialog, a fullscreen card):
                 // the wallpaper layer itself is always behind the desktop icons.

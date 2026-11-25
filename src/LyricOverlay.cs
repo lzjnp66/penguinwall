@@ -40,6 +40,11 @@ namespace PenguinWall
         private bool _decided;
         private bool _disposed;
 
+        /// <summary>M36b: 字幕底衬（v1.1.1）。放在覆盖层页面里，**对所有渲染器生效**——
+        /// 内置渲染器和 AI 生成的动画层各自画自己的画布，只有这里是它们共用的那一层。
+        /// 由 Engine 从 ini lyric_scrim（默认 1）设置。</summary>
+        public static bool ScrimEnabled = true;
+
         public LyricOverlay()
         {
             try
@@ -250,7 +255,11 @@ namespace PenguinWall
             string renderer = Regex.Replace(_renderer ?? "", "</script", "<\\/script", RegexOptions.IgnoreCase);
             string html = "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><style>"
                 + "html,body{margin:0;height:100%;background:transparent;overflow:hidden}"
-                + "</style></head><body><script>" + renderer + "</script></body></html>";
+                + "#penguin-scrim{position:fixed;left:0;right:0;bottom:0;height:48%;pointer-events:none;"
+                + "background:linear-gradient(to top,rgba(0,0,0,.62) 0%,rgba(0,0,0,.56) 55%,rgba(0,0,0,0) 100%)}"
+                + "</style></head><body>"
+                + (LyricOverlay.ScrimEnabled ? "<div id=\"penguin-scrim\"></div>" : "")
+                + "<script>" + renderer + "</script></body></html>";
             try
             {
                 _view.CoreWebView2.NavigateToString(html);

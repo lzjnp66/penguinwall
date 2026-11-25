@@ -24,17 +24,6 @@
 
   var clock = { pos: 0, at: 0, playing: false, duration: 0, seen: false };
 
-  // 字幕底衬：壁纸可能是亮的、花的，白字直接压上去就看不清（实测：亮视频壁纸上整行消失）。
-  // 在文字带后面垫一层从透明到深色的竖向渐变，只盖下半屏，不动画面主体。
-  //
-  // 浓度是按「文字那一行要够」反推的：正文基线在 h*0.80，白字(#fff)对底衬要 ≥4.5:1，
-  // 合成亮度就得 ≤120/255 → 该处 alpha ≥0.53。所以渐变必须**在文字带就到位**，
-  // 不能只在最底部变暗（第一版 0.55 压到底、文字处才 0.32，实测只有 4.41:1，不够）。
-  // 想整层关掉：页面里设 window.__penguinScrim = false。
-  var SCRIM_TOP = 0.52;      // 顶边（占画面高度）
-  var SCRIM_MID = 0.78;      // 到这个高度就到「文字可读」的浓度
-  var SCRIM_ALPHA = 0.56;    // 文字带浓度
-  var SCRIM_FLOOR = 0.62;    // 最底部再压一点，压住字幕下沿
   // M25（§8.9）：累计收到的 penguin-clock 条数，随 ack 上报（可选字段，老内核不认识就忽略）。
   // 内核把它追加进 drift 日志，验收据此量桌面页实收帧率；插值算法本身与频率无关，不变。
   var clocks = 0;
@@ -328,17 +317,6 @@
     ctx.clearRect(0, 0, w, h);
     if (idx < 0) { drawAudioBars(w, h); return; }
 
-    // 字幕底衬：只在有歌词时画，位置固定在文字带范围，跟着画面尺寸走。
-    if (window.__penguinScrim !== false) {
-      var scrimTop = Math.round(h * SCRIM_TOP);
-      var scrimMid = Math.min(1, (SCRIM_MID - SCRIM_TOP) / (1 - SCRIM_TOP));
-      var grad = ctx.createLinearGradient(0, scrimTop, 0, h);
-      grad.addColorStop(0, "rgba(0,0,0,0)");
-      grad.addColorStop(scrimMid.toFixed(3), "rgba(0,0,0," + SCRIM_ALPHA + ")");
-      grad.addColorStop(1, "rgba(0,0,0," + SCRIM_FLOOR + ")");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, scrimTop, w, h - scrimTop);
-    }
 
     var size = Math.max(18, Math.round(h * 0.055));
     var baseY = h * 0.80;
