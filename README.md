@@ -29,7 +29,7 @@
 
 ## 下载与安装
 
-**最新版**：[Releases](https://gitee.com/lzjisyyds/penguin-wall/releases) → 下载 `penguin-wall2-v1.0.0.zip`（约 5.4 MB）。
+**最新版**：[Releases](https://gitee.com/lzjisyyds/penguin-wall/releases) → 下载 `penguin-wall2-v1.1.0.zip`（约 5.4 MB）。
 
 1. 解压到**任意普通文件夹**（例：`D:\penguin-wall2\`）。
    - ⚠️ **不要**解压到带「低完整性」标签的沙箱目录（某些安全软件/沙箱的下载区）。那种目录里 Windows 会拒绝把壁纸贴到桌面，程序会弹窗告诉你换个位置跑。
@@ -556,6 +556,12 @@ node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自
 ---
 
 ## 更新日志
+
+**v1.1.0（2026-11-25）**
+
+- **字幕底衬**：内置渲染器在文字带后面垫一层竖向渐变，只盖下半屏。亮视频壁纸上白字对背景的对比度从 **1.0:1 提到 6.08:1**（实测，见 `tests/m36`）。开关：`window.__penguinScrim = false`。
+- **壁纸教程补全**：新增 §5c 自动风格档（`tier=` 标记、BPM 128 / 能量 110 / 55 三档判定、强度 0.5–1.4 钳制）与 §11 ini 速查（`core_node` / `ffmpeg_path` / `clock_hz` / `auto_style` / `lyric_thumbs` / `ui_theme`）。
+- 仓库首页重做：截图、下载入口、系统要求、命令行速查。
 
 **v1.0.0（2026-11-25）** 首个公开版本。
 
