@@ -68,6 +68,17 @@ namespace PenguinWall
             // settings.uiTheme and hangs theme-v1/theme-v2 on the document root.
             UiTheme = NormalizeUiTheme(config.Get("ui_theme", "v2"));
             LyricOverlay.OutlineEnabled = config.Get("lyric_outline", "1") != "0";
+            // v1.1.3: 面板可调的两档——粗细（相对字号）与描边色策略
+            double ow = 0.16;
+            double.TryParse(config.Get("lyric_outline_width", "16"), out ow);
+            LyricOverlay.OutlineWidth = Math.Max(0.04, Math.Min(0.40, ow / 100.0));
+            string oc = (config.Get("lyric_outline_color", "auto") ?? "auto").Trim().ToLowerInvariant();
+            if (oc != "auto" && oc != "dark" && oc != "light")
+            {
+                Log.Write("lyric: warn lyric_outline_color=" + oc + " not in auto/dark/light, falling back to auto");
+                oc = "auto";
+            }
+            LyricOverlay.OutlineColor = oc;
             Log.Write("ui: theme=" + UiTheme);
             // Lyrics on the desktop are on by default: play a song and they show up. The panel's
             // switch writes ini `lyrics`; --lyrics (or --no-lyrics) only overrides for this run.

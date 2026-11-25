@@ -40,9 +40,11 @@ namespace PenguinWall
         private bool _decided;
         private bool _disposed;
 
-        /// <summary>v1.1.2: 字幕描边开关（ini lyric_outline）。描边由 Sources.cs 的 LyricOutline
-        /// 注入到页面里改 canvas fillText，覆盖层这边只需要把同一个开关暴露出来。</summary>
+        /// <summary>v1.1.3: 歌词描边的三档设置，面板「设置 → 歌词」可调（ini lyric_outline*）。
+        /// 改完对**新注入的页面**生效（切换壁纸或切歌时）；已开着的页面要重启或切歌才变。</summary>
         public static bool OutlineEnabled = true;
+        public static double OutlineWidth = 0.16;   // 相对字号，钳 0.04..0.40
+        public static string OutlineColor = "auto";  // auto / dark / light
 
         public LyricOverlay()
         {

@@ -519,22 +519,39 @@ namespace PenguinWall
         /// 注入模式（lyric_topmost=0）下页面是壁纸页，内置渲染器和 AI 生成的动画层都往这个页面画字，
         /// 在 document created 时改一次原型，两种渲染器一起受益，**不需要改任何渲染器**。
         /// 关掉：ini lyric_outline=0。</summary>
-        private static readonly string LyricOutline = LyricOverlay.OutlineEnabled
-            ? "(function(){if(window.__penguinOutline===false)return;"
+        /// <summary>v1.1.3: 歌词描边 + 阴影，**颜色跟着字色反着来**。
+        /// 写死黑边在深色字上等于又糊一层（用户实测：深蓝字压黑底，黑边越描越看不见）。
+        /// 所以先算 fillStyle 的相对亮度：亮字给黑边、暗字给白边。
+        /// 改的是 canvas 的 fillText 原型 —— 注入模式下内置渲染器与 AI 动画层都往同一个页面画字，
+        /// 一次改写两边一起生效，渲染器代码零改动。关掉：ini lyric_outline=0。</summary>
+        /// <summary>v1.1.3: 歌词描边 + 阴影，颜色跟着字色反着来，粗细与策略来自面板设置。
+        /// 每建一个页面现算字符串，所以面板改了之后**新页面**按新值注入（切歌/换壁纸生效）。
+        /// 改的是 canvas 的 fillText 原型 —— 内置渲染器与 AI 动画层一起受益，渲染器零改动。</summary>
+        private static string OutlineScript()
+        {
+            if (!LyricOverlay.OutlineEnabled) return "";
+            string w = (LyricOverlay.OutlineWidth).ToString("0.000", CultureInfo.InvariantCulture);
+            string mode = LyricOverlay.OutlineColor;
+            return "(function(){if(window.__penguinOutline===false)return;"
               + "var P=window.CanvasRenderingContext2D&&CanvasRenderingContext2D.prototype;if(!P||P.__penguinOutline)return;"
-              + "var fill=P.fillText,stroke=P.strokeText;"
+              + "var fill=P.fillText,stroke=P.strokeText;var W=" + w + ";var MODE=\"" + mode + "\";"
+              + "function lumOf(c){try{if(!c)return 1;var m=/rgba?\\(([^)]+)\\)/.exec(c);"
+              + "if(m){var q=m[1].split(\",\");return (0.2126*parseFloat(q[0])+0.7152*parseFloat(q[1])+0.0722*parseFloat(q[2]))/255;}"
+              + "if(c.charAt(0)===\"#\"){var h=c.slice(1);if(h.length===3)h=h[0]+h[0]+h[1]+h[1]+h[2]+h[2];"
+              + "return (0.2126*parseInt(h.slice(0,2),16)+0.7152*parseInt(h.slice(2,4),16)+0.0722*parseInt(h.slice(4,6),16))/255;}"
+              + "}catch(e){}return 1;}"
               + "P.fillText=function(t,x,y,m){try{"
-              + "var size=parseFloat(this.font)||16;var lw=Math.max(2,size*0.16);"
+              + "var size=parseFloat(this.font)||16;var lw=Math.max(1.5,size*W);"
+              + "var dark=MODE===\"dark\"?true:(MODE===\"light\"?false:lumOf(this.fillStyle)>0.55);"
               + "this.save();this.lineJoin=\"round\";this.miterLimit=2;"
-              + "this.strokeStyle=\"rgba(0,0,0,0.88)\";this.lineWidth=lw*2;"
-              + "stroke.call(this,t,x,y,m);"
-              + "this.shadowColor=\"rgba(0,0,0,0.55)\";this.shadowBlur=size*0.30;this.shadowOffsetY=size*0.05;"
+              + "this.strokeStyle=dark?\"rgba(0,0,0,0.88)\":\"rgba(255,255,255,0.88)\";"
+              + "this.lineWidth=lw*2;stroke.call(this,t,x,y,m);"
+              + "this.shadowColor=dark?\"rgba(0,0,0,0.55)\":\"rgba(255,255,255,0.45)\";"
+              + "this.shadowBlur=size*0.30;this.shadowOffsetY=size*0.05;"
               + "fill.call(this,t,x,y,m);this.restore();"
               + "}catch(e){fill.call(this,t,x,y,m);}};"
-              + "P.__penguinOutline=1;"
-              + "if(document.body&&document.body.style)document.body.style.textShadow=\"0 1px 3px rgba(0,0,0,.7)\";"
-              + "})();"
-            : "";
+              + "P.__penguinOutline=1;})();";
+        }
 
                 private static Task<CoreWebView2Environment> _environment;
 
@@ -640,7 +657,7 @@ namespace PenguinWall
                 // The lyric renderer, for pages that do not carry it themselves. Injected at the
                 // same moment, so it exists before the page starts drawing anything.
                 if (!string.IsNullOrEmpty(_extraScript))
-                    await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(LyricOutline + _extraScript);
+                    await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(OutlineScript() + _extraScript);
 
                 // The page tells us when it wants the top layer (a dialog, a fullscreen card):
                 // the wallpaper layer itself is always behind the desktop icons.
