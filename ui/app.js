@@ -871,6 +871,58 @@
           "全屏程序或锁屏时自动让路。开着时桌面壁纸层不再画词，关掉立刻交还。") +
         "</div>" +
       '<div class="ctl">' + switchHtml("setLyricTopmost", S.settings.lyricTopmost) + "</div></div>" +
+      '<div class="row"><div class="info"><b>歌词描边</b><span>给字描一圈边，亮壁纸上才看得清。粗细与颜色可调。</span>' +
+              moreHtml("描边跟着每个字走，不占画面。颜色默认跟着字色反着来：亮字黑边、暗字白边；" +
+                "也可以固定成黑边或白边。改完切歌或换壁纸生效。") +
+              "</div>" +
+            '<div class="ctl">' +
+              switchHtml("setLyricOutlineOn", S.settings.lyricOutlineOn) +
+              '<input id="setLyricOutlineWidth" type="range" min="4" max="40" step="1" value="' + (S.settings.lyricOutlineWidth || 16) + '" title="描边粗细（占字号百分比）">' +
+              '<select id="setLyricOutlineColor" title="描边颜色">' +
+                '<option value="auto"' + (S.settings.lyricOutlineColor === "auto" ? " selected" : "") + '>自动</option>' +
+                '<option value="dark"' + (S.settings.lyricOutlineColor === "dark" ? " selected" : "") + '>黑边</option>' +
+                '<option value="light"' + (S.settings.lyricOutlineColor === "light" ? " selected" : "") + '>白边</option>' +
+              '</select>' +
+            "</div></div>" +
+      '<div class="row"><div class="info"><b>歌词描边</b><span>给字描一圈边，亮壁纸上才看得清。粗细与颜色可调。</span>' +
+              moreHtml("描边跟着每个字走，不占画面。颜色默认跟着字色反着来：亮字黑边、暗字白边；" +
+                "也可以固定成黑边或白边。改完切歌或换壁纸生效。") +
+              "</div>" +
+            '<div class="ctl">' +
+              switchHtml("setLyricOutlineOn", S.settings.lyricOutlineOn) +
+              '<input id="setLyricOutlineWidth" type="range" min="4" max="40" step="1" value="' + (S.settings.lyricOutlineWidth || 16) + '" title="描边粗细（占字号百分比）">' +
+              '<select id="setLyricOutlineColor" title="描边颜色">' +
+                '<option value="auto"' + (S.settings.lyricOutlineColor === "auto" ? " selected" : "") + '>自动</option>' +
+                '<option value="dark"' + (S.settings.lyricOutlineColor === "dark" ? " selected" : "") + '>黑边</option>' +
+                '<option value="light"' + (S.settings.lyricOutlineColor === "light" ? " selected" : "") + '>白边</option>' +
+              '</select>' +
+            "</div></div>" +
+      '<div class="row"><div class="info"><b>歌词描边</b><span>给字描一圈边，亮壁纸上才看得清。粗细与颜色可调。</span>' +
+              moreHtml("描边跟着每个字走，不占画面。颜色默认跟着字色反着来：亮字黑边、暗字白边；" +
+                "也可以固定成黑边或白边。改完切歌或换壁纸生效。") +
+              "</div>" +
+            '<div class="ctl">' +
+              switchHtml("setLyricOutlineOn", S.settings.lyricOutlineOn) +
+              '<input id="setLyricOutlineWidth" type="range" min="4" max="40" step="1" value="' + (S.settings.lyricOutlineWidth || 16) + '" title="描边粗细（占字号百分比）">' +
+              '<select id="setLyricOutlineColor" title="描边颜色">' +
+                '<option value="auto"' + (S.settings.lyricOutlineColor === "auto" ? " selected" : "") + '>自动</option>' +
+                '<option value="dark"' + (S.settings.lyricOutlineColor === "dark" ? " selected" : "") + '>黑边</option>' +
+                '<option value="light"' + (S.settings.lyricOutlineColor === "light" ? " selected" : "") + '>白边</option>' +
+              '</select>' +
+            "</div></div>" +
+      '<div class="row"><div class="info"><b>歌词描边</b><span>给字描一圈边，亮壁纸上才看得清。粗细与颜色可调。</span>' +
+              moreHtml("描边跟着每个字走，不占画面。颜色默认跟着字色反着来：亮字黑边、暗字白边；" +
+                "也可以固定成黑边或白边。改完切歌或换壁纸生效。") +
+              "</div>" +
+            '<div class="ctl">' +
+              switchHtml("setLyricOutlineOn", S.settings.lyricOutlineOn) +
+              '<input id="setLyricOutlineWidth" type="range" min="4" max="40" step="1" value="' + (S.settings.lyricOutlineWidth || 16) + '" title="描边粗细（占字号百分比）">' +
+              '<select id="setLyricOutlineColor" title="描边颜色">' +
+                '<option value="auto"' + (S.settings.lyricOutlineColor === "auto" ? " selected" : "") + '>自动</option>' +
+                '<option value="dark"' + (S.settings.lyricOutlineColor === "dark" ? " selected" : "") + '>黑边</option>' +
+                '<option value="light"' + (S.settings.lyricOutlineColor === "light" ? " selected" : "") + '>白边</option>' +
+              '</select>' +
+            "</div></div>" +
       '<div class="row"><div class="info"><b>歌词渲染器</b><span>动画由一段 .js 决定，换完立刻生效。</span>' +
         moreHtml("内置的那份是淡入淡出的标准做法；想换效果就选一个自己的文件。" +
           "换完立刻重建表面重新注入，不用重启壁纸。") +
@@ -933,6 +985,22 @@
     if (mediaKeys) mediaKeys.onchange = function () { send({ cmd: "setting", key: "mediaKeys", value: mediaKeys.checked }); };
     var lyricTopmost = $("setLyricTopmost");
     if (lyricTopmost) lyricTopmost.onchange = function () { send({ cmd: "setting", key: "lyricTopmost", value: lyricTopmost.checked }); };
+    var loOn = $("setLyricOutlineOn"), loW = $("setLyricOutlineWidth"), loC = $("setLyricOutlineColor");
+        if (loOn) loOn.onchange = function () { send({ cmd: "setting", key: "lyricOutlineOn", value: loOn.checked }); };
+        if (loW) loW.onchange = function () { send({ cmd: "setting", key: "lyricOutlineWidth", value: Number(loW.value) }); };
+        if (loC) loC.onchange = function () { send({ cmd: "setting", key: "lyricOutlineColor", value: loC.value }); };
+    var loOn = $("setLyricOutlineOn"), loW = $("setLyricOutlineWidth"), loC = $("setLyricOutlineColor");
+        if (loOn) loOn.onchange = function () { send({ cmd: "setting", key: "lyricOutlineOn", value: loOn.checked }); };
+        if (loW) loW.onchange = function () { send({ cmd: "setting", key: "lyricOutlineWidth", value: Number(loW.value) }); };
+        if (loC) loC.onchange = function () { send({ cmd: "setting", key: "lyricOutlineColor", value: loC.value }); };
+    var loOn = $("setLyricOutlineOn"), loW = $("setLyricOutlineWidth"), loC = $("setLyricOutlineColor");
+        if (loOn) loOn.onchange = function () { send({ cmd: "setting", key: "lyricOutlineOn", value: loOn.checked }); };
+        if (loW) loW.onchange = function () { send({ cmd: "setting", key: "lyricOutlineWidth", value: Number(loW.value) }); };
+        if (loC) loC.onchange = function () { send({ cmd: "setting", key: "lyricOutlineColor", value: loC.value }); };
+    var loOn = $("setLyricOutlineOn"), loW = $("setLyricOutlineWidth"), loC = $("setLyricOutlineColor");
+        if (loOn) loOn.onchange = function () { send({ cmd: "setting", key: "lyricOutlineOn", value: loOn.checked }); };
+        if (loW) loW.onchange = function () { send({ cmd: "setting", key: "lyricOutlineWidth", value: Number(loW.value) }); };
+        if (loC) loC.onchange = function () { send({ cmd: "setting", key: "lyricOutlineColor", value: loC.value }); };
     var lyricRenderer = $("setLyricRenderer");
     if (lyricRenderer) {
       lyricRenderer.onchange = function () {

@@ -751,6 +751,28 @@ namespace PenguinWall
                         : "桌面歌词：关（壁纸页面不再注入歌词层）", "info");
                     break;
 
+                case "lyricOutlineOn":
+                    LyricOverlay.OutlineEnabled = Bool(message, "value");
+                    _engine.Config.Set("lyric_outline", LyricOverlay.OutlineEnabled ? "1" : "0");
+                    _engine.Config.Save();
+                    Log.Write("ui: lyric_outline -> " + (LyricOverlay.OutlineEnabled ? "1" : "0"));
+                    break;
+                case "lyricOutlineWidth":
+                    double owd = 16; double.TryParse(Str(message, "value"), out owd);
+                    int ow = (int)Math.Max(4, Math.Min(40, owd));
+                    LyricOverlay.OutlineWidth = ow / 100.0;
+                    _engine.Config.Set("lyric_outline_width", ow);
+                    _engine.Config.Save();
+                    Log.Write("ui: lyric_outline_width -> " + ow);
+                    break;
+                case "lyricOutlineColor":
+                    string oc = (Str(message, "value") ?? "auto").Trim().ToLowerInvariant();
+                    if (oc != "auto" && oc != "dark" && oc != "light") oc = "auto";
+                    LyricOverlay.OutlineColor = oc;
+                    _engine.Config.Set("lyric_outline_color", oc);
+                    _engine.Config.Save();
+                    Log.Write("ui: lyric_outline_color -> " + oc);
+                    break;
                 case "lyricTopmost":
                     _engine.SetLyricTopmost(Bool(message, "value"));
                     NotifyLyricTopmost();
@@ -3478,6 +3500,9 @@ namespace PenguinWall
                 : (!_options.NoMediaKeys && _engine.Config.GetBool("media_keys", true));
             settings["lyrics"] = _engine.LyricsEnabled;
             settings["lyricTopmost"] = _engine.LyricTopmost;
+            settings["lyricOutlineOn"] = LyricOverlay.OutlineEnabled;
+            settings["lyricOutlineWidth"] = (int)Math.Round(LyricOverlay.OutlineWidth * 100);
+            settings["lyricOutlineColor"] = LyricOverlay.OutlineColor;
             settings["uiMotion"] = _engine.UiMotion;   // M34: the pause button's state (ini ui_motion)
             settings["uiTheme"] = _engine.UiTheme;   // M35: the panel skin (ini ui_theme, v1/v2)
             settings["lyric"] = LyricPayload();
