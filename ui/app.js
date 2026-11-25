@@ -49,6 +49,7 @@
   var lyricSelected = "";      // 动画库页选中的条目 id
   var lyricRename = null;      // 正在改的名字（null = 没在改）
   var lyricMoodEdit = null;    // M29：正在手改画像的条目 id（null = 没在改）
+  var lyricThumbs = {};        // M20：内核推来的预览缩略图（id -> {state, sha256, thumb, error}）
   var lastStageId = null;
   var toastTimer = null;
 
@@ -2071,6 +2072,30 @@
     return built;
   }
 
+  // M20 · 预览缩略图：图走单独的 lyricThumb 消息（data URI 大，不进整包 state），
+  // 行上的 thumbState 字段负责徽标；两者都认，谁先到都不闪错。
+  function lyricThumbOf(entry) {
+    var one = lyricThumbs[entry.id];
+    if (one && one.state === "ok" && one.thumb) return one.thumb;
+    return null;
+  }
+
+  function lyricThumbError(entry) {
+    var one = lyricThumbs[entry.id];
+    if (one && one.state === "failed") return one.error || "原因见日志";
+    if (entry.thumbState === "failed") return entry.thumbError || "原因见日志";
+    return null;
+  }
+
+  function applyLyricThumb(message) {
+    if (!message || !message.id) return;
+    lyricThumbs[message.id] = {
+      state: message.state, sha256: message.sha256,
+      thumb: message.thumb, error: message.error
+    };
+    if (view === "lyrics") renderLyrics();
+  }
+
   /** 列表里一行：文件名、来源/模型/绑定几首/大小，右边是「当前 / 默认 / 文件不在了」。 */
   function lyricRowHtml(entry, library, selectedId) {
     var flags = "";
@@ -2083,13 +2108,21 @@
         (entry.mood.source ? "（" + esc(moodSourceLabel(entry.mood.source)) + "）" : "") + '">' +
         esc(entry.mood.label) + "</span>";
     }
+    // M20：拍失败要显式说出来（徽标 + 悬停原因），不塞空白图假装没事。
+    var thumbFail = lyricThumbError(entry);
+    if (thumbFail) flags += '<span class="lyb-flag warn" title="' + esc(thumbFail) + '">预览失败</span>';
     var bound = (entry.bound || []).length;
     var sub = lyricSourceLabel(entry) + (entry.source === "ai" && entry.model ? " · " + entry.model : "") +
       (bound ? " · 绑了 " + bound + " 首" : "") + " · " + sizeText(entry.size);
     var initial = String(entry.songTitle || entry.file || "?").replace(/\.js$/i, "").charAt(0);
+    // M20：有缩略图就直接看画面，没有才退回文件名首字。
+    var thumb = lyricThumbOf(entry);
+    var avatar = thumb
+      ? '<span class="lyb-avatar has-img"><img src="' + thumb + '" alt=""></span>'
+      : '<span class="lyb-avatar" style="' + placeholderStyle(entry.file) + '">' + esc(initial) + "</span>";
     return '<div class="lyb-row' + (entry.id === selectedId ? " selected" : "") + '"' +
       ' data-lyb="select" data-lyric-id="' + esc(entry.id) + '" title="' + esc(entry.file) + '">' +
-      '<span class="lyb-avatar" style="' + placeholderStyle(entry.file) + '">' + esc(initial) + "</span>" +
+      avatar +
       '<div class="lyb-txt"><b>' + esc(entry.file) + "</b><span>" + esc(sub) + "</span></div>" +
       '<div class="lyb-flags">' + flags + "</div></div>";
   }
@@ -2201,8 +2234,18 @@
       '<input id="lybRename" value="' + esc(renameText) + '" placeholder="改成歌名，文件跟着改名" autocomplete="off">' +
       '<button class="btn tiny" data-lyb="rename">改名</button></div>';
 
+    // M20：详情顶部放预览图；拍失败就把原因写明（列表徽标同款口径）。
+    var detailThumb = lyricThumbOf(entry);
+    var detailFail = lyricThumbError(entry);
+    var preview = detailThumb
+      ? '<div class="lyb-preview"><img src="' + detailThumb + '" alt="预览"></div>'
+      : (detailFail
+        ? '<div class="lyb-preview"><span class="fail">预览失败：' + esc(detailFail) + "</span></div>"
+        : "");
+
     return '<div class="lyb-detail">' +
       "<h2>" + esc(entry.file) + "</h2>" +
+      preview +
       '<div class="lyb-kv">' + kv + "</div>" +
       binds + actions + rename + moodEdit +
       "</div>";
@@ -2795,6 +2838,7 @@
       if (message.type === "state") applyState(message);
       else if (message.type === "status") applyStatus(message);
       else if (message.type === "thumb") applyThumb(message);
+      else if (message.type === "lyricThumb") applyLyricThumb(message);
       else if (message.type === "propertyState") applyPropertyState(message);
       else if (message.type === "musicState") applyMusicState(message);
       else if (message.type === "musicTick") applyMusicTick(message);

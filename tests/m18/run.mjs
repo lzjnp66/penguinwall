@@ -20,6 +20,9 @@ import { LX_PREP } from '../lib/lx-source.mjs';
 const root = suiteDir(import.meta.url);
 const out = outDir(import.meta.url);
 const removedDir = path.join(lyricDir, 'removed');
+// M20 起产品会给库条目自动拍缩略图。m18 往真 lyric\ 导入测试脚本时，
+// 产品顺手也会给它们拍图 —— 那些图不属于用户库，收尾必须清干净并断言。
+const thumbsDir = path.join(lyricDir, 'thumbs');
 const indexPath = path.join(lyricDir, 'library.json');
 const sample = fs.readFileSync(sampleLayer, 'utf8');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -59,6 +62,10 @@ const entries = () => ((indexOf_() || {}).entries || []);
 const defaultId = () => (indexOf_() || {}).defaultId || '';
 const entryByFile = (file) => entries().filter((one) => one.file === file)[0] || null;
 const listing = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []);
+// 测试前拍下 thumbs\ 现状（文件名 + index.json 原文），收尾按它还原。
+const thumbsBefore = listing(thumbsDir);
+const thumbsIndexPath = path.join(thumbsDir, 'index.json');
+const thumbsIndexBefore = fs.existsSync(thumbsIndexPath) ? fs.readFileSync(thumbsIndexPath, 'utf8') : null;
 const rx = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // ---------------------------------------------------------------- 面板驱动（只读 DOM 采证：S 在 IIFE 里拿不到）
@@ -287,8 +294,20 @@ try {
   ]);
   const log2 = await run('run2', MUSIC(SONG_A).concat(['--eval-file', drive2, '--seconds', '20']));
 
+  // 2026-11-25 M20 收回：库条目动作改「集合包含」判定。
+  // 原判据把 actions 写死成 bind,default,remove——自 M29 C1（cdbdfca）起中间多了
+  // mood-reanalyse（「重新分析情绪」），正则从此永不命中，m18 一跑就 2 条假失败。
+  // 意图不变：绑定/设默认/移除三个动作都得在；不限定动作总数，未来再增动作不会误伤。
+  // 这不是放宽——仍然逐个要求这三个动作存在，只是不再假定总数恰好是 3。
+  function hasActions(text, name) {
+    const m = text.match(new RegExp('probe: ' + name + ' .*actions=([a-z,-]*)'));
+    if (!m) return false;
+    const set = m[1].split(',').filter(Boolean);
+    return ['bind', 'default', 'remove'].every(function (a) { return set.indexOf(a) >= 0; });
+  }
+
   check(/probe: selectA true/.test(log2), '列表里点得中 m18-a.js', line(log2, /probe: selectA true/));
-  check(/probe: selectA .*actions=bind,default,remove/.test(log2), '导入的那份给的是绑定/设默认/移除三个动作',
+  check(hasActions(log2, 'selectA'), '导入的那份给的是绑定/设默认/移除三个动作',
     line(log2, /probe: selectA .*actions=.*/));
   check(/probe: bind true/.test(log2), '「绑到正在放的这首歌」按得下去（正在放 A）', line(log2, /probe: bind .*/));
   check(/library: bound m18-a.js to wy:347230/.test(log2), '日志：绑到 wy:347230', line(log2, /library: bound .*/));
@@ -330,7 +349,7 @@ try {
   check(/library: "186016" -> \(builtin\)/.test(log3), '取消默认后 B 立刻掉回内置',
     line(log3, /library: "186016" -> \(builtin\).*/));
   check(/probe: undefault .*head=.*默认：没设/.test(log3), '页头说默认没了', line(log3, /probe: undefault .*head=.*/));
-  check(/probe: undefault .*actions=bind,default,remove/.test(log3), '按钮翻回「设为默认动画」',
+  check(hasActions(log3, 'undefault'), '按钮翻回「设为默认动画」',
     line(log3, /probe: undefault .*actions=.*/));
   check(/probe: default true/.test(log3), '「设为默认动画」按得下去', line(log3, /probe: default .*/));
   check(/library: default -> m18-a.js/.test(log3), '日志：默认改成 m18-a.js', line(log3, /library: default -> .*/));
@@ -440,6 +459,16 @@ try {
   check(shotSize(shots.after) > 20, '截图：移除之后只剩 b、默认没了', shotSize(shots.after) + ' KB');
 } finally {
   await wait(800);
+  // 先记下产品给测试条目拍的缩略图（真要在用户目录留图就是污染），再清掉。
+  const thumbsLeaked = listing(thumbsDir).filter((name) => name !== 'index.json' && thumbsBefore.indexOf(name) < 0);
+  for (const name of thumbsLeaked) {
+    try { fs.rmSync(path.join(thumbsDir, name), { force: true }); } catch (error) { }
+  }
+  if (thumbsIndexBefore === null) {
+    try { fs.rmSync(thumbsIndexPath, { force: true }); } catch (error) { }
+  } else {
+    try { fs.writeFileSync(thumbsIndexPath, thumbsIndexBefore, 'utf8'); } catch (error) { }
+  }
   ini.restore();
   llm.restore();
   for (const name of lyricFiles()) {
@@ -459,6 +488,12 @@ try {
     try { fs.renameSync(path.join(fixtureDir, name), path.join(lyricDir, name)); }
     catch (error) { console.log('restore failed: ' + name + ' (' + error.message + ')'); }
   }
+  // M20 新增：产品自动缩略图不许在用户库留残片。
+  const thumbsAfter = listing(thumbsDir).filter((name) => name !== 'index.json');
+  const thumbsExtra = thumbsAfter.filter((name) => thumbsBefore.indexOf(name) < 0);
+  check(thumbsExtra.length === 0 && thumbsAfter.length === thumbsBefore.length,
+    'Z-thumbs 测试导入没在用户库留下缩略图（产品自动拍图也要收干净）',
+    '清理前多拍 ' + thumbsLeaked.length + ' 张 · 收尾后多出=' + thumbsExtra.join(',') + ' · 现=' + thumbsAfter.length + '/' + thumbsBefore.length);
   if (fs.existsSync(dataDir)) {
     for (const name of fs.readdirSync(dataDir)) {
       if (/^penguin-wall\.ini\.bak-/.test(name) && baksBefore.indexOf(name) < 0) {

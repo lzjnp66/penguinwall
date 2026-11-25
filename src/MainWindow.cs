@@ -46,6 +46,8 @@ namespace PenguinWall
         private LyricLibrary _library;
         private string _libraryMatchedBy = "builtin";
         private string _libraryCurrentId = "";
+        // M20：动画库预览缩略图（隐藏 WebView2 + 沙盒页 + CDP 截图 -> lyric\thumbs\<id>.png）。
+        private LayerPreview _preview;
         // M23：分析驱动自动风格。只影响 Resolve 的「默认/内置」档，绑定与歌名绝不抢（D11）。
         private string _autoStyleKey = "";        // 已为哪首歌做过决定（换歌清空，避免重复挑）
         private Dictionary<string, object> _autoStyle;   // 面板要看的判断依据（null=还没决定/关着）
@@ -123,6 +125,13 @@ namespace PenguinWall
                 _library.Load(layer);
                 // M23：分析就绪是异步的（换歌那一刻往往还没算完）。就绪事件回来再挑一次默认档。
                 _engine.Audio.AnalysisReady += OnAudioReadyForAutoStyle;
+                // M20：预览缩略图。ini lyric_thumbs=0 整套关掉（回滚开关），列表退回文件名首字。
+                if (_engine.Config.GetBool("lyric_thumbs", true))
+                {
+                    _preview = new LayerPreview(_library);
+                    _preview.Ready += OnLyricThumbReady;
+                }
+                else Log.Write("thumb: off (lyric_thumbs=0)");
             }
 
             _web = new WebView2();
@@ -143,8 +152,11 @@ namespace PenguinWall
             {
                 if (_engine.Config.GetBool("window_maximized", false)) WindowState = WindowState.Maximized;
                 InitializeWebView();
+                // M20：启动扫一遍库（后台排队拍图，不挡面板也不挡音乐）。
+                if (_preview != null) _preview.Ensure();
             };
             Closing += OnClosing;
+            Closed += delegate { if (_preview != null) _preview.Dispose(); };
             // M30: the topmost lyric layer hides while the panel is in the foreground.
             Activated += delegate { _engine.SetPanelActive(true); };
             Deactivated += delegate { _engine.SetPanelActive(false); };
@@ -402,6 +414,7 @@ namespace PenguinWall
                     _engine.EnsureThumbnails();
                     NotifySceneFallback();
                     LogPanelGeometry();
+                    PushLyricThumbs();   // M20：已拍好的缩略图补推给刚就绪的面板
                     break;
 
                 case "log":
@@ -2116,8 +2129,28 @@ namespace PenguinWall
             lyric["ai"] = LlmPayload();
             lyric["matchedBy"] = _libraryMatchedBy;
             lyric["currentId"] = _libraryCurrentId;
-            lyric["library"] = _library == null
+            Dictionary<string, object> libraryPayload = _library == null
                 ? null : _library.PayloadForPanel(_now, _libraryMatchedBy, _libraryCurrentId);
+            // M20：行上附缩略图状态（ok/failed/pending + 失败原因）。图片本体走单独的
+            // lyricThumb 消息（data URI 很大，不塞进每次 SendState 的整包状态里）。
+            if (libraryPayload != null && _preview != null)
+            {
+                System.Collections.IList rows = libraryPayload["entries"] as System.Collections.IList;
+                if (rows != null)
+                {
+                    foreach (object item in rows)
+                    {
+                        Dictionary<string, object> row = item as Dictionary<string, object>;
+                        if (row == null) continue;
+                        string id = Convert.ToString(row["id"], CultureInfo.InvariantCulture);
+                        Dictionary<string, object> state = _preview.StateOf(id);
+                        row["thumbState"] = state["state"];
+                        row["thumbError"] = state["error"];
+                        row["thumbSha256"] = state["sha256"];
+                    }
+                }
+            }
+            lyric["library"] = libraryPayload;
             lyric["autoStyle"] = _autoStyle;   // M23：判断依据（tier/强度/BPM/能量/亮度/为什么），null=没决定
             return lyric;
         }
@@ -2449,6 +2482,7 @@ namespace PenguinWall
         {
             Log.Write("library: " + why);
             if (_now != null) SyncLyricLibrary(_now);
+            if (_preview != null) _preview.Ensure();   // M20：导入/改名/移除/生成后补拍或清图
             SendState();
         }
 
@@ -2628,6 +2662,7 @@ namespace PenguinWall
                          : " (default " + defaultFile + " is gone)"));
             Toast("整理完了：" + _library.Entries.Count + " 份动画"
                   + (!string.IsNullOrEmpty(defaultFile) && !restored ? "（默认动画那份文件不在了）" : ""), "info");
+            if (_preview != null) _preview.Ensure();   // M20：重建换了 id，旧图清掉、按新 id 补拍
             if (_now != null) SyncLyricLibrary(_now); else SendState();
         }
 
@@ -3042,6 +3077,7 @@ namespace PenguinWall
                 warnings.Count > 0 ? "warn" : "info");
             if (!string.IsNullOrEmpty(_options.LyricLayer))
                 Toast("注意：这次是命令行 --lyric-layer 指定的渲染器，面板换上的要下次启动才生效", "warn");
+            if (_preview != null) _preview.Ensure();   // M20：新生成/重写的脚本要重拍缩略图
             SendState();
         }
 
@@ -3293,6 +3329,41 @@ namespace PenguinWall
             message["id"] = item.Id;
             message["thumb"] = item.Thumb;
             Send(message);
+        }
+
+        // M20：一张动画缩略图拍完（成功或失败）——推图 + 让行上的 thumbState 跟上。
+        private void OnLyricThumbReady(string id)
+        {
+            if (!_uiReady) return;
+            SendLyricThumb(id);
+            SendState();
+        }
+
+        private void SendLyricThumb(string id)
+        {
+            if (_preview == null) return;
+            Dictionary<string, object> state = _preview.StateOf(id);
+            Dictionary<string, object> message = new Dictionary<string, object>();
+            message["type"] = "lyricThumb";
+            message["id"] = id;
+            message["state"] = state["state"];
+            message["sha256"] = state["sha256"];
+            message["error"] = state["error"];
+            message["thumb"] = string.Equals(Convert.ToString(state["state"], CultureInfo.InvariantCulture),
+                "ok", StringComparison.Ordinal) ? _preview.DataUriOf(id) : null;
+            Send(message);
+        }
+
+        /// <summary>面板刚就绪：把已经拍好（或已失败）的缩略图都补推一遍。</summary>
+        private void PushLyricThumbs()
+        {
+            if (_preview == null || _library == null) return;
+            foreach (LyricEntry entry in _library.Entries)
+            {
+                Dictionary<string, object> state = _preview.StateOf(entry.Id);
+                string status = Convert.ToString(state["state"], CultureInfo.InvariantCulture);
+                if (status == "ok" || status == "failed") SendLyricThumb(entry.Id);
+            }
         }
 
         public void SendState()
