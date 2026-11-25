@@ -495,7 +495,7 @@ node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自
 | 视频壁纸在桌面上**真的出画** | `--snapshot` 抓桌面渲染面，得到 Gargantua 的真实视频帧（`snapshot -> desk-video.png 1536x864`） |
 | 网页壁纸在桌面上真的出画 | 整屏截图里桌面区域出现「雨窗城市」的虚焦光斑；面板里的 iframe 预览渲染出「极光雪原」 |
 | WE 工坊库接入 | `library: 16 wallpaper(s), 20 scene project(s) skipped`，16 张里 12 张来自 `workshop\content\431960`，卡片封面是工坊自带的 `preview.jpg` |
-| 面板 = 真实 HTML（不是死图） | CDP 截图 `panel-video.png`：库、缩略图、视频在右侧**实时播放**、标题栏、筛选计数全在 |
+| 面板 = 真实 HTML（不是死图） | CDP 截图 `docs/img/panel-v2.png`：库、缩略图、视频在右侧**实时播放**、标题栏、筛选计数全在 |
 | 面板 → 内核协议 | `--eval-file` 发 `apply` / `playlist` / `setting`：日志出现 `engine: apply <mp4>`、`ui: playlist ids=3`，ini 里 `playlist=...`、`fps=60`、`pause_maximized=1` 全部落盘 |
 | 播放列表到点换图 | 间隔 30 秒跑 42 秒：`20:11:33 playlist: rotating to gargantua...` → `engine: apply ...Gargantua_BGM.mp4` |
 | 面板上换音源 / 换歌词动画 | `E:/tools/media-test/m10/run.mjs` **37/37**：装真脚本（v3.2.19）→ `lx: 星海音乐源 ready, sources=wy,tx,kg,kw,mg,qs` → 面板 `● 运行中`；停用/启用只改文件名、移除只挪进 `lx\removed`；歌词渲染器在 内置 → 自定义 → 内置 → 模板 之间切换，页面回执依次 `penguin.lyric/1 → /1+my → /1 → /1+my`；音乐页「桌面歌词」开关关掉 → `lyric: desktop lyrics off (panel)`、打开 → 重新注入并回执 renderer，ini 落 `lyrics=1`；`lx`/`lyric`/`data` 全在程序文件夹里，`%LOCALAPPDATA%\penguin-wall` 不再出现。截图 `m10/settings-sources.png`、`m10/music-lyric.png` |
