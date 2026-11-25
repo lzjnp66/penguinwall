@@ -62,10 +62,18 @@ const entries = () => ((indexOf_() || {}).entries || []);
 const defaultId = () => (indexOf_() || {}).defaultId || '';
 const entryByFile = (file) => entries().filter((one) => one.file === file)[0] || null;
 const listing = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []);
-// 测试前拍下 thumbs\ 现状（文件名 + index.json 原文），收尾按它还原。
+// 测试前把 thumbs\ 整个按字节备份，收尾原样还原。
+// 为什么必须备份字节而不是只记文件名：产品「条目没了清图清账」的自愈会把既有缩略图当孤儿删掉，
+// 而 m18 会临时替换 library.json —— 产品看到条目没了就清图，只存文件名根本还原不了内容。
 const thumbsBefore = listing(thumbsDir);
 const thumbsIndexPath = path.join(thumbsDir, 'index.json');
 const thumbsIndexBefore = fs.existsSync(thumbsIndexPath) ? fs.readFileSync(thumbsIndexPath, 'utf8') : null;
+const thumbsStash = path.join(out, 'thumbs-stash');
+fs.rmSync(thumbsStash, { recursive: true, force: true });
+fs.mkdirSync(thumbsStash, { recursive: true });
+for (const name of thumbsBefore) {
+  try { fs.copyFileSync(path.join(thumbsDir, name), path.join(thumbsStash, name)); } catch (error) { }
+}
 const rx = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // ---------------------------------------------------------------- 面板驱动（只读 DOM 采证：S 在 IIFE 里拿不到）
@@ -459,15 +467,16 @@ try {
   check(shotSize(shots.after) > 20, '截图：移除之后只剩 b、默认没了', shotSize(shots.after) + ' KB');
 } finally {
   await wait(800);
-  // 先记下产品给测试条目拍的缩略图（真要在用户目录留图就是污染），再清掉。
+  // 收尾：thumbs\ 整个按备份还原。产品自愈可能已把用户既有图清掉，必须按字节放回。
   const thumbsLeaked = listing(thumbsDir).filter((name) => name !== 'index.json' && thumbsBefore.indexOf(name) < 0);
-  for (const name of thumbsLeaked) {
-    try { fs.rmSync(path.join(thumbsDir, name), { force: true }); } catch (error) { }
-  }
-  if (thumbsIndexBefore === null) {
-    try { fs.rmSync(thumbsIndexPath, { force: true }); } catch (error) { }
-  } else {
-    try { fs.writeFileSync(thumbsIndexPath, thumbsIndexBefore, 'utf8'); } catch (error) { }
+  const thumbsMissing = thumbsBefore.filter((name) => listing(thumbsDir).indexOf(name) < 0);
+  if (fs.existsSync(thumbsStash)) {
+    for (const name of listing(thumbsDir)) {
+      try { fs.rmSync(path.join(thumbsDir, name), { force: true }); } catch (error) { }
+    }
+    for (const name of listing(thumbsStash)) {
+      try { fs.copyFileSync(path.join(thumbsStash, name), path.join(thumbsDir, name)); } catch (error) { }
+    }
   }
   ini.restore();
   llm.restore();
@@ -489,11 +498,15 @@ try {
     catch (error) { console.log('restore failed: ' + name + ' (' + error.message + ')'); }
   }
   // M20 新增：产品自动缩略图不许在用户库留残片。
-  const thumbsAfter = listing(thumbsDir).filter((name) => name !== 'index.json');
+  const thumbsAfter = listing(thumbsDir);
   const thumbsExtra = thumbsAfter.filter((name) => thumbsBefore.indexOf(name) < 0);
-  check(thumbsExtra.length === 0 && thumbsAfter.length === thumbsBefore.length,
-    'Z-thumbs 测试导入没在用户库留下缩略图（产品自动拍图也要收干净）',
-    '清理前多拍 ' + thumbsLeaked.length + ' 张 · 收尾后多出=' + thumbsExtra.join(',') + ' · 现=' + thumbsAfter.length + '/' + thumbsBefore.length);
+  const thumbsStillMissing = thumbsBefore.filter((name) => thumbsAfter.indexOf(name) < 0);
+  const indexSame = (thumbsIndexBefore === null)
+    ? !fs.existsSync(thumbsIndexPath)
+    : (fs.existsSync(thumbsIndexPath) && fs.readFileSync(thumbsIndexPath, 'utf8') === thumbsIndexBefore);
+  check(thumbsExtra.length === 0 && thumbsStillMissing.length === 0 && indexSame,
+    'Z-thumbs thumbs\\ 按字节还原（测试导入不残留、产品自愈清掉的用户图要放回、index.json 原样）',
+    '测试期多拍 ' + thumbsLeaked.length + ' 张 · 自愈清掉 ' + thumbsMissing.length + ' 张 · 现=' + thumbsAfter.length + '/' + thumbsBefore.length + ' · index一致=' + indexSame);
   if (fs.existsSync(dataDir)) {
     for (const name of fs.readdirSync(dataDir)) {
       if (/^penguin-wall\.ini\.bak-/.test(name) && baksBefore.indexOf(name) < 0) {

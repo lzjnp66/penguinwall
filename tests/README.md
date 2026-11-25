@@ -962,3 +962,18 @@ PASS bei/bei-65538.js P3 … palette命中=#3f6078,#c78a3a,#eef2f4 | intensity�
 4. 未退役任何断言。
 
 **m18 首跑 80/82 → 修后 83/83**（两个数都留档：`tests/m18/out/regression-m20.log`、`regression-m20-fix.log`、`regression-m20-thumbs.log`）。
+
+## M35 轮（2026-11-25）—— UI token 层与 `ui_theme` 开关，`tests/m35` 78/78
+
+跑法：`/e/nodejs/node.exe tests/m35/run.mjs`（零真 LLM；S 静态 14 + D 计算样式 42 + R 真程序 10 + Z 现场 12）。
+本轮另串行回归：`m26`、`m18`、`m20` 各一份 `out/regression-m35*.log`。
+
+**关键实测**：`ui_theme=v1` 真回旧皮（panel `rgb(19,23,32)` / accent `rgb(69,224,192)` / radius `12px` / 正文 `12.5px`）；v2 新皮（panel `rgb(20,24,29)` / accent `rgb(111,143,168)` / radius `10px` / 正文 `12px`）；非法值 `ui: warn ui_theme=banana not in whitelist v1/v2, falling back to v2`；accent 提亮 `color-mix(in oklab, #1f4f8f, white 30%)` → 计算 `oklab(0.601406 …)` → 对比度 **4.54** 过线且色相仍是蓝。对比度实测：text-hi 16.12 · text 10.93 · text-dim 6.69 · text-faint 5.78 · danger 7.86 · warn 10.40 · ok 10.48 · accent-fallback 5.24（全 ≥4.5）。
+
+### 判据变更登记
+
+1. **新增 `tests/m35` 78 条**（字号 6 档/圆角五值/卡片零阴影/对比度/目标 ≥24/`:focus-visible` outline+offset/`ui_theme` 回旧皮/非法值回落）。
+2. **`m18` 的 `Z-thumbs` 由「记文件名」改为「按字节备份还原」并新增 `index.json` 原样断言**——首跑 82/83 查明：**产品自愈在 `library.json` 被替换时把用户既有缩略图当孤儿清掉**（实测清掉 5 张）。这是**判据变严**，不是放宽：仍要求零残留，且额外要求被自愈清掉的用户图必须放回。
+3. `m35` 首跑 D-T2/D-A3/D-F1/D-V1 四条失败均**测试侧**（量错视图 / 测试态未清 current / 焦点起点 / `.card` 视图归属），已修驱动；唯一**产品修正**是 `ui/app.js` 补 OKLab→sRGB 计算值解析（H35）。
+4. **知情例外（登记备查）**：`.mono` 保留 Cascadia Mono（m26 断言依赖）；界面文案里的中点串不动（m18 文案正则依赖）；既有 padding 大面积保留以护 m26 几何断言——间距 token 已定义但未全量替换。
+5. 未退役任何断言。

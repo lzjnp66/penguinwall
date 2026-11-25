@@ -3479,6 +3479,7 @@ namespace PenguinWall
             settings["lyrics"] = _engine.LyricsEnabled;
             settings["lyricTopmost"] = _engine.LyricTopmost;
             settings["uiMotion"] = _engine.UiMotion;   // M34: the pause button's state (ini ui_motion)
+            settings["uiTheme"] = _engine.UiTheme;   // M35: the panel skin (ini ui_theme, v1/v2)
             settings["lyric"] = LyricPayload();
 
             Dictionary<string, object> state = new Dictionary<string, object>();

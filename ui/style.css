@@ -1106,3 +1106,405 @@ select {
   flex: 0 0 auto;
   white-space: nowrap;
 }
+
+/* ================================================================== M35 · v2 token 层
+   权威规格：docs/ui-tokens-v2.md（第一遍设计稿 + 第二遍 AI 通病自查）。
+   上面全部规则是 v1 旧皮——**冻结不改**（ini ui_theme=v1 原样回去）。
+   下面所有规则只在 :root.theme-v2 下生效（index.html 缺省挂 theme-v2，
+   app.js applyTheme 随内核 settings.uiTheme 切换根类）。
+   立场：面板是画框不是画——外壳中性墨阶，颜色话语权让给歌曲情绪色（accent 运行时）。
+   层级只有两招：底色三级（ink-0/1/2）+ 1px 线；阴影只给真正浮起来的 picker/弹窗/toast。
+   🚫 混中性色只用 color-mix(in oklab, …)——禁 in oklch（Chromium bug 565837690 出品红），
+   禁直接改 oklch 的 L（无 gamut mapping）。🚫 不做浅色主题（无 prefers-color-scheme 分支）。 */
+
+:root.theme-v2 {
+  /* 中性墨阶（§2.1）：页面底 / 面板侧栏 / 抬起的行输入框卡片 / hover 选中 */
+  --ink-0: #0d1014;
+  --ink-1: #14181d;
+  --ink-2: #1b2026;
+  --ink-3: #232a31;
+  /* 线（§2.2）：1px，不用阴影代替边界 */
+  --line: rgba(255, 255, 255, 0.10);
+  --line-strong: rgba(255, 255, 255, 0.20);
+  /* 文字四档（§2.3 实测对 ink-1：16.12 / 10.93 / 6.69 / 5.78，全 ≥4.5） */
+  --text-hi: #f0f4f7;
+  --text: #c2ccd4;
+  --text-dim: #95a0aa;
+  --text-faint: #8a949e;
+  /* 状态色（§2.5）：不靠颜色单独表意，文案/图标照旧 */
+  --danger: #ff8a8a;
+  --warn: #e8c07a;
+  --ok: #8fd6a8;
+  /* 情绪色（§2.4）：app.js 运行时从当前歌曲画像 palette[1] 写 --accent/--accent-raw/--accent-ink；
+     无画像回落石板蓝（对 ink-1 实测 5.24，故意不显眼——没数据不假装有情绪） */
+  --accent-fallback: #6f8fa8;
+  --accent: var(--accent-fallback);
+  --accent-ink: #0d1014;
+  --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
+  /* 旧 token 名映射到新皮：未被下面覆写的规则也跟着中性墨阶走 */
+  --bg: var(--ink-0);
+  --bg-soft: var(--ink-1);
+  --panel: var(--ink-1);
+  --panel-2: var(--ink-2);
+  --muted: var(--text-dim);
+  --accent-2: var(--accent);
+  --radius: 10px;
+  --shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  /* 间距档（§5 留白节奏）与圆角档（§4：容器 10 / 控件 6 / chip 角标 4，特例 999px/50%） */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --r-card: 10px;
+  --r-ctl: 6px;
+  --r-chip: 4px;
+}
+
+/* ---- 字体与排版（§3）：系统栈不引 webfont；字重只 400/600；数字一律等宽对齐 ---- */
+:root.theme-v2,
+:root.theme-v2 body {
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+}
+:root.theme-v2 body {
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+:root.theme-v2 h1,
+:root.theme-v2 h2,
+:root.theme-v2 h3 { line-height: 1.35; }
+:root.theme-v2 .btn,
+:root.theme-v2 input,
+:root.theme-v2 select { line-height: 1.2; }
+/* .mono（路径/版本）保留 Cascadia Mono：m26 有 locMono="Cascadia Mono" 断言，
+   且等宽对路径是工具性选择不是品牌字体——知情例外，登记在 tests/README。 */
+
+/* ---- 目标尺寸（§4：≥24×24，min 尺寸撑，不写死 width/height）---- */
+:root.theme-v2 button,
+:root.theme-v2 input,
+:root.theme-v2 select,
+:root.theme-v2 summary {
+  min-block-size: 24px;
+  min-inline-size: 24px;
+}
+:root.theme-v2 .now-title { min-block-size: 24px; }
+
+/* ---- 焦点（§4）：:focus-visible + outline + offset 2px，不用 box-shadow 做环。
+   环色 --text-hi 对任何 ink 底 ≥14:1（≥3 门槛）。v1 的 :focus-visible 顺手改 border-radius，
+   v2 逐类保住自己的圆角，焦点不改变形状。 ---- */
+:root.theme-v2 :focus-visible {
+  outline: 2px solid var(--text-hi);
+  outline-offset: 2px;
+}
+:root.theme-v2 .nav:focus-visible { border-radius: 10px; }
+:root.theme-v2 .btn.round:focus-visible,
+:root.theme-v2 .more summary:focus-visible { border-radius: 50%; }
+:root.theme-v2 .chipf:focus-visible,
+:root.theme-v2 .lyrics-back:focus-visible,
+:root.theme-v2 .pl-chip .pl-name:focus-visible,
+:root.theme-v2 .pl-chip .pl-del:focus-visible,
+:root.theme-v2 .pl-chip .pl-rename:focus-visible { border-radius: 999px; }
+/* 标题栏钮贴窗边：v1 用 -3px 内环，v2 统一 +2px（判据 outline-offset ≥2；
+   贴边一侧会被窗裁掉，另三侧仍可见，焦点指示不丢） */
+:root.theme-v2 .winbtn:focus-visible { border-radius: 0; outline-offset: 2px; }
+:root.theme-v2 .switch input:focus-visible + span {
+  outline: 2px solid var(--text-hi);
+  outline-offset: 3px;
+}
+
+/* ---- 阴影收口（§4）：卡片一律 none；只有 picker/弹窗/toast 保留（v1 那两处不动）。
+   状态点脉冲改 opacity 呼吸（见文末 motion 块），不再用 box-shadow 环。 ---- */
+:root.theme-v2 .card,
+:root.theme-v2 .card:hover,
+:root.theme-v2 .card.selected { box-shadow: none; }
+:root.theme-v2 .dot { box-shadow: none; background: var(--text-faint); }
+:root.theme-v2 .dot.warn { background: var(--warn); }
+:root.theme-v2 .dot.off { background: var(--text-faint); }
+:root.theme-v2 .state-badge i { box-shadow: none; }
+:root.theme-v2 .lx-state.on i { box-shadow: none; }
+:root.theme-v2 .bar-knob { box-shadow: none; }
+
+/* ---- 外壳：底色三级 + 1px 线，不用渐变堆层级 ---- */
+:root.theme-v2 .titlebar { background: var(--ink-1); }
+:root.theme-v2 .tb-left { color: var(--text-dim); letter-spacing: 0; }
+:root.theme-v2 .winbtn { color: var(--text-dim); }
+:root.theme-v2 .winbtn:hover { background: var(--ink-3); color: var(--text-hi); }
+:root.theme-v2 .rail { background: var(--ink-1); }
+:root.theme-v2 .nav { font-size: 12px; }
+:root.theme-v2 .main { background: var(--ink-0); }
+:root.theme-v2 .side { background: var(--ink-2); }
+:root.theme-v2 .titles h1 { font-size: 20px; letter-spacing: 0; }
+:root.theme-v2 .titles p { font-size: 12px; }
+:root.theme-v2 .rail-status { font-size: 12px; line-height: 1.6; }
+
+/* ---- 控件：圆角 6px；默认态 1px 描边表达可点，不用霓虹填充 ---- */
+:root.theme-v2 .search { border-radius: 6px; }
+:root.theme-v2 .search:focus-within { border-color: var(--line-strong); }
+:root.theme-v2 .search input::placeholder { color: var(--text-faint); }
+:root.theme-v2 .btn { border-radius: 6px; }
+:root.theme-v2 .btn.tiny { border-radius: 6px; }
+:root.theme-v2 .btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-ink);
+}
+:root.theme-v2 .btn.primary:hover { background: var(--accent); filter: brightness(1.08); }
+:root.theme-v2 .btn.primary[disabled] { font-weight: 400; }
+:root.theme-v2 .chipf { font-size: 12px; }
+:root.theme-v2 .chipf.active { color: var(--accent-ink); }
+:root.theme-v2 .count { font-size: 12px; }
+:root.theme-v2 select { border-radius: 6px; }
+
+/* 开关：滑轨 999px 特例保留；未选中轨用 ink-3 + text-faint 描边（对 ink-1 ≥3），
+   选中轨直接上情绪色、滑钮用 accent-ink（≥4.5 由运行时门保证），不用 inset 阴影环。 */
+:root.theme-v2 .switch span {
+  background: var(--ink-3);
+  border: 1px solid var(--text-faint);
+}
+:root.theme-v2 .switch span::after { background: var(--text-dim); }
+:root.theme-v2 .switch input:checked + span {
+  background: var(--accent);
+  border-color: transparent;
+  box-shadow: none;
+}
+:root.theme-v2 .switch input:checked + span::after { background: var(--accent-ink); }
+
+/* ---- 库卡片：层级靠 ink 分层 + 1px 线，hover/选中只动边框与底色 ---- */
+:root.theme-v2 .thumb { background: var(--ink-0); }
+:root.theme-v2 .thumb .placeholder { font-size: 26px; font-weight: 600; letter-spacing: 0; }
+:root.theme-v2 .card.selected { background: var(--ink-2); }
+:root.theme-v2 .tag {
+  font-size: 12px;
+  color: var(--text-hi);
+  background: color-mix(in oklab, var(--ink-0) 72%, transparent);
+  border-color: var(--line);
+}
+:root.theme-v2 .using { font-size: 12px; color: var(--accent-ink); font-weight: 600; }
+:root.theme-v2 .hover {
+  font-size: 12px; letter-spacing: 0; color: var(--text-hi);
+  background: linear-gradient(180deg, color-mix(in oklab, var(--ink-0) 0%, transparent) 30%,
+              color-mix(in oklab, var(--ink-0) 75%, transparent) 100%);
+}
+:root.theme-v2 .meta .t { font-weight: 600; }
+:root.theme-v2 .meta .s { font-size: 12px; }
+
+/* ---- 右栏预览 ---- */
+:root.theme-v2 .side-empty p { color: var(--text); }
+:root.theme-v2 .side-empty span { color: var(--text-faint); }
+:root.theme-v2 .empty-art { border-radius: 10px; background: var(--ink-1); }
+:root.theme-v2 .stage { background: var(--ink-0); }
+:root.theme-v2 .stage .media > .empty { font-size: 12px; }
+:root.theme-v2 .stage .media-note {
+  font-size: 12px; line-height: 1.6; border-radius: 6px;
+  background: color-mix(in oklab, var(--ink-0) 86%, transparent);
+  border-color: var(--line);
+  color: var(--text);
+}
+:root.theme-v2 .stage .media-note.bad {
+  border-color: color-mix(in oklab, var(--danger) 45%, transparent);
+  color: var(--danger);
+}
+:root.theme-v2 .stage .empty {
+  font-size: 12px; color: var(--text-faint);
+  background: repeating-linear-gradient(45deg, var(--ink-0), var(--ink-0) 10px, var(--ink-1) 10px, var(--ink-1) 20px);
+}
+:root.theme-v2 .chips b { font-weight: 400; font-size: 12px; letter-spacing: 0; color: var(--text); }
+:root.theme-v2 .state-badge {
+  border-radius: 6px; font-size: 12px;
+  color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+}
+:root.theme-v2 .facts { font-size: 12px; }
+:root.theme-v2 .facts dd { color: var(--text); }
+:root.theme-v2 .facts dd.dim { color: var(--text-faint); }
+:root.theme-v2 .facts dd.loc .btn { font-size: 12px; }
+:root.theme-v2 .hint { color: var(--text-faint); }
+
+/* ---- 播放列表 ---- */
+:root.theme-v2 .pl-lead { border-radius: 10px; }
+:root.theme-v2 .pl-row { border-radius: 10px; }
+:root.theme-v2 .pl-row.playing { border-color: color-mix(in oklab, var(--accent) 50%, transparent); }
+:root.theme-v2 .pl-row .th { border-radius: 6px; background: var(--ink-0); }
+:root.theme-v2 .pl-row .txt .s { font-size: 12px; }
+:root.theme-v2 .pl-row .ops .btn { border-radius: 6px; }
+:root.theme-v2 .add-item { border-radius: 6px; }
+:root.theme-v2 .add-item .t { font-size: 12px; }
+/* app.js 的 kindLabel  span 带内联 font-size:11px（v1 冻结不改），v2 用 !important 收进字阶 */
+:root.theme-v2 .add-item > span[style] { font-size: 12px !important; }
+
+/* ---- 设置页 ---- */
+:root.theme-v2 .section { border-radius: 10px; }
+:root.theme-v2 .section h3 { letter-spacing: 0; text-transform: none; }
+:root.theme-v2 .section-sub { color: var(--text-faint); }
+:root.theme-v2 .more summary { font-size: 12px; }
+:root.theme-v2 .row .info b { font-size: 13px; font-weight: 600; }
+:root.theme-v2 .row .info span { line-height: 1.6; }
+:root.theme-v2 .folder-list div { color: var(--text); }
+:root.theme-v2 .folder-list em { font-size: 12px; }
+:root.theme-v2 .warn-line { color: var(--warn) !important; }
+:root.theme-v2 .block { border-radius: 10px; }
+:root.theme-v2 .block-head b { font-size: 13px; font-weight: 600; }
+:root.theme-v2 .lx-sum-core { font-size: 12px; color: var(--warn); }
+:root.theme-v2 .lx-row { border-radius: 10px; }
+:root.theme-v2 .lx-name { font-size: 13px; font-weight: 600; }
+:root.theme-v2 .lx-ver { font-size: 12px; }
+:root.theme-v2 .lx-state { font-size: 12px; }
+:root.theme-v2 .lx-state i { background: var(--text-faint); }
+:root.theme-v2 .lx-state.on { color: var(--accent); }
+:root.theme-v2 .lx-state.warn { color: var(--warn); }
+:root.theme-v2 .lx-state.warn i { background: var(--warn); }
+:root.theme-v2 .lx-state.off { color: var(--text-faint); }
+:root.theme-v2 .lx-chips i { font-size: 12px; color: var(--text); }
+:root.theme-v2 .lx-note { font-size: 12px; }
+:root.theme-v2 .llm-field em { font-size: 12px; }
+:root.theme-v2 .llm-field input { border-radius: 6px; background: var(--ink-2); }
+:root.theme-v2 .llm-field input:focus { background: var(--ink-3); }
+:root.theme-v2 .llm-field input::placeholder { color: var(--text-faint); }
+:root.theme-v2 .llm-select { border-radius: 6px; background: var(--ink-2); }
+:root.theme-v2 .llm-select:focus { background: var(--ink-3); }
+:root.theme-v2 .llm-model-select option:hover { background: var(--ink-3); }
+:root.theme-v2 .llm-note { font-size: 12px; }
+:root.theme-v2 .llm-model-note { font-size: 12px; }
+:root.theme-v2 .row .info .llm-own b { font-weight: 600; color: var(--text); }
+
+/* ---- 杂项 ---- */
+:root.theme-v2 .empty-state b { font-size: 16px; color: var(--text); }
+:root.theme-v2 .toast {
+  font-size: 13px;
+  background: color-mix(in oklab, var(--ink-2) 96%, transparent);
+}
+:root.theme-v2 .toast.warn { border-color: color-mix(in oklab, var(--warn) 50%, transparent); }
+
+/* ---- 壁纸参数 ---- */
+:root.theme-v2 .props-title { letter-spacing: 0; }
+:root.theme-v2 .props-row { font-size: 12px; }
+:root.theme-v2 .props-row input[type="text"],
+:root.theme-v2 .props-row select { border-radius: 6px; background: var(--ink-2); font-size: 12px; }
+
+/* ---- 音乐页 ---- */
+:root.theme-v2 .now { background: var(--ink-1); }
+:root.theme-v2 .now .art {
+  border-radius: 10px; font-size: 26px;
+  color: var(--text-faint);
+  background: var(--ink-2);
+  border-color: var(--line);
+}
+:root.theme-v2 .now .art.empty { background: var(--ink-2); }
+:root.theme-v2 .now-sub { font-size: 12px; }
+/* 进度条：视觉仍是 5px 细轨，命中区撑到 25px（目标尺寸 ≥24，不改 DOM）。
+   轨道画在 ::before 上，fill/knob 的 transform 通道（M25）原样不动。 */
+:root.theme-v2 .bar { height: 25px; margin: 4px 0; background: transparent; }
+:root.theme-v2 .bar::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 10px; height: 5px;
+  border-radius: 999px; background: rgba(255, 255, 255, 0.09);
+}
+:root.theme-v2 .bar-fill { top: 10px; bottom: auto; height: 5px; }
+:root.theme-v2 .times { font-size: 12px; }
+:root.theme-v2 .lyric-bar { font-size: 12px; }
+:root.theme-v2 .lyric-bar .lb-title { font-size: 13px; font-weight: 600; }
+:root.theme-v2 .pl-input { border-radius: 6px; }
+:root.theme-v2 .pl-input input { font-size: 12px; }
+:root.theme-v2 .pl-chips .lead { font-size: 12px; letter-spacing: 0; text-transform: none; }
+:root.theme-v2 .pl-chip .pl-name { font-size: 12px; color: var(--text); }
+:root.theme-v2 .pl-chip .pl-name .n { font-size: 12px; }
+:root.theme-v2 .pl-chip .pl-rename { font-size: 12px; }
+:root.theme-v2 .mcol h3 { font-size: 12px; letter-spacing: 0; text-transform: none; }
+:root.theme-v2 .mcol h3 .n { font-size: 12px; color: var(--text); }
+:root.theme-v2 .mcol h3 .mcol-t { color: var(--text); }
+:root.theme-v2 .mcol h3 .from { font-size: 12px; }
+:root.theme-v2 .mrow { border-bottom-color: var(--line); }
+:root.theme-v2 .mrow:hover { background: var(--ink-2); }
+:root.theme-v2 .mrow .idx { font-size: 12px; }
+:root.theme-v2 .mrow .s { font-size: 12px; }
+:root.theme-v2 .mrow .dur { font-size: 12px; }
+:root.theme-v2 .mcol-x { font-size: 12px; }
+:root.theme-v2 .mempty { font-size: 12px; }
+:root.theme-v2 .tagf { font-size: 12px; }
+:root.theme-v2 .tagf.on { border-color: color-mix(in oklab, var(--accent) 45%, transparent); }
+:root.theme-v2 .charts .lead { font-size: 12px; letter-spacing: 0; text-transform: none; }
+
+/* ---- 正在播放 ---- */
+:root.theme-v2 .hero .art.xl {
+  border-radius: 10px; font-size: 26px;
+  color: var(--text-faint);
+  background: var(--ink-2);
+  border-color: var(--line);
+}
+:root.theme-v2 .hero .art.xl.empty { background: var(--ink-2); }
+:root.theme-v2 .hero-title { font-size: 26px; }
+:root.theme-v2 .lline { border-radius: 6px; }
+:root.theme-v2 .lline .lt { line-height: 1.6; }
+:root.theme-v2 .lline .lx { font-size: 12px; color: var(--text-faint); }
+:root.theme-v2 .lline:hover { background: var(--ink-2); color: var(--text); }
+:root.theme-v2 .lline.on .lt { font-size: 16px; }
+:root.theme-v2 .lline.on .lx { color: var(--accent); }
+:root.theme-v2 .lyrics-back {
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+  background: color-mix(in oklab, var(--ink-1) 94%, transparent);
+}
+
+/* ---- 动画库 ---- */
+:root.theme-v2 .lyb-row { border-radius: 6px; }
+:root.theme-v2 .lyb-row:hover { background: var(--ink-2); }
+:root.theme-v2 .lyb-avatar { border-radius: 6px; color: var(--text-hi); }
+:root.theme-v2 .lyb-preview img { border-radius: 6px; }
+:root.theme-v2 .lyb-preview .fail { color: var(--danger); }
+:root.theme-v2 .lyb-txt b { font-size: 13px; font-weight: 600; }
+:root.theme-v2 .lyb-txt span { font-size: 12px; }
+:root.theme-v2 .lyb-flag { font-size: 12px; }
+:root.theme-v2 .lyb-flag.on { color: var(--ok); border-color: color-mix(in oklab, var(--ok) 42%, transparent); }
+:root.theme-v2 .lyb-flag.def { color: var(--warn); border-color: color-mix(in oklab, var(--warn) 42%, transparent); }
+:root.theme-v2 .lyb-flag.warn { color: var(--danger); border-color: color-mix(in oklab, var(--danger) 42%, transparent); }
+:root.theme-v2 .lyb-flag.mood { background: color-mix(in oklab, var(--warn) 16%, transparent); color: var(--warn); }
+:root.theme-v2 .lyb-mood-label { color: var(--warn); }
+:root.theme-v2 .lyb-kv span { color: var(--text); }
+:root.theme-v2 .lyb-warn-inline { color: var(--danger); font-weight: 600; }
+:root.theme-v2 .lyb-bind { font-size: 12px; background: var(--ink-2); color: var(--text); }
+:root.theme-v2 .lyb-bind button { font-size: 12px; background: var(--ink-3); }
+:root.theme-v2 .lyb-bind button:hover { background: color-mix(in oklab, var(--danger) 22%, transparent); color: var(--danger); }
+:root.theme-v2 .lyb-rename input { border-radius: 6px; background: var(--ink-2); }
+:root.theme-v2 .lyb-rename input:focus { background: var(--ink-3); }
+:root.theme-v2 .lyb-swatch { border-radius: 4px; }
+:root.theme-v2 .lyb-sec,
+:root.theme-v2 .lyb-motif { font-size: 12px; border-radius: 4px; background: var(--ink-2); }
+:root.theme-v2 .lyb-mood-edit label { font-size: 12px; }
+:root.theme-v2 .lyb-mood-edit input { border-radius: 6px; background: var(--ink-2); }
+:root.theme-v2 .lyb-mood-edit input:focus { background: var(--ink-3); }
+:root.theme-v2 .lyb-mood-note { font-size: 12px; }
+:root.theme-v2 .lyb-empty { font-size: 12px; line-height: 1.6; }
+:root.theme-v2 .own-anim { font-size: 12px; }
+:root.theme-v2 .own-anim .oa-text b { color: var(--text); font-weight: 600; }
+
+/* ---- 切歌过渡（upgrade-plan §4）：accent 换值时颜色 600ms ease 过渡一次，
+   色彩过渡在减弱动效时保留（M34 规则），不做持续动画。 ---- */
+:root.theme-v2 .nav.active,
+:root.theme-v2 .btn.primary,
+:root.theme-v2 .chipf.active,
+:root.theme-v2 .mrow.on,
+:root.theme-v2 .pl-row.playing,
+:root.theme-v2 .lyb-row.selected,
+:root.theme-v2 .state-badge,
+:root.theme-v2 .tagf.on,
+:root.theme-v2 .pl-chip.on,
+:root.theme-v2 .lyrics-back,
+:root.theme-v2 .lline.on .lt {
+  transition: background-color 0.6s ease, color 0.6s ease, border-color 0.6s ease;
+}
+
+/* 窄窗：v1 媒体查询里 side-scroll h2 是 15px，v2 收进字阶 */
+@media (max-width: 1200px) {
+  :root.theme-v2 .side-scroll h2 { font-size: 16px; }
+}
+
+/* ---- v2 动效（M34 规则原样）：空间/缩放/旋转/常驻动画只在 no-preference 且
+   :root:not(.motion-off) 内。状态点脉冲在 v2 改 opacity 呼吸——box-shadow 环
+   违反阴影收口，opacity 不是位移类，停时停在终态（全不透明）。 ---- */
+@keyframes pulse-v2 {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root.theme-v2:not(.motion-off) .dot.on { animation: pulse-v2 3s infinite; }
+}

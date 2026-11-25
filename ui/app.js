@@ -31,7 +31,7 @@
     current: null,
     paused: false,
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
-    settings: { fps: 30, clockHz: 30, musicTickMs: 250, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true, lyricTopmost: false, uiMotion: true,
+    settings: { fps: 30, clockHz: 30, musicTickMs: 250, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true, lyricTopmost: false, uiMotion: true, uiTheme: "v2",
                 lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false,
                          ai: { base: "", model: "", keySet: false, hint: "", busy: false, status: "" } } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
@@ -88,6 +88,128 @@
     } else if (motionAllowed()) {
       ensureProgressLoop();
     }
+  }
+
+  // ------------------------------------------------------------------ theme (M35)
+  // ini ui_theme（缺省 v2）：v1 = 冻结旧皮，v2 = 新 token 层（docs/ui-tokens-v2.md）。
+  // 内核随 state 推 uiTheme，根类决定 CSS 走哪套 token；开关只切皮，
+  // 控件结构（原生 select、M34 动效规则）两套一致。老内核没这字段 = 默认 v2。
+  function uiTheme() { return S.settings.uiTheme === "v1" ? "v1" : "v2"; }
+
+  function applyTheme() {
+    var theme = uiTheme();
+    var root = document.documentElement;
+    root.classList.toggle("theme-v1", theme === "v1");
+    root.classList.toggle("theme-v2", theme === "v2");
+    root.setAttribute("data-theme", theme);
+    applyAccent();
+  }
+
+  // ---- accent 运行时（M35 §2.4）：当前歌曲画像的 palette[1]，无画像用 --accent-fallback。
+  // 对比度门：对 --ink-1（#14181d）≥4.5:1，不足只提明度不动色相——
+  // color-mix(in oklab, raw, white N%) 逐级提亮。🚫 禁直接改 oklch 的 L（浏览器无 gamut
+  // mapping，结果不可预测）；🚫 禁 in oklch 混中性色（Chromium bug 565837690：低彩度
+  // 被判 powerless hue → 出品红）。混色交给浏览器算，探针读回计算色再做对比度判定。
+  var ACCENT_INK1 = { r: 20, g: 24, b: 29 };   // --ink-1 #14181d（token 冻结值）
+  var accentCacheKey = null;
+
+  function srgbLin(c) { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  function lumOf(c) { return 0.2126 * srgbLin(c.r) + 0.7152 * srgbLin(c.g) + 0.0722 * srgbLin(c.b); }
+  function contrastOf(a, b) {
+    var l1 = lumOf(a), l2 = lumOf(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+  /** OKLab → sRGB（Björn Ottosson 矩阵）。只用来把浏览器算好的 color-mix(in oklab,…)
+      计算值读回成 rgb 做对比度判定——不在 JS 里改 L/色相，混色本身仍交给 CSS 的 oklab。 */
+  function oklabToRgb(L, a, b) {
+    var l = L + 0.3963377774 * a + 0.2158037573 * b;
+    var m = L - 0.1055613458 * a - 0.0638541728 * b;
+    var s = L - 0.0894841775 * a - 1.2914855480 * b;
+    l = l * l * l; m = m * m * m; s = s * s * s;
+    var r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+    var g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+    var bb = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+    function gam(c) {
+      c = Math.max(0, Math.min(1, c));
+      return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+    }
+    return { r: gam(r) * 255, g: gam(g) * 255, b: gam(bb) * 255 };
+  }
+  function parseColor(text) {
+    var m = String(text).match(/rgba?\(([^)]+)\)/);
+    if (m) {
+      var p = m[1].split(",").map(parseFloat);
+      return { r: p[0], g: p[1], b: p[2] };
+    }
+    m = String(text).match(/^#([0-9a-fA-F]{6})$/);
+    if (m) {
+      var n = parseInt(m[1], 16);
+      return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+    }
+    // Chromium/Edge 把 color-mix(in oklab, …) 的计算值序列化成 oklab(L a b)（也可能是
+    // color(srgb r g b)）——提亮门读回混合色必须认得这些写法，否则误判解析失败退回原值。
+    m = String(text).match(/oklab\(([^)]+)\)/);
+    if (m) {
+      var q = m[1].trim().split(/\s+/).map(parseFloat);
+      return oklabToRgb(q[0], q[1], q[2]);
+    }
+    m = String(text).match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
+    if (m) return { r: parseFloat(m[1]) * 255, g: parseFloat(m[2]) * 255, b: parseFloat(m[3]) * 255 };
+    return null;
+  }
+  /** 让浏览器解析 color-mix（探针元素读计算色）——不手写 oklab 数学，口径与 CSS 一致。 */
+  function resolveColor(expr) {
+    var probe = document.createElement("div");
+    probe.style.color = expr;
+    document.body.appendChild(probe);
+    var value = getComputedStyle(probe).color;
+    probe.remove();
+    return parseColor(value);
+  }
+  /** 当前歌曲匹配到的那份库条目（按绑定/歌名/默认），它的 mood 就是这首歌的画像。 */
+  function accentEntry() {
+    var library = lyricLibrary();
+    return lyricEntry(library.currentId) || aiEntryNow();
+  }
+  function applyAccent() {
+    var root = document.documentElement;
+    if (uiTheme() === "v1") {
+      // 旧皮用样式表里冻结的荧光薄荷，运行时不介入。
+      root.style.removeProperty("--accent");
+      root.style.removeProperty("--accent-raw");
+      root.style.removeProperty("--accent-ink");
+      accentCacheKey = null;
+      return;
+    }
+    var entry = accentEntry();
+    var palette = (entry && entry.mood && entry.mood.palette) || [];
+    var raw = /^#[0-9a-fA-F]{6}$/.test(palette[1] || "") ? palette[1].toLowerCase() : null;
+    if (accentCacheKey === (raw || "")) return;
+    accentCacheKey = raw || "";
+    if (!raw) {
+      // 无画像：回落 CSS 缺省的中性石板蓝（--accent-fallback），不假装有情绪。
+      root.style.removeProperty("--accent");
+      root.style.removeProperty("--accent-raw");
+      root.style.removeProperty("--accent-ink");
+      return;
+    }
+    var rgb = parseColor(raw);
+    var expr = raw, pct = 0;
+    while (contrastOf(rgb, ACCENT_INK1) < 4.5 && pct < 90) {
+      pct += 10;
+      expr = "color-mix(in oklab, " + raw + ", white " + pct + "%)";
+      var mixed = resolveColor(expr);
+      if (!mixed) { expr = raw; break; }   // 解析不了就回原值，绝不静默换色相
+      rgb = mixed;
+    }
+    root.style.setProperty("--accent-raw", raw);
+    root.style.setProperty("--accent", expr);
+    // 强调色上的文字：两档墨色取对比更高者（对 ink-1 已过 4.5 门，这里必有一档 ≥4.5）。
+    var dark = { r: 13, g: 16, b: 20 }, light = { r: 240, g: 244, b: 247 };
+    root.style.setProperty("--accent-ink",
+      contrastOf(dark, rgb) >= contrastOf(light, rgb) ? "#0d1014" : "#f0f4f7");
+    log("ui: accent " + raw + (pct ? " lifted white " + pct + "%" : "") +
+      " contrast=" + contrastOf(rgb, ACCENT_INK1).toFixed(2));
   }
 
   // ------------------------------------------------------------------ helpers
@@ -1830,6 +1952,7 @@
     if (trackKey(S.music.track) !== previous) {
       musicDragging = false;
       log("ui: music track " + trackKey(S.music.track) + " " + (S.music.track ? S.music.track.name : ""));
+      applyAccent();   // M35：换歌画像可能先到（library 随 state 推），这里再核一次
     }
     if (S.music.core && !musicPlatforms.length && !platformsAsked) askPlatforms();
     if (!S.music.core) { listsAsked = false; chartsAsked = false; }   // 边车还没起来：下一次状态推送再问一遍
@@ -2361,6 +2484,7 @@
 
     renderAll();
     applyMotion();   // M34：uiMotion 随 state 到达（按钮点击/重启恢复都走这里）
+    applyTheme();    // M35：uiTheme 随 state 到达（ini ui_theme → 根类 + accent 运行时）
     $("content").scrollTop = scrollTop;
     if (!hadItems && S.items.length) log("ui: library loaded " + S.items.length + " item(s)");
   }
