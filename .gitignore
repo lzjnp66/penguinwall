@@ -13,8 +13,10 @@ EBWebView/
 ui/runtime-*.html
 
 # 运行时数据：大模型档案/密钥库、歌词动画库（留在程序目录，不进仓库）
-data/
-lyric/
+# 只忽略仓库根下的这两个目录：不加前导 / 会让 assets/lyric/（内置渲染器）也被忽略，
+# 往那里加文件会被静默吞掉，git add 还要 -f。
+/data/
+/lyric/
 
 # 验收截图：只保留 README 引用的 panel-video.png，其余本地留存、不追踪
 # （用 .shots/* 而非 .shots/：目录级忽略会让下面的 ! 例外失效）
