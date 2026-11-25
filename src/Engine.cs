@@ -67,7 +67,7 @@ namespace PenguinWall
             // frozen old skin). Read once at boot like ui_motion; the panel gets it as
             // settings.uiTheme and hangs theme-v1/theme-v2 on the document root.
             UiTheme = NormalizeUiTheme(config.Get("ui_theme", "v2"));
-            LyricOverlay.ScrimEnabled = config.Get("lyric_scrim", "1") != "0";
+            LyricOverlay.OutlineEnabled = config.Get("lyric_outline", "1") != "0";
             Log.Write("ui: theme=" + UiTheme);
             // Lyrics on the desktop are on by default: play a song and they show up. The panel's
             // switch writes ini `lyrics`; --lyrics (or --no-lyrics) only overrides for this run.

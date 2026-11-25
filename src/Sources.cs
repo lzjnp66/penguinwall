@@ -514,20 +514,29 @@ namespace PenguinWall
     internal sealed class WebWallpaper : WallpaperSource
 
     {
-        /// <summary>v1.1.1: 字幕底衬，作为**注入脚本的最前一段**——注入模式（lyric_topmost=0）下
-        /// 页面是用户或 WE 的壁纸页，渲染器（内置或 AI 生成的）只是往里塞一个画布，所以只有这一层
-        /// 能同时罩住所有渲染器。不设 z-index：底衬先挂进 body，渲染器的 canvas 后挂，DOM 顺序天然
-        /// 把它压在上面。关掉：ini lyric_scrim=0（与覆盖层共用 LyricOverlay.ScrimEnabled）。</summary>
-        private static readonly string LyricScrim = LyricOverlay.ScrimEnabled
-            ? "(function(){function mk(){if(!document.body)return;if(document.getElementById('penguin-scrim'))return;"
-              + "var d=document.createElement('div');d.id='penguin-scrim';"
-              + "d.style.cssText='position:fixed;left:0;right:0;bottom:0;height:48%;pointer-events:none;"
-              + "background:linear-gradient(to top,rgba(0,0,0,.62) 0%,rgba(0,0,0,.56) 55%,rgba(0,0,0,0) 100%)';"
-              + "document.body.appendChild(d);}"
-              + "if(document.body)mk();else document.addEventListener('DOMContentLoaded',mk);})();"
+        /// <summary>v1.1.2: 字幕描边 + 阴影，**改的是 canvas 的 fillText**——不是底衬。
+        /// 底衬是一大块渐变，动态歌词用起来像块黑板压在壁纸上；描边跟着每个字走，不占画面。
+        /// 注入模式（lyric_topmost=0）下页面是壁纸页，内置渲染器和 AI 生成的动画层都往这个页面画字，
+        /// 在 document created 时改一次原型，两种渲染器一起受益，**不需要改任何渲染器**。
+        /// 关掉：ini lyric_outline=0。</summary>
+        private static readonly string LyricOutline = LyricOverlay.OutlineEnabled
+            ? "(function(){if(window.__penguinOutline===false)return;"
+              + "var P=window.CanvasRenderingContext2D&&CanvasRenderingContext2D.prototype;if(!P||P.__penguinOutline)return;"
+              + "var fill=P.fillText,stroke=P.strokeText;"
+              + "P.fillText=function(t,x,y,m){try{"
+              + "var size=parseFloat(this.font)||16;var lw=Math.max(2,size*0.16);"
+              + "this.save();this.lineJoin=\"round\";this.miterLimit=2;"
+              + "this.strokeStyle=\"rgba(0,0,0,0.88)\";this.lineWidth=lw*2;"
+              + "stroke.call(this,t,x,y,m);"
+              + "this.shadowColor=\"rgba(0,0,0,0.55)\";this.shadowBlur=size*0.30;this.shadowOffsetY=size*0.05;"
+              + "fill.call(this,t,x,y,m);this.restore();"
+              + "}catch(e){fill.call(this,t,x,y,m);}};"
+              + "P.__penguinOutline=1;"
+              + "if(document.body&&document.body.style)document.body.style.textShadow=\"0 1px 3px rgba(0,0,0,.7)\";"
+              + "})();"
             : "";
 
-        private static Task<CoreWebView2Environment> _environment;
+                private static Task<CoreWebView2Environment> _environment;
 
         private readonly Canvas _canvas;
         private readonly WebView2 _view;
@@ -631,7 +640,7 @@ namespace PenguinWall
                 // The lyric renderer, for pages that do not carry it themselves. Injected at the
                 // same moment, so it exists before the page starts drawing anything.
                 if (!string.IsNullOrEmpty(_extraScript))
-                    await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(LyricScrim + _extraScript);
+                    await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(LyricOutline + _extraScript);
 
                 // The page tells us when it wants the top layer (a dialog, a fullscreen card):
                 // the wallpaper layer itself is always behind the desktop icons.
