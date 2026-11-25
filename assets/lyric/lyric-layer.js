@@ -23,7 +23,6 @@
   // ---------------------------------------------------------------- clock
 
   var clock = { pos: 0, at: 0, playing: false, duration: 0, seen: false };
-
   // M25（§8.9）：累计收到的 penguin-clock 条数，随 ack 上报（可选字段，老内核不认识就忽略）。
   // 内核把它追加进 drift 日志，验收据此量桌面页实收帧率；插值算法本身与频率无关，不变。
   var clocks = 0;
@@ -316,7 +315,6 @@
 
     ctx.clearRect(0, 0, w, h);
     if (idx < 0) { drawAudioBars(w, h); return; }
-
 
     var size = Math.max(18, Math.round(h * 0.055));
     var baseY = h * 0.80;

@@ -63,23 +63,6 @@ namespace PenguinWall
             // from audio_reactive - that one kills the whole audio reaction, this one only
             // stops decorative motion (lyric layer pulse/bars, image push, gradient breathe).
             UiMotion = config.GetBool("ui_motion", true);
-            // M35: ini ui_theme picks the panel skin (v2 = new token layer, default; v1 = the
-            // frozen old skin). Read once at boot like ui_motion; the panel gets it as
-            // settings.uiTheme and hangs theme-v1/theme-v2 on the document root.
-            UiTheme = NormalizeUiTheme(config.Get("ui_theme", "v2"));
-            LyricOverlay.OutlineEnabled = config.Get("lyric_outline", "1") != "0";
-            // v1.1.3: 面板可调的两档——粗细（相对字号）与描边色策略
-            double ow = 0.16;
-            double.TryParse(config.Get("lyric_outline_width", "16"), out ow);
-            LyricOverlay.OutlineWidth = Math.Max(0.04, Math.Min(0.40, ow / 100.0));
-            string oc = (config.Get("lyric_outline_color", "auto") ?? "auto").Trim().ToLowerInvariant();
-            if (oc != "auto" && oc != "dark" && oc != "light")
-            {
-                Log.Write("lyric: warn lyric_outline_color=" + oc + " not in auto/dark/light, falling back to auto");
-                oc = "auto";
-            }
-            LyricOverlay.OutlineColor = oc;
-            Log.Write("ui: theme=" + UiTheme);
             // Lyrics on the desktop are on by default: play a song and they show up. The panel's
             // switch writes ini `lyrics`; --lyrics (or --no-lyrics) only overrides for this run.
             LyricsEnabled = options.NoLyrics ? false
@@ -126,18 +109,6 @@ namespace PenguinWall
             return 30;
         }
 
-        /// <summary>
-        /// M35 (docs/ui-tokens-v2.md §9): ui_theme only accepts v1/v2; anything else falls back
-        /// to the default v2 with a warn that names both the rejected value and the fallback
-        /// (same shape as NormalizeClockHz).
-        /// </summary>
-        private static string NormalizeUiTheme(string raw)
-        {
-            if (raw == "v1" || raw == "v2") return raw;
-            Log.Write("ui: warn ui_theme=" + raw + " not in whitelist v1/v2, falling back to v2");
-            return "v2";
-        }
-
         private void OnMusicTick(double positionMs, bool playing, double durationMs)
         {
             // M22: a --music request made before the file opened learns its duration here.
@@ -156,9 +127,6 @@ namespace PenguinWall
         /// <summary>M34: ini ui_motion (default true). The user's "pause animations" switch;
         /// the panel button writes it, the renderers get it as the clock's motion field.</summary>
         public bool UiMotion { get; private set; }
-        /// <summary>M35: ini ui_theme (default v2). v1 = frozen old skin, v2 = new token layer;
-        /// only the skin switches - control structure (native select, motion rules) stays.</summary>
-        public string UiTheme { get; private set; }
         public MusicEngine Music { get; private set; }
         /// <summary>M22: the audio analysis cache the clock fields come from (src/Audio.cs).</summary>
         public Audio Audio { get; private set; }
