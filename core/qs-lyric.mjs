@@ -150,13 +150,27 @@ function round(value) {
  */
 export async function fetchQishuKrc({ title, artist, durationMs, json, log, budgetMs }) {
   if (!title) return null;
-  const budget = Math.max(1000, budgetMs || 8000);
+  // 中转搜索实测 5s 起步、偶尔十几秒（2026-11-26 见过 14s 一次），8s 会被撞死。
+  // 这个代价只出现在「一首歌第一次要歌词」时，之后走库里的缓存，所以给到 15s 上限。
+  const budget = Math.max(1000, budgetMs || 15000);
   const until = Date.now() + budget;
   const left = () => Math.max(300, until - Date.now());
 
   const keyword = (String(title) + ' ' + String(artist || '')).trim();
-  const search = await json(RELAY + '?action=search&keywords=' + encodeURIComponent(keyword) + '&page=1',
-    { timeout: left() });
+  const startedAt = Date.now();
+  const searchUrl = RELAY + '?action=search&keywords=' + encodeURIComponent(keyword) + '&page=1';
+  // 中转会偶发 5xx/超时（2026-11-26 实测 5 次全成，但同一分钟里也见过一次 504），
+  // 一次失败不代表这首歌没有；重试一次，还在预算里就再试。
+  let search = null;
+  for (let attempt = 0; attempt < 2 && !search; attempt++) {
+    try {
+      search = await json(searchUrl, { timeout: left() });
+    } catch (error) {
+      if (attempt === 1) throw error;
+      log('lyric: qishu search retry after ' + ((error && error.message) || error));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+  }
   const list = (search && Array.isArray(search.list)) ? search.list : [];
   if (!list.length) { log('lyric: qishu has no match for ' + keyword); return null; }
 
@@ -178,6 +192,7 @@ export async function fetchQishuKrc({ title, artist, durationMs, json, log, budg
   const best = scored[0];
   if (!best || best.score < 2) { log('lyric: qishu match too weak for ' + keyword); return null; }
 
+  const searchMs = Date.now() - startedAt;
   const seo = await json(SEO + '?track_id=' + encodeURIComponent(String(best.item.id)),
     { timeout: left(), referer: 'https://music.douyin.com/' });
   const lyric = seo && seo.lyric;
@@ -186,6 +201,8 @@ export async function fetchQishuKrc({ title, artist, durationMs, json, log, budg
     log('lyric: qishu ' + best.item.id + ' has no word track (' + (lyric && lyric.type) + ')');
     return null;
   }
+  log('lyric: qishu hop ' + searchMs + 'ms search + ' + (Date.now() - startedAt - searchMs)
+      + 'ms lyrics (track ' + best.item.id + ')');
   return { id: String(best.item.id), krc: content, name: best.item.name || '' };
 }
 
