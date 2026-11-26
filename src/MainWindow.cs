@@ -1523,6 +1523,18 @@ namespace PenguinWall
             string name = Str(track, "name") ?? id;
             string singer = Str(track, "singer") ?? "";
 
+            // 这首歌以前手动选过平台？先按那个平台放（同一首歌不同平台确实不一样）。
+            // 目标平台没有这首、或者已经就是它，就照原样放，绝不因为"记住的偏好"卡住播放。
+            string preferred = PreferredSource(track);
+            if (preferred.Length > 0 && preferred != source && !track.ContainsKey("switchFrom"))
+            {
+                Log.Write("music: preferred source " + preferred + " for \"" + name + "\" (was " + source + ")");
+                Dictionary<string, object> original = track;
+                int at = index, tries = attempt;
+                ManualSwitchSource(preferred, delegate { PlayTrack(original, at, tries); });
+                return;
+            }
+
             if (source == "file")
             {
                 Log.Write("music: panel play file " + id);
@@ -1650,6 +1662,11 @@ namespace PenguinWall
         /// </summary>
         private void ManualSwitchSource(string want)
         {
+            ManualSwitchSource(want, null);
+        }
+
+        private void ManualSwitchSource(string want, Action onMissing)
+        {
             Dictionary<string, object> track = _now;
             if (track == null) { Toast("还没在放歌", "warn"); return; }
             string name = Str(track, "name") ?? "";
@@ -1678,6 +1695,7 @@ namespace PenguinWall
                         Log.Write("music: switch to " + want + " by hand -> not found ("
                                   + ((hits == null) ? (error ?? "空") : hits.Count + " hit(s)") + ")");
                         Toast(want + " 上没有同一首歌", "warn");
+                        if (onMissing != null) onMissing();
                         return;
                     }
                     Dictionary<string, object> merged = new Dictionary<string, object>();
@@ -1691,9 +1709,88 @@ namespace PenguinWall
                     merged["durationMs"] = Num(hit, "durationMs");
                     merged["switchFrom"] = Str(track, "source") ?? "";
                     Log.Write("music: switch to " + merged["source"] + ":" + merged["id"] + " by hand");
+                    RememberSource(track, Str(merged, "source") ?? want);
                     PlayTrack(merged, _queueIndex, 0);
                 });
             });
+        }
+
+        // ---------------------------------------------------------------- 播放源偏好
+        // 同一首歌在不同平台是不同版本（时长、编曲、甚至歌词都不一样），所以"这首歌我要从哪家听"
+        // 得记住。按 歌名+歌手 做键，存在 data\source_prefs.json 里，跟着数据目录走。
+
+        private Dictionary<string, string> _sourcePrefs;
+
+        private static string SourcePrefsPath()
+        {
+            string dir = Path.GetDirectoryName(CoreSidecar.DatabaseFile);
+            return Path.Combine(dir, "source_prefs.json");
+        }
+
+        private static string PrefKey(Dictionary<string, object> track)
+        {
+            string name = SongKey.TitleKey(Str(track, "name") ?? "");
+            if (name.Length == 0) return "";
+            return name + "|" + SongKey.TitleKey(Str(track, "singer") ?? "");
+        }
+
+        private void LoadSourcePrefs()
+        {
+            if (_sourcePrefs != null) return;
+            _sourcePrefs = new Dictionary<string, string>();
+            try
+            {
+                string path = SourcePrefsPath();
+                if (!File.Exists(path)) return;
+                Dictionary<string, object> raw =
+                    new System.Web.Script.Serialization.JavaScriptSerializer()
+                        .DeserializeObject(File.ReadAllText(path, System.Text.Encoding.UTF8)) as Dictionary<string, object>;
+                if (raw == null) return;
+                foreach (KeyValuePair<string, object> pair in raw)
+                    if (pair.Value != null) _sourcePrefs[pair.Key] = Convert.ToString(pair.Value, CultureInfo.InvariantCulture);
+                Log.Write("music: " + _sourcePrefs.Count + " source preference(s) loaded");
+            }
+            catch (Exception ex) { Log.Write("music: source prefs unreadable: " + ex.Message); }
+        }
+
+        private void SaveSourcePrefs()
+        {
+            try
+            {
+                string path = SourcePrefsPath();
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                System.Text.StringBuilder json = new System.Text.StringBuilder("{");
+                bool first = true;
+                foreach (KeyValuePair<string, string> pair in _sourcePrefs)
+                {
+                    if (!first) json.Append(',');
+                    first = false;
+                    json.Append('"').Append(pair.Key.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append("\":\"")
+                        .Append(pair.Value.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append('"');
+                }
+                json.Append('}');
+                File.WriteAllText(path, json.ToString(), System.Text.Encoding.UTF8);
+            }
+            catch (Exception ex) { Log.Write("music: source prefs not saved: " + ex.Message); }
+        }
+
+        private string PreferredSource(Dictionary<string, object> track)
+        {
+            LoadSourcePrefs();
+            string key = PrefKey(track);
+            if (key.Length == 0) return "";
+            string value;
+            return _sourcePrefs.TryGetValue(key, out value) ? (value ?? "") : "";
+        }
+
+        private void RememberSource(Dictionary<string, object> track, string source)
+        {
+            LoadSourcePrefs();
+            string key = PrefKey(track);
+            if (key.Length == 0 || string.IsNullOrEmpty(source)) return;
+            _sourcePrefs[key] = source;
+            SaveSourcePrefs();
+            Log.Write("music: remember source " + source + " for \"" + (Str(track, "name") ?? key) + "\"");
         }
 
         private static Dictionary<string, object> SameSong(List<Dictionary<string, object>> hits, string name)
