@@ -166,3 +166,49 @@ test('a failed re-ask keeps the lyrics the user already had', async () => {
     assert.equal(body.doc.source.wordSync, undefined, 'nothing was asked successfully, so keep it stale');
   } finally { await wire.close(); }
 });
+
+// ------------------------------------------------------------------ 汽水逐字（可选增强）
+// 开关由内核（ini lyric_qs）决定：关着时 createApi 根本拿不到 qsLyric，这一段整体跳过。
+// 打开后的两条路都要测：成功要写成 qs，失败要留 qsMiss 且文档一个字不改。
+
+test('汽水开着：没有 yrc 的歌被增强，并记成 qs', async () => {
+  const plan = services({ lyric: LRC });
+  plan.qsLyric = {
+    async enhance(doc) {
+      doc.lines[0].words = [{ text: '别', start: 0, end: 1 }];
+      return { ok: true, id: '6705077352415627266', matched: 1 };
+    },
+  };
+  const wire = await serve(plan);
+  try {
+    const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=347230');
+    assert.equal(body.doc.source.wordSync, 'qs');
+    assert.equal(body.doc.source.qsTrackId, '6705077352415627266');
+    assert.equal(body.doc.source.qsMatched, 1);
+  } finally { await wire.close(); }
+});
+
+test('汽水没匹配到：记 qsMiss，歌词原样返回', async () => {
+  const plan = services({ lyric: LRC });
+  plan.qsLyric = { async enhance() { return { ok: false, reason: 'no match' }; } };
+  const wire = await serve(plan);
+  try {
+    const { status, body } = await wire.get('token=' + TOKEN + '&source=wy&id=347230');
+    assert.equal(status, 200);
+    assert.equal(body.doc.source.wordSync, 'lrc-only');
+    assert.ok(body.doc.source.qsMiss > 0, '记住问过，7 天内不再重问');
+    assert.equal(body.doc.lines.length, 2);
+  } finally { await wire.close(); }
+});
+
+test('汽水关着（默认）：一次都不调', async () => {
+  let called = 0;
+  const plan = services({ lyric: LRC });
+  plan.qsLyric = null;
+  const wire = await serve(plan);
+  try {
+    await wire.get('token=' + TOKEN + '&source=wy&id=347230');
+    assert.equal(called, 0);
+    assert.equal(plan.calls.fetch, 1, '只有平台歌词那一次');
+  } finally { await wire.close(); }
+});

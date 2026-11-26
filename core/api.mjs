@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, search, llm, mood, playlists, audio }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, search, llm, mood, playlists, audio }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -152,7 +152,10 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             // 老缓存是按行级 LRC 生成的（`source.wordSync` 缺失）。这一次重新问平台，拿到逐字就
             // 换掉；问完打上 wordSync 标记，之后不再重复问——不再问是重点，否则每首歌每次播放
             // 都去多打一次接口，而那 11/14 没有逐字的歌永远问不到，就成了无限重试。
-            const stale = cached && !(cached.source && cached.source.wordSync);
+            // 汽水那条是可选增强：没有逐字的歌过一段时间再问一次，问不到就记住 7 天别再烦。
+            const qsRetry = qsLyric && cached && cached.source && cached.source.wordSync === 'lrc-only'
+              && !(cached.source.qsMiss && Date.now() - cached.source.qsMiss < 7 * 24 * 3600 * 1000);
+            const stale = cached && (!(cached.source && cached.source.wordSync) || qsRetry);
             if (cached && !stale) { send(res, 200, { ok: true, doc: cached, cached: true }); return; }
           }
 
@@ -200,6 +203,20 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           if (tlyric) mergeTranslation(doc, tlyric);
           // 标记「这份缓存已经是逐字优先问过的」，避免下次播放又重问一遍。
           if (doc.source) doc.source.wordSync = doc.source.format === 'yrc' ? 'yrc' : 'lrc-only';
+          // 汽水逐字：只在「没有 yrc 且有歌词」时才试，开关关着 qsLyric 是 null，这一段整体跳过。
+          // 行的起止仍用平台那份 LRC，汽水只贡献行内分布；失败就记一笔 qsMiss，原样返回。
+          if (qsLyric && doc.source && doc.source.wordSync !== 'yrc' && doc.lines.length) {
+            const added = await qsLyric.enhance(doc, {
+              name: musicInfo.name, singer: musicInfo.singer, interval: musicInfo.interval,
+            });
+            if (added && added.ok) {
+              doc.source.wordSync = 'qs';
+              doc.source.qsTrackId = added.id;
+              doc.source.qsMatched = added.matched;
+            } else {
+              doc.source.qsMiss = Date.now();
+            }
+          }
           if (doc.lines.length) store.putLyric(key, doc);
           send(res, 200, {
             ok: true,

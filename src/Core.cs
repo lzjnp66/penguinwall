@@ -61,6 +61,10 @@ namespace PenguinWall
         /// both halves agree (the sidecar also reads ini audio_reactive itself). Set before Start().</summary>
         public bool NoAudio;
 
+        /// <summary>ini lyric_qs（默认关）：让边车在没有 yrc 逐字时去汽水要一份行内分布。
+        /// 默认关是有意的——它会在播放路径上多打两个网络请求，宁可让人主动开。Set before Start().</summary>
+        public bool LyricQs;
+
         public CoreSidecar(Settings config)
         {
             _config = config;
@@ -861,7 +865,8 @@ namespace PenguinWall
                              + " --lx-folder " + Quote(LxFolder)
                              + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg))
                              + (_doh == null ? "" : " --doh " + Quote(_doh))
-                             + (NoAudio ? " --no-audio" : "");
+                             + (NoAudio ? " --no-audio" : "")
+                             + (LyricQs ? " --lyric-qs" : "");
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardInput = true;   // kept open: EOF is how node learns we died
