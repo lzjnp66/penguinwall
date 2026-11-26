@@ -214,7 +214,10 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           //   qs=auto       显式要求试一次（不受 ini lyric_qs 影响）
           //   没传          按 ini lyric_qs 的默认（qsAuto）
           const qsMode = qsParam === null ? (qsAuto ? 'auto' : 'off') : (qsParam === 'auto' || qsParam === 'off' ? qsParam : 'forced');
-          const qsUse = !!qsLyric && !!doc.source && doc.source.wordSync !== 'yrc' && doc.lines.length && qsMode !== 'off';
+          // 优先级按用户要求调过：**汽水先试，拿不到才用网易云 yrc，再不行就平台行级**。
+          // 网易云那些 yrc 覆盖率只有 3/14，先试覆盖面更广的那一路更划算；yrc 那份仍然保留，
+          // 汽水没匹配到（或用户选了「只平台」）时照旧用它。
+          const qsUse = !!qsLyric && !!doc.source && doc.lines.length && qsMode !== 'off';
           if (doc.source && qsMode === 'off') doc.source.wordSync = doc.source.wordSync || 'lrc-only';
           if (qsUse) {
             const added = await qsLyric.enhance(doc, {

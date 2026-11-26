@@ -266,3 +266,34 @@ test('换源 auto：显式要求时即使默认关着也试一次', async () => 
     assert.equal(called, 1, '用户显式选「汽水」就试');
   } finally { await wire.close(); }
 });
+
+test('汽水优先：有 yrc 也先用汽水（2026-11-26 用户要求）', async () => {
+  let seen = null;
+  const plan = services({ yrc: YRC, lyric: LRC });
+  plan.qsAuto = true;
+  plan.qsLyric = {
+    async enhance(doc) {
+      seen = doc.source.wordSync;                 // 进 enhance 之前文档已经是 yrc
+      doc.lines[0].words = [{ text: '把', start: 21.74, end: 21.92 }];
+      return { ok: true, id: '6705077352415627266', matched: 1 };
+    },
+  };
+  const wire = await serve(plan);
+  try {
+    const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513');
+    assert.equal(seen, 'yrc', 'yrc 仍然先解析出来，只是在优先级上让位给汽水');
+    assert.equal(body.doc.source.wordSync, 'qs', '汽水拿到就用汽水');
+    assert.equal(body.doc.source.format, 'yrc', 'doc 的解析格式还是原来那份（yrc）');
+  } finally { await wire.close(); }
+});
+
+test('汽水优先但没匹配到：退回 yrc，不丢逐字', async () => {
+  const plan = services({ yrc: YRC, lyric: LRC });
+  plan.qsAuto = true;
+  plan.qsLyric = { async enhance() { return { ok: false, reason: 'no match' }; } };
+  const wire = await serve(plan);
+  try {
+    const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513');
+    assert.equal(body.doc.source.wordSync, 'yrc', 'yrc 不该被一次汽水失败带走');
+  } finally { await wire.close(); }
+});
