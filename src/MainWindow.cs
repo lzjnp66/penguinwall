@@ -514,6 +514,7 @@ namespace PenguinWall
                     if (_lyricQs.Length == 0) _lyricQs = null;
                     string src = Str(_now, "source"), tid = Str(_now, "id");
                     Log.Write("lyric: source -> " + (_lyricQs ?? "default"));
+                    SendState();               // 芯片的高亮要跟着变，否则点了像没反应
                     if (!string.IsNullOrEmpty(src) && !string.IsNullOrEmpty(tid)) ResolveLyrics(src, tid);
                     break;
                 }
@@ -530,6 +531,11 @@ namespace PenguinWall
                     ResolveLyricsForCurrent();
                     break;
                 }
+
+                // 手动指定用哪个平台放这首歌（同名同歌手才切）。
+                case "playSource":
+                    ManualSwitchSource((Str(message, "value") ?? "").Trim());
+                    break;
 
                 case "lyricPick":
                     PickLyricLayer(Str(message, "path"));
@@ -1623,6 +1629,58 @@ namespace PenguinWall
         /// 换源要的是「同一首歌」，不是「搜到的第一首」：名字归一化后必须完全一样（去掉空格、
         /// 标点、括号里的尾巴），歌手只要有一个对得上就行。都不对就宁可不放，也不偷偷换一首。
         /// </summary>
+        /// <summary>
+        /// 手动换平台播放：拿当前这首的「歌名 + 歌手」去目标平台搜，认准同一首歌才切。
+        /// 与失败自动换源共用 SameSong 的判定，避免"换到一首同名的别的歌"。
+        /// </summary>
+        private void ManualSwitchSource(string want)
+        {
+            Dictionary<string, object> track = _now;
+            if (track == null) { Toast("还没在放歌", "warn"); return; }
+            string name = Str(track, "name") ?? "";
+            string singer = Str(track, "singer") ?? "";
+            // CLI 自动播放那种只有 id 的曲目，歌名就是 id —— 拿它去搜只会搜到空气。
+            if (name.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(name, "^[0-9]+$"))
+            {
+                Toast("这首歌没有歌名，没法去别的平台找", "warn");
+                Log.Write("music: switch to " + want + " by hand -> no title");
+                return;
+            }
+            if (want.Length == 0 || want == (Str(track, "source") ?? "")) return;
+            CoreSidecar core = _engine.Core;
+            if (core == null) return;
+
+            string query = (name + " " + singer).Trim();
+            Log.Write("music: switch to " + want + " by hand for \"" + query + "\"");
+            Toast("正在 " + want + " 上找这首歌…", "info");
+            core.Search(want, query, 5, delegate(List<Dictionary<string, object>> hits, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    Dictionary<string, object> hit = SameSong(hits, name);
+                    if (hit == null)
+                    {
+                        Log.Write("music: switch to " + want + " by hand -> not found ("
+                                  + ((hits == null) ? (error ?? "空") : hits.Count + " hit(s)") + ")");
+                        Toast(want + " 上没有同一首歌", "warn");
+                        return;
+                    }
+                    Dictionary<string, object> merged = new Dictionary<string, object>();
+                    merged["source"] = Str(hit, "source") ?? want;
+                    merged["id"] = Str(hit, "id") ?? "";
+                    merged["songmid"] = Str(hit, "id") ?? "";
+                    merged["hash"] = Str(hit, "id") ?? "";
+                    merged["name"] = name;
+                    merged["singer"] = singer.Length > 0 ? singer : (Str(hit, "singer") ?? "");
+                    merged["album"] = Str(hit, "album") ?? "";
+                    merged["durationMs"] = Num(hit, "durationMs");
+                    merged["switchFrom"] = Str(track, "source") ?? "";
+                    Log.Write("music: switch to " + merged["source"] + ":" + merged["id"] + " by hand");
+                    PlayTrack(merged, _queueIndex, 0);
+                });
+            });
+        }
+
         private static Dictionary<string, object> SameSong(List<Dictionary<string, object>> hits, string name)
         {
             if (hits == null) return null;

@@ -1274,13 +1274,16 @@
   }
 
   /** 歌词源：现在生效的是哪一路，以及手动换（只平台 / 要求走汽水 / 指定汽水某一首）。 */
+  var lyricSrcPick = null;      // 刚点的那个选择，等内核推状态后清掉
+
   function lyricSourceBar() {
     var src = (lyricDoc && lyricDoc.source) || {};
     var kind = src.wordSync || "";
     var label = kind === "yrc" ? "网易云逐字"
       : kind === "qs" ? ("汽水逐字" + (src.qsMatched ? " · " + src.qsMatched + " 行" : "") + (src.qsForced ? " · 指定" : ""))
       : ((lyricDoc && lyricDoc.lines && lyricDoc.lines.length) ? "平台行级" : "—");
-    var qs = (S.settings && S.settings.lyricQs) || "";
+    // 点了先自己高亮：内核换了之后还会推一次状态，但等那一下会有"点了没反应"的错觉。
+    var qs = lyricSrcPick !== null ? lyricSrcPick : ((S.settings && S.settings.lyricQs) || "");
     var mode = qs === "" ? "auto" : (qs === "off" ? "off" : (qs === "auto" ? "qs" : "forced"));
     var on = function (want) { return mode === want ? " active" : ""; };
     return '<div class="lsrc">' +
@@ -1292,6 +1295,20 @@
       '<input class="ls-input" id="lsQs" spellcheck="false" autocomplete="off"' +
         ' placeholder="汽水链接 / ID" value="' + esc(mode === "forced" ? qs : "") + '">' +
       '<button class="btn tiny" data-lsrc-apply="1">换</button>' +
+      "</div>";
+  }
+
+  /** 播放平台：这首歌现在从哪个平台取地址，以及手动换到别的平台放（同名同歌手才切）。 */
+  function playSourceBar() {
+    var track = S.music && S.music.track;
+    var cur = (track && track.source) || "";
+    var chips = (musicPlatforms || []).map(function (p) {
+      return '<button class="chipf' + (p.source === cur ? " active" : "") + '" data-psrc="' +
+        esc(p.source) + '"' + (p.source === cur ? ' title="正在用这个平台"' : "") + ">" + esc(p.label) + "</button>";
+    }).join("");
+    return '<div class="lsrc">' +
+      '<span class="ls-label">播放平台</span>' +
+      '<span class="ls-cur">' + esc(cur ? platformLabel(cur) : "—") + "</span>" + chips +
       "</div>";
   }
 
@@ -1333,6 +1350,7 @@
       "</div>" +
       "</div>";
 
+    html += playSourceBar();
     html += lyricSourceBar();
     html += lyricOwnBar();
 
@@ -1992,7 +2010,14 @@
   // 歌词换源：chip 直接发；输入框 + 「换」发指定值。换源会让内核重取歌词再推回来。
   document.addEventListener("click", function (event) {
     var chip = event.target.closest("[data-lsrc]");
-    if (chip) { send({ cmd: "lyricSource", value: chip.getAttribute("data-lsrc") || "" }); return; }
+    if (chip) {
+      lyricSrcPick = chip.getAttribute("data-lsrc") || "";
+      send({ cmd: "lyricSource", value: lyricSrcPick });
+      if (view === "player") renderPlayer();
+      return;
+    }
+    var pchip = event.target.closest("[data-psrc]");
+    if (pchip) { send({ cmd: "playSource", value: pchip.getAttribute("data-psrc") || "" }); return; }
     var apply = event.target.closest("[data-lsrc-apply]");
     if (apply) {
       var input = $("lsQs");
@@ -2003,6 +2028,7 @@
   });
 
   function applyLyricDoc(message) {
+    lyricSrcPick = null;
     lyricDoc = message.doc || null;
     lyricShown = -2;
     var count = (lyricDoc && lyricDoc.lines && lyricDoc.lines.length) || 0;
