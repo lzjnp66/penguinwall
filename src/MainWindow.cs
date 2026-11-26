@@ -1749,12 +1749,21 @@ namespace PenguinWall
         /// source + id -> the parsed lyric document -> every surface. Called when a track starts and
         /// again when the user turns the desktop lyrics back on while something is already playing.
         /// </summary>
+        /// <summary>_now 正好是这首歌时返回它（带 name/singer/interval），否则 null。</summary>
+        private Dictionary<string, object> TrackIfCurrent(string source, string id)
+        {
+            if (_now == null) return null;
+            if ((Str(_now, "id") ?? "") != (id ?? "")) return null;
+            if ((Str(_now, "source") ?? "") != (source ?? "")) return null;
+            return _now;
+        }
+
         private void ResolveLyrics(string source, string id)
         {
             CoreSidecar core = _engine.Core;
             if (core == null || string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id)) return;
             Log.Write("lyric: asking " + source + ":" + id);
-            core.ResolveLyric(source, id, delegate(Dictionary<string, object> doc, string error)
+            core.ResolveLyric(source, id, TrackIfCurrent(source, id), delegate(Dictionary<string, object> doc, string error)
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
@@ -2708,7 +2717,7 @@ namespace PenguinWall
             SendState();
             Log.Write("library: regenerate \"" + entry.SongTitle + "\" needs its own lyrics ("
                       + source + ":" + id + ")");
-            _engine.Core.ResolveLyric(source, id, delegate(Dictionary<string, object> lyric, string error)
+            _engine.Core.ResolveLyric(source, id, TrackIfCurrent(source, id), delegate(Dictionary<string, object> lyric, string error)
             {
                 Dispatcher.BeginInvoke(new Action(delegate
                 {

@@ -417,6 +417,16 @@ namespace PenguinWall
         /// </summary>
         public void ResolveLyric(string source, string id, Action<Dictionary<string, object>, string> done)
         {
+            ResolveLyric(source, id, null, done);
+        }
+
+        /// <summary>
+        /// 同上，但把这一行的 name/singer/interval 一起带上。逐字歌词的补充源（汽水）要按歌名
+        /// 去搜，只给 id 是搜不到的 —— 内核本来就知道歌名，别让边车去猜。
+        /// </summary>
+        public void ResolveLyric(string source, string id, Dictionary<string, object> track,
+            Action<Dictionary<string, object>, string> done)
+        {
             if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id))
             {
                 if (done != null) done(null, "没有音源，取不了歌词");
@@ -424,7 +434,8 @@ namespace PenguinWall
             }
 
             string path = "/v1/lyric?source=" + Uri.EscapeDataString(source)
-                          + "&id=" + Uri.EscapeDataString(id);
+                          + "&id=" + Uri.EscapeDataString(id)
+                          + TrackQuery(track);
 
             ThreadPool.QueueUserWorkItem(delegate
             {
