@@ -187,6 +187,7 @@ namespace PenguinWall
             _queue = new List<Dictionary<string, object>> { track };
             _queueIndex = 0;
             _now = track;
+            _lyricQs = null;            // 换歌 = 换源选择作废
             // M29 修复：命令行启动的歌也是「换歌」——绑定动画必须在启动时就挑好（M17 语义）。
             // 以前只有面板播放（PlayTrack）走 SyncLyricLibrary，--music-lx/--music 自动播放时
             // 库里明明有这首歌的绑定档却永远不应用，桌面一直停在内置渲染器（第五步截图失真根因）。
@@ -506,6 +507,29 @@ namespace PenguinWall
                 case "lx":
                     LxCommand(message);
                     break;
+
+                // 歌词换源：value 为空=按默认，"off"=只平台，"auto"=要求走汽水，其它=汽水 id/链接。
+                case "lyricSource": {
+                    _lyricQs = (Str(message, "value") ?? "").Trim();
+                    if (_lyricQs.Length == 0) _lyricQs = null;
+                    string src = Str(_now, "source"), tid = Str(_now, "id");
+                    Log.Write("lyric: source -> " + (_lyricQs ?? "default"));
+                    if (!string.IsNullOrEmpty(src) && !string.IsNullOrEmpty(tid)) ResolveLyrics(src, tid);
+                    break;
+                }
+
+                // 默认歌词源：auto = 平台优先（有网易云逐字就用）；lrc = 只平台；qs = 总是试汽水。
+                case "lyricSourceDefault": {
+                    string mode = (Str(message, "value") ?? "auto").Trim().ToLowerInvariant();
+                    if (mode != "lrc" && mode != "qs") mode = "auto";
+                    _engine.Config.Set("lyric_source", mode);
+                    _engine.Config.Save();
+                    _lyricQs = null;               // 单曲选择让位给新的默认值
+                    Log.Write("lyric: default source -> " + mode);
+                    SendState();
+                    ResolveLyricsForCurrent();
+                    break;
+                }
 
                 case "lyricPick":
                     PickLyricLayer(Str(message, "path"));
@@ -1468,6 +1492,7 @@ namespace PenguinWall
         private void PlayTrack(Dictionary<string, object> track, int index, int attempt)
         {
             _now = track;
+            _lyricQs = null;                        // 换歌 = 换源选择作废
             _panelLyric = Engine.EmptyLyric();      // 上一首的词先撤掉，面板别停在旧歌上
             SendLyricDoc();
             SyncLyricLibrary(track);                // 换歌换动画（M17）：只在渲染器真的变了时重建页面
@@ -1750,6 +1775,27 @@ namespace PenguinWall
         /// again when the user turns the desktop lyrics back on while something is already playing.
         /// </summary>
         /// <summary>_now 正好是这首歌时返回它（带 name/singer/interval），否则 null。</summary>
+        /// <summary>「歌词换源」的单曲选择：null=按默认，off=不用汽水，auto=要求走汽水，
+        /// 其它=指定的汽水 id / 分享链接。换歌时清空。</summary>
+        private string _lyricQs;
+
+        /// <summary>默认歌词源（ini lyric_source：auto / lrc / qs）。每首歌都可以被单曲选择覆盖。
+        /// 每次都从 ini 现读，改设置立刻生效，不用重启边车。</summary>
+        private string LyricSourceMode()
+        {
+            string mode = (_engine.Config.Get("lyric_source", "auto") ?? "auto").Trim().ToLowerInvariant();
+            return (mode == "lrc" || mode == "qs") ? mode : "auto";
+        }
+
+        private string LyricQsParam()
+        {
+            if (!string.IsNullOrEmpty(_lyricQs)) return _lyricQs;
+            string mode = LyricSourceMode();
+            if (mode == "lrc") return "off";      // 只画平台那份
+            if (mode == "qs") return "auto";      // 明确要求走汽水
+            return "";                            // 自动：交给边车的 ini lyric_qs
+        }
+
         private Dictionary<string, object> TrackIfCurrent(string source, string id)
         {
             if (_now == null) return null;
@@ -1763,7 +1809,7 @@ namespace PenguinWall
             CoreSidecar core = _engine.Core;
             if (core == null || string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id)) return;
             Log.Write("lyric: asking " + source + ":" + id);
-            core.ResolveLyric(source, id, TrackIfCurrent(source, id), delegate(Dictionary<string, object> doc, string error)
+            core.ResolveLyric(source, id, TrackIfCurrent(source, id), LyricQsParam(), delegate(Dictionary<string, object> doc, string error)
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
@@ -2717,7 +2763,7 @@ namespace PenguinWall
             SendState();
             Log.Write("library: regenerate \"" + entry.SongTitle + "\" needs its own lyrics ("
                       + source + ":" + id + ")");
-            _engine.Core.ResolveLyric(source, id, TrackIfCurrent(source, id), delegate(Dictionary<string, object> lyric, string error)
+            _engine.Core.ResolveLyric(source, id, TrackIfCurrent(source, id), LyricQsParam(), delegate(Dictionary<string, object> lyric, string error)
             {
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
@@ -3489,6 +3535,8 @@ namespace PenguinWall
             settings["lyricTopmost"] = _engine.LyricTopmost;
             settings["uiMotion"] = _engine.UiMotion;   // M34: the pause button's state (ini ui_motion)
             settings["lyric"] = LyricPayload();
+            settings["lyricQs"] = _lyricQs ?? "";
+            settings["lyricSource"] = LyricSourceMode();
 
             Dictionary<string, object> state = new Dictionary<string, object>();
             state["type"] = "state";

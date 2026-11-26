@@ -427,6 +427,17 @@ namespace PenguinWall
         public void ResolveLyric(string source, string id, Dictionary<string, object> track,
             Action<Dictionary<string, object>, string> done)
         {
+            ResolveLyric(source, id, track, null, done);
+        }
+
+        /// <summary>
+        /// 同上，外加「歌词换源」那一档：qs 为空 = 按默认；"off" = 不用汽水；
+        /// "auto" = 显式要求走汽水（不受 ini 默认影响）；其它 = 指定的汽水 id / 分享链接。
+        /// 带了这个参数边车就不吃缓存——换源必须重取，否则点了没反应。
+        /// </summary>
+        public void ResolveLyric(string source, string id, Dictionary<string, object> track, string qs,
+            Action<Dictionary<string, object>, string> done)
+        {
             if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id))
             {
                 if (done != null) done(null, "没有音源，取不了歌词");
@@ -435,7 +446,8 @@ namespace PenguinWall
 
             string path = "/v1/lyric?source=" + Uri.EscapeDataString(source)
                           + "&id=" + Uri.EscapeDataString(id)
-                          + TrackQuery(track);
+                          + TrackQuery(track)
+                          + (string.IsNullOrEmpty(qs) ? "" : "&qs=" + Uri.EscapeDataString(qs));
 
             ThreadPool.QueueUserWorkItem(delegate
             {

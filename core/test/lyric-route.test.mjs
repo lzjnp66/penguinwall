@@ -173,6 +173,7 @@ test('a failed re-ask keeps the lyrics the user already had', async () => {
 
 test('汽水开着：没有 yrc 的歌被增强，并记成 qs', async () => {
   const plan = services({ lyric: LRC });
+  plan.qsAuto = true;
   plan.qsLyric = {
     async enhance(doc) {
       doc.lines[0].words = [{ text: '别', start: 0, end: 1 }];
@@ -190,6 +191,7 @@ test('汽水开着：没有 yrc 的歌被增强，并记成 qs', async () => {
 
 test('汽水没匹配到：记 qsMiss，歌词原样返回', async () => {
   const plan = services({ lyric: LRC });
+  plan.qsAuto = true;
   plan.qsLyric = { async enhance() { return { ok: false, reason: 'no match' }; } };
   const wire = await serve(plan);
   try {
@@ -210,5 +212,57 @@ test('汽水关着（默认）：一次都不调', async () => {
     await wire.get('token=' + TOKEN + '&source=wy&id=347230');
     assert.equal(called, 0);
     assert.equal(plan.calls.fetch, 1, '只有平台歌词那一次');
+  } finally { await wire.close(); }
+});
+
+// ---------------------------------------------------------------- 换源（qs= 参数）
+// 三种值：off = 只平台；<id/链接> = 用指定的那一首；auto = 显式要求走汽水。
+// 带了这个参数就不许吃缓存——否则用户点了「换」没反应。
+
+test('换源 off：不建汽水，也不吃缓存', async () => {
+  let called = 0;
+  const plan = services({ lyric: LRC });
+  plan.qsLyric = { async enhance() { called++; return { ok: true, id: '1', matched: 1 }; } };
+  const wire = await serve(plan);
+  try {
+    await wire.get('token=' + TOKEN + '&source=wy&id=347230');
+    const again = await wire.get('token=' + TOKEN + '&source=wy&id=347230&qs=off');
+    assert.equal(called, 0, 'off 就是不用汽水');
+    assert.equal(again.body.cached, false, '带 qs 必须重取');
+    assert.equal(again.body.doc.source.wordSync, 'lrc-only');
+  } finally { await wire.close(); }
+});
+
+test('换源 指定 id：把 id 交给汽水，不走搜索', async () => {
+  const seen = [];
+  const plan = services({ lyric: LRC });
+  plan.qsLyric = {
+    async enhance(doc, info, forced) {
+      seen.push(forced);
+      doc.lines[0].words = [{ text: '别', start: 0, end: 1 }];
+      return { ok: true, id: forced ? '6705077352415627266' : 'auto', matched: 1 };
+    },
+  };
+  const wire = await serve(plan);
+  try {
+    const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=347230&qs=6705077352415627266');
+    assert.deepEqual(seen, ['6705077352415627266'], '指定值原样传下去');
+    assert.equal(body.doc.source.wordSync, 'qs');
+    assert.equal(body.doc.source.qsTrackId, '6705077352415627266');
+    assert.equal(body.doc.source.qsForced, true);
+  } finally { await wire.close(); }
+});
+
+test('换源 auto：显式要求时即使默认关着也试一次', async () => {
+  let called = 0;
+  const plan = services({ lyric: LRC });
+  plan.qsAuto = false;                                  // ini lyric_qs=0
+  plan.qsLyric = { async enhance(doc) { called++; return { ok: true, id: '2', matched: 3 }; } };
+  const wire = await serve(plan);
+  try {
+    await wire.get('token=' + TOKEN + '&source=wy&id=347230');
+    assert.equal(called, 0, '默认关着就不试');
+    await wire.get('token=' + TOKEN + '&source=wy&id=347230&qs=auto');
+    assert.equal(called, 1, '用户显式选「汽水」就试');
   } finally { await wire.close(); }
 });

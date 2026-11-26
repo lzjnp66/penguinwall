@@ -618,6 +618,13 @@
       ? ("已保存 " + (provider.keyMasked || "") + "，留空不改")
       : (magpie ? "Magpie 的 token（网关免 key 时可留空）"
         : (keyRequired ? "sk-…（DPAPI 加密存在 data\\llm-keys.dat）" : "本地接口可以留空"));
+    var srcMode = (s.lyricSource || "auto");
+    var srcOpt = function (value, label) {
+      return '<option value="' + value + '"' + (srcMode === value ? " selected" : "") + ">" + label + "</option>";
+    };
+    var lyricSrcRow = '<div class="row"><div class="info"><b>默认歌词源</b></div>' +
+      '<div class="ctl"><select id="setLyricSource">' + srcOpt("auto", "自动") + srcOpt("lrc", "只平台") + srcOpt("qs", "总是试汽水") + "</select></div></div>";
+
     return '<div class="row"><div class="info"><b>AI 写动画</b><span>' +
         "把这首歌的歌词和现在这份渲染器一起发给大模型（任何 OpenAI 兼容接口），它写回来的脚本存成 " +
         "lyric\\歌名.js 并立刻换上：同一首歌再点一次是重新写它自己那份，放别的歌时不会互相顶掉。" +
@@ -709,7 +716,7 @@
     var html = "";
 
     html += '<div class="section">' + sectionHead("渲染", "画面怎么画、多快。") +
-      '<div class="row"><div class="info"><b>帧率上限</b><span>画面每秒最多更新多少次。30 帧对动态壁纸足够，60 帧更顺但更耗电。</span></div>' +
+      '<div class="row"><div class="info"><b>帧率上限</b></div>' +
       '<div class="ctl"><select id="setFps">' +
         [24, 30, 60].map(function (fps) {
           return '<option value="' + fps + '"' + (s.fps === fps ? " selected" : "") + ">" + fps + " 帧</option>";
@@ -717,16 +724,16 @@
       "</div>";
 
     html += '<div class="section">' + sectionHead("什么时候不画", "省电的时机。") +
-      '<div class="row"><div class="info"><b>全屏程序在跑时暂停</b><span>独占全屏的游戏或播放器把桌面整个盖住时，停掉渲染省电。切换窗口会自动恢复。</span></div>' +
+      '<div class="row"><div class="info"><b>全屏程序在跑时暂停</b></div>' +
       '<div class="ctl">' + switchHtml("setFullscreen", s.pauseFullscreen) + "</div></div>" +
-      '<div class="row"><div class="info"><b>窗口最大化时暂停</b><span>有窗口铺满屏幕就停（比全屏更激进）。默认关掉，因为壁纸在最大化窗口后面本来就看不见。</span></div>' +
+      '<div class="row"><div class="info"><b>窗口最大化时暂停</b></div>' +
       '<div class="ctl">' + switchHtml("setMaximized", s.pauseMaximized) + "</div></div>" +
       "</div>";
 
     html += '<div class="section">' + sectionHead("壁纸库", "壁纸从哪些文件夹来。") +
-      '<div class="row"><div class="info"><b>添加文件夹</b><span>图片、视频、HTML 或者 Wallpaper Engine 工程都认。</span></div>' +
+      '<div class="row"><div class="info"><b>添加文件夹</b></div>' +
       '<div class="ctl"><button class="btn" data-cmd="addFolder">选择文件夹…</button></div></div>' +
-      '<div class="row"><div class="info"><b>重新扫描</b><span>往文件夹里拷了新东西之后点这里。</span></div>' +
+      '<div class="row"><div class="info"><b>重新扫描</b></div>' +
       '<div class="ctl"><button class="btn" data-cmd="rescan">重新扫描</button></div></div>' +
       '<div class="row"><div class="info"><b>正在扫描的位置</b><div class="folder-list">' +
         (S.folders.length ? S.folders.map(function (folder) {
@@ -736,7 +743,7 @@
       "</div>";
 
     html += '<div class="section">' + sectionHead("音乐", "媒体键、正在播放、音源脚本。") +
-      '<div class="row"><div class="info"><b>媒体键控制音乐</b><span>键盘上的播放/暂停、上一首、下一首直接控制这里正在放的歌，面板关着也有效。</span>' +
+      '<div class="row"><div class="info"><b>媒体键控制音乐</b>' +
         moreHtml("这几个键是独占的：打开时网易云、Spotify 之类就拿不到它们了，冲突的话关掉这一项。") +
         "</div>" +
       '<div class="ctl">' + switchHtml("setMediaKeys", s.mediaKeys) + "</div></div>" +
@@ -748,12 +755,13 @@
       "</div>";
 
     html += '<div class="section">' + sectionHead("歌词", "叠在壁纸上的那一层。") +
-      '<div class="row"><div class="info"><b>歌词置顶</b><span>把歌词动画悬浮到所有窗口之上，像歌词悬浮窗。</span>' +
+      lyricSrcRow +
+      '<div class="row"><div class="info"><b>歌词置顶</b>' +
         moreHtml("悬浮在所有窗口之上、背景透明、不跟随壁纸切换。面板在前台时不显示，切到别的窗口才看得到；" +
           "全屏程序或锁屏时自动让路。开着时桌面壁纸层不再画词，关掉立刻交还。") +
         "</div>" +
       '<div class="ctl">' + switchHtml("setLyricTopmost", S.settings.lyricTopmost) + "</div></div>" +
-      '<div class="row"><div class="info"><b>歌词渲染器</b><span>动画由一段 .js 决定，换完立刻生效。</span>' +
+      '<div class="row"><div class="info"><b>歌词渲染器</b>' +
         moreHtml("内置的那份是淡入淡出的标准做法；想换效果就选一个自己的文件。" +
           "换完立刻重建表面重新注入，不用重启壁纸。") +
         (lyric.commandLine ? '<span class="warn-line">这次是命令行 --lyric-layer ' + esc(lyric.commandLine) +
@@ -761,13 +769,13 @@
         '<div class="folder-list">' +
           '<div><em>当前</em><span title="' + esc(lyric.custom ? lyric.path : lyric.builtIn) + '">' +
             (lyric.custom ? esc(lyric.name || lyric.path) : "内置（lyric-layer.js）") + "</span></div>" +
-          (lyric.custom && !lyric.exists ? '<div><em>注意</em><span>这个文件不在了，页面会退回内置渲染器</span></div>' : "") +
+          (lyric.custom && !lyric.exists ? '<div><em>注意</em></div>' : "") +
         "</div></div>" +
       '<div class="ctl"><select id="setLyricRenderer">' +
         '<option value="builtin"' + (lyric.custom ? "" : " selected") + ">内置</option>" +
         '<option value="custom"' + (lyric.custom ? " selected" : "") + ">自定义文件</option>" +
         "</select></div></div>" +
-      '<div class="row"><div class="info"><b>自己的动画</b><span>换个现成渲染器、复制模板自己改，或者让 AI 现写一版。</span>' +
+      '<div class="row"><div class="info"><b>自己的动画</b>' +
         moreHtml("「用模板做一份」把带注释的模板复制到程序自己的 lyric 文件夹并设为当前，改完存盘页面会自己重读。" +
           "不想写代码就按「AI 写一版」——下面那份配置会让模型照这首歌现写一份，写完自动换上。") +
         "</div>" +
@@ -783,11 +791,11 @@
       "</div>";
 
     html += '<div class="section">' + sectionHead("系统", "开机启动、日志、退出。") +
-      '<div class="row"><div class="info"><b>开机自动启动</b><span>登录 Windows 后自动把壁纸挂上，只留托盘图标，不弹面板。</span></div>' +
+      '<div class="row"><div class="info"><b>开机自动启动</b></div>' +
       '<div class="ctl">' + switchHtml("setAutostart", s.autostart) + "</div></div>" +
-      '<div class="row"><div class="info"><b>日志</b><span>出问题时先看日志，里面记着挂载过程和失败原因。</span></div>' +
+      '<div class="row"><div class="info"><b>日志</b></div>' +
       '<div class="ctl"><button class="btn" data-cmd="openLog">打开日志</button></div></div>' +
-      '<div class="row"><div class="info"><b>退出企鹅壁纸</b><span>退出后桌面恢复成原来的静态壁纸。关掉这个窗口不会退出。</span></div>' +
+      '<div class="row"><div class="info"><b>退出企鹅壁纸</b></div>' +
       '<div class="ctl"><button class="btn danger" data-cmd="quit">退出</button></div></div>' +
       "</div>";
 
@@ -809,6 +817,8 @@
     if (fullscreen) fullscreen.onchange = function () { send({ cmd: "setting", key: "pauseFullscreen", value: fullscreen.checked }); };
     var maximized = $("setMaximized");
     if (maximized) maximized.onchange = function () { send({ cmd: "setting", key: "pauseMaximized", value: maximized.checked }); };
+    var lyricSrc = $("setLyricSource");
+    if (lyricSrc) lyricSrc.onchange = function () { send({ cmd: "lyricSourceDefault", value: lyricSrc.value }); };
     var autostart = $("setAutostart");
     if (autostart) autostart.onchange = function () { send({ cmd: "setting", key: "autostart", value: autostart.checked }); };
     var mediaKeys = $("setMediaKeys");
@@ -1262,6 +1272,28 @@
     return tags;
   }
 
+  /** 歌词源：现在生效的是哪一路，以及手动换（只平台 / 要求走汽水 / 指定汽水某一首）。 */
+  function lyricSourceBar() {
+    var src = (lyricDoc && lyricDoc.source) || {};
+    var kind = src.wordSync || "";
+    var label = kind === "yrc" ? "网易云逐字"
+      : kind === "qs" ? ("汽水逐字" + (src.qsMatched ? " · " + src.qsMatched + " 行" : "") + (src.qsForced ? " · 指定" : ""))
+      : ((lyricDoc && lyricDoc.lines && lyricDoc.lines.length) ? "平台行级" : "—");
+    var qs = (S.settings && S.settings.lyricQs) || "";
+    var mode = qs === "" ? "auto" : (qs === "off" ? "off" : (qs === "auto" ? "qs" : "forced"));
+    var on = function (want) { return mode === want ? " active" : ""; };
+    return '<div class="lsrc">' +
+      '<span class="ls-label">歌词源</span>' +
+      '<span class="ls-cur">' + esc(label) + "</span>" +
+      '<button class="chipf' + on("auto") + '" data-lsrc="" title="平台给什么用什么：有网易云逐字就用，没有就按 ini 默认">自动</button>' +
+      '<button class="chipf' + on("off") + '" data-lsrc="off" title="不用汽水，只画平台给的那份">只平台</button>' +
+      '<button class="chipf' + (mode === "qs" || mode === "forced" ? " active" : "") + '" data-lsrc="auto" title="按歌名去汽水找一份逐字">汽水</button>' +
+      '<input class="ls-input" id="lsQs" spellcheck="false" autocomplete="off"' +
+        ' placeholder="汽水链接 / ID" value="' + esc(mode === "forced" ? qs : "") + '">' +
+      '<button class="btn tiny" data-lsrc-apply="1">换</button>' +
+      "</div>";
+  }
+
   function renderPlayer() {
     var music = S.music;
     var track = music.track;
@@ -1300,6 +1332,7 @@
       "</div>" +
       "</div>";
 
+    html += lyricSourceBar();
     html += lyricOwnBar();
 
     html += '<div class="lyrics" id="mLyrics">' +
@@ -1955,6 +1988,19 @@
   }
 
   /** 歌词文档（和桌面那层同一份 LyraDoc）：播放页拿着它按位置高亮。 */
+  // 歌词换源：chip 直接发；输入框 + 「换」发指定值。换源会让内核重取歌词再推回来。
+  document.addEventListener("click", function (event) {
+    var chip = event.target.closest("[data-lsrc]");
+    if (chip) { send({ cmd: "lyricSource", value: chip.getAttribute("data-lsrc") || "" }); return; }
+    var apply = event.target.closest("[data-lsrc-apply]");
+    if (apply) {
+      var input = $("lsQs");
+      var value = ((input && input.value) || "").trim();
+      if (!value) { toast("先粘汽水链接或 ID", "warn"); return; }
+      send({ cmd: "lyricSource", value: value });
+    }
+  });
+
   function applyLyricDoc(message) {
     lyricDoc = message.doc || null;
     lyricShown = -2;
