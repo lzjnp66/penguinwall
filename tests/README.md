@@ -994,3 +994,25 @@ PASS bei/bei-65538.js P3 … palette命中=#3f6078,#c78a3a,#eef2f4 | intensity�
 **过程中两次测量口径错误**（都改了测量，没放宽判据）：
 - 第一版只取 RGB 没算 alpha → 透明像素被当成黑色，两组都是 93%，假的；改成合成到白底后才是 0% / 15.15%。
 - `alma iab eval` 的代码里有双引号，被 shell 吃掉 → 报 `Unexpected identifier`；改成单引号。
+
+---
+
+## M38 歌词逐字轨（yrc）：一条路由级单测（2026-11-26）
+
+**为什么补**：页面 `words[]` 一直是「按字数均分」的假时间——平台只被问了行级 LRC。任何「更准」的算法都是在假数据上加层。修法是向网易云要 `yrc`（同接口 `yv=-1`，返回 `[行起点,行时长](字起点,字时长,0)字`）。
+
+**入口**：`node --test "core/test/*.test.mjs"`（注意：本机 Node 24 不认 `core/test/` 这种带斜杠的目录参数，会当成模块找不到；用 glob）。
+
+**新文件 `core/test/lyric-route.test.mjs`（5 项）**：真起一个 HTTP 服务打真的 `/v1/lyric` 处理函数，`lx` 与 `lyricApi` 用假的——测的是路由的**取数优先级与缓存策略**，不是解析器（解析器见 `lyric.test.mjs` 的 yrc 两项）。
+
+1. `yrc` 优先于 `lrc`：`from=platform-yrc`、`source.format=yrc`、`wordByWord=true`；逐字起点取平台值（`青@21.92 春@22.33`），不是 `start + i*step`。
+2. 第二次播放走缓存：`fetchLyric` 只被调 1 次（靠 `source.wordSync` 标记）。
+3. 没有 yrc 时退回 `lrc`，`wordSync=lrc-only`，**也只问一次**——不记「问过了」，那 11/14 没有逐字的歌每次播放都会重问。
+4. 老缓存（无 `wordSync`）重新问一次并升级成 `yrc`，写回库。
+5. 重问失败时 200 + `stale:true` + 旧词原样——升级尝试绝不能变成「没有歌词」。
+
+**fixture 是真数据**：yrc 文本取自 2026-11-26 实测 `wy:186513 私奔`（`[21740,8280](21740,180,0)把...`），数字不是编的。
+
+**实测（真平台、零 token）**：`wy:186513` → `yrc 4432B`、`format=yrc`、`wordByWord=true`、27 行；`wy:347230 海阔天空` → 无 yrc，退回 `lrc 1241B`、46 行。边车端到端：`from=platform-yrc`、第二次 `cached=true`。
+
+**覆盖率是硬约束**：14 首缓存样本里只有 3 首有 yrc（私奔 / 海屿你 / 寂寞先生）。**不宣称「逐字已解决」**——没有 yrc 的歌仍均分显示，这是未决问题（见 `docs/upgrade-plan.md` §13.5）。酷狗 krc / QQ qrc 都是加密格式，**没有接入**。
