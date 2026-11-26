@@ -465,7 +465,7 @@
     return '<div class="block" id="lxBlock">' +
       '<div class="block-head">' +
         '<b>音源脚本</b>' +
-        '<span class="block-sub">「歌 → 播放地址」由这些脚本提供，放在程序自己的 lx 文件夹里。</span>' +
+        '' +
         moreHtml("加进来、停用、移除，边车都会重启重载；停用只是把 .js 改成 .js.off，" +
           "移除是把它挪进 lx\\removed，都不会删你的文件（有的脚本里带着卡密）。") +
       "</div>" +
