@@ -605,6 +605,18 @@
         ' title="让模型照这首歌的歌词重写这一份（写回同一个文件，不另起一份）">重写这一份</button></span>';
   }
 
+  /** 设置页「默认歌词源」那一行（auto/lrc/qs，写 ini lyric_source）。 */
+  function lyricSourceRow() {
+    var mode = ((S.settings && S.settings.lyricSource) || "auto");
+    var opt = function (value, label) {
+      return '<option value="' + value + '"' + (mode === value ? " selected" : "") + ">" + label + "</option>";
+    };
+    return '<div class="row"><div class="info"><b>默认歌词源</b></div>' +
+      '<div class="ctl"><select id="setLyricSource">' +
+        opt("auto", "自动") + opt("lrc", "只平台") + opt("qs", "总是试汽水") +
+      "</select></div></div>";
+  }
+
   function lyricAiBlock() {
     var ai = llmAi();
     var provider = ai.provider || {};
@@ -618,19 +630,8 @@
       ? ("已保存 " + (provider.keyMasked || "") + "，留空不改")
       : (magpie ? "Magpie 的 token（网关免 key 时可留空）"
         : (keyRequired ? "sk-…（DPAPI 加密存在 data\\llm-keys.dat）" : "本地接口可以留空"));
-    var srcMode = (s.lyricSource || "auto");
-    var srcOpt = function (value, label) {
-      return '<option value="' + value + '"' + (srcMode === value ? " selected" : "") + ">" + label + "</option>";
-    };
-    var lyricSrcRow = '<div class="row"><div class="info"><b>默认歌词源</b></div>' +
-      '<div class="ctl"><select id="setLyricSource">' + srcOpt("auto", "自动") + srcOpt("lrc", "只平台") + srcOpt("qs", "总是试汽水") + "</select></div></div>";
 
-    return '<div class="row"><div class="info"><b>AI 写动画</b><span>' +
-        "把这首歌的歌词和现在这份渲染器一起发给大模型（任何 OpenAI 兼容接口），它写回来的脚本存成 " +
-        "lyric\\歌名.js 并立刻换上：同一首歌再点一次是重新写它自己那份，放别的歌时不会互相顶掉。" +
-        "用 Magpie 这类聚合中转时，接口填中转地址、密钥填中转的 token（本地网关免 key 时可留空）——上游的 key 都放在中转里，这里只存一把。" +
-        "密钥用 Windows 的 DPAPI 加密，只存在这台机器这个账户的 data\\llm-keys.dat 里，" +
-        "不进日志，也不会回到这个页面。</span>" +
+    return '<div class="row"><div class="info"><b>AI 写动画</b></div>' +
       '<div class="llm-provider">' +
         '<label class="llm-field"><em>服务商</em>' + llmProviderHtml(ai) + "</label>" +
         '<button class="btn ghost tiny" data-cmd="llmModels">刷新模型列表</button>' +
@@ -715,7 +716,7 @@
     if (focusField) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
     var html = "";
 
-    html += '<div class="section">' + sectionHead("渲染", "画面怎么画、多快。") +
+    html += '<div class="section">' + sectionHead("渲染") +
       '<div class="row"><div class="info"><b>帧率上限</b></div>' +
       '<div class="ctl"><select id="setFps">' +
         [24, 30, 60].map(function (fps) {
@@ -723,14 +724,14 @@
         }).join("") + "</select></div></div>" +
       "</div>";
 
-    html += '<div class="section">' + sectionHead("什么时候不画", "省电的时机。") +
+    html += '<div class="section">' + sectionHead("什么时候不画") +
       '<div class="row"><div class="info"><b>全屏程序在跑时暂停</b></div>' +
       '<div class="ctl">' + switchHtml("setFullscreen", s.pauseFullscreen) + "</div></div>" +
       '<div class="row"><div class="info"><b>窗口最大化时暂停</b></div>' +
       '<div class="ctl">' + switchHtml("setMaximized", s.pauseMaximized) + "</div></div>" +
       "</div>";
 
-    html += '<div class="section">' + sectionHead("壁纸库", "壁纸从哪些文件夹来。") +
+    html += '<div class="section">' + sectionHead("壁纸库") +
       '<div class="row"><div class="info"><b>添加文件夹</b></div>' +
       '<div class="ctl"><button class="btn" data-cmd="addFolder">选择文件夹…</button></div></div>' +
       '<div class="row"><div class="info"><b>重新扫描</b></div>' +
@@ -742,7 +743,7 @@
       "</div></div></div>" +
       "</div>";
 
-    html += '<div class="section">' + sectionHead("音乐", "媒体键、正在播放、音源脚本。") +
+    html += '<div class="section">' + sectionHead("音乐") +
       '<div class="row"><div class="info"><b>媒体键控制音乐</b>' +
         moreHtml("这几个键是独占的：打开时网易云、Spotify 之类就拿不到它们了，冲突的话关掉这一项。") +
         "</div>" +
@@ -754,8 +755,8 @@
       lyricSourceBlock() +
       "</div>";
 
-    html += '<div class="section">' + sectionHead("歌词", "叠在壁纸上的那一层。") +
-      lyricSrcRow +
+    html += '<div class="section">' + sectionHead("歌词") +
+      lyricSourceRow() +
       '<div class="row"><div class="info"><b>歌词置顶</b>' +
         moreHtml("悬浮在所有窗口之上、背景透明、不跟随壁纸切换。面板在前台时不显示，切到别的窗口才看得到；" +
           "全屏程序或锁屏时自动让路。开着时桌面壁纸层不再画词，关掉立刻交还。") +
@@ -790,7 +791,7 @@
       lyricAiBlock() +
       "</div>";
 
-    html += '<div class="section">' + sectionHead("系统", "开机启动、日志、退出。") +
+    html += '<div class="section">' + sectionHead("系统") +
       '<div class="row"><div class="info"><b>开机自动启动</b></div>' +
       '<div class="ctl">' + switchHtml("setAutostart", s.autostart) + "</div></div>" +
       '<div class="row"><div class="info"><b>日志</b></div>' +
@@ -799,7 +800,7 @@
       '<div class="ctl"><button class="btn danger" data-cmd="quit">退出</button></div></div>' +
       "</div>";
 
-    html += '<div class="section">' + sectionHead("桌面挂载", "壁纸贴在图标下面这件事本身。") +
+    html += '<div class="section">' + sectionHead("桌面挂载") +
       '<div class="row"><div class="info"><b>' +
         (S.status.attached ? "已经贴在图标下面" : "还没有挂上桌面") + "</b><span>" +
         (S.status.attached
