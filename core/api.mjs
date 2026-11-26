@@ -161,7 +161,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             // 优先级规则改过（2026-11-26）。旧文档里可能混着按错误规则生成的汽水分布
             // （《私奔》就是：13/27 行用汽水、其余 yrc），打上版本号再重取一次，
             // 之后不再重复问。
-            const staleVersion = cached && cached.source && cached.source.qsVersion !== 2;
+            const staleVersion = cached && cached.source && cached.source.qsVersion !== 3;
             const stale = cached && (!(cached.source && cached.source.wordSync) || qsRetry || staleVersion);
             if (cached && !stale) { send(res, 200, { ok: true, doc: cached, cached: true }); return; }
           }
@@ -210,7 +210,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           if (tlyric) mergeTranslation(doc, tlyric);
           // 标记「这份缓存已经是逐字优先问过的」，避免下次播放又重问一遍。
           if (doc.source) doc.source.wordSync = doc.source.format === 'yrc' ? 'yrc' : 'lrc-only';
-          if (doc.source) doc.source.qsVersion = 2;      // 见上面 staleVersion：改规则就 +1
+          if (doc.source) doc.source.qsVersion = 3;      // 见上面 staleVersion：改规则就 +1
           // 汽水逐字：只在「没有 yrc 且有歌词」时才试，开关关着 qsLyric 是 null，这一段整体跳过。
           // 行的起止仍用平台那份 LRC，汽水只贡献行内分布；失败就记一笔 qsMiss，原样返回。
           // 汽水这一档的四种情况：

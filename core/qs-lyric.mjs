@@ -205,8 +205,16 @@ export async function fetchQishuKrc({ title, artist, durationMs, json, log, budg
     return { item, score, delta };
   }).sort((a, b) => (b.score - a.score) || (a.delta - b.delta));
 
+  // 时长闸门：汽水那份和这首歌**不是同一版录音**时，行内分布不能拿来用。
+  // 实测《海阔天空》库里 5:26、汽水 4:00，文字一样但整首只对齐 59% —— 硬套就是错轴。
+  // 两边时长都知道时，差超过 5 秒就宁可不做（退回行级均分，至少不会越弄越歪）。
   const best = scored[0];
   if (!best || best.score < 2) { log('lyric: qishu match too weak for ' + keyword); return null; }
+  if (durationMs && Number(best.item.duration) && Math.abs(Number(best.item.duration) - durationMs) > 5000) {
+    log('lyric: qishu ' + best.item.id + ' is a different version ('
+        + Math.round(Number(best.item.duration) / 1000) + 's vs our ' + Math.round(durationMs / 1000) + 's), skipped');   // 都是毫秒进、秒出
+    return null;
+  }
 
   const searchMs = Date.now() - startedAt;
   const seo = await json(SEO + '?track_id=' + encodeURIComponent(String(best.item.id)),
@@ -241,7 +249,10 @@ export function createQishuLyric({ json, log }) {
     async enhance(doc, info, forced) {
       const title = info && (info.name || info.title || '');
       const artist = info && (info.singer || info.artist || '');
-      const durationMs = Number(info && info.interval) || 0;
+      // 内核传的 interval 是**秒**（TrackQuery 里 round(ms/1000)），汽水给的是毫秒。
+      // 不换算的话下面那个时长闸门会把每一首都判成「另一版」——踩过。
+      const raw = Number(info && info.interval) || 0;
+      const durationMs = raw > 0 && raw < 10000 ? raw * 1000 : raw;
       try {
         // forced：手动指定了汽水那首歌（id 或分享链接）——不再搜，直接用。
         const found = forced

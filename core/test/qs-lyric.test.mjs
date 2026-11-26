@@ -92,7 +92,7 @@ test('搜索: 名字+歌手对了才认，弱匹配返回 null', async () => {
   const json = async (url) => {
     calls.push(url);
     if (url.includes('action=search')) {
-      return { list: [{ id: '1', name: '海阔天空', artist: 'Beyond', duration: 239507 }] };
+      return { list: [{ id: '1', name: '海阔天空', artist: 'Beyond', duration: 325800 }] };
     }
     return { lyric: { type: 'krc', content: KRC } };
   };
@@ -117,4 +117,27 @@ test('取词: 有 content 但不是逐字 -> null', async () => {
     : { lyric: { type: 'lrc', content: '[00:19.11]今天我 寒夜里看雪飘过' } });
   const found = await fetchQishuKrc({ title: '海阔天空', artist: 'Beyond', durationMs: 239507, json, log: () => {} });
   assert.equal(found, null);
+});
+
+test('搜索: 时长差太多就是另一版，不做（免得错轴）', async () => {
+  const json = async (url) => (url.includes('action=search')
+    ? { list: [{ id: '5', name: '海阔天空', artist: 'Beyond', duration: 239507 }] }   // 4:00 那版
+    : { lyric: { type: 'krc', content: KRC } });
+  const found = await fetchQishuKrc({ title: '海阔天空', artist: 'Beyond', durationMs: 326000, json, log: () => {} });
+  assert.equal(found, null, '5:26 的歌不能套 4:00 那版的节奏');
+});
+
+test('单位：内核给的是秒，汽水给的是毫秒，不能直接比', async () => {
+  let asked = 0;
+  const json = async (url) => {
+    if (url.includes('action=search')) {
+      asked++;
+      return { list: [{ id: '7', name: '唯一', artist: 'G.E.M.邓紫棋', duration: 240000 }] };
+    }
+    return { lyric: { type: 'krc', content: KRC } };
+  };
+  // interval=240（秒）对上汽水的 240000（毫秒）——不该被判成另一版
+  const found = await fetchQishuKrc({ title: '唯一', artist: 'G.E.M.邓紫棋', durationMs: 240, json, log: () => {} });
+  assert.equal(asked, 1);
+  assert.equal(found, null, '这里 null 是因为歌曲名对不上 KRC 文本，不是因为时长被拒');
 });
