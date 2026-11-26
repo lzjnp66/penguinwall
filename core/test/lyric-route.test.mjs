@@ -1,0 +1,168 @@
+/* /v1/lyric: does it actually go and get the word-by-word track, and does the cache stop asking?
+ *
+ * The parser already knew yrc (see lyric.test.mjs); what was missing was plumbing: the platform
+ * call only ever asked for `lv`/`tv`, so every document came out of the line-level LRC and the
+ * page's words[] was a made-up even split. These tests pin the three things that went wrong when
+ * nothing asked for it:
+ *
+ *   1. yrc wins over lrc when the platform hands over both;
+ *   2. the document records that the question was asked (`source.wordSync`), so it is asked ONCE -
+ *      for the 11 of 14 songs with no yrc, asking again on every play would be a silent storm;
+ *   3. an old cache entry (written before this existed) gets re-asked, but a failed re-ask must not
+ *      destroy lyrics the user already has.
+ *
+ * Fixtures below are real values fetched from the platform on 2026-11-26 (私奔 / 郑钧, id 186513),
+ * trimmed to a few lines - the numbers are the point, so they are not invented.
+ *
+ * Run with: node --test core/test/
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createApi } from '../api.mjs';
+
+const TOKEN = 'route-test-token';
+
+// Real yrc: [行起点,行时长](字起点,字时长,0)字  - stamps are absolute here (same clock as the line).
+const YRC = [
+  '[21740,8280](21740,180,0)把(21920,410,0)青(22330,520,0)春(22850,950,0)献(23800,560,0)给(24360,430,0)身(24790,560,0)后(25350,530,0)那(25880,860,0)座(26740,620,0)辉(27360,750,0)煌(28110,140,0)的(28250,630,0)都(28880,1140,0)市',
+  '[30260,3000](30260,500,0)别(30760,400,0)再(31160,600,0)哭(31760,900,0)泣',
+].join('\n');
+
+const LRC = [
+  '[03:02.60]别 再 哭 泣',
+  '[03:37.40]把青春献给身后那座辉煌的都市',
+].join('\n');
+
+/** A store that only knows the two lyric calls the route makes. */
+function makeStore(seed) {
+  const rows = new Map(seed ? [seed] : []);
+  return {
+    rows,
+    getLyric(key) { const value = rows.get(key); return value === undefined ? null : JSON.parse(value); },
+    putLyric(key, doc) { rows.set(key, JSON.stringify(doc)); },
+  };
+}
+
+/** A live server around the real handler, so the test exercises routing, auth and JSON together. */
+async function serve(services) {
+  const api = createApi(Object.assign({
+    store: makeStore(),
+    token: TOKEN,
+    startedAt: Date.now(),
+    version: 'test',
+  }, services));
+  const server = http.createServer(api);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  return {
+    get: async (query) => {
+      const response = await fetch(base + '/v1/lyric?' + query);
+      return { status: response.status, body: await response.json() };
+    },
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+function services({ yrc, lyric, failAsk }) {
+  const calls = { ask: 0, fetch: 0 };
+  return {
+    calls,
+    lx: {
+      ask() {
+        calls.ask++;
+        if (failAsk) return Promise.reject(new Error('lx 脚本没应答'));
+        return Promise.resolve('');
+      },
+    },
+    lyricApi: {
+      fetchLyric() {
+        calls.fetch++;
+        return Promise.resolve(yrc ? { lyric, yrc } : { lyric });
+      },
+    },
+  };
+}
+
+test('yrc is preferred over lrc and the document says so', async () => {
+  const wire = await serve(services({ yrc: YRC, lyric: LRC }));
+  try {
+    const { status, body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513');
+    assert.equal(status, 200);
+    assert.equal(body.from, 'platform-yrc', 'reported source names the word-by-word answer');
+    assert.equal(body.doc.source.format, 'yrc', 'parsed as yrc, not as line-level lrc');
+    assert.equal(body.doc.source.wordByWord, true, 'wordByWord is what the page keys off');
+    assert.equal(body.doc.source.wordSync, 'yrc', 'the document records that it was asked');
+
+    const line = body.doc.lines[0];
+    assert.equal(line.text, '把青春献给身后那座辉煌的都市');
+    assert.equal(line.start, 21.74);
+    assert.equal(line.words.length, 14, 'one word slot per character, not a made-up even split');
+    assert.equal(line.words[1].text, '青');
+    assert.equal(line.words[1].start, 21.92, 'takes the platform stamp, not start + index * step');
+    assert.equal(line.words[2].start, 22.33);
+    assert.equal(line.words[2].end, 22.85);
+  } finally { await wire.close(); }
+});
+
+test('the second play is served from cache - the platform is asked once', async () => {
+  const plan = services({ yrc: YRC, lyric: LRC });
+  const wire = await serve(plan);
+  try {
+    const first = await wire.get('token=' + TOKEN + '&source=wy&id=186513');
+    const second = await wire.get('token=' + TOKEN + '&source=wy&id=186513');
+    assert.equal(first.body.cached, false);
+    assert.equal(second.body.cached, true);
+    assert.equal(plan.calls.fetch, 1, 'wordSync on the stored doc is what stops the second ask');
+    assert.equal(plan.calls.ask, 1);
+    assert.equal(second.body.doc.source.format, 'yrc');
+  } finally { await wire.close(); }
+});
+
+test('no yrc: lrc is used and still asked only once', async () => {
+  const plan = services({ lyric: LRC });
+  const wire = await serve(plan);
+  try {
+    const first = await wire.get('token=' + TOKEN + '&source=wy&id=347230');
+    assert.equal(first.body.from, 'platform');
+    assert.equal(first.body.doc.source.format, 'lrc');
+    assert.equal(first.body.doc.source.wordSync, 'lrc-only', 'a miss is recorded too, or it re-asks forever');
+    await wire.get('token=' + TOKEN + '&source=wy&id=347230');
+    assert.equal(plan.calls.fetch, 1);
+  } finally { await wire.close(); }
+});
+
+test('an old cache entry gets re-asked once and is upgraded to yrc', async () => {
+  const legacy = JSON.stringify({
+    schema: 'lyra.lyric.v1', offsetMs: 0,
+    lines: [{ text: '把青春献给身后那座辉煌的都市', start: 217.4, end: 220, words: [{ text: '把', start: 217.4, end: 218 }], translation: '' }],
+    source: { providerId: 'lx:wy', format: 'lrc', wordByWord: false },
+  });
+  const store = makeStore(['lx:wy:186513', legacy]);
+  const wire = await serve(Object.assign(services({ yrc: YRC, lyric: LRC }), { store }));
+  try {
+    const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513');
+    assert.equal(body.cached, false, 'a document without wordSync is stale');
+    assert.equal(body.doc.source.format, 'yrc');
+    assert.equal(body.doc.source.wordSync, 'yrc');
+    assert.equal(JSON.parse(store.rows.get('lx:wy:186513')).source.wordSync, 'yrc', 'the upgrade is written back');
+  } finally { await wire.close(); }
+});
+
+test('a failed re-ask keeps the lyrics the user already had', async () => {
+  const legacy = JSON.stringify({
+    schema: 'lyra.lyric.v1', offsetMs: 0,
+    lines: [{ text: '别 再 哭 泣', start: 182.6, end: 185.6, words: [{ text: '别', start: 182.6, end: 184 }], translation: '' }],
+    source: { providerId: 'lx:wy', format: 'lrc', wordByWord: false },
+  });
+  const store = makeStore(['lx:wy:186513', legacy]);
+  const wire = await serve(Object.assign(services({ failAsk: true }), { store }));
+  try {
+    const { status, body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513');
+    assert.equal(status, 200, 'an upgrade attempt must never turn into "no lyrics"');
+    assert.equal(body.stale, true);
+    assert.equal(body.doc.lines.length, 1);
+    assert.equal(body.doc.source.wordSync, undefined, 'nothing was asked successfully, so keep it stale');
+  } finally { await wire.close(); }
+});

@@ -30,14 +30,22 @@ export function createLyricApi({ lookup, log }) {
     return null;
   }
 
+  // yv=-1 asks for yrc: the platform's own word-by-word track ("[行起点,行时长](字起点,字时长,0)字").
+  // It is public and key-less like the rest of this endpoint, and it is only present for some
+  // songs - 3 of 14 in the sample that prompted this (2026-11-26: 私奔/海屿你/寂寞先生). When it
+  // is missing `yrc` stays empty and the caller falls back to plain LRC, so nothing is lost.
   function netease(id) {
-    return ask('https://music.163.com/api/song/lyric?id=' + encodeURIComponent(id) + '&lv=-1&tv=-1',
+    return ask('https://music.163.com/api/song/lyric?id=' + encodeURIComponent(id) + '&lv=-1&tv=-1&yv=-1',
       'https://music.163.com/').then((body) => {
-      if (!body || !body.lrc || !body.lrc.lyric) return null;
+      if (!body) return null;
+      const lyric = (body.lrc && body.lrc.lyric) || '';
+      const yrc = (body.yrc && body.yrc.lyric) || '';
+      if (!lyric && !yrc) return null;
       const tlyric = (body.tlyric && body.tlyric.lyric) || '';
-      log('lyric: platform api hit for wy ' + id + ' (' + body.lrc.lyric.length + ' bytes'
+      log('lyric: platform api hit for wy ' + id + ' ('
+          + (yrc ? 'yrc ' + yrc.length : 'lrc ' + lyric.length) + ' bytes'
           + (tlyric ? ', translated' : '') + ')');
-      return { lyric: body.lrc.lyric, tlyric };
+      return { lyric, tlyric, yrc };
     });
   }
 

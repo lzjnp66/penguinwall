@@ -8,7 +8,7 @@
  * lyric pipeline arrive in M5 and M6 as more routes on this same router.
  */
 
-import { parseLyric, mergeTranslation } from './lyric.mjs';
+import { parseLyric, mergeTranslation, detectFormat } from './lyric.mjs';
 import { chartList, loadChart } from './charts.mjs';
 
 const IDLE = {
@@ -146,15 +146,22 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           }
 
           const key = 'lx:' + source + ':' + id;
+          let cached = null;
           if (!url.searchParams.get('refresh')) {
-            const cached = store.getLyric(key);
-            if (cached) { send(res, 200, { ok: true, doc: cached, cached: true }); return; }
+            cached = store.getLyric(key);
+            // 老缓存是按行级 LRC 生成的（`source.wordSync` 缺失）。这一次重新问平台，拿到逐字就
+            // 换掉；问完打上 wordSync 标记，之后不再重复问——不再问是重点，否则每首歌每次播放
+            // 都去多打一次接口，而那 11/14 没有逐字的歌永远问不到，就成了无限重试。
+            const stale = cached && !(cached.source && cached.source.wordSync);
+            if (cached && !stale) { send(res, 200, { ok: true, doc: cached, cached: true }); return; }
           }
 
           let raw;
           try {
             raw = await lx.ask(source, 'lyric', { musicInfo });
           } catch (error) {
+            // 为了逐字去重问一次，问失败不该把已经有的词弄丢 —— 有旧的就用旧的。
+            if (cached) { send(res, 200, { ok: true, doc: cached, cached: true, stale: true }); return; }
             send(res, error && error.pending ? 404 : 502, {
               ok: false,
               pending: !!(error && error.pending),
@@ -172,16 +179,27 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           // 星海 把歌词塞在取流响应里一起给，而它的后端不给 - 有地址、没有词，所以我们再问一次平台。
           if (!text && lyricApi) {
             const found = await lyricApi.fetchLyric(source, musicInfo);
-            if (found && found.lyric) { text = found.lyric; tlyric = found.tlyric || tlyric; from = 'platform'; }
+            // yrc 优先：有逐字就用逐字，没有才退回行级 LRC。两者同源同 id，只是精度不同。
+            if (found && (found.yrc || found.lyric)) {
+              text = found.yrc || found.lyric;
+              tlyric = found.tlyric || tlyric;
+              from = found.yrc ? 'platform-yrc' : 'platform';
+            }
           }
 
-          if (!text) { send(res, 200, { ok: true, doc: null, reason: '音源没给歌词' }); return; }
+          if (!text) {
+            if (cached) { send(res, 200, { ok: true, doc: cached, cached: true, stale: true }); return; }
+            send(res, 200, { ok: true, doc: null, reason: '音源没给歌词' }); return;
+          }
 
-          const doc = parseLyric(text, {
-            providerId: 'lx:' + source,
-            format: url.searchParams.get('format') || undefined,
-          });
+          // 文本自称 yrc 就按 yrc 解析：调用方传 format=lrc 意思是「不知道还有更精确的写法」，
+          // 不是「请降级成行级」。没传就按文本自己判断。
+          const hinted = url.searchParams.get('format') || undefined;
+          const format = hinted && hinted !== 'yrc' && detectFormat(text) === 'yrc' ? 'yrc' : hinted;
+          const doc = parseLyric(text, { providerId: 'lx:' + source, format });
           if (tlyric) mergeTranslation(doc, tlyric);
+          // 标记「这份缓存已经是逐字优先问过的」，避免下次播放又重问一遍。
+          if (doc.source) doc.source.wordSync = doc.source.format === 'yrc' ? 'yrc' : 'lrc-only';
           if (doc.lines.length) store.putLyric(key, doc);
           send(res, 200, {
             ok: true,
