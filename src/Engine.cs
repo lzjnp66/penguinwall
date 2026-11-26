@@ -1352,6 +1352,14 @@ namespace PenguinWall
             if (Audio != null) Audio.Dispose();
             if (Core != null) Core.Dispose();
             if (Music != null) Music.Dispose();
+            // 退出前先把歌词画布清空：注入式歌词是画在壁纸页面上的，进程一走没人重绘，
+            // 最后一帧就留在桌面上（"残影"）。推一份空文档 + 给一帧时间，页面会自己擦掉。
+            try
+            {
+                ApplyLyricDoc(EmptyLyric());
+                System.Threading.Thread.Sleep(160);
+            }
+            catch (Exception ex) { Log.Write("engine: clear lyrics before exit failed: " + ex.Message); }
             if (_overlay != null)
             {
                 _overlay.Dispose();
