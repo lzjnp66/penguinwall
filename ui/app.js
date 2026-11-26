@@ -180,19 +180,23 @@
 
   // ------------------------------------------------------------------ header
 
+  // 页头只留标题：那几行说明占地方、也不解决任何操作问题，讲清楚它们在 docs/使用说明.md 里。
   var VIEW_META = {
-    library: ["库", "把壁纸贴到桌面图标层下面"],
-    playlist: ["播放列表", "按顺序自动轮换，到点自己换一张"],
-    music: ["音乐", "搜到就放，队列自己往下走"],
-    lyrics: ["动画库", "每首歌一份动画：谁绑了哪份、默认是哪份，都在这儿"],
-    player: ["正在播放", "歌词跟着这首歌走，进度、来源都在这儿"],
-    settings: ["设置", "渲染、暂停规则和壁纸来源"]
+    library: ["库", ""],
+    playlist: ["播放列表", ""],
+    music: ["音乐", ""],
+    lyrics: ["动画库", ""],
+    player: ["正在播放", ""],
+    settings: ["设置", ""]
   };
 
   function renderHeader() {
     var meta = VIEW_META[view] || VIEW_META.library;
     $("viewTitle").textContent = meta[0];
-    $("viewSub").textContent = meta[1];
+    // 没有副标题就不占那一行（空 <p> 仍会撑出行高）。
+    var sub = $("viewSub");
+    sub.textContent = meta[1] || "";
+    sub.style.display = meta[1] ? "" : "none";
     var searchBox = document.querySelector(".search");
     if (searchBox) searchBox.style.display = (view === "library" || view === "lyrics") ? "" : "none";
     // 同一个搜索框两个视图共用，提示语得跟着换，不然动画库页写着「搜索壁纸」。
@@ -1448,31 +1452,25 @@
 
     // 桌面歌词的开关 + AI 写动画：放歌的时候最关心的两件事，放在同一行。
     // AI 那个按钮走的就是设置页那套流程（已存配置 + 这首歌的歌词 + 现在这份渲染器）。
+    // 开关旁边不再挂长句说明：那三句把这一行挤满了，新按钮没地方放。说明挪到 title
+    // （悬停可看）和 docs/使用说明.md；行内只留「正在发生的事」——生成中、没填密钥。
     var ai = llmAi();
+    var aiState = ai.busy ? "生成中…"
+      : (!llmKeyReady(ai) ? "未填密钥" : (/失败|错误|超时/.test(ai.status || "") ? ai.status : ""));
     html += '<div class="lyric-bar">' +
-      '<div class="lb-group">' +
+      '<div class="lb-group" title="放歌时歌词会叠在壁纸底部，跟着时间走；关掉就不画">' +
         '<span class="lb-title">桌面歌词</span>' +
-        '<span class="lb-hint">' + (S.settings.lyrics
-          ? "放歌时歌词会叠在壁纸底部，跟着时间走"
-          : "已关闭：壁纸页面上不画歌词") + "</span>" +
         switchHtml("setLyricsDesktop", S.settings.lyrics) +
       "</div>" +
       '<span class="lb-sep"></span>' +
-      '<div class="lb-group">' +
+      '<div class="lb-group" title="歌词悬浮在所有窗口之上；面板在前台时不显示，切到别的窗口才看得到">' +
         '<span class="lb-title">歌词置顶</span>' +
-        '<span class="lb-hint">' + (S.settings.lyricTopmost
-          ? "悬浮在所有窗口之上；面板在前台时不显示，切到别的窗口才看得到"
-          : "已关闭：歌词只在桌面壁纸层") + "</span>" +
         switchHtml("setLyricTopmost", S.settings.lyricTopmost) +
       "</div>" +
       '<span class="lb-sep"></span>' +
-      '<div class="lb-group">' +
+      '<div class="lb-group" title="用设置里那份配置，给这首歌现写一版动画，写完自动换上">' +
         '<span class="lb-title">AI 歌词动画</span>' +
-        '<span class="lb-hint">' + esc(ai.busy
-          ? "正在生成…（一般 20–90 秒）"
-          : (ai.status || (llmKeyReady(ai)
-              ? "用设置里那份配置和额外要求，给这首歌现写一版，写完自动换上"
-              : "还没填密钥：去设置 → 歌词 → AI 写动画里填一次"))) + "</span>" +
+        (aiState ? '<span class="lb-state">' + esc(aiState) + "</span>" : "") +
         '<button class="btn tiny" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
           (ai.busy ? "生成中…" : "AI 写动画") + "</button>" +
       "</div>" +
@@ -1483,7 +1481,7 @@
       '<label class="pl-input"><svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1.3 1.3"/>' +
         '<path d="M14 11a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1.3-1.3"/></svg>' +
         '<input id="mPlUrl" type="text" spellcheck="false" autocomplete="off" value="' + esc(playlistUrl) +
-          '" placeholder="粘歌单链接：网易云 / QQ 音乐 / 酷狗（酷我请用 .lxmc 导入）"></label>' +
+          '" placeholder="粘歌单链接"></label>' +
       '<button class="btn" id="mPlGo"' + (playlistBusy ? " disabled" : "") + ">" +
         (playlistBusy ? "解析中…" : "解析歌单") + "</button>" +
       '<button class="btn ghost" id="mPlImport">导入 .lxmc…</button>' +
@@ -1900,7 +1898,7 @@
     } else if (message.playlist) {
       openPlaylist = message.playlist;
       var count = (openPlaylist.tracks || []).length;
-      playlistNote = "「" + (openPlaylist.name || "歌单") + "」" + count + " 首，点一行就从这首往下放";
+      playlistNote = "「" + (openPlaylist.name || "歌单") + "」" + count + " 首";
       playlistUrl = "";
       log("ui: playlist " + openPlaylist.id + " -> " + count + " track(s)");
     }
