@@ -798,6 +798,20 @@ namespace PenguinWall
                 ? Lyrics.Script(string.IsNullOrEmpty(Options.LyricLayer)
                     ? Config.Get("lyric_layer", null) : Options.LyricLayer)
                 : null;
+            // 歌词可读性：给每个字垫一层柔和阴影（ini lyric_shadow，默认开）。
+            // 排在渲染器前面注入，内置与 AI 动画层一起吃。
+            if (script != null && Config.GetBool("lyric_shadow", true))
+            {
+                // 强度 0–100 折成三个数：浓度、模糊半径、竖向偏移（都按字号比例）。
+                int strength = Math.Max(0, Math.Min(100, Config.GetInt("lyric_shadow_strength", 70)));
+                double t = strength / 100.0;
+                string cfg = "window.__penguinShadow={alpha:"
+                    + (0.35 + 0.60 * t).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + ",blur:" + (0.10 + 0.16 * t).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + ",dy:" + (0.02 + 0.05 * t).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + "};";
+                script = cfg + Environment.NewLine + Lyrics.ShadowScript() + Environment.NewLine + script;
+            }
 
             if (item != null && item.Kind == WallpaperKind.Video)
                 return BuildVideo(item, width, height, bounds, script);

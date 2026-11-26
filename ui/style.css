@@ -686,6 +686,11 @@ select {
 .lyric-bar .switch { margin-left: 0; }
 .lyric-bar .btn.tiny { flex: 0 0 auto; }
 
+/* 设置页「歌词阴影」：强度滑块 + 数值 + 开关 */
+.row .ctl.shd { display: flex; align-items: center; gap: 10px; }
+.row .ctl.shd input[type="range"] { width: 150px; }
+.row .ctl.shd .shd-v { font-size: 12px; color: var(--muted); min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
+
 /* 歌词换源：一行 chips + 一个「指定汽水」的输入框 */
 .lsrc { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
 .lsrc .ls-label { color: var(--text); font-weight: 500; }

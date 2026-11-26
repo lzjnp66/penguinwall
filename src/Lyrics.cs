@@ -22,6 +22,17 @@ namespace PenguinWall
         /// The injected renderer: the file named in the ini/command line, or the built-in one.
         /// Returns null when neither can be read, which simply leaves the page without lyrics.
         /// </summary>
+        /// <summary>
+        /// 每个字的柔和阴影（assets/lyric/shadow.js）。单独成文件而不是拼在 C# 字符串里：
+        /// 这段是 JS，写进字符串字面量既难读又要跟转义搏斗。
+        /// 由 Engine 拼在渲染器**前面**注入，内置渲染器和 AI 动画层一起吃。ini lyric_shadow 关。
+        /// </summary>
+        public static string ShadowScript()
+        {
+            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "lyric", "shadow.js");
+            return Read(path) ?? "";
+        }
+
         public static string Script(string custom)
         {
             if (!string.IsNullOrEmpty(custom))

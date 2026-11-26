@@ -796,6 +796,21 @@ namespace PenguinWall
                         : "动画已暂停（桌面歌词动效与面板动画；音乐播放不受影响）", "info");
                     break;
 
+                // 歌词阴影：开关 + 强度（0–100）。改完重挂一次歌词层，立刻生效。
+                case "lyricShadow": {
+                    if (message.ContainsKey("on")) _engine.Config.Set("lyric_shadow", Bool(message, "on"));
+                    if (message.ContainsKey("strength"))
+                    {
+                        int strength = Math.Max(0, Math.Min(100, (int)Num(message, "strength")));
+                        _engine.Config.Set("lyric_shadow_strength", strength);
+                    }
+                    _engine.Config.Save();
+                    _engine.SetLyricLayer(_engine.Config.Get("lyric_layer", null));
+                    Log.Write("lyric: shadow on=" + _engine.Config.GetBool("lyric_shadow", true)
+                              + " strength=" + _engine.Config.GetInt("lyric_shadow_strength", 70));
+                    break;
+                }
+
                 case "lyricRenderer":
                     // "builtin" 之外的都要求先选文件，走 lyricPick。
                     if ((Str(message, "value") ?? "") == "builtin")
@@ -3595,6 +3610,8 @@ namespace PenguinWall
             settings["lyric"] = LyricPayload();
             settings["lyricQs"] = _lyricQs ?? "";
             settings["lyricSource"] = LyricSourceMode();
+            settings["lyricShadow"] = _engine.Config.GetBool("lyric_shadow", true);
+            settings["lyricShadowStrength"] = _engine.Config.GetInt("lyric_shadow_strength", 70);
 
             Dictionary<string, object> state = new Dictionary<string, object>();
             state["type"] = "state";

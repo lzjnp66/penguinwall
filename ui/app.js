@@ -605,6 +605,20 @@
         ' title="让模型照这首歌的歌词重写这一份（写回同一个文件，不另起一份）">重写这一份</button></span>';
   }
 
+  /** 设置页「歌词阴影」那一行：开关 + 强度滑块（写 ini lyric_shadow / lyric_shadow_strength）。 */
+  function lyricShadowRow() {
+    var on = S.settings.lyricShadow !== false;
+    var strength = Number(S.settings.lyricShadowStrength);
+    if (!isFinite(strength)) strength = 70;
+    return '<div class="row"><div class="info"><b>歌词阴影</b></div>' +
+      '<div class="ctl shd">' +
+        '<input type="range" id="setShadowStrength" min="0" max="100" step="5" value="' + strength + '"' +
+          (on ? "" : " disabled") + ' title="阴影强度">' +
+        '<span class="shd-v" id="setShadowValue">' + strength + '</span>' +
+        switchHtml("setShadowOn", on) +
+      "</div></div>";
+  }
+
   /** 设置页「默认歌词源」那一行（auto/lrc/qs，写 ini lyric_source）。 */
   function lyricSourceRow() {
     var mode = ((S.settings && S.settings.lyricSource) || "auto");
@@ -757,6 +771,7 @@
 
     html += '<div class="section">' + sectionHead("歌词") +
       lyricSourceRow() +
+      lyricShadowRow() +
       '<div class="row"><div class="info"><b>歌词置顶</b>' +
         moreHtml("悬浮在所有窗口之上、背景透明、不跟随壁纸切换。面板在前台时不显示，切到别的窗口才看得到；" +
           "全屏程序或锁屏时自动让路。开着时桌面壁纸层不再画词，关掉立刻交还。") +
@@ -818,6 +833,20 @@
     if (fullscreen) fullscreen.onchange = function () { send({ cmd: "setting", key: "pauseFullscreen", value: fullscreen.checked }); };
     var maximized = $("setMaximized");
     if (maximized) maximized.onchange = function () { send({ cmd: "setting", key: "pauseMaximized", value: maximized.checked }); };
+    var shadowRange = $("setShadowStrength");
+    var shadowValue = $("setShadowValue");
+    if (shadowRange) {
+      shadowRange.oninput = function () {
+        if (shadowValue) shadowValue.textContent = shadowRange.value;
+      };
+      shadowRange.onchange = function () {
+        send({ cmd: "lyricShadow", on: S.settings.lyricShadow !== false, strength: parseInt(shadowRange.value, 10) });
+      };
+    }
+    var shadowOn = $("setShadowOn");
+    if (shadowOn) shadowOn.onchange = function () {
+      send({ cmd: "lyricShadow", on: shadowOn.checked, strength: shadowRange ? parseInt(shadowRange.value, 10) : 70 });
+    };
     var lyricSrc = $("setLyricSource");
     if (lyricSrc) lyricSrc.onchange = function () { send({ cmd: "lyricSourceDefault", value: lyricSrc.value }); };
     var autostart = $("setAutostart");
