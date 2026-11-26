@@ -411,6 +411,19 @@ d.style.cssText = "position:fixed;left:0;right:0;bottom:0;height:48%;pointer-eve
 
 ini **`lyric_scrim=0`**（内置渲染器、AI 动画层、覆盖层三种情况一起生效）。
 没有歌词时覆盖层整体 `Hide()`，不会在桌面上留一条永久黑带。
+### 5.10 逐字精度：`source.wordByWord`（2026-11-26）
+
+文档里的 `source.wordByWord` 说明 `words[]` 是什么东西：
+
+| 值 | `words[]` 的来历 | 允许怎么做 |
+|---|---|---|
+| `true` | 平台/唱片给的逐字轨（网易云 yrc、汽水 KRC） | 字级扫光、逐字出现都行 |
+| `false` | 行内**按字数均分**出来的假时间 | **不许做字级扫光**；整行点亮 / 整行淡入 |
+
+理由：均分时间和真实唱法没关系，做逐字看起来就是「扫光跟唱对不上」，比整行亮更难看。
+内置渲染器已经这么处理（`wordSweep`，`assets/lyric/lyric-layer.js`）；AI 生成的动画层照同一条判据
+（提示词 `assets/prompts/lyric-animation.md` 里已写死）。
+
 ### 5.8 动效暂停与系统减弱动态（M34）：两条轴，任何一条说停就停
 
 canvas 里的动画是 JS 驱动的，CSS 媒体查询管不到——渲染器要**自己**读两条轴：

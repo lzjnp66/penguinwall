@@ -144,6 +144,22 @@ function round(value) {
   return Math.round(value * 1000) / 1000;
 }
 
+/** 已知 track id：跳过搜索，直接取歌词。 */
+export async function fetchQishuById({ id, json, log }) {
+  const trackId = trackIdFrom(id);
+  if (!trackId) { log('lyric: qishu override is not an id/link'); return null; }
+  const seo = await json(SEO + '?track_id=' + encodeURIComponent(trackId),
+    { timeout: 8000, referer: 'https://music.douyin.com/' });
+  const lyric = seo && seo.lyric;
+  const content = lyric && typeof lyric.content === 'string' ? lyric.content : '';
+  if (!content || !/^\[\d+,\d+\]/m.test(content)) {
+    log('lyric: qishu ' + trackId + ' has no word track');
+    return null;
+  }
+  log('lyric: qishu override ' + trackId + ' (' + content.length + ' bytes)');
+  return { id: trackId, krc: content, name: '' };
+}
+
 /**
  * 搜汽水 -> 拿 KRC。整件事有总预算：拿不到就当没有，绝不让播放等太久。
  * 返回 { id, krc } 或 null。
@@ -189,8 +205,16 @@ export async function fetchQishuKrc({ title, artist, durationMs, json, log, budg
     return { item, score, delta };
   }).sort((a, b) => (b.score - a.score) || (a.delta - b.delta));
 
+  // 时长闸门：汽水那份和这首歌**不是同一版录音**时，行内分布不能拿来用。
+  // 实测《海阔天空》库里 5:26、汽水 4:00，文字一样但整首只对齐 59% —— 硬套就是错轴。
+  // 两边时长都知道时，差超过 5 秒就宁可不做（退回行级均分，至少不会越弄越歪）。
   const best = scored[0];
   if (!best || best.score < 2) { log('lyric: qishu match too weak for ' + keyword); return null; }
+  if (durationMs && Number(best.item.duration) && Math.abs(Number(best.item.duration) - durationMs) > 5000) {
+    log('lyric: qishu ' + best.item.id + ' is a different version ('
+        + Math.round(Number(best.item.duration) / 1000) + 's vs our ' + Math.round(durationMs / 1000) + 's), skipped');   // 都是毫秒进、秒出
+    return null;
+  }
 
   const searchMs = Date.now() - startedAt;
   const seo = await json(SEO + '?track_id=' + encodeURIComponent(String(best.item.id)),
@@ -206,16 +230,34 @@ export async function fetchQishuKrc({ title, artist, durationMs, json, log, budg
   return { id: String(best.item.id), krc: content, name: best.item.name || '' };
 }
 
+/**
+ * 「换源」时人可能粘的是分享链接，也可能只粘了 id。汽水的 id 是长数字串，
+ * 链接里一般也带着它，所以直接抽最长的数字段；抽不到就当没给。
+ */
+export function trackIdFrom(text) {
+  const value = String(text || '').trim();
+  if (!value) return '';
+  if (/^\d{6,}$/.test(value)) return value;
+  const digits = value.match(/\d{8,}/g);
+  return digits ? digits.sort((a, b) => b.length - a.length)[0] : '';
+}
+
 /** createApi 要用的那个服务：开关由内核传进来，关着就整个不建。 */
 export function createQishuLyric({ json, log }) {
   return {
     /** 就地增强 doc，返回 { ok, id, matched } —— 失败也在返回值里说清楚。 */
-    async enhance(doc, info) {
+    async enhance(doc, info, forced) {
       const title = info && (info.name || info.title || '');
       const artist = info && (info.singer || info.artist || '');
-      const durationMs = Number(info && info.interval) || 0;
+      // 内核传的 interval 是**秒**（TrackQuery 里 round(ms/1000)），汽水给的是毫秒。
+      // 不换算的话下面那个时长闸门会把每一首都判成「另一版」——踩过。
+      const raw = Number(info && info.interval) || 0;
+      const durationMs = raw > 0 && raw < 10000 ? raw * 1000 : raw;
       try {
-        const found = await fetchQishuKrc({ title, artist, durationMs, json, log });
+        // forced：手动指定了汽水那首歌（id 或分享链接）——不再搜，直接用。
+        const found = forced
+          ? await fetchQishuById({ id: forced, json, log })
+          : await fetchQishuKrc({ title, artist, durationMs, json, log });
         if (!found) return { ok: false, reason: 'no match' };
         const matched = applyKrc(doc, parseQishuKrc(found.krc));
         if (!matched) { log('lyric: qishu ' + found.id + ' words did not line up'); return { ok: false, reason: 'no line matched' }; }

@@ -187,6 +187,7 @@ namespace PenguinWall
             _queue = new List<Dictionary<string, object>> { track };
             _queueIndex = 0;
             _now = track;
+            _lyricQs = null;            // 换歌 = 换源选择作废
             // M29 修复：命令行启动的歌也是「换歌」——绑定动画必须在启动时就挑好（M17 语义）。
             // 以前只有面板播放（PlayTrack）走 SyncLyricLibrary，--music-lx/--music 自动播放时
             // 库里明明有这首歌的绑定档却永远不应用，桌面一直停在内置渲染器（第五步截图失真根因）。
@@ -505,6 +506,35 @@ namespace PenguinWall
 
                 case "lx":
                     LxCommand(message);
+                    break;
+
+                // 歌词换源：value 为空=按默认，"off"=只平台，"auto"=要求走汽水，其它=汽水 id/链接。
+                case "lyricSource": {
+                    _lyricQs = (Str(message, "value") ?? "").Trim();
+                    if (_lyricQs.Length == 0) _lyricQs = null;
+                    string src = Str(_now, "source"), tid = Str(_now, "id");
+                    Log.Write("lyric: source -> " + (_lyricQs ?? "default"));
+                    SendState();               // 芯片的高亮要跟着变，否则点了像没反应
+                    if (!string.IsNullOrEmpty(src) && !string.IsNullOrEmpty(tid)) ResolveLyrics(src, tid);
+                    break;
+                }
+
+                // 默认歌词源：auto = 平台优先（有网易云逐字就用）；lrc = 只平台；qs = 总是试汽水。
+                case "lyricSourceDefault": {
+                    string mode = (Str(message, "value") ?? "auto").Trim().ToLowerInvariant();
+                    if (mode != "lrc" && mode != "qs") mode = "auto";
+                    _engine.Config.Set("lyric_source", mode);
+                    _engine.Config.Save();
+                    _lyricQs = null;               // 单曲选择让位给新的默认值
+                    Log.Write("lyric: default source -> " + mode);
+                    SendState();
+                    ResolveLyricsForCurrent();
+                    break;
+                }
+
+                // 手动指定用哪个平台放这首歌（同名同歌手才切）。
+                case "playSource":
+                    ManualSwitchSource((Str(message, "value") ?? "").Trim());
                     break;
 
                 case "lyricPick":
@@ -1468,6 +1498,7 @@ namespace PenguinWall
         private void PlayTrack(Dictionary<string, object> track, int index, int attempt)
         {
             _now = track;
+            _lyricQs = null;                        // 换歌 = 换源选择作废
             _panelLyric = Engine.EmptyLyric();      // 上一首的词先撤掉，面板别停在旧歌上
             SendLyricDoc();
             SyncLyricLibrary(track);                // 换歌换动画（M17）：只在渲染器真的变了时重建页面
@@ -1598,6 +1629,58 @@ namespace PenguinWall
         /// 换源要的是「同一首歌」，不是「搜到的第一首」：名字归一化后必须完全一样（去掉空格、
         /// 标点、括号里的尾巴），歌手只要有一个对得上就行。都不对就宁可不放，也不偷偷换一首。
         /// </summary>
+        /// <summary>
+        /// 手动换平台播放：拿当前这首的「歌名 + 歌手」去目标平台搜，认准同一首歌才切。
+        /// 与失败自动换源共用 SameSong 的判定，避免"换到一首同名的别的歌"。
+        /// </summary>
+        private void ManualSwitchSource(string want)
+        {
+            Dictionary<string, object> track = _now;
+            if (track == null) { Toast("还没在放歌", "warn"); return; }
+            string name = Str(track, "name") ?? "";
+            string singer = Str(track, "singer") ?? "";
+            // CLI 自动播放那种只有 id 的曲目，歌名就是 id —— 拿它去搜只会搜到空气。
+            if (name.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(name, "^[0-9]+$"))
+            {
+                Toast("这首歌没有歌名，没法去别的平台找", "warn");
+                Log.Write("music: switch to " + want + " by hand -> no title");
+                return;
+            }
+            if (want.Length == 0 || want == (Str(track, "source") ?? "")) return;
+            CoreSidecar core = _engine.Core;
+            if (core == null) return;
+
+            string query = (name + " " + singer).Trim();
+            Log.Write("music: switch to " + want + " by hand for \"" + query + "\"");
+            Toast("正在 " + want + " 上找这首歌…", "info");
+            core.Search(want, query, 5, delegate(List<Dictionary<string, object>> hits, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    Dictionary<string, object> hit = SameSong(hits, name);
+                    if (hit == null)
+                    {
+                        Log.Write("music: switch to " + want + " by hand -> not found ("
+                                  + ((hits == null) ? (error ?? "空") : hits.Count + " hit(s)") + ")");
+                        Toast(want + " 上没有同一首歌", "warn");
+                        return;
+                    }
+                    Dictionary<string, object> merged = new Dictionary<string, object>();
+                    merged["source"] = Str(hit, "source") ?? want;
+                    merged["id"] = Str(hit, "id") ?? "";
+                    merged["songmid"] = Str(hit, "id") ?? "";
+                    merged["hash"] = Str(hit, "id") ?? "";
+                    merged["name"] = name;
+                    merged["singer"] = singer.Length > 0 ? singer : (Str(hit, "singer") ?? "");
+                    merged["album"] = Str(hit, "album") ?? "";
+                    merged["durationMs"] = Num(hit, "durationMs");
+                    merged["switchFrom"] = Str(track, "source") ?? "";
+                    Log.Write("music: switch to " + merged["source"] + ":" + merged["id"] + " by hand");
+                    PlayTrack(merged, _queueIndex, 0);
+                });
+            });
+        }
+
         private static Dictionary<string, object> SameSong(List<Dictionary<string, object>> hits, string name)
         {
             if (hits == null) return null;
@@ -1750,6 +1833,27 @@ namespace PenguinWall
         /// again when the user turns the desktop lyrics back on while something is already playing.
         /// </summary>
         /// <summary>_now 正好是这首歌时返回它（带 name/singer/interval），否则 null。</summary>
+        /// <summary>「歌词换源」的单曲选择：null=按默认，off=不用汽水，auto=要求走汽水，
+        /// 其它=指定的汽水 id / 分享链接。换歌时清空。</summary>
+        private string _lyricQs;
+
+        /// <summary>默认歌词源（ini lyric_source：auto / lrc / qs）。每首歌都可以被单曲选择覆盖。
+        /// 每次都从 ini 现读，改设置立刻生效，不用重启边车。</summary>
+        private string LyricSourceMode()
+        {
+            string mode = (_engine.Config.Get("lyric_source", "auto") ?? "auto").Trim().ToLowerInvariant();
+            return (mode == "lrc" || mode == "qs") ? mode : "auto";
+        }
+
+        private string LyricQsParam()
+        {
+            if (!string.IsNullOrEmpty(_lyricQs)) return _lyricQs;
+            string mode = LyricSourceMode();
+            if (mode == "lrc") return "off";      // 只画平台那份
+            if (mode == "qs") return "auto";      // 明确要求走汽水
+            return "";                            // 自动：交给边车的 ini lyric_qs
+        }
+
         private Dictionary<string, object> TrackIfCurrent(string source, string id)
         {
             if (_now == null) return null;
@@ -1763,7 +1867,7 @@ namespace PenguinWall
             CoreSidecar core = _engine.Core;
             if (core == null || string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id)) return;
             Log.Write("lyric: asking " + source + ":" + id);
-            core.ResolveLyric(source, id, TrackIfCurrent(source, id), delegate(Dictionary<string, object> doc, string error)
+            core.ResolveLyric(source, id, TrackIfCurrent(source, id), LyricQsParam(), delegate(Dictionary<string, object> doc, string error)
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
@@ -2717,7 +2821,7 @@ namespace PenguinWall
             SendState();
             Log.Write("library: regenerate \"" + entry.SongTitle + "\" needs its own lyrics ("
                       + source + ":" + id + ")");
-            _engine.Core.ResolveLyric(source, id, TrackIfCurrent(source, id), delegate(Dictionary<string, object> lyric, string error)
+            _engine.Core.ResolveLyric(source, id, TrackIfCurrent(source, id), LyricQsParam(), delegate(Dictionary<string, object> lyric, string error)
             {
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
@@ -3489,6 +3593,8 @@ namespace PenguinWall
             settings["lyricTopmost"] = _engine.LyricTopmost;
             settings["uiMotion"] = _engine.UiMotion;   // M34: the pause button's state (ini ui_motion)
             settings["lyric"] = LyricPayload();
+            settings["lyricQs"] = _lyricQs ?? "";
+            settings["lyricSource"] = LyricSourceMode();
 
             Dictionary<string, object> state = new Dictionary<string, object>();
             state["type"] = "state";

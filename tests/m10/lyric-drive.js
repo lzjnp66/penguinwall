@@ -68,19 +68,16 @@
     if (music) music.click();
     await wait(600);
     var sw = await until(function () { return desktop(); }, 6000);
-    send("music switch=" + (sw ? "yes" : "no") + " hint=" +
-      ((document.querySelector(".lyric-bar .lb-hint") || {}).textContent || "none"));
+    send("music switch=" + (sw ? "yes" : "no"));
     send("desktop baseline=" + (sw ? sw.checked : "none"));
     if (sw) { sw.checked = false; sw.dispatchEvent(new Event("change", { bubbles: true })); }
     await wait(5000);
     var off = desktop();
-    send("desktop off=" + (off ? off.checked : "none") + " hint=" +
-      ((document.querySelector(".lyric-bar .lb-hint") || {}).textContent || "none"));
+    send("desktop off=" + (off ? off.checked : "none"));
     if (off) { off.checked = true; off.dispatchEvent(new Event("change", { bubbles: true })); }
     await wait(5000);
     var on = desktop();
-    send("desktop on=" + (on ? on.checked : "none") + " hint=" +
-      ((document.querySelector(".lyric-bar .lb-hint") || {}).textContent || "none"));
+    send("desktop on=" + (on ? on.checked : "none"));
 
     // 截图停在音乐页：开关就在正在播放下面
     send("stayed on the music page for the screenshot");

@@ -75,16 +75,17 @@ const lx = createLx({
 const lyricApi = createLyricApi({ lookup: resolver.lookup, log });
 // 汽水逐字是可选增强（ini lyric_qs，默认关）：关着就整个不建，播放路径一个字都不多问。
 // 借中转搜 id，拿到 id 后歌词自己直连官方取（见 qs-lyric.mjs 头部的取舍说明）。
-const qsLyric = args['lyric-qs']
-  ? createQishuLyric({
-      log,
-      json: (url, options = {}) => getJson(url, {
-        referer: options.referer,
-        timeout: options.timeout || 8000,
-        lookup: resolver.lookup,
-      }),
-    })
-  : null;
+// 服务永远建：「换源」里手动指定汽水时，即使自动那档关着也要能用。
+// 自动尝试由 qsAuto（ini lyric_qs）决定，路由里区分「默认」和「用户显式要求」。
+const qsLyric = createQishuLyric({
+  log,
+  json: (url, options = {}) => getJson(url, {
+    referer: options.referer,
+    timeout: options.timeout || 15000,
+    lookup: resolver.lookup,
+  }),
+});
+const qsAuto = !!args['lyric-qs'];
 const search = createSearch({ lookup: resolver.lookup, log });
 // 大模型只干一件事：歌词 + 参考渲染器 -> 一版新脚本。key 由内核放在请求体里传过来。
 // M24：提示词外置（assets/prompts/），音频摘要从 M22 分析缓存取真值——把 audio 递进去。
@@ -93,7 +94,7 @@ const llm = createLlm({ log, audio });
 const mood = createMood({ log, audio });
 // 歌单：链接解析 / .lxmc 导入 / 我的喜欢。存进同一个 sqlite。
 const playlists = createPlaylists({ store, lookup: resolver.lookup, log });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, search, llm, mood, playlists, audio });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, playlists, audio });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }

@@ -200,14 +200,16 @@ check(/probe: template button=yes disabled=false/.test(lyricLog) &&
   '用模板做一份 is available and becomes the renderer', line(lyricLog, /probe: template .*/));
 
 // 桌面歌词总开关：在音乐页（正在播放下面），关了不再注入，打开马上补回来。
-check(/probe: music switch=yes hint=放歌时歌词会叠在壁纸底部/.test(lyricLog),
+// 判据变更（2026-11-26，用户要求删掉界面上的长句说明，说明进 docs/使用说明.md）：
+// 这三条原来靠 hint 文本读状态，现在只看开关本身；产品行为没变，也没有放宽。
+check(/probe: music switch=yes/.test(lyricLog),
   '播放页上就有一个「桌面歌词」开关', line(lyricLog, /probe: music switch=.*/));
 check(/lyric: desktop lyrics off \(panel\)/.test(lyricLog) &&
-  /probe: desktop off=false hint=已关闭/.test(lyricLog),
-  '关掉它，日志记一笔，开关旁边的说明也跟着变', line(lyricLog, /probe: desktop off=.*/));
+  /probe: desktop off=false/.test(lyricLog),
+  '关掉它，日志记一笔，开关变成关', line(lyricLog, /probe: desktop off=.*/));
 check(/lyric: desktop lyrics on \(panel\)/.test(lyricLog) &&
-  /probe: desktop on=true hint=放歌时歌词会叠在壁纸底部/.test(lyricLog),
-  '再打开，开关状态和说明都回来', line(lyricLog, /probe: desktop on=.*/));
+  /probe: desktop on=true/.test(lyricLog),
+  '再打开，开关状态回来', line(lyricLog, /probe: desktop on=.*/));
 const lastRenderer = [...lyricLog.matchAll(/lyric: page renderer (\S+) for/g)].pop();
 check(lastRenderer && lastRenderer[1] === 'penguin.lyric/1+my' &&
   lyricLog.lastIndexOf('lyric: page renderer') > lyricLog.lastIndexOf('lyric: desktop lyrics on'),
