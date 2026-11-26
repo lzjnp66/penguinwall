@@ -1055,3 +1055,13 @@ PASS bei/bei-65538.js P3 … palette命中=#3f6078,#c78a3a,#eef2f4 | intensity�
 
 **未做的验证**：这轮只做了 `node --check ui/app.js` 与字符串清理的自查，**没有在真界面上跑 m10 / m34 / m18**——布局是否真的松快了，要靠人眼看一次。
 
+---
+
+## 退役：M36 描边验收（2026-11-26）
+
+`tests/m36/outline.mjs` **删除**。它验收的是 v1.1.2 的「改 `fillText` 原型做描边」，
+而那套改动在 `c6ecafe` 里已整体回滚（判观感不合格，转 M36 重新设计）。代码早就不在了，
+测试却还留着断言 `Sources.cs` 里存在 `LyricOverlay.OutlineEnabled`——**保着一个不存在的功能**，
+留着只会误导。**这是退役，不是放宽**：现在没有任何地方声称歌词有描边，可读性问题如实登记在
+`docs/upgrade-plan.md` §12（M36 待排期）。
+
