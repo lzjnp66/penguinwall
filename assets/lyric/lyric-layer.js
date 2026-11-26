@@ -68,6 +68,7 @@
   // ---------------------------------------------------------------- doc
 
   var doc = null;
+  var wordSweep = true;      // 文档说 wordByWord=false（行内是均分假时间）时不做字级扫光
   var dirty = true;
 
   function setDoc(next) {
@@ -78,6 +79,9 @@
       return;
     }
     var offset = Number(next.offsetMs) || 0;
+    // 逐字轨（wordByWord）是唱片/平台给的真时间；false 表示行内是按字数均分的假时间。
+    // 假时间就别做字级扫光——那是在骗人（2026-11-26 用户拍的板）：整行亮，不做半行。
+    wordSweep = !(next.source && next.source.wordByWord === false);
     doc = {
       offsetMs: offset,
       lines: next.lines.map(function (line) {
@@ -372,8 +376,11 @@
     ctx.fillText(full, x, y);
 
     // Sung part: walk the words, clip to the width reached so far.
+    // 没有逐字轨时不做这趟逐字 —— 直接整行点亮（见 wordSweep）。
     var sungWidth = 0;
-    for (var i = 0; i < line.words.length; i++) {
+    if (!wordSweep) {
+      sungWidth = t >= line.start ? ctx.measureText(full).width : 0;
+    } else for (var i = 0; i < line.words.length; i++) {
       var word = line.words[i];
       var width = ctx.measureText(word.text).width;
       if (t >= word.end) { sungWidth += width; continue; }
