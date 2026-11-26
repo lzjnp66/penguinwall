@@ -267,33 +267,45 @@ test('换源 auto：显式要求时即使默认关着也试一次', async () => 
   } finally { await wire.close(); }
 });
 
-test('汽水优先：有 yrc 也先用汽水（2026-11-26 用户要求）', async () => {
-  let seen = null;
+test('默认：有 yrc 就用 yrc，不去碰汽水（用户实测《私奔》结论）', async () => {
+  let called = 0;
+  const plan = services({ yrc: YRC, lyric: LRC });
+  plan.qsAuto = true;                                   // ini lyric_qs=1
+  plan.qsLyric = { async enhance() { called++; return { ok: true, id: '1', matched: 1 }; } };
+  const wire = await serve(plan);
+  try {
+    const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513');
+    assert.equal(called, 0, 'yrc 跟这首歌绑定，汽水是另一版，默认不混用');
+    assert.equal(body.doc.source.wordSync, 'yrc');
+  } finally { await wire.close(); }
+});
+
+test('显式选汽水：压过 yrc（用户点了那一档）', async () => {
+  let called = 0;
   const plan = services({ yrc: YRC, lyric: LRC });
   plan.qsAuto = true;
   plan.qsLyric = {
     async enhance(doc) {
-      seen = doc.source.wordSync;                 // 进 enhance 之前文档已经是 yrc
+      called++;
       doc.lines[0].words = [{ text: '把', start: 21.74, end: 21.92 }];
       return { ok: true, id: '6705077352415627266', matched: 1 };
     },
   };
   const wire = await serve(plan);
   try {
-    const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513');
-    assert.equal(seen, 'yrc', 'yrc 仍然先解析出来，只是在优先级上让位给汽水');
-    assert.equal(body.doc.source.wordSync, 'qs', '汽水拿到就用汽水');
-    assert.equal(body.doc.source.format, 'yrc', 'doc 的解析格式还是原来那份（yrc）');
+    const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513&qs=auto');
+    assert.equal(called, 1);
+    assert.equal(body.doc.source.wordSync, 'qs');
   } finally { await wire.close(); }
 });
 
-test('汽水优先但没匹配到：退回 yrc，不丢逐字', async () => {
+test('显式选汽水但没匹配到：退回 yrc，不丢逐字', async () => {
   const plan = services({ yrc: YRC, lyric: LRC });
   plan.qsAuto = true;
   plan.qsLyric = { async enhance() { return { ok: false, reason: 'no match' }; } };
   const wire = await serve(plan);
   try {
-    const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513');
-    assert.equal(body.doc.source.wordSync, 'yrc', 'yrc 不该被一次汽水失败带走');
+    const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513&qs=auto');
+    assert.equal(body.doc.source.wordSync, 'yrc', '一次汽水失败不该把已有的逐字带走');
   } finally { await wire.close(); }
 });

@@ -1290,7 +1290,7 @@
       '<span class="ls-label">歌词源</span>' +
       '<span class="ls-cur" title="' + (src.qsTrackId ? "汽水 track " + esc(src.qsTrackId) : "") + '">' +
         esc(label) + "</span>" +
-      '<button class="chipf' + on("auto") + '" data-lsrc="" title="先试汽水，拿不到再用网易云逐字，再不行就平台行级">自动</button>' +
+      '<button class="chipf' + on("auto") + '" data-lsrc="" title="有网易云逐字就用（它跟这首歌绑定）；没有才试汽水，再不行就平台行级">自动</button>' +
       '<button class="chipf' + on("off") + '" data-lsrc="off" title="不用汽水，只画平台给的那份">只平台</button>' +
       '<button class="chipf' + (mode === "qs" || mode === "forced" ? " active" : "") + '" data-lsrc="auto" title="按歌名去汽水找一份逐字">汽水</button>' +
       // 占位语里直接给一个真实例子（自动匹配上的那首），比空着「ID」两个字好懂。

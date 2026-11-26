@@ -158,7 +158,11 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             // 汽水那条是可选增强：没有逐字的歌过一段时间再问一次，问不到就记住 7 天别再烦。
             const qsRetry = qsLyric && cached && cached.source && cached.source.wordSync === 'lrc-only'
               && !(cached.source.qsMiss && Date.now() - cached.source.qsMiss < 7 * 24 * 3600 * 1000);
-            const stale = cached && (!(cached.source && cached.source.wordSync) || qsRetry);
+            // 优先级规则改过（2026-11-26）。旧文档里可能混着按错误规则生成的汽水分布
+            // （《私奔》就是：13/27 行用汽水、其余 yrc），打上版本号再重取一次，
+            // 之后不再重复问。
+            const staleVersion = cached && cached.source && cached.source.qsVersion !== 2;
+            const stale = cached && (!(cached.source && cached.source.wordSync) || qsRetry || staleVersion);
             if (cached && !stale) { send(res, 200, { ok: true, doc: cached, cached: true }); return; }
           }
 
@@ -206,6 +210,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           if (tlyric) mergeTranslation(doc, tlyric);
           // 标记「这份缓存已经是逐字优先问过的」，避免下次播放又重问一遍。
           if (doc.source) doc.source.wordSync = doc.source.format === 'yrc' ? 'yrc' : 'lrc-only';
+          if (doc.source) doc.source.qsVersion = 2;      // 见上面 staleVersion：改规则就 +1
           // 汽水逐字：只在「没有 yrc 且有歌词」时才试，开关关着 qsLyric 是 null，这一段整体跳过。
           // 行的起止仍用平台那份 LRC，汽水只贡献行内分布；失败就记一笔 qsMiss，原样返回。
           // 汽水这一档的四种情况：
@@ -214,10 +219,14 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           //   qs=auto       显式要求试一次（不受 ini lyric_qs 影响）
           //   没传          按 ini lyric_qs 的默认（qsAuto）
           const qsMode = qsParam === null ? (qsAuto ? 'auto' : 'off') : (qsParam === 'auto' || qsParam === 'off' ? qsParam : 'forced');
-          // 优先级按用户要求调过：**汽水先试，拿不到才用网易云 yrc，再不行就平台行级**。
-          // 网易云那些 yrc 覆盖率只有 3/14，先试覆盖面更广的那一路更划算；yrc 那份仍然保留，
-          // 汽水没匹配到（或用户选了「只平台」）时照旧用它。
-          const qsUse = !!qsLyric && !!doc.source && doc.lines.length && qsMode !== 'off';
+          // 优先级（2026-11-26 校准过两次，最后一次是用户实测的结论）：
+          //   · 有 yrc 就用 yrc —— 它是**跟这首歌绑定的**逐字，行分割、时间轴都对得上；
+          //   · 没有 yrc 才用汽水 —— 汽水是**另一版**的逐字，行分割可能不一样
+          //     （《私奔》实测只对上 13/27 行，混着用反而更糟）；
+          //   · 但用户**显式**选了汽水（点芯片 / 指定 id）时压过 yrc —— 那是他明确的要求。
+          const qsExplicit = qsParam !== null;
+          const qsUse = !!qsLyric && !!doc.source && doc.lines.length && qsMode !== 'off'
+            && (doc.source.wordSync !== 'yrc' || qsExplicit);
           if (doc.source && qsMode === 'off') doc.source.wordSync = doc.source.wordSync || 'lrc-only';
           if (qsUse) {
             const added = await qsLyric.enhance(doc, {
