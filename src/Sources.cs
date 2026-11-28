@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
@@ -45,6 +46,8 @@ namespace PenguinWall
         public virtual void SetParallax(double nx, double ny)
         {
         }
+
+        public virtual bool WantsParallax { get { return false; } }
 
         /// <summary>Position of the audio, in milliseconds. Only lyric-aware sources care.</summary>
         public virtual void SetClock(double positionMs, bool playing, double durationMs)
@@ -506,6 +509,28 @@ namespace PenguinWall
 
     // ------------------------------------------------------------------ web
 
+    internal static class WebViewSuspendHelper
+    {
+        public static void SetVisible(WebView2 view, bool visible)
+        {
+            if (view == null) return;
+            view.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            try
+            {
+                FieldInfo baseField = typeof(WebView2).GetField("m_webview2Base",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                object webBase = baseField == null ? null : baseField.GetValue(view);
+                if (webBase == null) return;
+                PropertyInfo ctrlProp = webBase.GetType().GetProperty("CoreWebView2Controller",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                CoreWebView2Controller ctrl = ctrlProp == null
+                    ? null : ctrlProp.GetValue(webBase, null) as CoreWebView2Controller;
+                if (ctrl != null && ctrl.IsVisible != visible) ctrl.IsVisible = visible;
+            }
+            catch (Exception) { }
+        }
+    }
+
     /// <summary>
     /// HTML/CSS/JS/WebGL wallpaper, rendered by the installed WebView2 runtime. The same view also
     /// hosts the lyric layer: the injected renderer paints its own canvas above whatever the page
@@ -527,6 +552,12 @@ namespace PenguinWall
         private bool _initialising;
         private bool _ready;
         private bool _visible = true;
+        private bool _disposed;
+        private bool _isSuspended;
+        private int _suspendGen;
+        private bool _propsDirty;
+
+        public bool WebViewSuspend = true;
 
         /// <summary>This page was generated to show one video/image file (Lyrics.MediaPage). Only
         /// then is a media error in the page worth reporting to the engine.</summary>
@@ -626,8 +657,8 @@ namespace PenguinWall
 
                 _view.CoreWebView2.Navigate(_uri.AbsoluteUri);
                 _ready = true;
-                if (!_visible) _view.Visibility = Visibility.Collapsed;
-                Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
+                if (!_visible) WebViewSuspendHelper.SetVisible(_view, false);
+                else Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
                 Log.Write("web: " + _uri + (_lyrics ? " (lyric layer)" : ""));
             }
             catch (Exception ex)
@@ -647,6 +678,7 @@ namespace PenguinWall
             if (!e.IsSuccess)
             {
                 Log.Write("lyric: page failed to load " + _uri + " (" + e.WebErrorStatus + ")");
+                if (!_visible && WebViewSuspend && !_isSuspended) SuspendCoreAsync(++_suspendGen);
                 return;
             }
             _pageReady = true;
@@ -658,11 +690,13 @@ namespace PenguinWall
                 PostClock();
                 Log.Write("lyric: page ready " + _uri
                           + (_extraScript == null ? " (renderer from the page)" : " (renderer injected)"));
+                if (!_visible && WebViewSuspend && !_isSuspended) SuspendCoreAsync(++_suspendGen);
                 return;
             }
             // M22: a plain web page that already subscribed gets its first clock sample too -
             // but only through the same gate (--no-audio means not one clock, as before M22).
             if (_audioSubscribed && Audio != null && Audio.WantsClock) PostClock();
+            if (!_visible && WebViewSuspend && !_isSuspended) SuspendCoreAsync(++_suspendGen);
         }
 
         // ---------------------------------------------------------------- properties
@@ -679,6 +713,7 @@ namespace PenguinWall
             if (_props == null) _props = new Dictionary<string, object>();
             _props[key] = value;
             if (!_ready) return;
+            if (_isSuspended) { _propsDirty = true; return; }
             Dictionary<string, object> message = new Dictionary<string, object>();
             message["type"] = "penguin-prop";
             message["key"] = key;
@@ -688,7 +723,13 @@ namespace PenguinWall
 
         private void SendProps()
         {
-            if (!_ready || !_pageReady || _props == null) return;
+            if (_props == null) return;
+            if (!_ready || !_pageReady || _isSuspended)
+            {
+                _propsDirty = true;
+                return;
+            }
+            _propsDirty = false;
             Dictionary<string, object> message = new Dictionary<string, object>();
             message["type"] = "penguin-props";
             message["values"] = _props;
@@ -747,7 +788,7 @@ namespace PenguinWall
         {
             _lyricDoc = doc;
             if (!_lyrics) return;
-            if (_lyricReady && _ready) SendDoc();
+            if (_lyricReady && _ready && !_isSuspended) SendDoc();
             else _sentDoc = false;
         }
 
@@ -760,9 +801,12 @@ namespace PenguinWall
 
         private void Post(Dictionary<string, object> payload)
         {
+            if (_disposed || _isSuspended) return;
             try
             {
-                _view.CoreWebView2.PostWebMessageAsJson(_json.Serialize(payload));
+                CoreWebView2 core = _view.CoreWebView2;
+                if (core == null) return;
+                core.PostWebMessageAsJson(_json.Serialize(payload));
             }
             catch (Exception ex)
             {
@@ -855,6 +899,7 @@ namespace PenguinWall
             {
                 // 页面拍得到就够了：歌词层只是其中一种用途，属性演示页也要能截图。
                 if (!_pageReady) { Log.Write("props: capture skipped, page not ready"); return; }
+                if (_isSuspended) { Log.Write("lyric: capture skipped, webview suspended"); return; }
                 string json = await _view.CoreWebView2.CallDevToolsProtocolMethodAsync(
                     "Page.captureScreenshot", "{\"format\":\"png\"}");
                 Dictionary<string, object> result = _json.Deserialize<Dictionary<string, object>>(json);
@@ -978,28 +1023,105 @@ namespace PenguinWall
             return _environment;
         }
 
+        private async void SuspendCoreAsync(int gen)
+        {
+            if (!WebViewSuspend || !_ready || _disposed || _visible) return;
+            CoreWebView2 core = _view.CoreWebView2;
+            if (core == null) return;
+            try
+            {
+                if (MediaPage)
+                {
+                    try
+                    {
+                        await core.ExecuteScriptAsync(
+                            "document.querySelectorAll('video').forEach(function(v){try{v.pause();}catch(e){}});");
+                    }
+                    catch (Exception) { }
+                    if (_disposed || _visible || gen != _suspendGen) return;
+                }
+                WebViewSuspendHelper.SetVisible(_view, false);
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
+                catch (Exception) { }
+
+                bool ok = await core.TrySuspendAsync();
+                if (!ok && WebViewSuspend && !_disposed && !_visible && gen == _suspendGen)
+                {
+                    await Task.Delay(150);
+                    if (_disposed || _visible || gen != _suspendGen) return;
+                    WebViewSuspendHelper.SetVisible(_view, false);
+                    ok = await core.TrySuspendAsync();
+                }
+                if (_disposed || _visible || gen != _suspendGen)
+                {
+                    if (!_disposed && ok)
+                    {
+                        try { core.Resume(); } catch (Exception) { }
+                        try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; } catch (Exception) { }
+                    }
+                    return;
+                }
+                _isSuspended = ok;
+                Log.Write("web: suspended (trySuspend=" + ok + ") for " + _uri.GetLeftPart(UriPartial.Path));
+            }
+            catch (Exception ex)
+            {
+                Log.Write("web: suspend failed for " + _uri.GetLeftPart(UriPartial.Path) + ": " + ex.Message);
+            }
+        }
+
         public override void Suspend()
         {
             _visible = false;
+            int gen = ++_suspendGen;
             if (_ready)
             {
-                _view.Visibility = Visibility.Collapsed;
+                WebViewSuspendHelper.SetVisible(_view, false);
                 Pointer.Detach(_view.CoreWebView2);
+                if (WebViewSuspend && _pageReady) SuspendCoreAsync(gen);
             }
         }
 
         public override void Resume()
         {
             _visible = true;
-            if (_ready)
+            _suspendGen++;
+            if (!_ready) return;
+
+            CoreWebView2 core = _view.CoreWebView2;
+            bool wasSuspended = _isSuspended || (core != null && core.IsSuspended);
+            _isSuspended = false;
+            if (core != null && wasSuspended)
             {
-                _view.Visibility = Visibility.Visible;
-                Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
+                try { core.Resume(); }
+                catch (Exception ex) { Log.Write("web: resume failed: " + ex.Message); }
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; }
+                catch (Exception) { }
+                Log.Write("web: resumed for " + _uri.GetLeftPart(UriPartial.Path));
             }
+            if (core != null && MediaPage)
+            {
+                try
+                {
+                    core.ExecuteScriptAsync(
+                        "document.querySelectorAll('video').forEach(function(v){try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}});");
+                }
+                catch (Exception) { }
+            }
+            WebViewSuspendHelper.SetVisible(_view, true);
+            if (core != null) Pointer.Attach(core, _view.Width, _view.Height, _bounds);
+            if (_propsDirty) SendProps();
+            bool lyricLive = _lyrics && _lyricReady;
+            bool audioLive = _audioSubscribed && _pageReady && Audio != null && Audio.WantsClock;
+            if (lyricLive && !_sentDoc) SendDoc();
+            if (lyricLive || audioLive) PostClock();
         }
 
         public override void Dispose()
         {
+            _disposed = true;
+            _suspendGen++;
+            _isSuspended = false;
             try
             {
                 if (_ready) Pointer.Detach(_view.CoreWebView2);

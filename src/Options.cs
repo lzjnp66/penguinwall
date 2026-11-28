@@ -7,6 +7,7 @@ namespace PenguinWall
     {
         public int Fps = 30;
         public bool Preview;
+        public bool TestSurface;
         public bool NoDialog;
         public bool NoTray;
         public bool StartHidden;
@@ -56,6 +57,7 @@ namespace PenguinWall
         public double UiShotAt = 5;
         public string EvalFile;
         public string DesktopShot;
+        public string SimulatePower;
         public int Seconds;
         public string LogPath;
         /// <summary>`--prop key=value`（可重复）：启动时盖掉壁纸的参数，只影响这一次运行。</summary>
@@ -86,12 +88,14 @@ namespace PenguinWall
                 else if (a == "--ui-shot-at" && i + 1 < args.Length) o.UiShotAt = double.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (a == "--eval-file" && i + 1 < args.Length) o.EvalFile = args[++i];
                 else if (a == "--desktop-shot" && i + 1 < args.Length) o.DesktopShot = args[++i];
+                else if (a == "--simulate-power" && i + 1 < args.Length) o.SimulatePower = args[++i];
                 else if (a == "--log" && i + 1 < args.Length) o.LogPath = args[++i];
                 else if (a == "--paused") o.StartPaused = true;
                 else if (a == "--no-tray") o.NoTray = true;
                 else if (a == "--tray") o.StartHidden = true;
                 else if (a == "--no-dialog") o.NoDialog = true;
                 else if (a == "--window") o.Preview = true;
+                else if (a == "--test-surface") o.TestSurface = true;
                 else if (a == "--no-we-library") o.NoWallpaperEngineLibrary = true;
                 else if (a == "--prop" && i + 1 < args.Length)
                 {

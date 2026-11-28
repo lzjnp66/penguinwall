@@ -109,7 +109,7 @@ window.addEventListener('penguin:prop', function (e) { ... });  // 或者听事�
 | --- | --- |
 | 帧率上限 | 24 / 30 / 60。动态壁纸 30 帧足够 |
 | 全屏程序在跑时暂停 | 独占全屏游戏 / 播放器时停渲染，切回来自动恢复（默认开） |
-| 窗口最大化时暂停 | 比全屏更激进，默认**关**——最大化窗口后面的壁纸本来也看不见 |
+| 窗口最大化时暂停 | 按**每块显示器独立判定**前景最大化窗口是否覆盖该屏（≥92% 面积即暂停该屏），默认**关** |
 | 添加文件夹 / 重新扫描 | 壁纸来源管理 |
 | 开机自动启动 | 写 `HKCU\...\Run`，以 `--tray` 静默启动，只留托盘 |
 | 打开日志 / 退出 | 排错和真正退出 |
@@ -199,6 +199,14 @@ window.addEventListener('penguin:prop', function (e) { ... });  // 或者听事�
 **动效无障碍（M34）**：ini **`ui_motion`**（默认 1=开）。`=0` 暂停装饰动效：桌面歌词层粒子柱/呼吸缩放/beat 击打/光晕脉冲、面板位移类动画与播放条 rAF 插值（位置退 tick 级更新，必要信息不跟着停）、WPF 图片壁纸慢推与渐变壁纸呼吸。**标题栏「暂停动画/播放动画」按钮写的就是它**（所有视图可见，重启记得）；改 ini 与点按钮等效。与 `audio_reactive` 是**两个开关**：后者关整条音频反应链（分析/频段/节拍层），前者只停装饰动效，音乐播放、歌词文字与已唱高亮不受影响。系统「减弱动态效果」（`prefers-reduced-motion`）是另一条轴——**任何一条说停就停**，按钮恢复不了系统减弱；WPF 侧读的是同一个 OS 设置（`SystemParameters.ClientAreaAnimation`）。色彩/边框/opacity 过渡永远保留；停时元素停在终态（全不透明）。视频/网页内容本身不门（内容非装饰）。渲染器契约新增可选字段 `motion`（时钟）与 `motion`/`renderPulse`（ack/audio() 快照），见 `docs/lyric-renderer-guide.md` 5.8。
 
 **UI 主题（M35）**：ini **`ui_theme`**（缺省 **`v2`**＝新皮；**`v1`**＝回旧皮）。只接受 `v1`/`v2` 两个值，**非法值记一条 warn 回落 `v2`**（日志 `ui: warn ui_theme=<值> not in whitelist v1/v2, falling back to v2`，照 `clock_hz` 白名单同款风格）。内核启动读一次（`Engine.UiTheme`），随 state 推 `settings.uiTheme`，页面给根元素挂 `theme-v1`/`theme-v2` 类（并写 `data-theme`），CSS 据此分两套 token。**v1 是冻结的旧皮**（荧光薄荷 `#45e0c0`、`--radius:12px`、半像素字阶那套），不再维护；v2 是中性墨阶新皮（见 `docs/ui-tokens-v2.md`）。**开关只切配色/字阶/圆角这层皮**，控件结构（原生 select、M34 动效规则、卡片去阴影）两套一致、不回滚。改 ini 后重启生效。**不做浅色主题**。🚧 旧皮要等用户目检认可 v2 之后才删（单独一个 commit），认可前不删。
+
+**性能与电源回滚开关（M39，ini-only）**：
+
+| ini 键 | 默认 | 取值 | 管什么 |
+| --- | --- | --- | --- |
+| `webview_suspend` | 1 | 0 / 1 | 壁纸暂停或被遮挡时真挂起桌面 WebView2（停 `<video>` + `MemoryUsageTargetLevel.Low` + `TrySuspendAsync`）；`=0` 回退仅设不可见 |
+| `panel_suspend` | 1 | 0 / 1 | 控制面板收进托盘或最小化后停 250ms `musicTick` 并将推送合并为脏标记，2s 后挂起面板 WebView2（托盘标题事件保留）；`=0` 退回旧轮询模式 |
+| `battery_mode` | `saver` | `saver` / `battery` / `off` | `saver` 仅在系统开启省电模式时自动暂停壁纸与置顶词；`battery` 拔电用电池即暂停；`off` 关闭电源策略（非法值 warn 回 fallback `saver`） |
 
 ---
 
@@ -443,6 +451,8 @@ node tests\m33\run.mjs          :: 模型选择器选中后仍列全部（M34 �
 node tests\m34\run.mjs          :: 模型选择器原生化 + 动效无障碍（87 条：CDP 可信按键沙盒 + 真程序两跑，要 Edge + ffmpeg，约 3 分钟，零 token）
 node tests\m34\run.mjs --dry    :: m34 静态定档（不起浏览器/真程序，含部署哈希核对）
 node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自备音源脚本 + 网络）
+node tests\m39\run.mjs          :: M39 性能优化专项（S 静态 13 + D headless Edge 画布零重绘 12 + R 真程序挂起/睡眠/策略 9 + Z 现场 10 = 44 条）
+node tests\m39\run.mjs --dry    :: m39 静态定档（不起浏览器/真程序，含部署 SHA-256 核对）
 ```
 
 - 各套前置条件（哪些要 ffmpeg、哪些要使用者自备音源脚本、哪些要网络、哪些自包含）、环境变量覆盖表（`PENGUIN_DEPLOY` / `PENGUIN_FFMPEG` / `PENGUIN_LX_SOURCE` 等）、fixture 现造方法，全在 **[`tests/README.md`](tests/README.md)**。
@@ -484,6 +494,8 @@ node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自
 | `--no-core` | 不启动 Node 边车 |
 | `--no-media-keys` | 不抢媒体键（等同 ini 里 `media_keys=0`），照常播放 |
 | `--no-tray` / `--no-dialog` / `--no-we-library` | 关托盘 / 关弹窗 / 不扫 WE 库 |
+| `--simulate-power <saver\|battery\|ac>` | 模拟系统省电/电池/插电状态（测试用，不写 ini） |
+| `--test-surface` | 无 `Progman` 隔离桌面下保活测试表面（测试用） |
 
 ---
 
@@ -544,7 +556,7 @@ node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自
 
 - **场景（`.pkg`）不是真渲染**：只播放作者随包发布的 `preview.gif` / `preview.jpg`。真渲染要重写 WE 的着色器与粒子管线，见上面「场景（.pkg）为什么只能放预览」。
 - **网页壁纸拿不到键盘和滚轮**：鼠标位置与左/右/中键有，键盘、滚轮、触控没有。
-- 多屏只支持「所有屏幕同一张壁纸」；没有按显示器分别设置，也没有按电源/电池切换画质。
+- 多屏只支持「所有屏幕同一张壁纸」，但 `pause_maximized` 已支持按每块屏幕独立判定遮挡；`battery_mode` 支持省电/电池自动暂停，暂无低画质档位。
 - 工坊只读：不会下载/订阅，只扫描本机已经装好的内容。
 - 没有 `preview.jpg` 的**本地视频**只能显示占位图（工坊项目和图片都正常）。选中后右侧仍然实时播放。
 - **没有实时频谱**：`MediaPlayer` 交不出 PCM。要做音频可视化只有两种路——示范壁纸「音频反应粒子」那种离线做法（`make-ana.mjs` 先把一段鼓点算成 600 帧频谱，页面按周期播），或者换成 WASAPI 环回采集（另一条管线，没做）。
@@ -556,6 +568,13 @@ node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自
 ---
 
 ## 更新日志
+
+**M39（2026-11-28）** 性能优化专项 + 升级文档整理 v4.0
+
+- **WebView2 真挂起**：壁纸暂停/被遮挡时停掉 `<video>`、将内存目标降至 `Low` 并调用 `TrySuspendAsync()`；控制面板收进托盘/最小化后停止 250ms `musicTick` 与推送轮询、保留托盘曲目更新，2s 宽限后自动挂起（修复隐藏窗口下 `CoreWebView2Controller.IsVisible` 失步导致的 `0x8007139F` 异常）；置顶歌词层隐藏时同步降内存并停推时钟。
+- **歌词画布空闲零重绘**：内置与模板歌词渲染器改为按需 `scheduleDraw()`——无歌词清屏一次即停、暂停且动画收敛后停止 `requestAnimationFrame`，30Hz 重复时钟消息下 0 次重绘；支持监听 `prefers-reduced-motion` 切换即刻唤醒重绘终态。
+- **后台轮询与电源策略**：无鼠标订阅时停掉 40ms/50ms 空转轮询；`pause_maximized` 升级为逐屏最大化遮挡判定；新增 `battery_mode`（`saver` 默认 / `battery` / `off`）、`webview_suspend`、`panel_suspend` 回滚开关。
+- **文档路线整理**：`docs/upgrade-plan.md` 精简为 v4.0 四阶段权威路线（v3.18 原文逐字归档至 `docs/upgrade-plan-v3-archived.md`）。
 
 **v1.2.2（2026-11-27）** 按歌记住播放平台
 

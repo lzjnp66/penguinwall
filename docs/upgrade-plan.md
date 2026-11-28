@@ -9,10 +9,10 @@
 
 ## 0. 当前基线（v1.2.2 · 2026-11-28）
 
-- **主干版本**：M0–M37 主干能力已落地（桌面 `WorkerW` 底层渲染、视频双解码路 + 原因卡、LX 沙箱音源、五平台搜索/歌单/排行榜、M22 离线音频分析、M23 自动风格、M24 外置提示词 + 重试、M29 情绪画像两段式生成、M20 动画缩略图、M30 置顶歌词层、M34 原生选择器与动效无障碍、M35 v2 视觉 token、M36 歌词阴影、M37 逐字歌词 + 汽水 KRC）。
-- **单测基线**：`node --test "core/test/*.test.mjs"` **128/128**；`cmd /c build.cmd` → `BUILD OK` + `DEPLOYED -> E:\penguin-wall2\penguin-wall.exe`。
+- **主干版本**：M0–M37 与 M39 主干能力已落地（桌面 `WorkerW` 底层渲染、视频双解码路 + 原因卡、LX 沙箱音源、五平台搜索/歌单/排行榜、M22 离线音频分析、M23 自动风格、M24 外置提示词 + 重试、M29 情绪画像两段式生成、M20 动画缩略图、M30 置顶歌词层、M34 原生选择器与动效无障碍、M35 v2 视觉 token、M36 歌词阴影、M37 逐字歌词 + 汽水 KRC、M39 性能优化专项：WebView2 真挂起/画布空闲零重绘/后台轮询停推/逐屏遮挡与电池策略）。
+- **单测基线**：`node --test core/test/` **148/148**；`cmd /c build.cmd` → `BUILD OK` + `DEPLOYED -> E:\penguin-wall2\penguin-wall.exe`。
 - **面板运行时**：锁定 **WebView2 Chromium 157**，无框架、零 npm 构建链；C# 5（系统 `csc.exe` 14.8 / .NET Framework 4.8）。
-- **下一执行项**：**阶段 1 · M39（性能优化专项）**。
+- **下一执行项**：**阶段 2 · M40（任务栏透明与桌面图标整理）**。
 
 ---
 
@@ -22,8 +22,8 @@
 
 | 阶段 | 模块 | 范围摘要 | 回滚开关 | 状态 |
 |---|---|---|---|---|
-| **阶段 1** | **M39 · 性能优化专项** | WebView2 真挂起 + 歌词画布空闲零重绘 + 后台轮询与隐藏面板停推 + 逐屏遮挡与电池/省电策略 + 量化验收 | `webview_suspend=0` / `panel_suspend=0` / `battery_mode=off` | **🚧 进行中（下一项）** |
-| **阶段 2** | **M40 · 任务栏透明与桌面图标整理** | 非注入 `SetWindowCompositionAttribute` 任务栏透明/磨砂 + 双击/热键显隐桌面图标 + 图标位置快照与恢复 | 退出自动还原 + 独立 ini 开关 | 📋 待排期 |
+| **阶段 1** | **M39 · 性能优化专项** | WebView2 真挂起 + 歌词画布空闲零重绘 + 后台轮询与隐藏面板停推 + 逐屏遮挡与电池/省电策略 + 量化验收 | `webview_suspend=0` / `panel_suspend=0` / `battery_mode=off` | **✅ 已交付（2026-11-28）** |
+| **阶段 2** | **M40 · 任务栏透明与桌面图标整理** | 非注入 `SetWindowCompositionAttribute` 任务栏透明/磨砂 + 双击/热键显隐桌面图标 + 图标位置快照与恢复 | 退出自动还原 + 独立 ini 开关 | 📋 待排期（下一项） |
 | **阶段 3** | **歌词体验补齐 + M38 面板整理** | §13.8 无词歌曲兜底 → §13.4 鼓点对齐 → §13.7 非逐字增强；`MainWindow.cs`/`ui/app.js`/`style.css` 拆分与界面精修（删 `ui_theme=v1` 须用户目检确认） | 模块独立开关 / `git revert` | 📋 待排期 |
 | **阶段 4** | **独立桌面收纳盒（远期评估）** | 若轻整理仍不够，独立透明抽屉读写桌面文件夹（零 Explorer 注入）；需先评估日常体验再决定是否立项 | 关闭即恢复原生桌面图标 | 🔍 待评估 |
 
@@ -31,7 +31,7 @@
 
 ---
 
-## 2. 阶段 1 · M39 · 性能优化专项（当前执行）
+## 2. 阶段 1 · M39 · 性能优化专项（✅ 2026-11-28 已交付）
 
 ### 2.1 背景与真实瓶颈
 
@@ -64,13 +64,14 @@
      - `off`：关闭电源策略。
      - 提供测试辅助 `--simulate-power <saver|battery|ac>` 验证策略分支。
 
-### 2.3 回滚开关与验收口径
+### 2.3 回滚开关与验收结果（2026-11-28）
 
 - **回滚开关**（`penguin-wall.ini`）：`webview_suspend=0`（跳过 `TrySuspendAsync` 与内存降级）、`panel_suspend=0`（面板隐藏不停推不挂起）、`battery_mode=off`（关闭电源自动暂停）。
-- **验收套件**：`tests/m39/run.mjs`（遵守 H31 挪盘盾铁律）+ `core/test/` + 核心回归（`m22/run-c3`、`m34`、`m16b`、`m28`、`m30 --dry`）：
-  - Headless Edge CDP 实证内置与模板两套渲染器「暂停收敛后 rAF 停止、1 秒 30Hz 重复消息 0 次重绘、无词静态 0 次重绘、`prefers-reduced-motion` 切换即刻唤醒重绘终态」；
-  - 真部署 exe（带盾）实证 `web: suspended (trySuspend=True)`、`ui: panel dormant`、`ui: panel suspended (trySuspend=True)`、`cursor: timer idle`、`battery_mode` 三档与非法值回退、`webview_suspend=0`/`panel_suspend=0` 回滚、活动态 vs 挂起态进程树工作集内存对比、用户资产零污染。
-- **如实边界**：本机单屏台式机上，**物理多屏独立遮挡**与**笔记本真实拔电源硬件触发**仅作代码级与 `--simulate-power` 逻辑核验，实机硬件行为标注「未验证」。
+- **已验证结果**（`tests/m39/run.mjs` 首跑 `38/44` 修 H36 `Controller.IsVisible` 等问题后重跑 **ALL PASS 44/44**，`tests/m39/out/acceptance-run-m39-r2.log`）：
+  - Headless Edge CDP（`12/12`）实证内置与模板两套渲染器「暂停收敛后 rAF 停止、1 秒 30Hz 重复时钟 **0 次重绘**（`builtin 76->76` / `template 78->78`）、paused seek 唤醒、无词静态 **0 次重绘**（`ink=0`）、`prefers-reduced-motion` 切换即刻唤醒重绘终态」；
+  - 挪盘盾真 exe（`9/9`）实证 `web: suspended (trySuspend=True)`、`ui: panel dormant (musicTick & pushes paused)`、`ui: panel suspended (trySuspend=True)`、`cursor: timer idle`、`pointer: timer stopped (no active feeds)`、13 进程 WorkingSet（active `772.8 MB` → `--paused` `669.7 MB` / `--tray` `691.5 MB`）、`webview_suspend=0`/`panel_suspend=0` 回滚、`battery_mode` 三档与非法值 warn；
+  - 回归与现场：`core/test/` **148/148**、`m30 --dry` PASS、`m16b` **43/43**、`m22/run-c3` **39/40**（Z1 332B vs 硬编码 284B）、`m34` **82/87**（`Progman=0` / 332B / baseline ini）、`m28` **12/42**（`Progman=0`）；用户资产零污染。
+- **如实未验证**：① 真 Explorer 桌面 `WorkerW` `SetParent` 挂载态（当前运行环境 `WinSta0\exebox` 无 `Progman=0`，改走 `--test-surface`）；② 物理多屏独立最大化遮挡；③ 真实笔记本拔电源硬件触发（策略已通过 `--simulate-power` 验证）。
 
 ---
 

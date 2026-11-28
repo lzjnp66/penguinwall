@@ -97,6 +97,11 @@ namespace PenguinWall
             foreach (LyricOverlayWindow window in _windows) window.SetMotion(on);
         }
 
+        public void SetWebViewSuspend(bool on)
+        {
+            foreach (LyricOverlayWindow window in _windows) window.WebViewSuspend = on;
+        }
+
         /// <summary>Hide()/Show(), never opacity: a hidden overlay must not keep painting.</summary>
         public void SetVisible(bool visible, string why)
         {
@@ -128,6 +133,8 @@ namespace PenguinWall
         private bool _ready;            // CoreWebView2 is up
         private bool _pageReady;        // a navigation finished: the renderer is listening
         private bool _shown = true;
+        private bool _docDirty;
+        public bool WebViewSuspend = true;
         private Dictionary<string, object> _doc;
         private double _positionMs;
         private bool _playing;
@@ -270,15 +277,28 @@ namespace PenguinWall
                 return;
             }
             _pageReady = true;
-            SendDoc();
-            PostClock();
+            if (_shown)
+            {
+                SendDoc();
+                PostClock();
+            }
+            else
+            {
+                _docDirty = _doc != null;
+                if (WebViewSuspend && _view.CoreWebView2 != null)
+                {
+                    try { _view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
+                    catch (Exception) { }
+                }
+            }
             Log.Write("lyric: overlay page ready");
         }
 
         public void SetDoc(Dictionary<string, object> doc)
         {
             _doc = doc;
-            if (_pageReady) SendDoc();
+            _docDirty = true;
+            if (_pageReady && _shown) SendDoc();
         }
 
         public void SetClock(double positionMs, bool playing, double durationMs)
@@ -286,7 +306,7 @@ namespace PenguinWall
             _positionMs = positionMs;
             _playing = playing;
             _durationMs = durationMs;
-            if (_pageReady) PostClock();
+            if (_pageReady && _shown) PostClock();
         }
 
         public void SetClockHz(int hz)
@@ -311,10 +331,31 @@ namespace PenguinWall
             // Hide()/Show() the window only. Collapsing the composition control itself was
             // tried and breaks it: collapsed while the core initialises, it never presents
             // again after becoming visible (M30 smoke: pure backdrop, zero lyric pixels).
-            // A hidden layered window presents nothing; the page keeps its rAF loop while
-            // hidden, the accepted cost of not touching the renderer or the protocol.
-            if (shown) Show();
-            else Hide();
+            if (shown)
+            {
+                if (WebViewSuspend && _ready && _view.CoreWebView2 != null)
+                {
+                    try { _view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; }
+                    catch (Exception) { }
+                }
+                Show();
+                if (_pageReady)
+                {
+                    if (_docDirty) SendDoc();
+                    PostClock();
+                }
+            }
+            else
+            {
+                if (_pageReady) PostClockWithPlaying(false);
+                if (WebViewSuspend && _ready && _view.CoreWebView2 != null)
+                {
+                    try { _view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
+                    catch (Exception) { }
+                }
+                Hide();
+                Log.Write("lyric: overlay idle (clock paused)");
+            }
         }
 
         // Message shapes are exactly WebWallpaper's (Sources.cs): the renderer cannot tell
@@ -322,6 +363,7 @@ namespace PenguinWall
         private void SendDoc()
         {
             if (_doc == null) return;
+            _docDirty = false;
             Dictionary<string, object> message = new Dictionary<string, object>();
             message["type"] = "penguin-lyric";
             message["doc"] = _doc;
@@ -330,10 +372,15 @@ namespace PenguinWall
 
         private void PostClock()
         {
+            PostClockWithPlaying(_playing);
+        }
+
+        private void PostClockWithPlaying(bool playing)
+        {
             Dictionary<string, object> message = new Dictionary<string, object>();
             message["type"] = "penguin-clock";
             message["positionMs"] = Math.Round(_positionMs, 1);
-            message["playing"] = _playing;
+            message["playing"] = playing;
             message["durationMs"] = Math.Round(_durationMs, 1);
             message["clockHz"] = _clockHz;   // M25: same shape as WebWallpaper.PostClock
             message["motion"] = _motion ? 1 : 0;   // M34: same shape as WebWallpaper.PostClock

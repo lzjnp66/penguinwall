@@ -167,6 +167,11 @@ namespace PenguinWall
             if (_content != null && !Suspended) _content.SetParallax(nx, ny);
         }
 
+        public bool WantsParallax
+        {
+            get { return _content != null && _content.WantsParallax; }
+        }
+
         /// <summary>Forwards the audio clock to whatever this screen is showing.</summary>
         public void SetClock(double positionMs, bool playing, double durationMs)
         {

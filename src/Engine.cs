@@ -59,6 +59,8 @@ namespace PenguinWall
 
             PauseOnFullscreen = config.GetBool("pause_fullscreen", true);
             PauseOnMaximized = config.GetBool("pause_maximized", false);
+            WebViewSuspend = config.GetBool("webview_suspend", true);
+            BatteryMode = NormalizeBatteryMode(config.Get("battery_mode", "saver"));
             // M34: the user's "pause animations" switch (ini ui_motion, default on). Separate
             // from audio_reactive - that one kills the whole audio reaction, this one only
             // stops decorative motion (lyric layer pulse/bars, image push, gradient breathe).
@@ -107,6 +109,15 @@ namespace PenguinWall
             if (raw == 25 || raw == 30 || raw == 50 || raw == 60) return raw;
             Log.Write("music: warn clock_hz=" + raw + " not in whitelist 25/30/50/60, falling back to 30");
             return 30;
+        }
+
+        private static string NormalizeBatteryMode(string raw)
+        {
+            string value = (raw ?? "").Trim().ToLowerInvariant();
+            if (value == "" || value == "saver") return "saver";
+            if (value == "battery" || value == "off") return value;
+            Log.Write("engine: warn battery_mode=" + raw + " not in whitelist saver/battery/off, falling back to saver");
+            return "saver";
         }
 
         private void OnMusicTick(double positionMs, bool playing, double durationMs)
@@ -171,6 +182,8 @@ namespace PenguinWall
         public bool LyricsEnabled;
         public bool PauseOnFullscreen;
         public bool PauseOnMaximized;
+        public bool WebViewSuspend { get; private set; }
+        public string BatteryMode { get; private set; }
 
         public WallpaperItem Current
         {
@@ -232,7 +245,7 @@ namespace PenguinWall
             if (Options.StartPaused)
             {
                 UserPaused = true;
-                foreach (Surface s in _surfaces) s.Suspend("user");
+                Evaluate();
             }
             // M30: the ini remembers the topmost switch; --no-lyric-topmost only silences
             // this run and never writes the ini.
@@ -243,15 +256,19 @@ namespace PenguinWall
                 _overlay.SetClockHz(ClockHz);
                 _overlay.SetAudio(Audio);
                 _overlay.SetMotion(UiMotion);   // M34: the pause switch reaches the overlay too
+                _overlay.SetWebViewSuspend(WebViewSuspend);
+                _overlay.SetWebViewSuspend(WebViewSuspend);
                 if (_lyricDoc != null) _overlay.SetDoc(_lyricDoc);
                 RefreshOverlay();
                 SyncLyricDocToSurfaces();
                 RaiseStatus();
             }
             _housekeeping.Start();
-            _cursor.Start();
+            SyncCursorTimer();
+            if (!_cursor.IsEnabled) Log.Write("cursor: timer idle (no parallax consumer)");
             _thumbs.Start();
             _lastSwitch = DateTime.UtcNow;
+            Log.Write("engine: perf webview_suspend=" + (WebViewSuspend ? "1" : "0") + " battery_mode=" + BatteryMode);
             Log.Write("engine: started, wallpaper=" + (CurrentId ?? "<built-in gradient>")
                       + " fps=" + Fps + " playlist=" + (_playlist.Enabled ? "on" : "off"));
 
@@ -351,6 +368,26 @@ namespace PenguinWall
             if (Options.Preview)
             {
                 Log.Write("engine: preview mode, not touching the desktop");
+                return;
+            }
+
+            if (Options.TestSurface)
+            {
+                WF.Screen primary = WF.Screen.PrimaryScreen;
+                try
+                {
+                    Surface surface = Surface.Create(IntPtr.Zero, IntPtr.Zero, new POINT(), primary, Fps);
+                    if (surface != null) _surfaces.Add(surface);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("create test surface failed: " + ex);
+                }
+                Log.Write("engine: test-surface mode, surfaces=" + _surfaces.Count);
+                _suspended = false;
+                ApplyAll();
+                Evaluate();
+                RaiseStatus();
                 return;
             }
 
@@ -509,6 +546,8 @@ namespace PenguinWall
                 if (source != null) source.ClockHz = ClockHz;   // M25: penguin-clock carries it
                 if (source != null) source.Audio = Audio;       // M22: the same cached frames for every screen
                 if (source != null) source.Motion = UiMotion;   // M34: penguin-clock carries it too
+                WebWallpaper web = source as WebWallpaper;
+                if (web != null) web.WebViewSuspend = WebViewSuspend;
                 surface.Load(source);
             }
             // A page that was just created has no document yet: hand it what we already have
@@ -519,6 +558,7 @@ namespace PenguinWall
             // The overlay follows the same renderer as the desktop layer, so a song change
             // (SelectLyricLayer -> ApplyAll) swaps it here too.
             RefreshOverlay();
+            SyncCursorTimer();
         }
 
         // ---------------------------------------------------------------- topmost lyric layer (M30)
@@ -539,6 +579,7 @@ namespace PenguinWall
                 _overlay.SetClockHz(ClockHz);
                 _overlay.SetAudio(Audio);
                 _overlay.SetMotion(UiMotion);   // M34: the pause switch reaches the overlay too
+                _overlay.SetWebViewSuspend(WebViewSuspend);
                 // A song may already be playing: seed the document so NavigationCompleted
                 // has something to hand the fresh page (the next ApplyLyricDoc would only
                 // come with the next song).
@@ -1169,21 +1210,24 @@ namespace PenguinWall
         {
             if (Options.Preview) return;
 
-            if (_host == IntPtr.Zero || !Native.IsWindow(_host)
-                || DesktopHost.Progman != _progman || _progman == IntPtr.Zero)
+            if (!Options.TestSurface)
             {
-                Log.Write("housekeeping: desktop host changed, re-attaching");
-                Rebuild();
-                return;
-            }
+                if (_host == IntPtr.Zero || !Native.IsWindow(_host)
+                    || DesktopHost.Progman != _progman || _progman == IntPtr.Zero)
+                {
+                    Log.Write("housekeeping: desktop host changed, re-attaching");
+                    Rebuild();
+                    return;
+                }
 
-            if (_surfaces.Count == 0)
-            {
-                if ((DateTime.UtcNow - _lastAttempt).TotalSeconds < 5) return;
-                _attempts++;
-                Log.Write("housekeeping: no surface, retry #" + _attempts);
-                Rebuild();
-                return;
+                if (_surfaces.Count == 0)
+                {
+                    if ((DateTime.UtcNow - _lastAttempt).TotalSeconds < 5) return;
+                    _attempts++;
+                    Log.Write("housekeeping: no surface, retry #" + _attempts);
+                    Rebuild();
+                    return;
+                }
             }
 
             Evaluate();
@@ -1204,33 +1248,111 @@ namespace PenguinWall
 
         public string SuspendReason = "none";
 
+        private void SyncCursorTimer()
+        {
+            bool needed = false;
+            if (!_suspended)
+            {
+                foreach (Surface surface in _surfaces)
+                {
+                    if (!surface.Suspended && surface.WantsParallax) { needed = true; break; }
+                }
+            }
+            if (needed && !_cursor.IsEnabled)
+            {
+                _cursor.Start();
+                Log.Write("cursor: timer started");
+            }
+            else if (!needed && _cursor.IsEnabled)
+            {
+                _cursor.Stop();
+                Log.Write("cursor: timer stopped (no parallax consumer)");
+            }
+        }
+
+        private string BatteryPauseReason()
+        {
+            if (BatteryMode == "off") return null;
+            bool onBattery = false;
+            bool saverOn = false;
+            string sim = Options.SimulatePower;
+            if (!string.IsNullOrEmpty(sim))
+            {
+                string mode = sim.Trim().ToLowerInvariant();
+                if (mode == "saver") { onBattery = true; saverOn = true; }
+                else if (mode == "battery") { onBattery = true; saverOn = false; }
+                else if (mode == "ac") { onBattery = false; saverOn = false; }
+            }
+            else
+            {
+                SYSTEM_POWER_STATUS ps;
+                if (Native.TryGetPowerStatus(out ps))
+                {
+                    onBattery = ps.ACLineStatus == 0;
+                    saverOn = (ps.SystemStatusFlag & 1) != 0;
+                }
+            }
+            if (saverOn) return "省电模式";
+            if (BatteryMode == "battery" && onBattery) return "电池供电";
+            return null;
+        }
+
         private void Evaluate()
         {
             if (Options.Preview) return;
 
-            bool suspend = UserPaused;
-            string reason = "user";
+            bool globalSuspend = UserPaused;
+            string globalReason = "user";
             int state = Native.NotificationState();
 
-            if (!suspend)
+            if (!globalSuspend)
             {
                 if (state == Native.QUNS_RUNNING_D3D_FULL_SCREEN && PauseOnFullscreen)
                 {
-                    suspend = true;
-                    reason = "全屏程序";
+                    globalSuspend = true;
+                    globalReason = "全屏程序";
                 }
                 else if (state == Native.QUNS_NOT_PRESENT)
                 {
-                    suspend = true;
-                    reason = "锁屏";
+                    globalSuspend = true;
+                    globalReason = "锁屏";
                 }
-                else if (PauseOnMaximized)
+                else
                 {
-                    IntPtr cover = CoveringForeground();
-                    if (cover != IntPtr.Zero)
+                    string powerReason = BatteryPauseReason();
+                    if (powerReason != null)
                     {
-                        suspend = true;
-                        reason = "被窗口遮住";
+                        globalSuspend = true;
+                        globalReason = powerReason;
+                    }
+                }
+            }
+
+            RECT coverFrame = new RECT();
+            bool hasCover = !globalSuspend && PauseOnMaximized && GetMaximizedCoverFrame(out coverFrame);
+
+            bool oldSuspended = _suspended;
+            bool anySurfaceChanged = false;
+            int suspendedCount = 0;
+            foreach (Surface surface in _surfaces)
+            {
+                bool wantSuspend = globalSuspend || (hasCover && surface.Monitor != null && IsScreenCovered(surface.Monitor, coverFrame));
+                string wantReason = globalSuspend ? globalReason : "被窗口遮住";
+                if (wantSuspend)
+                {
+                    if (!surface.Suspended)
+                    {
+                        surface.Suspend(wantReason);
+                        anySurfaceChanged = true;
+                    }
+                    suspendedCount++;
+                }
+                else
+                {
+                    if (surface.Suspended)
+                    {
+                        surface.Resume();
+                        anySurfaceChanged = true;
                     }
                 }
             }
@@ -1240,64 +1362,61 @@ namespace PenguinWall
             if (Music.PausesOnLock && state == Native.QUNS_NOT_PRESENT) Music.Suspend();
             else Music.Unsuspend();
 
-            if (suspend != _suspended)
+            bool nextSuspended = globalSuspend || (_surfaces.Count > 0 && suspendedCount == _surfaces.Count);
+            string nextReason = globalSuspend ? globalReason : (nextSuspended ? "被窗口遮住" : "none");
+
+            if (nextSuspended != oldSuspended || (nextSuspended && nextReason != SuspendReason))
             {
-                _suspended = suspend;
-                SuspendReason = reason;
-                Log.Write(suspend ? "render off -> " + reason : "render on");
-                foreach (Surface surface in _surfaces)
-                {
-                    if (suspend)
-                    {
-                        if (!surface.Suspended) surface.Suspend(reason);
-                    }
-                    else
-                    {
-                        if (surface.Suspended) surface.Resume();
-                    }
-                }
+                _suspended = nextSuspended;
+                SuspendReason = nextReason;
+                Log.Write(nextSuspended ? "render off -> " + nextReason : "render on");
                 // The overlay yields to the same fullscreen / lock-screen conditions.
                 RefreshOverlay();
                 RaiseStatus();
             }
+            else if (anySurfaceChanged)
+            {
+                RaiseStatus();
+            }
+
+            if (anySurfaceChanged || nextSuspended != oldSuspended) SyncCursorTimer();
         }
 
         /// <summary>
-        /// Foreground window that covers a monitor almost completely. Only maximized windows
+        /// Foreground window frame that can cover a monitor completely. Only maximized windows
         /// count: raw rectangle coverage alone produced false positives from the shell's
         /// invisible XAML islands.
         /// </summary>
-        private IntPtr CoveringForeground()
+        private bool GetMaximizedCoverFrame(out RECT frame)
         {
+            frame = new RECT();
             IntPtr fg = Native.GetForegroundWindow();
-            if (fg == IntPtr.Zero || fg == _host || fg == _progman) return IntPtr.Zero;
-            if (!Native.IsWindowVisible(fg)) return IntPtr.Zero;
-            if (Native.IsIconic(fg)) return IntPtr.Zero;
-            if (!Native.IsZoomed(fg)) return IntPtr.Zero;
+            if (fg == IntPtr.Zero || fg == _host || fg == _progman) return false;
+            if (!Native.IsWindowVisible(fg)) return false;
+            if (Native.IsIconic(fg)) return false;
+            if (!Native.IsZoomed(fg)) return false;
 
             string cls = Native.ClassOf(fg);
-            if (cls == "WorkerW" || cls == "Progman" || cls == "Shell_TrayWnd") return IntPtr.Zero;
+            if (cls == "WorkerW" || cls == "Progman" || cls == "Shell_TrayWnd") return false;
 
             uint pid;
             Native.GetWindowThreadProcessId(fg, out pid);
-            if (pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id) return IntPtr.Zero;
+            if (pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id) return false;
 
-            RECT frame = Native.VisibleFrame(fg);
-            long area = (long)frame.Width * frame.Height;
-            if (area <= 0) return IntPtr.Zero;
+            frame = Native.VisibleFrame(fg);
+            return (long)frame.Width * frame.Height > 0;
+        }
 
-            foreach (WF.Screen screen in WF.Screen.AllScreens)
-            {
-                Rectangle b = screen.Bounds;
-                int left = Math.Max(frame.Left, b.Left);
-                int top = Math.Max(frame.Top, b.Top);
-                int right = Math.Min(frame.Right, b.Right);
-                int bottom = Math.Min(frame.Bottom, b.Bottom);
-                if (right <= left || bottom <= top) continue;
-                double covered = (double)(right - left) * (bottom - top) / ((double)b.Width * b.Height);
-                if (covered >= 0.92) return fg;
-            }
-            return IntPtr.Zero;
+        private static bool IsScreenCovered(WF.Screen screen, RECT frame)
+        {
+            Rectangle b = screen.Bounds;
+            int left = Math.Max(frame.Left, b.Left);
+            int top = Math.Max(frame.Top, b.Top);
+            int right = Math.Min(frame.Right, b.Right);
+            int bottom = Math.Min(frame.Bottom, b.Bottom);
+            if (right <= left || bottom <= top) return false;
+            double covered = (double)(right - left) * (bottom - top) / ((double)b.Width * b.Height);
+            return covered >= 0.92;
         }
 
         private void TrackCursor()

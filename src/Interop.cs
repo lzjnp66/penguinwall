@@ -23,6 +23,17 @@ namespace PenguinWall
         public int Y;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SYSTEM_POWER_STATUS
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public int BatteryLifeTime;
+        public int BatteryFullLifeTime;
+    }
+
     internal static class Native
     {
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -204,6 +215,18 @@ namespace PenguinWall
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("kernel32.dll")]
+        public static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+
+        public static bool TryGetPowerStatus(out SYSTEM_POWER_STATUS status)
+        {
+            status = new SYSTEM_POWER_STATUS();
+            try { return GetSystemPowerStatus(out status); }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return false;
+        }
 
         public static string ClassOf(IntPtr hWnd)
         {

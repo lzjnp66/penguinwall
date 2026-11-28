@@ -32,7 +32,7 @@ namespace PenguinWall
                                   System.Drawing.Rectangle bounds)
         {
             if (view == null || dipWidth <= 0 || dipHeight <= 0) return;
-            Detach(view);
+            RemoveFeed(view);
             Feed feed = new Feed();
             feed.View = view;
             feed.DipWidth = dipWidth;
@@ -45,6 +45,17 @@ namespace PenguinWall
         }
 
         public static void Detach(CoreWebView2 view)
+        {
+            int before = _feeds.Count;
+            RemoveFeed(view);
+            if (before > 0 && _feeds.Count == 0 && _timer != null && _timer.IsEnabled)
+            {
+                _timer.Stop();
+                Log.Write("pointer: timer stopped (no active feeds)");
+            }
+        }
+
+        private static void RemoveFeed(CoreWebView2 view)
         {
             for (int i = _feeds.Count - 1; i >= 0; i--)
                 if (_feeds[i].View == view) _feeds.RemoveAt(i);
@@ -59,11 +70,13 @@ namespace PenguinWall
 
         private static void EnsureTimer()
         {
-            if (_timer != null) return;
-            _timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher.CurrentDispatcher);
-            _timer.Interval = TimeSpan.FromMilliseconds(40);
-            _timer.Tick += delegate { Pump(); };
-            _timer.Start();
+            if (_timer == null)
+            {
+                _timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher.CurrentDispatcher);
+                _timer.Interval = TimeSpan.FromMilliseconds(40);
+                _timer.Tick += delegate { Pump(); };
+            }
+            if (!_timer.IsEnabled) _timer.Start();
         }
 
         private static void Pump()

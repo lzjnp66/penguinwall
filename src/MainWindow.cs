@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
@@ -25,6 +26,15 @@ namespace PenguinWall
         private WebView2 _web;
         private bool _uiReady;
         private bool _reallyClosing;
+        private bool _panelDormant;
+        private bool _panelWebSuspended;
+        private int _panelSuspendGen;
+        private bool _dirtyState;
+        private bool _dirtyStatus;
+        private bool _dirtyMusic;
+        private bool _dirtyLyric;
+        private int _suppressedPushes;
+        private System.Windows.Threading.DispatcherTimer _panelSuspendTimer;
         private System.Windows.Threading.DispatcherTimer _boundsTimer;
 
         // The music page's own state. The queue lives here (not in the page) so a track keeps
@@ -156,12 +166,19 @@ namespace PenguinWall
                 if (_preview != null) _preview.Ensure();
             };
             Closing += OnClosing;
-            Closed += delegate { if (_preview != null) _preview.Dispose(); };
+            Closed += delegate
+            {
+                _panelSuspendGen++;
+                if (_panelSuspendTimer != null) _panelSuspendTimer.Stop();
+                if (_musicTimer != null) _musicTimer.Stop();
+                if (_preview != null) _preview.Dispose();
+            };
             // M30: the topmost lyric layer hides while the panel is in the foreground.
             Activated += delegate { _engine.SetPanelActive(true); };
             Deactivated += delegate { _engine.SetPanelActive(false); };
+            IsVisibleChanged += delegate { SyncPanelActivity(); };
             SizeChanged += delegate { ScheduleSaveBounds(); };
-            StateChanged += delegate { ScheduleSaveBounds(); };
+            StateChanged += delegate { ScheduleSaveBounds(); SyncPanelActivity(); };
 
             _engine.Changed += OnEngineChanged;
             _engine.StatusChanged += OnStatusChanged;
@@ -204,6 +221,7 @@ namespace PenguinWall
             SaveBounds();
             Hide();
             _engine.SetPanelActive(false);
+            SyncPanelActivity();
         }
 
         /// <summary>Remembers the panel size between runs - dragging resizes fire a lot of
@@ -261,6 +279,9 @@ namespace PenguinWall
         /// </summary>
         public void Raise()
         {
+            _panelSuspendGen++;
+            if (_panelSuspendTimer != null && _panelSuspendTimer.IsEnabled) _panelSuspendTimer.Stop();
+            ResumePanelWebView();
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Show();
             try
@@ -277,6 +298,139 @@ namespace PenguinWall
                 Log.Write("window: raise failed: " + ex.Message);
             }
             Activate();
+            SyncPanelActivity();
+        }
+
+        private bool PanelAutomationActive()
+        {
+            return !string.IsNullOrEmpty(_options.EvalFile)
+                || !string.IsNullOrEmpty(_options.UiShot)
+                || !string.IsNullOrEmpty(_options.Shot);
+        }
+
+        private void SyncPanelActivity()
+        {
+            if (_reallyClosing) return;
+            bool hidden = !IsVisible || WindowState == WindowState.Minimized;
+            bool wantDormant = hidden && !PanelAutomationActive() && _engine.Config.GetBool("panel_suspend", true);
+
+            if (wantDormant)
+            {
+                if (!_panelDormant)
+                {
+                    _panelDormant = true;
+                    _suppressedPushes = 0;
+                    if (_musicTimer != null && _musicTimer.IsEnabled) _musicTimer.Stop();
+                    Log.Write("ui: panel dormant (musicTick & pushes paused)");
+                }
+                if (_uiReady && !_panelWebSuspended && _engine.WebViewSuspend)
+                {
+                    if (_panelSuspendTimer == null)
+                    {
+                        _panelSuspendTimer = new System.Windows.Threading.DispatcherTimer(
+                            System.Windows.Threading.DispatcherPriority.Background, Dispatcher);
+                        _panelSuspendTimer.Interval = TimeSpan.FromSeconds(2);
+                        _panelSuspendTimer.Tick += delegate
+                        {
+                            _panelSuspendTimer.Stop();
+                            SuspendPanelWebViewAsync(++_panelSuspendGen);
+                        };
+                    }
+                    if (!_panelSuspendTimer.IsEnabled) _panelSuspendTimer.Start();
+                }
+                return;
+            }
+
+            _panelSuspendGen++;
+            if (_panelSuspendTimer != null && _panelSuspendTimer.IsEnabled) _panelSuspendTimer.Stop();
+            ResumePanelWebView();
+
+            if (_panelDormant)
+            {
+                _panelDormant = false;
+                Log.Write("ui: panel active (suppressed=" + _suppressedPushes + ")");
+                _suppressedPushes = 0;
+                if (_uiReady)
+                {
+                    if (_musicTimer == null) StartMusicTimer();
+                    else if (!_musicTimer.IsEnabled) _musicTimer.Start();
+
+                    if (_dirtyState)
+                    {
+                        _dirtyState = false;
+                        _dirtyStatus = false;
+                        _dirtyMusic = false;
+                        SendState();
+                    }
+                    else
+                    {
+                        if (_dirtyStatus) { _dirtyStatus = false; SendStatus(); }
+                        if (_dirtyMusic) { _dirtyMusic = false; SendMusicState(); }
+                    }
+                    if (_dirtyLyric)
+                    {
+                        _dirtyLyric = false;
+                        SendLyricDoc();
+                    }
+                    SendMusicTick();
+                }
+            }
+        }
+
+        private async void SuspendPanelWebViewAsync(int gen)
+        {
+            if (!_panelDormant || _reallyClosing || !_uiReady || !_engine.WebViewSuspend) return;
+            CoreWebView2 core = _web == null ? null : _web.CoreWebView2;
+            if (core == null) return;
+            try
+            {
+                WebViewSuspendHelper.SetVisible(_web, false);
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
+                catch (Exception) { }
+
+                bool ok = await core.TrySuspendAsync();
+                if (!ok && _panelDormant && !_reallyClosing && _engine.WebViewSuspend && gen == _panelSuspendGen)
+                {
+                    await Task.Delay(150);
+                    if (!_panelDormant || _reallyClosing || !_engine.WebViewSuspend || gen != _panelSuspendGen) return;
+                    WebViewSuspendHelper.SetVisible(_web, false);
+                    ok = await core.TrySuspendAsync();
+                }
+                if (!_panelDormant || _reallyClosing || !_engine.WebViewSuspend || gen != _panelSuspendGen)
+                {
+                    WebViewSuspendHelper.SetVisible(_web, true);
+                    if (ok)
+                    {
+                        try { core.Resume(); } catch (Exception) { }
+                        try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; } catch (Exception) { }
+                    }
+                    return;
+                }
+                _panelWebSuspended = ok;
+                Log.Write("ui: panel suspended (trySuspend=" + ok + ")");
+            }
+            catch (Exception ex)
+            {
+                WebViewSuspendHelper.SetVisible(_web, true);
+                Log.Write("ui: panel suspend failed: " + ex.Message);
+            }
+        }
+
+        private void ResumePanelWebView()
+        {
+            if (_web == null) return;
+            CoreWebView2 core = _web.CoreWebView2;
+            bool wasSuspended = _panelWebSuspended || (core != null && core.IsSuspended);
+            _panelWebSuspended = false;
+            if (core != null && wasSuspended)
+            {
+                try { core.Resume(); }
+                catch (Exception ex) { Log.Write("ui: panel resume failed: " + ex.Message); }
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; }
+                catch (Exception) { }
+                Log.Write("ui: panel resumed");
+            }
+            WebViewSuspendHelper.SetVisible(_web, true);
         }
 
         // ---------------------------------------------------------------- webview
@@ -416,6 +570,7 @@ namespace PenguinWall
                     NotifySceneFallback();
                     LogPanelGeometry();
                     PushLyricThumbs();   // M20：已拍好的缩略图补推给刚就绪的面板
+                    SyncPanelActivity();
                     break;
 
                 case "log":
@@ -678,6 +833,7 @@ namespace PenguinWall
                     Hide();
                     Log.Write("ui: panel hidden to tray; music and wallpaper keep running");
                     Toast("窗口已收进托盘，壁纸继续在桌面上运行。要完全退出请右键托盘图标。", "info");
+                    SyncPanelActivity();
                     break;
             }
         }
@@ -689,6 +845,7 @@ namespace PenguinWall
         /// </summary>
         public async void CapturePage(string path)
         {
+            ResumePanelWebView();
             try
             {
                 string json = await _web.CoreWebView2.CallDevToolsProtocolMethodAsync(
@@ -707,6 +864,7 @@ namespace PenguinWall
         /// <summary>Runs JavaScript in the panel - used to exercise the bridge from tests.</summary>
         public async void Evaluate(string code)
         {
+            ResumePanelWebView();
             try
             {
                 string result = await _web.CoreWebView2.ExecuteScriptAsync(code);
@@ -1352,6 +1510,7 @@ namespace PenguinWall
         private void SendLyricDoc()
         {
             if (!_uiReady) return;
+            if (_panelDormant) { _dirtyLyric = true; _suppressedPushes++; return; }
             Dictionary<string, object> message = new Dictionary<string, object>();
             message["type"] = "lyricDoc";
             message["doc"] = _panelLyric ?? _engine.LyricDoc ?? Engine.EmptyLyric();
@@ -2091,6 +2250,7 @@ namespace PenguinWall
             if (changed != null) changed();
 
             if (!_uiReady) return;
+            if (_panelDormant) { _dirtyMusic = true; _suppressedPushes++; return; }
             Dictionary<string, object> payload = MusicPayload();
             payload["type"] = "musicState";
             Send(payload);
@@ -2100,7 +2260,7 @@ namespace PenguinWall
         /// state only, never a full redraw. The panel interpolates between ticks (M25 C2).</summary>
         private void SendMusicTick()
         {
-            if (!_uiReady) return;
+            if (!_uiReady || _panelDormant) return;
             MusicEngine music = _engine.Music;
             Dictionary<string, object> tick = new Dictionary<string, object>();
             tick["type"] = "musicTick";
@@ -2146,7 +2306,7 @@ namespace PenguinWall
                 System.Windows.Threading.DispatcherPriority.Normal, Dispatcher);
             _musicTimer.Interval = TimeSpan.FromMilliseconds(ms);
             _musicTimer.Tick += delegate { SendMusicTick(); };
-            _musicTimer.Start();
+            if (!_panelDormant) _musicTimer.Start();
             Log.Write("music: panel tick_ms=" + ms);
         }
 
@@ -3549,6 +3709,7 @@ namespace PenguinWall
         private void OnThumbReady(WallpaperItem item)
         {
             if (!_uiReady) return;
+            if (_panelDormant) { _dirtyState = true; _suppressedPushes++; return; }
             Dictionary<string, object> message = new Dictionary<string, object>();
             message["type"] = "thumb";
             message["id"] = item.Id;
@@ -3560,6 +3721,7 @@ namespace PenguinWall
         private void OnLyricThumbReady(string id)
         {
             if (!_uiReady) return;
+            if (_panelDormant) { _dirtyState = true; _suppressedPushes++; return; }
             SendLyricThumb(id);
             SendState();
         }
@@ -3594,18 +3756,20 @@ namespace PenguinWall
         public void SendState()
         {
             if (!_uiReady) return;
+            if (_panelDormant) { _dirtyState = true; _suppressedPushes++; return; }
             Send(BuildState());
         }
 
         public void SendStatus()
         {
             if (!_uiReady) return;
+            if (_panelDormant) { _dirtyStatus = true; _suppressedPushes++; return; }
             Send(BuildStatus());
         }
 
         private void Toast(string text, string level)
         {
-            if (!_uiReady) return;
+            if (!_uiReady || _panelDormant) return;
             Dictionary<string, object> message = new Dictionary<string, object>();
             message["type"] = "toast";
             message["text"] = text;
@@ -3872,6 +4036,7 @@ namespace PenguinWall
         /// <summary>Grabs the panel as it is on screen - the WebView2 surface is invisible to WPF rendering.</summary>
         public bool CaptureWindow(string path)
         {
+            ResumePanelWebView();
             try
             {
                 IntPtr handle = new WindowInteropHelper(this).Handle;

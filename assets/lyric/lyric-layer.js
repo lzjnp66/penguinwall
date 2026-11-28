@@ -38,6 +38,12 @@
   }
 
   function setClock(message) {
+    var prevPos = clock.pos;
+    var prevPlaying = clock.playing;
+    var prevDuration = clock.duration;
+    var prevMotion = motionIni;
+    var wasSeen = clock.seen;
+
     var pos = Number(message.positionMs) || 0;
     clock.duration = Number(message.durationMs) || 0;
     clock.playing = !!message.playing;
@@ -48,7 +54,13 @@
     // M34（可选字段，老内核没有）：用户「暂停动画」按钮的状态（ini ui_motion）。
     if (typeof message.motion === 'number' || typeof message.motion === 'boolean')
       motionIni = message.motion !== 0 && message.motion !== false;
-    updateAudio(message);
+    var audioChanged = updateAudio(message);
+    var changed = !wasSeen || clock.pos !== prevPos || clock.playing !== prevPlaying
+      || clock.duration !== prevDuration || motionIni !== prevMotion || audioChanged;
+    if (doc && (clock.playing || changed || !audioSettled())) {
+      dirty = true;
+      scheduleDraw();
+    }
   }
 
   // ---------------------------------------------------------------- motion (M34)
@@ -65,17 +77,35 @@
     return motionIni && !(motionQuery && motionQuery.matches);
   }
 
+  function onMotionPrefChange() {
+    if (doc) {
+      dirty = true;
+      scheduleDraw();
+    }
+  }
+  if (motionQuery) {
+    if (motionQuery.addEventListener) motionQuery.addEventListener('change', onMotionPrefChange);
+    else if (motionQuery.addListener) motionQuery.addListener(onMotionPrefChange);
+  }
+
   // ---------------------------------------------------------------- doc
 
   var doc = null;
   var wordSweep = true;      // 文档说 wordByWord=false（行内是均分假时间）时不做字级扫光
   var dirty = true;
+  var rafId = 0;
+  var drawCount = 0;
+
+  function scheduleDraw() {
+    if (!rafId) rafId = requestAnimationFrame(draw);
+  }
 
   function setDoc(next) {
     if (!next || !next.lines || !next.lines.length) {
       doc = null;
       resetAudio();          // 没有文档 = 静态档，音频值一并清掉
       dirty = true;
+      scheduleDraw();
       return;
     }
     var offset = Number(next.offsetMs) || 0;
@@ -93,6 +123,7 @@
     };
     audio.mode = audioModeOf();   // 文档到位后档位可能从 static 升回 bands/beat/words
     dirty = true;
+    scheduleDraw();
   }
 
   // Line-level lyrics still get a usable word timeline: spread the text evenly, then push each
@@ -158,6 +189,7 @@
   var AUDIO_SMOOTH = 0.18;       // 秒：平滑时间常数（渲染器侧默认，教程里可调）
   var AUDIO_BAR_HUE0 = 190;      // 第 0 段（低频）色相：青
   var AUDIO_BAR_HUE_STEP = 16;   // 每段往紫走 16°（8 段 190..302）
+  var AUDIO_EPS = 0.001;         // 平滑收敛判定阈值
 
   var audio = {
     mode: 'static', pending: false, index: -1,
@@ -169,6 +201,19 @@
   };
 
   function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+  function audioSettled() {
+    if (Math.abs(audio.rawEnergy - audio.energy) > AUDIO_EPS) return false;
+    for (var i = 0; i < 8; i++) {
+      if (Math.abs(audio.rawBands[i] - audio.bands[i]) > AUDIO_EPS) return false;
+    }
+    return true;
+  }
+
+  function snapAudio() {
+    audio.energy = audio.rawEnergy;
+    for (var i = 0; i < 8; i++) audio.bands[i] = audio.rawBands[i];
+  }
 
   function audioModeOf() {
     if (!doc) return 'static';
@@ -187,30 +232,54 @@
   }
 
   function updateAudio(message) {
-    if (message.audioPending) { resetAudio(); audio.pending = true; audio.mode = audioModeOf(); return; }
+    var prevMode = audio.mode;
+    var prevPending = audio.pending;
+    var prevIntensity = audio.intensity;
+    var prevBeatAt = audio.beatAt;
+    var prevRawE = audio.rawEnergy;
+    var prevRawB = audio.rawBands.slice();
+
+    if (message.audioPending) { resetAudio(); audio.pending = true; audio.mode = audioModeOf(); return prevMode !== audio.mode || !prevPending || prevRawE !== 0 || prevBeatAt !== -1; }
     var hasBands = message.bands && message.bands.length === 8
       && typeof message.energy === 'number';
     var hasBeat = typeof message.beat === 'number';
-    if (!hasBands && !hasBeat) { resetAudio(); return; }   // 老内核 / --no-audio：无音频字段
+    if (!hasBands && !hasBeat) { resetAudio(); return prevMode !== audio.mode || prevPending || prevRawE !== 0 || prevBeatAt !== -1; }   // 老内核 / --no-audio：无音频字段
     audio.pending = false;
     audio.hasBands = !!hasBands; audio.hasBeat = hasBeat;
     audio.index = typeof message.audioIndex === 'number' ? message.audioIndex : -1;
+    var changed = prevPending || prevMode !== audioModeOf();
     if (hasBands) {
-      audio.rawEnergy = clamp01(message.energy / 255);
-      for (var i = 0; i < 8; i++) audio.rawBands[i] = clamp01((Number(message.bands[i]) || 0) / 255);
+      var nextE = clamp01(message.energy / 255);
+      if (nextE !== prevRawE) changed = true;
+      audio.rawEnergy = nextE;
+      for (var i = 0; i < 8; i++) {
+        var nextB = clamp01((Number(message.bands[i]) || 0) / 255);
+        if (nextB !== prevRawB[i]) changed = true;
+        audio.rawBands[i] = nextB;
+      }
     } else {
+      if (prevRawE !== 0) changed = true;
       audio.rawEnergy = 0;
-      for (var j = 0; j < 8; j++) audio.rawBands[j] = 0;
+      for (var j = 0; j < 8; j++) {
+        if (prevRawB[j] !== 0) changed = true;
+        audio.rawBands[j] = 0;
+      }
     }
     audio.mode = audioModeOf();
+    if (audio.mode !== prevMode) changed = true;
     // M23（可选字段，老内核没有）：整首歌的自动风格强度，乘在脉冲与粒子柱高度上。
-    if (typeof message.styleIntensity === 'number' && isFinite(message.styleIntensity))
-      audio.intensity = Math.min(1.4, Math.max(0.5, message.styleIntensity));
+    if (typeof message.styleIntensity === 'number' && isFinite(message.styleIntensity)) {
+      var nextInt = Math.min(1.4, Math.max(0.5, message.styleIntensity));
+      if (nextInt !== prevIntensity) changed = true;
+      audio.intensity = nextInt;
+    }
     // beat=1 且是新的一帧才算一记击打；包络起点记在位置时间上（暂停即冻结）。
     if (message.beat === 1 && audio.index !== audio.beatIndex) {
       audio.beatIndex = audio.index;
       audio.beatAt = position() / 1000;
+      if (audio.beatAt !== prevBeatAt) changed = true;
     }
+    return changed;
   }
 
   // 每帧把原始值朝目标平滑一步（dt 秒）。暂停时目标不变 → 收敛后静止。
@@ -266,6 +335,8 @@
     (document.body || document.documentElement).appendChild(canvas);
     ctx = canvas.getContext('2d');
     resize();
+    dirty = true;
+    scheduleDraw();
   }
 
   function resize() {
@@ -275,6 +346,7 @@
     canvas.height = Math.round(innerHeight * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     dirty = true;
+    scheduleDraw();
   }
 
   addEventListener('resize', resize);
@@ -301,12 +373,15 @@
   }
 
   function draw() {
-    requestAnimationFrame(draw);
+    rafId = 0;
     if (!canvas || !ctx) return;
+    drawCount++;
     if (!doc) {
       if (dirty) { ctx.clearRect(0, 0, innerWidth, innerHeight); dirty = false; }
+      lastDrawAt = 0;
       return;
     }
+    dirty = false;
 
     var t = position() / 1000;
     var w = innerWidth, h = innerHeight;
@@ -316,107 +391,114 @@
     var at = now();
     smoothAudio((at - (lastDrawAt || at)) / 1000);
     lastDrawAt = at;
+    var settled = audioSettled();
+    if (!clock.playing && settled) snapAudio();
 
     ctx.clearRect(0, 0, w, h);
-    if (idx < 0) { drawAudioBars(w, h); return; }
+    if (idx < 0) {
+      drawAudioBars(w, h);
+    } else {
+      var size = Math.max(18, Math.round(h * 0.055));
+      var baseY = h * 0.80;
+      var gap = Math.round(size * 1.75);
 
-    var size = Math.max(18, Math.round(h * 0.055));
-    var baseY = h * 0.80;
-    var gap = Math.round(size * 1.75);
-
-    // One line above: dim, for context.
-    if (idx > 0) {
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = fitFont(lines[idx - 1].text, w * 0.82, Math.round(size * 0.82));
-      ctx.fillStyle = 'rgba(255,255,255,0.26)';
-      ctx.shadowBlur = 0;
-      ctx.fillText(lines[idx - 1].text, w / 2, baseY - gap);
-    }
-
-    var line = lines[idx];
-    // 脉冲来源按降级链选：真频段（bands/beat 档）用音频能量与节拍包络，
-    // words 档（audioPending / 无音频字段）退回 M21 词时间——这一句每唱到一个字
-    // 就亮一下，行首最亮，字与字之间自然衰减。两档同一个 0..1 量纲，门限共用。
-    // M34：动效暂停/系统减弱时脉冲归零——呼吸缩放、光晕、beat 击打全停，文字停在终态。
-    var pulse = motionOn()
-      ? ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t)) * audio.intensity   // M23 强度
-      : 0;
-    lastRenderPulse = pulse;   // M34：门控后真正画出去的脉冲（audio() 快照可验动效是否真停）
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.font = fitFont(line.text, w * 0.9, size);
-
-    var full = line.text;
-    var fullWidth = ctx.measureText(full).width;
-    var x = (w - fullWidth) / 2;
-    var y = baseY;
-
-    // 节拍层：字的时间在跑，画面就跟着呼吸——一句里每唱一个字都有一次轻微的涨缩与光晕。
-    // 只在这一行附近画，不整屏开阴影，30 fps 下开销可以忽略。
-    if (pulse > 0.01) {
-      var radius = size * (2.4 + 1.2 * pulse);
-      var halo = ctx.createRadialGradient(w / 2, y, 0, w / 2, y, radius);
-      halo.addColorStop(0, 'rgba(120,220,255,' + (0.15 * pulse).toFixed(3) + ')');
-      halo.addColorStop(1, 'rgba(120,220,255,0)');
-      ctx.save();
-      ctx.fillStyle = halo;
-      ctx.fillRect(w / 2 - radius, y - radius, radius * 2, radius * 2);
-      ctx.restore();
-    }
-
-    var beatScale = 1 + 0.022 * pulse;
-    ctx.save();
-    ctx.translate(w / 2, y);
-    ctx.scale(beatScale, beatScale);
-    ctx.translate(-w / 2, -y);
-
-    // Base layer: everything dim.
-    ctx.fillStyle = 'rgba(255,255,255,0.42)';
-    ctx.fillText(full, x, y);
-
-    // Sung part: walk the words, clip to the width reached so far.
-    // 没有逐字轨时不做这趟逐字 —— 直接整行点亮（见 wordSweep）。
-    var sungWidth = 0;
-    if (!wordSweep) {
-      sungWidth = t >= line.start ? ctx.measureText(full).width : 0;
-    } else for (var i = 0; i < line.words.length; i++) {
-      var word = line.words[i];
-      var width = ctx.measureText(word.text).width;
-      if (t >= word.end) { sungWidth += width; continue; }
-      if (t > word.start) {
-        var part = (t - word.start) / Math.max(0.001, word.end - word.start);
-        sungWidth += width * Math.max(0, Math.min(1, part));
+      // One line above: dim, for context.
+      if (idx > 0) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = fitFont(lines[idx - 1].text, w * 0.82, Math.round(size * 0.82));
+        ctx.fillStyle = 'rgba(255,255,255,0.26)';
+        ctx.shadowBlur = 0;
+        ctx.fillText(lines[idx - 1].text, w / 2, baseY - gap);
       }
-      break;
-    }
 
-    if (sungWidth > 0) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x - 2, y - size, sungWidth + 4, size * 2);
-      ctx.clip();
-      ctx.fillStyle = pulse > 0.45 ? '#b6f0ff' : '#8fe6ff';
-      ctx.shadowColor = 'rgba(120,220,255,0.85)';
-      ctx.shadowBlur = Math.round(size * (0.4 + 0.6 * pulse));
+      var line = lines[idx];
+      // 脉冲来源按降级链选：真频段（bands/beat 档）用音频能量与节拍包络，
+      // words 档（audioPending / 无音频字段）退回 M21 词时间——这一句每唱到一个字
+      // 就亮一下，行首最亮，字与字之间自然衰减。两档同一个 0..1 量纲，门限共用。
+      // M34：动效暂停/系统减弱时脉冲归零——呼吸缩放、光晕、beat 击打全停，文字停在终态。
+      var pulse = motionOn()
+        ? ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t)) * audio.intensity   // M23 强度
+        : 0;
+      lastRenderPulse = pulse;   // M34：门控后真正画出去的脉冲（audio() 快照可验动效是否真停）
       ctx.textAlign = 'left';
-      ctx.fillText(full, x, y);
-      ctx.restore();
-    }
-
-    ctx.restore();
-
-    // 真频段档：屏幕底部那条 8 粒子柱（bands → 高度/色相）。words/beat/static 档不画。
-    drawAudioBars(w, h);
-
-    if (line.translation) {
-      ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '400 ' + Math.round(size * 0.52) + 'px "Microsoft YaHei", "PingFang SC", sans-serif';
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
-      ctx.shadowBlur = 0;
-      ctx.fillText(line.translation, w / 2, y + Math.round(size * 0.95));
+      ctx.font = fitFont(line.text, w * 0.9, size);
+
+      var full = line.text;
+      var fullWidth = ctx.measureText(full).width;
+      var x = (w - fullWidth) / 2;
+      var y = baseY;
+
+      // 节拍层：字的时间在跑，画面就跟着呼吸——一句里每唱一个字都有一次轻微的涨缩与光晕。
+      // 只在这一行附近画，不整屏开阴影，30 fps 下开销可以忽略。
+      if (pulse > 0.01) {
+        var radius = size * (2.4 + 1.2 * pulse);
+        var halo = ctx.createRadialGradient(w / 2, y, 0, w / 2, y, radius);
+        halo.addColorStop(0, 'rgba(120,220,255,' + (0.15 * pulse).toFixed(3) + ')');
+        halo.addColorStop(1, 'rgba(120,220,255,0)');
+        ctx.save();
+        ctx.fillStyle = halo;
+        ctx.fillRect(w / 2 - radius, y - radius, radius * 2, radius * 2);
+        ctx.restore();
+      }
+
+      var beatScale = 1 + 0.022 * pulse;
+      ctx.save();
+      ctx.translate(w / 2, y);
+      ctx.scale(beatScale, beatScale);
+      ctx.translate(-w / 2, -y);
+
+      // Base layer: everything dim.
+      ctx.fillStyle = 'rgba(255,255,255,0.42)';
+      ctx.fillText(full, x, y);
+
+      // Sung part: walk the words, clip to the width reached so far.
+      // 没有逐字轨时不做这趟逐字 —— 直接整行点亮（见 wordSweep）。
+      var sungWidth = 0;
+      if (!wordSweep) {
+        sungWidth = t >= line.start ? ctx.measureText(full).width : 0;
+      } else for (var i = 0; i < line.words.length; i++) {
+        var word = line.words[i];
+        var width = ctx.measureText(word.text).width;
+        if (t >= word.end) { sungWidth += width; continue; }
+        if (t > word.start) {
+          var part = (t - word.start) / Math.max(0.001, word.end - word.start);
+          sungWidth += width * Math.max(0, Math.min(1, part));
+        }
+        break;
+      }
+
+      if (sungWidth > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x - 2, y - size, sungWidth + 4, size * 2);
+        ctx.clip();
+        ctx.fillStyle = pulse > 0.45 ? '#b6f0ff' : '#8fe6ff';
+        ctx.shadowColor = 'rgba(120,220,255,0.85)';
+        ctx.shadowBlur = Math.round(size * (0.4 + 0.6 * pulse));
+        ctx.textAlign = 'left';
+        ctx.fillText(full, x, y);
+        ctx.restore();
+      }
+
+      ctx.restore();
+
+      // 真频段档：屏幕底部那条 8 粒子柱（bands → 高度/色相）。words/beat/static 档不画。
+      drawAudioBars(w, h);
+
+      if (line.translation) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '400 ' + Math.round(size * 0.52) + 'px "Microsoft YaHei", "PingFang SC", sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.shadowBlur = 0;
+        ctx.fillText(line.translation, w / 2, y + Math.round(size * 0.95));
+      }
     }
+
+    if (clock.playing || dirty || !settled) scheduleDraw();
+    else lastDrawAt = 0;
   }
 
   // ---------------------------------------------------------------- host channel
@@ -484,7 +566,8 @@
         motion: motionOn() ? 1 : 0,   // M34：动效两条轴合成后的状态（快照只加不改）
         renderPulse: +lastRenderPulse.toFixed(4)   // M34：门控后真正画出去的脉冲（0=动效真停了）
       };
-    }
+    },
+    idleStats: function () { return { raf: !!rafId, draws: drawCount }; }
   };
 
   if (document.readyState === 'loading') {
@@ -494,5 +577,5 @@
   }
   connect();
   setInterval(ack, 1000);
-  requestAnimationFrame(draw);
+  scheduleDraw();
 })();

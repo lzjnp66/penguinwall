@@ -55,6 +55,12 @@
   }
 
   function setClock(message) {
+    var prevPos = clock.pos;
+    var prevPlaying = clock.playing;
+    var prevDuration = clock.duration;
+    var prevMotion = motionIni;
+    var wasSeen = clock.seen;
+
     var pos = Number(message.positionMs) || 0;
     clock.pos = pos;
     clock.at = now();
@@ -64,7 +70,13 @@
     // M34（可选字段，老内核没有）：用户「暂停动画」按钮的状态（ini ui_motion）。
     if (typeof message.motion === 'number' || typeof message.motion === 'boolean')
       motionIni = message.motion !== 0 && message.motion !== false;
-    updateAudio(message);
+    var audioChanged = updateAudio(message);
+    var changed = !wasSeen || clock.pos !== prevPos || clock.playing !== prevPlaying
+      || clock.duration !== prevDuration || motionIni !== prevMotion || audioChanged;
+    if (doc && (clock.playing || changed || !audioSettled())) {
+      dirty = true;
+      scheduleDraw();
+    }
   }
 
   // ---- 动效无障碍（M34） --------------------------------------------------------
@@ -80,12 +92,32 @@
     return motionIni && !(motionQuery && motionQuery.matches);
   }
 
+  function onMotionPrefChange() {
+    if (doc) {
+      dirty = true;
+      scheduleDraw();
+    }
+  }
+  if (motionQuery) {
+    if (motionQuery.addEventListener) motionQuery.addEventListener('change', onMotionPrefChange);
+    else if (motionQuery.addListener) motionQuery.addListener(onMotionPrefChange);
+  }
+
   var doc = null;
+  var dirty = true;
+  var rafId = 0;
+  var drawCount = 0;
+
+  function scheduleDraw() {
+    if (!rafId) rafId = requestAnimationFrame(draw);
+  }
 
   function setDoc(next) {
     if (!next || !next.lines || !next.lines.length) {
       doc = null;
       resetAudio();          // 没有文档 = 静态档，音频值一并清掉
+      dirty = true;
+      scheduleDraw();
       return;
     }
     var offset = Number(next.offsetMs) || 0;
@@ -105,6 +137,8 @@
       })
     };
     audio.mode = audioModeOf();   // 文档到位后档位可能从 static 升回 bands/beat/words
+    dirty = true;
+    scheduleDraw();
   }
 
   // 只有逐行歌词时，按字数摊开，标点后面多留一点 —— 和内置渲染器同一套规则。
@@ -158,6 +192,8 @@
     ctx = canvas.getContext('2d');
     resize();
     addEventListener('resize', resize);
+    dirty = true;
+    scheduleDraw();
   }
 
   function resize() {
@@ -166,6 +202,8 @@
     canvas.width = Math.round(innerWidth * dpr);
     canvas.height = Math.round(innerHeight * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    dirty = true;
+    scheduleDraw();
   }
 
   // ---- 节拍层（M21） -----------------------------------------------------------
@@ -211,6 +249,7 @@
   var AUDIO_SMOOTH = 0.18;       // 秒：平滑时间常数（渲染器侧默认，教程里可调）
   var AUDIO_BAR_HUE0 = 190;      // 第 0 段（低频）色相：青
   var AUDIO_BAR_HUE_STEP = 16;   // 每段往紫走 16°（8 段 190..302）
+  var AUDIO_EPS = 0.001;         // 平滑收敛判定阈值
 
   var audio = {
     mode: 'static', pending: false, index: -1,
@@ -222,6 +261,19 @@
   };
 
   function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+
+  function audioSettled() {
+    if (Math.abs(audio.rawEnergy - audio.energy) > AUDIO_EPS) return false;
+    for (var i = 0; i < 8; i++) {
+      if (Math.abs(audio.rawBands[i] - audio.bands[i]) > AUDIO_EPS) return false;
+    }
+    return true;
+  }
+
+  function snapAudio() {
+    audio.energy = audio.rawEnergy;
+    for (var i = 0; i < 8; i++) audio.bands[i] = audio.rawBands[i];
+  }
 
   function audioModeOf() {
     if (!doc) return 'static';
@@ -240,30 +292,54 @@
   }
 
   function updateAudio(message) {
-    if (message.audioPending) { resetAudio(); audio.pending = true; audio.mode = audioModeOf(); return; }
+    var prevMode = audio.mode;
+    var prevPending = audio.pending;
+    var prevIntensity = audio.intensity;
+    var prevBeatAt = audio.beatAt;
+    var prevRawE = audio.rawEnergy;
+    var prevRawB = audio.rawBands.slice();
+
+    if (message.audioPending) { resetAudio(); audio.pending = true; audio.mode = audioModeOf(); return prevMode !== audio.mode || !prevPending || prevRawE !== 0 || prevBeatAt !== -1; }
     var hasBands = message.bands && message.bands.length === 8
       && typeof message.energy === 'number';
     var hasBeat = typeof message.beat === 'number';
-    if (!hasBands && !hasBeat) { resetAudio(); return; }   // 老内核 / --no-audio：无音频字段
+    if (!hasBands && !hasBeat) { resetAudio(); return prevMode !== audio.mode || prevPending || prevRawE !== 0 || prevBeatAt !== -1; }   // 老内核 / --no-audio：无音频字段
     audio.pending = false;
     audio.hasBands = !!hasBands; audio.hasBeat = hasBeat;
     audio.index = typeof message.audioIndex === 'number' ? message.audioIndex : -1;
+    var changed = prevPending || prevMode !== audioModeOf();
     if (hasBands) {
-      audio.rawEnergy = clamp01(message.energy / 255);
-      for (var i = 0; i < 8; i++) audio.rawBands[i] = clamp01((Number(message.bands[i]) || 0) / 255);
+      var nextE = clamp01(message.energy / 255);
+      if (nextE !== prevRawE) changed = true;
+      audio.rawEnergy = nextE;
+      for (var i = 0; i < 8; i++) {
+        var nextB = clamp01((Number(message.bands[i]) || 0) / 255);
+        if (nextB !== prevRawB[i]) changed = true;
+        audio.rawBands[i] = nextB;
+      }
     } else {
+      if (prevRawE !== 0) changed = true;
       audio.rawEnergy = 0;
-      for (var j = 0; j < 8; j++) audio.rawBands[j] = 0;
+      for (var j = 0; j < 8; j++) {
+        if (prevRawB[j] !== 0) changed = true;
+        audio.rawBands[j] = 0;
+      }
     }
     audio.mode = audioModeOf();
+    if (audio.mode !== prevMode) changed = true;
     // M23（可选字段，老内核没有）：整首歌的自动风格强度，乘在脉冲与粒子柱高度上。
-    if (typeof message.styleIntensity === 'number' && isFinite(message.styleIntensity))
-      audio.intensity = Math.min(1.4, Math.max(0.5, message.styleIntensity));
+    if (typeof message.styleIntensity === 'number' && isFinite(message.styleIntensity)) {
+      var nextInt = Math.min(1.4, Math.max(0.5, message.styleIntensity));
+      if (nextInt !== prevIntensity) changed = true;
+      audio.intensity = nextInt;
+    }
     // beat=1 且是新的一帧才算一记击打；包络起点记在位置时间上（暂停即冻结）。
     if (message.beat === 1 && audio.index !== audio.beatIndex) {
       audio.beatIndex = audio.index;
       audio.beatAt = position() / 1000;
+      if (audio.beatAt !== prevBeatAt) changed = true;
     }
+    return changed;
   }
 
   function smoothAudio(dt) {
@@ -307,10 +383,17 @@
   }
 
   function draw() {
-    requestAnimationFrame(draw);
+    rafId = 0;
     if (!canvas || !ctx) return;
-    ctx.clearRect(0, 0, innerWidth, innerHeight);
-    if (!doc) return;
+    drawCount++;
+    if (!doc) {
+      if (dirty) { ctx.clearRect(0, 0, innerWidth, innerHeight); dirty = false; }
+      shownIndex = -2;
+      shownAt = 0;
+      lastDrawAt = 0;
+      return;
+    }
+    dirty = false;
 
     var t = position() / 1000;
     var w = innerWidth, h = innerHeight;
@@ -319,110 +402,120 @@
     var at = now();
     smoothAudio((at - (lastDrawAt || at)) / 1000);
     lastDrawAt = at;
+    var settled = audioSettled();
+    if (!clock.playing && settled) snapAudio();
 
-    if (idx < 0) { drawAudioBars(w, h); return; }
-    if (idx !== shownIndex) { shownIndex = idx; shownAt = now(); }
+    ctx.clearRect(0, 0, w, h);
+    if (idx < 0) {
+      drawAudioBars(w, h);
+    } else {
+      if (idx !== shownIndex) { shownIndex = idx; shownAt = at; }
 
-    var line = doc.lines[idx];
-    // 脉冲来源按降级链选：真频段（bands/beat 档）用音频能量与节拍包络，
-    // words 档（audioPending / 无音频字段）退回 M21 词时间。同一个 0..1 量纲，门限共用。
-    // M34：动效暂停/系统减弱时脉冲归零——呼吸缩放、渐变增亮、beat 击打全停。
-    var pulse = motionOn()
-      ? ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t)) * audio.intensity   // M23 强度
-      : 0;
-    lastRenderPulse = pulse;   // M34：门控后真正画出去的脉冲（audio() 快照可验动效是否真停）
-    var size = Math.max(18, Math.round(h * 0.052));
-    var left = Math.round(w * 0.08);
-    var y = Math.round(h * 0.74);
-    var maxWidth = w * 0.84;
+      var line = doc.lines[idx];
+      // 脉冲来源按降级链选：真频段（bands/beat 档）用音频能量与节拍包络，
+      // words 档（audioPending / 无音频字段）退回 M21 词时间。同一个 0..1 量纲，门限共用。
+      // M34：动效暂停/系统减弱时脉冲归零——呼吸缩放、渐变增亮、beat 击打全停。
+      var pulse = motionOn()
+        ? ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t)) * audio.intensity   // M23 强度
+        : 0;
+      lastRenderPulse = pulse;   // M34：门控后真正画出去的脉冲（audio() 快照可验动效是否真停）
+      var size = Math.max(18, Math.round(h * 0.052));
+      var left = Math.round(w * 0.08);
+      var y = Math.round(h * 0.74);
+      var maxWidth = w * 0.84;
 
-    // 换行时轻微上浮淡入。M34：动效暂停/系统减弱时直接停在终态（age=1：全不透明、
-    // 不上浮）——绝不把文字留在 opacity:0.15 的半截状态。
-    var age = motionOn() ? Math.min(1, (now() - shownAt) / 180) : 1;
-    var rise = (1 - age) * size * 0.5;
-    ctx.globalAlpha = 0.15 + 0.85 * age;
-    y += rise;
+      // 换行时轻微上浮淡入。M34：动效暂停/系统减弱时直接停在终态（age=1：全不透明、
+      // 不上浮）——绝不把文字留在 opacity:0.15 的半截状态。
+      var age = motionOn() ? Math.min(1, (at - shownAt) / 180) : 1;
+      var rise = (1 - age) * size * 0.5;
+      ctx.globalAlpha = 0.15 + 0.85 * age;
+      y += rise;
 
-    // 上一行：更暗，压在上面当上下文
-    if (idx > 0) {
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = fitFont(doc.lines[idx - 1].text, maxWidth, Math.round(size * 0.72));
-      ctx.fillStyle = 'rgba(220,232,255,0.20)';
-      ctx.shadowBlur = 0;
-      ctx.fillText(doc.lines[idx - 1].text, left, y - size * 2.2);
-    }
-
-    // 翻译：这一版放在歌词上方
-    if (line.translation) {
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = '400 ' + Math.round(size * 0.46) + 'px "Microsoft YaHei", "PingFang SC", sans-serif';
-      ctx.fillStyle = 'rgba(198,218,255,0.62)';
-      ctx.shadowBlur = 0;
-      ctx.fillText(line.translation, left, y - size * 1.25);
-    }
-
-    ctx.font = fitFont(line.text, maxWidth, size);
-    var full = line.text;
-    var fullWidth = ctx.measureText(full).width;
-
-    // 节拍：整句随字轻微涨缩，字与字之间是衰减不是硬切
-    var beatScale = 1 + 0.016 * pulse;
-    ctx.save();
-    ctx.translate(left, y);
-    ctx.scale(beatScale, beatScale);
-    ctx.translate(-left, -y);
-
-    // 底色：整句都是暗的
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = 'rgba(226,236,255,0.34)';
-    ctx.fillText(full, left, y);
-
-    // 已唱部分：逐字走一遍，算出唱到哪
-    var sung = 0;
-    for (var i = 0; i < line.words.length; i++) {
-      var word = line.words[i];
-      var width = ctx.measureText(word.text).width;
-      if (t >= word.end) { sung += width; continue; }
-      if (t > word.start) {
-        sung += width * Math.min(1, Math.max(0, (t - word.start) / Math.max(0.001, word.end - word.start)));
+      // 上一行：更暗，压在上面当上下文
+      if (idx > 0) {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = fitFont(doc.lines[idx - 1].text, maxWidth, Math.round(size * 0.72));
+        ctx.fillStyle = 'rgba(220,232,255,0.20)';
+        ctx.shadowBlur = 0;
+        ctx.fillText(doc.lines[idx - 1].text, left, y - size * 2.2);
       }
-      break;
-    }
 
-    if (sung > 0) {
-      var gradient = ctx.createLinearGradient(left, y, left + Math.max(1, fullWidth), y);
-      gradient.addColorStop(0, pulse > 0.5 ? '#dcc2ff' : '#c4a1ff');
-      gradient.addColorStop(1, pulse > 0.5 ? '#a6f7ff' : '#6ff0ff');
+      // 翻译：这一版放在歌词上方
+      if (line.translation) {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = '400 ' + Math.round(size * 0.46) + 'px "Microsoft YaHei", "PingFang SC", sans-serif';
+        ctx.fillStyle = 'rgba(198,218,255,0.62)';
+        ctx.shadowBlur = 0;
+        ctx.fillText(line.translation, left, y - size * 1.25);
+      }
+
+      ctx.font = fitFont(line.text, maxWidth, size);
+      var full = line.text;
+      var fullWidth = ctx.measureText(full).width;
+
+      // 节拍：整句随字轻微涨缩，字与字之间是衰减不是硬切
+      var beatScale = 1 + 0.016 * pulse;
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(left - 2, y - size, sung + 4, size * 2);
-      ctx.clip();
-      ctx.fillStyle = gradient;
-      ctx.shadowColor = 'rgba(150,200,255,0.75)';
-      ctx.shadowBlur = Math.round(size * (0.3 + 0.55 * pulse));
-      ctx.fillText(full, left, y);
-      ctx.restore();
-    }
+      ctx.translate(left, y);
+      ctx.scale(beatScale, beatScale);
+      ctx.translate(-left, -y);
 
-    // 行下方一条细进度条（这一版新增的视觉效果）：每唱一个字长高一点点
-    if (fullWidth > 0) {
-      var barY = y + size * 0.85;
-      var barH = Math.max(2, Math.round(size * (0.055 + 0.03 * pulse)));
-      var ratio = Math.min(1, sung / fullWidth);
+      // 底色：整句都是暗的
       ctx.shadowBlur = 0;
-      ctx.fillStyle = 'rgba(255,255,255,0.10)';
-      ctx.fillRect(left, barY, fullWidth, barH);
-      ctx.fillStyle = 'rgba(140,230,255,' + (0.7 + 0.3 * pulse).toFixed(3) + ')';
-      ctx.fillRect(left, barY, fullWidth * ratio, barH);
+      ctx.fillStyle = 'rgba(226,236,255,0.34)';
+      ctx.fillText(full, left, y);
+
+      // 已唱部分：逐字走一遍，算出唱到哪
+      var sung = 0;
+      for (var i = 0; i < line.words.length; i++) {
+        var word = line.words[i];
+        var width = ctx.measureText(word.text).width;
+        if (t >= word.end) { sung += width; continue; }
+        if (t > word.start) {
+          sung += width * Math.min(1, Math.max(0, (t - word.start) / Math.max(0.001, word.end - word.start)));
+        }
+        break;
+      }
+
+      if (sung > 0) {
+        var gradient = ctx.createLinearGradient(left, y, left + Math.max(1, fullWidth), y);
+        gradient.addColorStop(0, pulse > 0.5 ? '#dcc2ff' : '#c4a1ff');
+        gradient.addColorStop(1, pulse > 0.5 ? '#a6f7ff' : '#6ff0ff');
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(left - 2, y - size, sung + 4, size * 2);
+        ctx.clip();
+        ctx.fillStyle = gradient;
+        ctx.shadowColor = 'rgba(150,200,255,0.75)';
+        ctx.shadowBlur = Math.round(size * (0.3 + 0.55 * pulse));
+        ctx.fillText(full, left, y);
+        ctx.restore();
+      }
+
+      // 行下方一条细进度条（这一版新增的视觉效果）：每唱一个字长高一点点
+      if (fullWidth > 0) {
+        var barY = y + size * 0.85;
+        var barH = Math.max(2, Math.round(size * (0.055 + 0.03 * pulse)));
+        var ratio = Math.min(1, sung / fullWidth);
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = 'rgba(255,255,255,0.10)';
+        ctx.fillRect(left, barY, fullWidth, barH);
+        ctx.fillStyle = 'rgba(140,230,255,' + (0.7 + 0.3 * pulse).toFixed(3) + ')';
+        ctx.fillRect(left, barY, fullWidth * ratio, barH);
+      }
+
+      ctx.restore();
+      ctx.globalAlpha = 1;
+
+      // 真频段档：屏幕底部左对齐那条 8 粒子柱（bands → 高度/色相）。words/beat/static 档不画。
+      drawAudioBars(w, h);
     }
 
-    ctx.restore();
-    ctx.globalAlpha = 1;
-
-    // 真频段档：屏幕底部左对齐那条 8 粒子柱（bands → 高度/色相）。words/beat/static 档不画。
-    drawAudioBars(w, h);
+    var rising = idx >= 0 && motionOn() && (at - shownAt) < 180;
+    if (clock.playing || dirty || !settled || rising) scheduleDraw();
+    else lastDrawAt = 0;
   }
 
   // ---------------------------------------------------------------- 与内核的通道
@@ -486,6 +579,7 @@
         renderPulse: +lastRenderPulse.toFixed(4)   // M34：门控后真正画出去的脉冲（0=动效真停了）
       };
     },
+    idleStats: function () { return { raf: !!rafId, draws: drawCount }; },
     hasDoc: function () { return !!doc; }
   };
 
@@ -496,5 +590,5 @@
   }
   connect();
   setInterval(ack, 1000);
-  requestAnimationFrame(draw);
+  scheduleDraw();
 })();

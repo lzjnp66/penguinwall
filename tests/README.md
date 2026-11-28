@@ -39,6 +39,8 @@ node tests\lib\restore-llm-key.selftest.mjs  :: H22 回归：还原密钥必须�
 node tests\m16b\run.mjs         :: 再跑某一套验收（自包含的那套，随时可跑）
 node tests\m28\run.mjs          :: 编码矩阵（fixture 缺了自动现造）
 node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不起程序）
+node tests\m39\run.mjs          :: M39 性能优化专项（S 静态 13 + D headless Edge 画布零重绘 12 + R 真程序挂起/睡眠/策略 9 + Z 现场 10 = 44 条；无 Progman 隔离桌面自动补 --test-surface）
+node tests\m39\run.mjs --dry    :: m39 静态自检（含部署 SHA-256 核对，不起浏览器/真程序）
 ```
 
 > 🚨 **长套件超时警示（2026-11-22 事故复盘，必读）**：真生成类长套件（如 `m29/run-real.mjs`，
@@ -1064,4 +1066,35 @@ PASS bei/bei-65538.js P3 … palette命中=#3f6078,#c78a3a,#eef2f4 | intensity�
 测试却还留着断言 `Sources.cs` 里存在 `LyricOverlay.OutlineEnabled`——**保着一个不存在的功能**，
 留着只会误导。**这是退役，不是放宽**：现在没有任何地方声称歌词有描边，可读性问题如实登记在
 `docs/upgrade-plan.md` §12（M36 待排期）。
+
+---
+
+## M39 性能优化专项（2026-11-28）
+
+**入口**：`node tests/m39/run.mjs`（S 静态 13 + D headless Edge CDP 12 + R 真部署 exe 9 + Z 现场零污染 10 = **44 项**）及 `node tests/m39/run.mjs --dry`。沙盒页为 `tests/m39/m39-idle-sandbox.html`（离线测 `assets/lyric/lyric-layer.js` 与 `assets/lyric/layer-template.js`）。
+
+**实测结果（两轮记录，未改产品判据凑绿）**：
+1. **首跑 `38/44`（6 FAIL）**：`tests/m39/out/acceptance-run-m39.log`。定位出真实产品缺陷与环境条件：
+   - **真缺陷 R2 `--tray`（记 HANDOFF H36）**：隐藏窗挂起面板 WebView2 时 `CoreWebView2Controller.IsVisible` 仍为 `true`，调 `TrySuspendAsync()` 返回 `0x8007139F`（被包装成 `"CoreWebView2 members cannot be accessed after the WebView2 control is disposed."`）→ `Sources.cs` 新增 `WebViewSuspendHelper.SetVisible` 通过 `m_webview2Base` 反射同步 `IsVisible = false`。
+   - **S9 正则误判**与当前隔离桌面 `WinSta0\exebox` 无 Explorer `Progman`（`Progman=0`，R1/R4a/R4c/R4e 改用 `--test-surface`）。
+2. **修复后重跑 ALL PASS `44/44`**：`tests/m39/out/acceptance-run-m39-r2.log`。
+   - **S1–S10（13/13）**：源码契约与部署 `E:\penguin-wall2\penguin-wall.exe` SHA-256 核对全过。
+   - **D1–D6（12/12，headless Edge CDP）**：
+     - `builtin`：基线 `draws=35 ink=41214` → 暂停后 1 秒 30Hz 重复时钟 `raf=false->false draws=76->76`（**0 次重绘**）→ 暂停状态下 seek 唤醒并重收敛 `76->77->77` → `prefers-reduced-motion` 切换即刻唤醒重绘终态 `77->78 motion=0 textSolid=3316` → 恢复播放 `delta=32` → `setDoc(null)` 清屏停止 `ink=0 112->112`（0 次重绘）。
+     - `template`：基线 `draws=39 ink=24865` → 暂停后 `78->78`（**0 次重绘**）→ seek `78->91->91` → reduced-motion `91->92 motion=0 textSolid=2951` → 恢复 `delta=32` → `setDoc(null)` `ink=0 126->126`。
+   - **R0–R4e（9/9，挪盘盾真程序）**：
+     - 工作集内存（13 进程样本）：`r0-active` **772.8 MB** / `r1-paused` **669.7 MB**（日志 `web: suspended (trySuspend=True)`）/ `r2-tray` **691.5 MB**（日志 `ui: panel dormant (musicTick & pushes paused)` + `ui: panel suspended (trySuspend=True)`）。
+     - `cursor: timer idle`、`pointer: timer stopped (no active feeds)`、`webview_suspend=0` / `panel_suspend=0` 回滚开关、`battery_mode` 三档（`saver`/`battery`/`off` via `--simulate-power`）与非法值回退 warn 全数实证。
+   - **Z1–Z10（10/10）**：用户现场与资产逐项回归原样（`llm-keys.dat` **332 -> 332**）。
+
+**本轮回归实测（产物日志全在 `tests/m39/out/`）**：
+- `E:\nodejs\node.exe --test core/test/`（`regression-core.log`）：**148/148 PASS**（fail 0）。
+- `node tests/m30/run.mjs --dry`（`regression-m30-dry.log`）：**PASS**（exit 0，7 文件语法 OK）。
+- `node tests/m16b/run.mjs`（`regression-m16b.log`）：**ALL PASS (43/43)**。
+- `node tests/m22/run-c3.mjs`（`regression-m22-c3.log`）：**39/40（1 FAIL）**——S1–S12 + D1–D12（36 项，含 `raf p95=0.2ms`）+ Z2–Z4 全过；`Z1` 失败仅因用户当前 `llm-keys.dat` 为 **332 字节**（`332 -> 332`）而旧套件硬编码 `284`。
+- `node tests/m34/run.mjs`（`regression-m34.log`）：**82/87（5 FAIL）**——S（19/19）、D-panel（24/24）、D-renderer（16/16）及 R 面板/状态/配置断言全过；5 项失败为环境与基线差异：`R1-7`/`R1-8`/`R2-3`（当前 `WinSta0\exebox` 隔离桌面 `Progman=0` 无桌面 `drift`）、`Z1`（`332` vs 硬编码 `284`）、`Z3`（`penguin-wall.ini` SHA `059a32b31ef7 -> 059a32b31ef7` 逐字节不变，失败正则拒绝用户基线已有的 `lyric_topmost`/`folders`）。
+- `node tests/m28/run.mjs`（`regression-m28.log`）：**12/42（30 FAIL）**——面板探针/预览/原因卡与缺文件回退 **12/12 PASS**；30 项桌面视频表面与截图因 `WinSta0\exebox` 桌面 `Progman=0`（`attach: no Progman window`）失败。
+- 上述历史套件未作任何改写以凑全绿。
+
+**明确未验证项**：① Explorer 实机桌面 `WorkerW` `SetParent` 挂载态下的 M39 表现；② 物理多屏独立最大化窗口遮挡切换；③ 真实笔记本电脑拔电源触发（电源策略分支仅通过 `--simulate-power` 验证）。
 
