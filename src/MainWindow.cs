@@ -172,6 +172,7 @@ namespace PenguinWall
                 if (_panelSuspendTimer != null) _panelSuspendTimer.Stop();
                 if (_musicTimer != null) _musicTimer.Stop();
                 if (_preview != null) _preview.Dispose();
+                if (_hotkeys != null) _hotkeys.Dispose();
             };
             // M30: the topmost lyric layer hides while the panel is in the foreground.
             Activated += delegate { _engine.SetPanelActive(true); };
@@ -643,6 +644,39 @@ namespace PenguinWall
                     SendStatus();
                     break;
 
+                case "desktopIconsToggle":
+                    ToggleDesktopIcons("panel");
+                    break;
+
+                case "iconSnapshotSave":
+                {
+                    IconSnapshot created;
+                    string msg;
+                    bool ok = _engine.DesktopIcons.SaveSnapshot(Str(message, "name"), out created, out msg);
+                    Toast(msg, ok ? "info" : "warn");
+                    SendState();
+                    break;
+                }
+
+                case "iconSnapshotRestore":
+                {
+                    int moved, total;
+                    string msg;
+                    bool ok = _engine.DesktopIcons.RestoreSnapshot(Str(message, "id"), out moved, out total, out msg);
+                    Toast(msg, ok ? "info" : "warn");
+                    SendState();
+                    break;
+                }
+
+                case "iconSnapshotDelete":
+                {
+                    string msg;
+                    bool ok = _engine.DesktopIcons.DeleteSnapshot(Str(message, "id"), out msg);
+                    Toast(msg, ok ? "info" : "warn");
+                    SendState();
+                    break;
+                }
+
                 case "setting":
                     Setting(Str(message, "key"), message);
                     break;
@@ -916,6 +950,52 @@ namespace PenguinWall
 
                 case "pauseMaximized":
                     _engine.SetPauseRules(_engine.PauseOnFullscreen, Bool(message, "value"));
+                    break;
+
+                case "taskbarMode":
+                    _engine.SetTaskbarMode(Str(message, "value"));
+                    break;
+
+                case "taskbarDynamic":
+                    _engine.SetTaskbarDynamic(Bool(message, "value"));
+                    break;
+
+                case "taskbarMaxMode":
+                    _engine.SetTaskbarMaxMode(Str(message, "value"));
+                    break;
+
+                case "taskbarTint":
+                    _engine.SetTaskbarTint(Str(message, "value"));
+                    break;
+
+                case "desktopDblClick":
+                    _engine.SetDesktopDblClick(Bool(message, "value"));
+                    break;
+
+                case "desktopIconsHotkey":
+                {
+                    string raw = (Str(message, "value") ?? "").Trim();
+                    string normalized = (raw.Length == 0 || raw.Equals("off", StringComparison.OrdinalIgnoreCase))
+                        ? "off" : raw;
+                    if (normalized != "off")
+                    {
+                        uint mod, vk;
+                        if (!Hotkeys.ParseCombo(normalized, out mod, out vk))
+                        {
+                            Toast("快捷键格式无效（示例 Ctrl+Alt+H，或留空/off 关闭）", "warn");
+                            break;
+                        }
+                    }
+                    _engine.Config.Set("desktop_icons_hotkey", normalized);
+                    _engine.Config.Save();
+                    bool ok = _hotkeys == null || _hotkeys.SetDesktopIconsHotkey(normalized);
+                    if (!ok) Toast("全局快捷键注册失败（可能被其他程序占用）：" + normalized, "warn");
+                    else Toast(normalized == "off" ? "已关闭桌面图标快捷键" : "桌面图标快捷键已设为 " + normalized, "info");
+                    break;
+                }
+
+                case "iconLayoutAutoRestore":
+                    _engine.SetIconLayoutAutoRestore(Bool(message, "value"));
                     break;
 
                 case "autostart":
@@ -1994,7 +2074,24 @@ namespace PenguinWall
             string why = layer == null ? "builtin"
                 : (matchedBy == "bound" ? "bound " + SongKey.TrackKey(track) : matchedBy);
             _engine.SelectLyricLayer(layer, why);
+            SyncTaskbarMoodColor();
             SendState();                            // 面板显示"这首歌匹配到了哪份"
+        }
+
+        private void SyncTaskbarMoodColor()
+        {
+            string hex = "";
+            if (_library != null && !string.IsNullOrEmpty(_libraryCurrentId))
+            {
+                LyricEntry entry = _library.FindById(_libraryCurrentId);
+                if (entry != null && entry.Mood != null)
+                {
+                    List<string> palette = StringList(entry.Mood, "palette");
+                    if (palette.Count >= 2 && !string.IsNullOrEmpty(palette[1])) hex = palette[1];
+                    else if (palette.Count >= 1 && !string.IsNullOrEmpty(palette[0])) hex = palette[0];
+                }
+            }
+            _engine.SetTaskbarMoodColor(hex);
         }
 
         /// <summary>
@@ -2066,6 +2163,7 @@ namespace PenguinWall
 
             audio.SetStyleApplied(true);   // M23：默认/内置档真用上了这份强度，tick 才发 styleIntensity
             _engine.SelectLyricLayer(used == null ? null : _library.PathOf(used), "auto-style " + style.Tier);
+            SyncTaskbarMoodColor();
             SendState();
             return true;
         }
@@ -3442,6 +3540,7 @@ namespace PenguinWall
                     _libraryCurrentId = entry.Id;
                     _libraryMatchedBy = songKey.Length > 0 ? "bound" : "default";
                 }
+                SyncTaskbarMoodColor();
                 _engine.SetLyricLayer(file);   // 写 ini lyric_layer= + 立刻重建表面，页面马上换脚本
                 _llmStatus = (retried ? "换了 " + model + " 重试成功；" : "") + "已换上 "
                              + Path.GetFileName(file) + "（" + size + "）";
@@ -3873,6 +3972,18 @@ namespace PenguinWall
             settings["lyricSource"] = LyricSourceMode();
             settings["lyricShadow"] = _engine.Config.GetBool("lyric_shadow", true);
             settings["lyricShadowStrength"] = _engine.Config.GetInt("lyric_shadow_strength", 70);
+            settings["taskbarMode"] = _engine.Taskbar.Mode;
+            settings["taskbarDynamic"] = _engine.Taskbar.Dynamic;
+            settings["taskbarMaxMode"] = _engine.Taskbar.MaxMode;
+            settings["taskbarTint"] = _engine.Taskbar.Tint;
+            settings["desktopDblClick"] = _engine.DesktopIcons.DoubleClickHide;
+            settings["desktopIconsHotkey"] = _hotkeys != null
+                ? _hotkeys.DesktopIconsHotkey
+                : (_engine.Config.Get("desktop_icons_hotkey", "off") ?? "off");
+            settings["desktopIconsVisible"] = _engine.DesktopIcons.IconsVisible;
+            settings["desktopIconsAvailable"] = _engine.DesktopIcons.Available;
+            settings["iconLayoutAutoRestore"] = _engine.DesktopIcons.AutoRestoreOnTopologyChange;
+            settings["iconSnapshots"] = _engine.DesktopIcons.PanelSnapshotsPayload();
 
             Dictionary<string, object> state = new Dictionary<string, object>();
             state["type"] = "state";
@@ -3951,6 +4062,7 @@ namespace PenguinWall
                 : (_engine.Config.GetBool("media_keys", true) ? null : "media_keys=0 in the ini");
             bool enabled = !_options.NoMediaKeys && _engine.Config.GetBool("media_keys", true);
             _hotkeys = new Hotkeys(enabled, origin);
+            _hotkeys.SetDesktopIconsHotkey(_engine.Config.Get("desktop_icons_hotkey", "off"));
 
             _hotkeySource = System.Windows.Interop.HwndSource.FromHwnd(handle) as System.Windows.Interop.HwndSource;
             if (_hotkeySource != null) _hotkeySource.AddHook(WindowProc);
@@ -3968,12 +4080,27 @@ namespace PenguinWall
                 case Hotkeys.IdPlayPause: ToggleMusic("hotkey"); break;
                 case Hotkeys.IdNext: NextTrack("hotkey"); break;
                 case Hotkeys.IdPrevious: PreviousTrack("hotkey"); break;
+                case Hotkeys.IdDesktopIcons: ToggleDesktopIcons("hotkey"); break;
             }
             handled = true;
             return IntPtr.Zero;
         }
 
         // ---------------------------------------------------------------- called by the tray too
+
+        public bool DesktopIconsVisible { get { return _engine.DesktopIcons.IconsVisible; } }
+
+        public void ToggleDesktopIcons(string origin)
+        {
+            bool ok = _engine.DesktopIcons.Toggle(origin);
+            if (!ok)
+            {
+                Toast("找不到桌面图标列表（Explorer 桌面未挂载）", "warn");
+                return;
+            }
+            Toast(_engine.DesktopIcons.IconsVisible ? "桌面图标已显示" : "桌面图标已隐藏", "info");
+            SendState();
+        }
 
         /// <summary>Play/pause from anywhere (panel, tray, a media key).</summary>
         public void ToggleMusic(string origin)

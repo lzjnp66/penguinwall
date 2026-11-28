@@ -22,6 +22,40 @@ namespace PenguinWall
             get { return Native.FindWindow("Progman", null); }
         }
 
+        /// <summary>Locates Explorer's SHELLDLL_DefView on Progman (Win11 22H2+) or WorkerW.</summary>
+        public static IntPtr FindDefView()
+        {
+            IntPtr progman = Progman;
+            if (progman != IntPtr.Zero)
+            {
+                IntPtr defView = Native.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (defView != IntPtr.Zero) return defView;
+            }
+
+            IntPtr found = IntPtr.Zero;
+            Native.EnumWindows(delegate(IntPtr top, IntPtr lParam)
+            {
+                IntPtr defView = Native.FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (defView != IntPtr.Zero)
+                {
+                    found = defView;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        /// <summary>Locates the desktop SysListView32 icon container without injecting Explorer.</summary>
+        public static IntPtr FindIconListView()
+        {
+            IntPtr defView = FindDefView();
+            if (defView == IntPtr.Zero) return IntPtr.Zero;
+            IntPtr lv = Native.FindWindowEx(defView, IntPtr.Zero, "SysListView32", "FolderView");
+            if (lv != IntPtr.Zero) return lv;
+            return Native.FindWindowEx(defView, IntPtr.Zero, "SysListView32", null);
+        }
+
         public static IntPtr Attach()
         {
             IntPtr progman = Progman;

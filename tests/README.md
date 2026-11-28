@@ -41,6 +41,8 @@ node tests\m28\run.mjs          :: 编码矩阵（fixture 缺了自动现造）
 node tests\m30\run.mjs --dry    :: m30 静态自检（不动用户目录、不起程序）
 node tests\m39\run.mjs          :: M39 性能优化专项（S 静态 13 + D headless Edge 画布零重绘 12 + R 真程序挂起/睡眠/策略 9 + Z 现场 10 = 44 条；无 Progman 隔离桌面自动补 --test-surface）
 node tests\m39\run.mjs --dry    :: m39 静态自检（含部署 SHA-256 核对，不起浏览器/真程序）
+node tests\m40\run.mjs          :: M40 任务栏透明与桌面图标整理（S 静态 16 + D headless Edge 第 7 卡 5 + R --m40-selftest/生命周期/GUI 7 + Z 现场 11 = 39 条；无 Progman 自动补 --test-surface）
+node tests\m40\run.mjs --dry    :: m40 静态自检（含部署 SHA-256 核对，不起浏览器/真程序）
 ```
 
 > 🚨 **长套件超时警示（2026-11-22 事故复盘，必读）**：真生成类长套件（如 `m29/run-real.mjs`，
@@ -1097,4 +1099,28 @@ PASS bei/bei-65538.js P3 … palette命中=#3f6078,#c78a3a,#eef2f4 | intensity�
 - 上述历史套件未作任何改写以凑全绿。
 
 **明确未验证项**：① Explorer 实机桌面 `WorkerW` `SetParent` 挂载态下的 M39 表现；② 物理多屏独立最大化窗口遮挡切换；③ 真实笔记本电脑拔电源触发（电源策略分支仅通过 `--simulate-power` 验证）。
+
+---
+
+## M40 任务栏透明与桌面图标整理（2026-11-28）
+
+**入口**：`node tests/m40/run.mjs`（S 静态 16 + D headless Edge 第 7 分区与无障碍 5 + R `--m40-selftest` 与挪盘盾真程序 7 + Z 现场零污染 11 = **39 项**）及 `node tests/m40/run.mjs --dry`。
+
+**实测结果（两轮完整记录，未改产品判据凑绿）**：
+1. **首跑 `38/39`（1 FAIL：`R2b`）**：`tests/m40/out/acceptance-run-m40.log`。定位出真实实现边界：`src/TaskbarStyle.cs` `Restore()` 原仅在 `_touched.Count > 0 || restoredCount > 0` 时写 `taskbar: restored (...)`，在当前 `WinSta0\exebox` 隔离桌面（无 `Shell_TrayWnd`）下活跃钩子卸载时不打该日志，且 `taskbar_mode=off` 时会额外扫描 `FindTaskbars()`。修法：新增 `_wasActivated` 与 `hadHooks` 门控——未激活态直接早退（绝不触碰外部任务栏），已激活态无论任务栏数量是否变化均完成卸载并输出 `taskbar: restored (<n> taskbar(s))`。
+2. **修复并重编部署后重跑 `ALL PASS (39/39)`**：`tests/m40/out/acceptance-run-m40-r2.log`。
+   - **S1–S13（16/16）**：零 Explorer DLL 注入红线（无 `LoadLibrary` / `CreateRemoteThread` / `PAGE_EXECUTE` / `WINEVENT_INCONTEXT`）、`LVITEMW`/`LVHITTESTINFO` 与 `VirtualAllocEx(..., PAGE_READWRITE)` 契约、`ui/style.css` & `ui/index.html` 零改动、C# 5 语法及部署 SHA-256 四文件一致。
+   - **D1–D5（5/5，headless Edge CDP）**：第 7 分区维持 `sections=7 heads=7`、`labelsOk=true switchesOk=true minH=true secShadows=0`、1360×860 与 1080×680 零横向溢出、沙盒 M40 JSON 命令完整发送。
+   - **R0–R4（7/7，挪盘盾真程序）**：`--m40-selftest` **19/19 PASS**（x64 结构体偏移 + 真隐藏 HWND `SetWindowCompositionAttribute` + ABGR/RGBA + 热键解析 + 拓扑键 + 同名排队还原 + 临时目录原子存储）、R1 默认全关零钩子零 `data\icon-layouts.json`、R2a 非法参数 warn 回 fallback、R2b 活跃 WinEvent 钩子安装→安全处理隔离桌面→退出卸载并输出 `taskbar: restored (0 taskbar(s))`、R2c `--no-taskbar` 硬关、R3 双击线程钩子/拓扑监听/`Ctrl+Alt+F9` 全局热键启停闭环、R4 真程序第 7 分区写入 ini（`clear`/`mood`/`desktop_dblclick_hide=1`）+ 显隐降级日志与截图 `shot=125KB`。
+   - **Z1–Z11（11/11）**：`llm-keys.dat` **332 -> 332**、`data\icon-layouts.json` **`(absent) -> (absent)`**，其余用户资产逐字节原样，无残留进程。
+
+**本轮回归实测（产物日志全在 `tests/m40/out/`）**：
+- `E:\nodejs\node.exe --test core/test/`（`regression-core.log`）：**148/148 PASS**（fail 0）。
+- `node tests/m39/run.mjs --dry`（`regression-m39-dry.log`）：**ALL PASS (23/23)**。
+- `node tests/m30/run.mjs --dry`（`regression-m30-dry.log`）：**PASS**（exit 0，7 文件语法 OK + fixture 就绪）。注：该脚本在 `--dry` 返回前即调用 `shieldIni()` 挪出用户 ini，后续 `m16b` 开跑时已由 `restoreShieldOrphans()` 自动归位并清空 manifest。
+- `node tests/m35/run.mjs --dry`（`regression-m35-dry.log`）：**7/14（7 FAIL：S1/S2/S3/S4/S5/S8/S10）**；经 `git log` / `git grep` 核实，M40 未改动 `ui/style.css`/`ui/index.html` 且 `S6`/`S7`/`S9`/`S11`/`S12` 全过，7 项失败为 M35 之后既有提交 `b2a678a`（已先移除 `ui_theme=v1` 旧皮）与 `0a96bf0`/`a1fb6a8`（精简说明文字）所致，按「不修改历史测试凑绿」原则如实记录。
+- `node tests/m16b/run.mjs`（`regression-m16b.log`）：**ALL PASS (43/43)**。
+- `node tests/m34/run.mjs`（`regression-m34.log`）：**82/87（5 FAIL）**——S（19/19）、D-panel（24/24）、D-renderer（16/16）及 R 面板/配置断言全过；5 项环境与基线差异同 M39：`R1-7`/`R1-8`/`R2-3`（`WinSta0\exebox` 无 `Progman=0`）、`Z1`（`332` vs 硬编码 `284`）、`Z3`（`penguin-wall.ini` 基线含 `lyric_topmost`/`folders`）。
+
+**明确未验证项**：① 真 Explorer 桌面下任务栏视觉透明/模糊/亚克力、动态避让与主色微染实观感（`Shell_TrayWnd=0`）；② 真桌面 `SysListView32` 图标实际隐藏/显示、双击桌面空白处触发切换及跨进程读/写图标坐标快照恢复（`Progman=0` / `SysListView32=0`）；③ 物理多显示器副屏任务栏 `Shell_SecondaryTrayWnd` 与显示拓扑变化自动恢复布局。
 

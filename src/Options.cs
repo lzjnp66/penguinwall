@@ -8,6 +8,8 @@ namespace PenguinWall
         public int Fps = 30;
         public bool Preview;
         public bool TestSurface;
+        public bool NoTaskbar;
+        public bool M40SelfTest;
         public bool NoDialog;
         public bool NoTray;
         public bool StartHidden;
@@ -96,6 +98,8 @@ namespace PenguinWall
                 else if (a == "--no-dialog") o.NoDialog = true;
                 else if (a == "--window") o.Preview = true;
                 else if (a == "--test-surface") o.TestSurface = true;
+                else if (a == "--no-taskbar") o.NoTaskbar = true;
+                else if (a == "--m40-selftest") o.M40SelfTest = true;
                 else if (a == "--no-we-library") o.NoWallpaperEngineLibrary = true;
                 else if (a == "--prop" && i + 1 < args.Length)
                 {

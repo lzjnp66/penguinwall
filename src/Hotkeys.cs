@@ -17,7 +17,12 @@ namespace PenguinWall
         public const int IdPlayPause = 11;
         public const int IdNext = 12;
         public const int IdPrevious = 13;
+        public const int IdDesktopIcons = 14;
 
+        private const uint MOD_ALT = 0x0001;
+        private const uint MOD_CONTROL = 0x0002;
+        private const uint MOD_SHIFT = 0x0004;
+        private const uint MOD_WIN = 0x0008;
         private const uint MOD_NOREPEAT = 0x4000;   // hold the key, get one press
         private const uint VK_MEDIA_NEXT_TRACK = 0xB0;
         private const uint VK_MEDIA_PREV_TRACK = 0xB1;
@@ -27,6 +32,8 @@ namespace PenguinWall
         private bool _enabled;
         private bool _registered;
         private readonly string _origin;
+        private string _desktopIconsSpec = "off";
+        private bool _desktopIconsRegistered;
 
         public Hotkeys(bool enabled, string origin)
         {
@@ -35,6 +42,8 @@ namespace PenguinWall
         }
 
         public bool Enabled { get { return _enabled; } }
+        public string DesktopIconsHotkey { get { return _desktopIconsSpec; } }
+        public bool DesktopIconsRegistered { get { return _desktopIconsRegistered; } }
 
         /// <summary>Registration needs an HWND to post WM_HOTKEY to: call once the panel exists.</summary>
         public void Attach(IntPtr hwnd)
@@ -44,9 +53,12 @@ namespace PenguinWall
             {
                 Log.Write("hotkey: media keys off (" + (_origin ?? "setting") + ")"
                           + " - Windows and other players keep them");
-                return;
             }
-            Apply();
+            else
+            {
+                Apply();
+            }
+            ApplyDesktopIconsHotkey();
         }
 
         public void SetEnabled(bool enabled)
@@ -55,13 +67,125 @@ namespace PenguinWall
             Apply();
         }
 
+        public bool SetDesktopIconsHotkey(string spec)
+        {
+            string trimmed = (spec ?? "").Trim();
+            if (trimmed.Length == 0 || trimmed.Equals("off", StringComparison.OrdinalIgnoreCase))
+            {
+                _desktopIconsSpec = "off";
+                ApplyDesktopIconsHotkey();
+                return true;
+            }
+            uint mod, vk;
+            if (!ParseCombo(trimmed, out mod, out vk))
+            {
+                Log.Write("hotkey: invalid desktop_icons_hotkey '" + spec + "', ignoring");
+                return false;
+            }
+            _desktopIconsSpec = trimmed;
+            return ApplyDesktopIconsHotkey();
+        }
+
+        public static bool ParseCombo(string spec, out uint modifiers, out uint vk)
+        {
+            modifiers = 0;
+            vk = 0;
+            if (string.IsNullOrEmpty(spec)) return false;
+            string s = spec.Trim();
+            if (s.Length == 0 || s.Equals("off", StringComparison.OrdinalIgnoreCase)) return false;
+
+            string[] parts = s.Split('+');
+            uint key = 0;
+            foreach (string rawPart in parts)
+            {
+                string part = rawPart.Trim();
+                if (part.Length == 0) return false;
+                if (part.Equals("Ctrl", StringComparison.OrdinalIgnoreCase)
+                    || part.Equals("Control", StringComparison.OrdinalIgnoreCase))
+                {
+                    modifiers |= MOD_CONTROL;
+                }
+                else if (part.Equals("Alt", StringComparison.OrdinalIgnoreCase))
+                {
+                    modifiers |= MOD_ALT;
+                }
+                else if (part.Equals("Shift", StringComparison.OrdinalIgnoreCase))
+                {
+                    modifiers |= MOD_SHIFT;
+                }
+                else if (part.Equals("Win", StringComparison.OrdinalIgnoreCase))
+                {
+                    modifiers |= MOD_WIN;
+                }
+                else
+                {
+                    if (key != 0) return false;
+                    uint parsedKey;
+                    if (!ParseKeyToken(part, out parsedKey)) return false;
+                    key = parsedKey;
+                }
+            }
+            if (modifiers == 0 || key == 0) return false;
+            vk = key;
+            return true;
+        }
+
+        private static bool ParseKeyToken(string token, out uint vk)
+        {
+            vk = 0;
+            if (string.IsNullOrEmpty(token)) return false;
+            if (token.Length == 1)
+            {
+                char ch = char.ToUpperInvariant(token[0]);
+                if (ch >= 'A' && ch <= 'Z') { vk = (uint)ch; return true; }
+                if (ch >= '0' && ch <= '9') { vk = (uint)ch; return true; }
+                return false;
+            }
+            if ((token[0] == 'F' || token[0] == 'f') && token.Length >= 2)
+            {
+                int fn;
+                if (int.TryParse(token.Substring(1), out fn) && fn >= 1 && fn <= 12)
+                {
+                    vk = (uint)(0x70 + (fn - 1));
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /// <summary>wParam of a WM_HOTKEY -> a name for the log.</summary>
         public static string NameOf(int id)
         {
             if (id == IdPlayPause) return "play/pause";
             if (id == IdNext) return "next";
             if (id == IdPrevious) return "previous";
+            if (id == IdDesktopIcons) return "desktop-icons";
             return "hotkey " + id;
+        }
+
+        private bool ApplyDesktopIconsHotkey()
+        {
+            if (_hwnd == IntPtr.Zero) return true;
+            if (_desktopIconsRegistered)
+            {
+                try { UnregisterHotKey(_hwnd, IdDesktopIcons); }
+                catch (Exception) { }
+                _desktopIconsRegistered = false;
+                if (_desktopIconsSpec == "off") Log.Write("hotkey: desktop icons off");
+            }
+            if (_desktopIconsSpec == "off") return true;
+
+            uint mod, vk;
+            if (!ParseCombo(_desktopIconsSpec, out mod, out vk)) return false;
+            if (RegisterHotKey(_hwnd, IdDesktopIcons, mod | MOD_NOREPEAT, vk))
+            {
+                _desktopIconsRegistered = true;
+                Log.Write("hotkey: desktop icons registered (" + _desktopIconsSpec + ")");
+                return true;
+            }
+            Log.Write("hotkey: desktop icons RegisterHotKey failed for '" + _desktopIconsSpec
+                      + "' (error " + Marshal.GetLastWin32Error() + ")");
+            return false;
         }
 
         private void Apply()
@@ -112,6 +236,12 @@ namespace PenguinWall
         public void Dispose()
         {
             if (_registered) Unregister();
+            if (_desktopIconsRegistered && _hwnd != IntPtr.Zero)
+            {
+                try { UnregisterHotKey(_hwnd, IdDesktopIcons); }
+                catch (Exception) { }
+                _desktopIconsRegistered = false;
+            }
             _hwnd = IntPtr.Zero;
         }
 

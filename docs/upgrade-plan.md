@@ -9,10 +9,10 @@
 
 ## 0. 当前基线（v1.2.2 · 2026-11-28）
 
-- **主干版本**：M0–M37 与 M39 主干能力已落地（桌面 `WorkerW` 底层渲染、视频双解码路 + 原因卡、LX 沙箱音源、五平台搜索/歌单/排行榜、M22 离线音频分析、M23 自动风格、M24 外置提示词 + 重试、M29 情绪画像两段式生成、M20 动画缩略图、M30 置顶歌词层、M34 原生选择器与动效无障碍、M35 v2 视觉 token、M36 歌词阴影、M37 逐字歌词 + 汽水 KRC、M39 性能优化专项：WebView2 真挂起/画布空闲零重绘/后台轮询停推/逐屏遮挡与电池策略）。
+- **主干版本**：M0–M37、M39 与 M40 主干能力已落地（桌面 `WorkerW` 底层渲染、视频双解码路 + 原因卡、LX 沙箱音源、五平台搜索/歌单/排行榜、M22 离线音频分析、M23 自动风格、M24 外置提示词 + 重试、M29 情绪画像两段式生成、M20 动画缩略图、M30 置顶歌词层、M34 原生选择器与动效无障碍、M35 v2 视觉 token、M36 歌词阴影、M37 逐字歌词 + 汽水 KRC、M39 性能优化专项：WebView2 真挂起/画布空闲零重绘/后台轮询停推/逐屏遮挡与电池策略、M40 任务栏透明与桌面图标整理：非注入 WCA 样式守护/双击与热键显隐/跨进程坐标快照与拓扑恢复）。
 - **单测基线**：`node --test core/test/` **148/148**；`cmd /c build.cmd` → `BUILD OK` + `DEPLOYED -> E:\penguin-wall2\penguin-wall.exe`。
 - **面板运行时**：锁定 **WebView2 Chromium 157**，无框架、零 npm 构建链；C# 5（系统 `csc.exe` 14.8 / .NET Framework 4.8）。
-- **下一执行项**：**阶段 2 · M40（任务栏透明与桌面图标整理）**。
+- **下一执行项**：**阶段 3 · 歌词体验补齐（§13.8/§13.4/§13.7）+ M38 面板整理**。
 
 ---
 
@@ -23,8 +23,8 @@
 | 阶段 | 模块 | 范围摘要 | 回滚开关 | 状态 |
 |---|---|---|---|---|
 | **阶段 1** | **M39 · 性能优化专项** | WebView2 真挂起 + 歌词画布空闲零重绘 + 后台轮询与隐藏面板停推 + 逐屏遮挡与电池/省电策略 + 量化验收 | `webview_suspend=0` / `panel_suspend=0` / `battery_mode=off` | **✅ 已交付（2026-11-28）** |
-| **阶段 2** | **M40 · 任务栏透明与桌面图标整理** | 非注入 `SetWindowCompositionAttribute` 任务栏透明/磨砂 + 双击/热键显隐桌面图标 + 图标位置快照与恢复 | 退出自动还原 + 独立 ini 开关 | 📋 待排期（下一项） |
-| **阶段 3** | **歌词体验补齐 + M38 面板整理** | §13.8 无词歌曲兜底 → §13.4 鼓点对齐 → §13.7 非逐字增强；`MainWindow.cs`/`ui/app.js`/`style.css` 拆分与界面精修（删 `ui_theme=v1` 须用户目检确认） | 模块独立开关 / `git revert` | 📋 待排期 |
+| **阶段 2** | **M40 · 任务栏透明与桌面图标整理** | 非注入 `SetWindowCompositionAttribute` 任务栏透明/磨砂 + 双击/热键显隐桌面图标 + 图标位置快照与恢复 | `taskbar_mode=off` / `--no-taskbar` / `desktop_dblclick_hide=0` / `desktop_icons_hotkey=off` / `icon_layout_auto_restore=0` | **✅ 已交付（2026-11-28）** |
+| **阶段 3** | **歌词体验补齐 + M38 面板整理** | §13.8 无词歌曲兜底 → §13.4 鼓点对齐 → §13.7 非逐字增强；`MainWindow.cs`/`ui/app.js`/`style.css` 拆分与界面精修（注：`b2a678a` 已先移除 `ui_theme=v1` 旧皮） | 模块独立开关 / `git revert` | 📋 待排期（下一项） |
 | **阶段 4** | **独立桌面收纳盒（远期评估）** | 若轻整理仍不够，独立透明抽屉读写桌面文件夹（零 Explorer 注入）；需先评估日常体验再决定是否立项 | 关闭即恢复原生桌面图标 | 🔍 待评估 |
 
 **架构底线**：模块化按需拉起、关闭即零开销（不开音乐不依赖高频音频/歌词循环；不开任务栏美化/桌面整理不挂全局 `SetWinEventHook` 或额外窗口）。
@@ -75,20 +75,26 @@
 
 ---
 
-## 3. 阶段 2 · M40 · 任务栏透明与桌面图标整理（待排期）
+## 3. 阶段 2 · M40 · 任务栏透明与桌面图标整理（✅ 2026-11-28 已交付）
 
 ### 3.1 任务栏透明与美化
 
-- **非注入 Win32 方案**：通过 `SetWindowCompositionAttribute(WCA_ACCENT_POLICY)` 作用于 `Shell_TrayWnd` 与 `Shell_SecondaryTrayWnd`，**严禁 DLL 注入 Explorer**，关闭功能或退出程序即一键还原系统默认。
-- **Win11 状态守护**：针对 Win11 XAML 任务栏反复刷回底色的问题，做基于窗口状态的轻量切换（桌面态透明 → 前景最大化窗口/开始菜单切亚克力或默认），复用 `Engine` 窗口状态能力（按需使用 `SetWinEventHook`）。
-- **差异化联动（可选开关）**：支持将 M29 歌曲情绪色或当前壁纸主色微染色到任务栏亚克力。
+- **非注入 Win32 方案（`src/TaskbarStyle.cs`）**：通过 `SetWindowCompositionAttribute(WCA_ACCENT_POLICY)` 作用于 `Shell_TrayWnd` 与 `Shell_SecondaryTrayWnd`（`off`/`clear`/`blur`/`acrylic`），**零 Explorer DLL 注入**；`TaskbarStyle.Restore()` 按 `_wasActivated`/`hadHooks` 门控保证 `off` 态绝不误触系统任务栏、禁用或退出时还原并发送 `WM_THEMECHANGED`。
+- **Win11 状态守护**：`taskbar_dynamic=1` 下通过 out-of-context `SetWinEventHook`（`WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS`）与 500ms 守护定时器（锁屏停表）监测前景开始菜单/搜索宿主与每屏 ≥92% 最大化覆盖窗口，切换 `taskbar_max_mode`（`acrylic`/`default`/`keep`）；关闭即零钩子。
+- **差异化联动（可选开关）**：`taskbar_tint` 支持 `off` / `mood`（复用 M29 情绪画像主色）/ `wallpaper`（壁纸主色采样缓存），并与 `0x78` 非零亚克力 alpha 及 ABGR 字节序合成。
 
 ### 3.2 桌面图标轻整理（严禁注入桌面图标列表进程）
 
 - **明确排除路线**：不做 Fences / 传统桌面整理器式的跨进程 Hook/注入 `explorer.exe` `SysListView32`。
-- **M40 核心交付**：复用 `DesktopHost` 已定位的 `SHELLDLL_DefView` → `SysListView32`：
-  1. 双击桌面空白处 / 全局热键一键显隐桌面图标；
-  2. 分辨率或显示器拓扑变化后的一键备份/恢复图标坐标快照（`LVM_GETITEMPOSITION` / `LVM_SETITEMPOSITION`）。
+- **M40 核心交付（`src/DesktopIcons.cs` / `src/Hotkeys.cs`）**：复用 `DesktopHost.FindDefView` → `FindIconListView` 定位 `SysListView32`（`FolderView`）：
+  1. 双击桌面空白（可选独立线程 `WH_MOUSE_LL` + 跨进程 `LVM_HITTEST` 验证空白点，退出发 `WM_QUIT` 净停）、独立全局热键（`IdDesktopIcons=14`，`Ctrl`/`Alt`/`Shift`/`Win` + `A-Z`/`0-9`/`F1-F12`）、设置面板与托盘菜单一键 `ShowWindow` 显隐（`desktop_icons_restore_on_exit=1` 退出还原）；
+  2. 分辨率/显示器拓扑变化后的一键备份、恢复、删除快照与可选自动恢复（`icon_layout_auto_restore=1` 按 `DisplaySettingsChanged` 触发）：经 `VirtualAllocEx(..., PAGE_READWRITE)` 读回 `LVM_GETITEMTEXTW`/`LVM_GETITEMPOSITION`，恢复时检查 `LVS_AUTOARRANGE`、`WM_SETREDRAW` 批处理、`LVM_SETITEMPOSITION32` 并按同名排队匹配；索引懒创建落 `data\icon-layouts.json`（不存快照时不生成）。
+
+### 3.3 回滚开关与验收结果（2026-11-28）
+
+- **独立开关与回滚（默认全关，零开销）**：`taskbar_mode=off`、`taskbar_dynamic=1`、`taskbar_max_mode=acrylic`、`taskbar_tint=off`、`desktop_dblclick_hide=0`、`desktop_icons_hotkey=off`、`icon_layout_auto_restore=0`、`desktop_icons_restore_on_exit=1`；CLI `--no-taskbar`（硬关任务栏样式）与 `--m40-selftest`（在 `Mutex` 前运行结构体偏移与真 WCA 自测）。
+- **已验证结果**：`tests/m40/run.mjs` 首跑 **38/39**（抓出 `TaskbarStyle.Restore()` 在 `WinSta0\exebox` 隔离桌面有活跃钩子但无 `Shell_TrayWnd` 时漏打 `taskbar: restored (0 taskbar(s))` 且 `off` 态多扫任务栏的边界问题），修复并重编部署后重跑 **ALL PASS (39/39)**（`tests/m40/out/acceptance-run-m40-r2.log`）：静态定档 `16/16`、无头 Edge `1360×860`/`1080×680` 设置第 7 分区与 `label[for]`/`role=switch` 无障碍 `5/5`、真程序 `--m40-selftest` `19/19` + 默认零开销/非法值 warn/钩子与热键生命周期/GUI 面板写入 `7/7`、现场零污染 `11/11`（`data\icon-layouts.json` 未残留）；回归：`core/test/` **148/148**、`m39 --dry` **23/23**、`m30 --dry` PASS（7 文件语法 OK）、`m16b` **43/43**、`m34` **82/87**（环境与基线 5 项同 M39：`Progman=0`/332B/baseline ini）、`m35 --dry` **7/14**（M35 前既有提交 `b2a678a` 删旧皮与 `0a96bf0` 精简说明所致，`ui/style.css`/`ui/index.html` 本轮零改动）。
+- **如实未验证**：① 真 Explorer 桌面下任务栏实际透明/亚克力视觉与动态避让/微染效果（当前 `WinSta0\exebox` 隔离桌面 `Shell_TrayWnd=0`）；② 真桌面 `SysListView32` 图标实际显隐、双击桌面空白处触发与图标坐标快照/恢复效果（`Progman=0` / `SysListView32=0`）；③ 物理多显示器副屏任务栏 `Shell_SecondaryTrayWnd` 与拓扑变化自动恢复。
 
 ---
 

@@ -98,6 +98,14 @@ namespace PenguinWall
             // M22: one analysis cache for the whole app - the desktop layers, the topmost
             // overlay and the panel tick all read frames through this single instance.
             Audio = new Audio(dispatcher, config, options, delegate { return ClockHz; });
+
+            Taskbar = new TaskbarStyle(dispatcher);
+            DesktopIcons = new DesktopIcons(dispatcher, Path.Combine(CoreSidecar.Folder(), "icon-layouts.json"));
+            DesktopIcons.Changed += delegate
+            {
+                RaiseChanged();
+                RaiseStatus();
+            };
         }
 
         /// <summary>
@@ -184,6 +192,8 @@ namespace PenguinWall
         public bool PauseOnMaximized;
         public bool WebViewSuspend { get; private set; }
         public string BatteryMode { get; private set; }
+        public TaskbarStyle Taskbar { get; private set; }
+        public DesktopIcons DesktopIcons { get; private set; }
 
         public WallpaperItem Current
         {
@@ -257,7 +267,6 @@ namespace PenguinWall
                 _overlay.SetAudio(Audio);
                 _overlay.SetMotion(UiMotion);   // M34: the pause switch reaches the overlay too
                 _overlay.SetWebViewSuspend(WebViewSuspend);
-                _overlay.SetWebViewSuspend(WebViewSuspend);
                 if (_lyricDoc != null) _overlay.SetDoc(_lyricDoc);
                 RefreshOverlay();
                 SyncLyricDocToSurfaces();
@@ -268,6 +277,25 @@ namespace PenguinWall
             if (!_cursor.IsEnabled) Log.Write("cursor: timer idle (no parallax consumer)");
             _thumbs.Start();
             _lastSwitch = DateTime.UtcNow;
+
+            string tbMode = Options.NoTaskbar ? "off" : TaskbarStyle.NormalizeMode(Config.Get("taskbar_mode", "off"));
+            bool tbDyn = Config.GetBool("taskbar_dynamic", true);
+            string tbMax = TaskbarStyle.NormalizeMaxMode(Config.Get("taskbar_max_mode", "acrylic"));
+            string tbTint = TaskbarStyle.NormalizeTint(Config.Get("taskbar_tint", "off"));
+            if (Options.NoTaskbar) Log.Write("taskbar: disabled (--no-taskbar)");
+            Taskbar.Configure(tbMode, tbDyn, tbMax, tbTint);
+            if (Taskbar.Active && Taskbar.Tint == "wallpaper") Taskbar.SetWallpaperColor(SampleWallpaperHex(Current));
+
+            bool dblHide = Config.GetBool("desktop_dblclick_hide", false);
+            bool autoRestore = Config.GetBool("icon_layout_auto_restore", false);
+            bool restoreExit = Config.GetBool("desktop_icons_restore_on_exit", true);
+            DesktopIcons.Configure(dblHide, autoRestore, restoreExit);
+
+            Log.Write("m40: taskbar_mode=" + Taskbar.Mode + " dynamic=" + (Taskbar.Dynamic ? "1" : "0")
+                      + " max=" + Taskbar.MaxMode + " tint=" + Taskbar.Tint
+                      + " dblclick=" + (DesktopIcons.DoubleClickHide ? "1" : "0")
+                      + " hotkey=" + (Config.Get("desktop_icons_hotkey", "off") ?? "off")
+                      + " auto_restore=" + (DesktopIcons.AutoRestoreOnTopologyChange ? "1" : "0"));
             Log.Write("engine: perf webview_suspend=" + (WebViewSuspend ? "1" : "0") + " battery_mode=" + BatteryMode);
             Log.Write("engine: started, wallpaper=" + (CurrentId ?? "<built-in gradient>")
                       + " fps=" + Fps + " playlist=" + (_playlist.Enabled ? "on" : "off"));
@@ -555,6 +583,8 @@ namespace PenguinWall
             SyncLyricDocToSurfaces();
             if (_properties.Any)
                 foreach (Surface surface in _surfaces) surface.SetProperties(_propValues);
+            if (Taskbar != null && Taskbar.Active && Taskbar.Tint == "wallpaper")
+                Taskbar.SetWallpaperColor(SampleWallpaperHex(item));
             // The overlay follows the same renderer as the desktop layer, so a song change
             // (SelectLyricLayer -> ApplyAll) swaps it here too.
             RefreshOverlay();
@@ -1106,6 +1136,127 @@ namespace PenguinWall
             Changed();
         }
 
+        public void SetTaskbarMode(string mode)
+        {
+            string normalized = TaskbarStyle.NormalizeMode(mode);
+            if (Options.NoTaskbar) normalized = "off";
+            Config.Set("taskbar_mode", normalized);
+            Config.Save();
+            Taskbar.Configure(normalized, Taskbar.Dynamic, Taskbar.MaxMode, Taskbar.Tint);
+            if (Taskbar.Active && Taskbar.Tint == "wallpaper") Taskbar.SetWallpaperColor(SampleWallpaperHex(Current));
+            Changed();
+            RaiseStatus();
+        }
+
+        public void SetTaskbarDynamic(bool dynamic)
+        {
+            Config.Set("taskbar_dynamic", dynamic);
+            Config.Save();
+            Taskbar.Configure(Taskbar.Mode, dynamic, Taskbar.MaxMode, Taskbar.Tint);
+            Changed();
+        }
+
+        public void SetTaskbarMaxMode(string maxMode)
+        {
+            string normalized = TaskbarStyle.NormalizeMaxMode(maxMode);
+            Config.Set("taskbar_max_mode", normalized);
+            Config.Save();
+            Taskbar.Configure(Taskbar.Mode, Taskbar.Dynamic, normalized, Taskbar.Tint);
+            Changed();
+        }
+
+        public void SetTaskbarTint(string tint)
+        {
+            string normalized = TaskbarStyle.NormalizeTint(tint);
+            Config.Set("taskbar_tint", normalized);
+            Config.Save();
+            Taskbar.Configure(Taskbar.Mode, Taskbar.Dynamic, Taskbar.MaxMode, normalized);
+            if (Taskbar.Active && normalized == "wallpaper") Taskbar.SetWallpaperColor(SampleWallpaperHex(Current));
+            Changed();
+        }
+
+        public void SetTaskbarMoodColor(string hex)
+        {
+            if (Taskbar != null) Taskbar.SetMoodColor(hex);
+        }
+
+        public void SetDesktopDblClick(bool on)
+        {
+            Config.Set("desktop_dblclick_hide", on);
+            Config.Save();
+            DesktopIcons.Configure(on, DesktopIcons.AutoRestoreOnTopologyChange, DesktopIcons.RestoreOnExit);
+            Changed();
+        }
+
+        public void SetIconLayoutAutoRestore(bool on)
+        {
+            Config.Set("icon_layout_auto_restore", on);
+            Config.Save();
+            DesktopIcons.Configure(DesktopIcons.DoubleClickHide, on, DesktopIcons.RestoreOnExit);
+            Changed();
+        }
+
+        private readonly Dictionary<string, string> _wallpaperHexCache =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        private string SampleWallpaperHex(WallpaperItem item)
+        {
+            if (item == null) return "";
+            string cached;
+            if (_wallpaperHexCache.TryGetValue(item.Id, out cached)) return cached;
+            string path = !string.IsNullOrEmpty(item.PreviewPath) ? item.PreviewPath
+                : (item.Kind == WallpaperKind.Image ? item.MediaPath : null);
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return "";
+            try
+            {
+                System.Windows.Media.Imaging.BitmapImage bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreImageCache;
+                bmp.DecodePixelWidth = 16;
+                bmp.UriSource = new Uri(path, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+
+                System.Windows.Media.Imaging.FormatConvertedBitmap converted =
+                    new System.Windows.Media.Imaging.FormatConvertedBitmap(
+                        bmp, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                int w = converted.PixelWidth;
+                int h = converted.PixelHeight;
+                if (w <= 0 || h <= 0) return "";
+                int stride = w * 4;
+                byte[] pixels = new byte[stride * h];
+                converted.CopyPixels(pixels, stride, 0);
+
+                long sumR = 0, sumG = 0, sumB = 0;
+                int count = 0;
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    if (pixels[i + 3] < 32) continue;
+                    byte b = pixels[i];
+                    byte g = pixels[i + 1];
+                    byte r = pixels[i + 2];
+                    int max = Math.Max(r, Math.Max(g, b));
+                    int min = Math.Min(r, Math.Min(g, b));
+                    int weight = (max - min) > 24 ? 3 : 1;
+                    sumR += r * weight;
+                    sumG += g * weight;
+                    sumB += b * weight;
+                    count += weight;
+                }
+                if (count == 0) return "";
+                string hex = string.Format(CultureInfo.InvariantCulture, "#{0:x2}{1:x2}{2:x2}",
+                    (int)(sumR / count), (int)(sumG / count), (int)(sumB / count));
+                _wallpaperHexCache[item.Id] = hex;
+                return hex;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("taskbar: sample wallpaper hex failed: " + ex.Message);
+                return "";
+            }
+        }
+
         /// <summary>
         /// 桌面歌词的总开关。歌词层是建页面时注入的，没有中途往里塞的路，所以改了就重建表面；
         /// ini 里存 `lyrics`，下次启动还是这个样子。
@@ -1361,6 +1512,7 @@ namespace PenguinWall
             // follows the lock screen only.
             if (Music.PausesOnLock && state == Native.QUNS_NOT_PRESENT) Music.Suspend();
             else Music.Unsuspend();
+            if (Taskbar != null) Taskbar.SetLocked(state == Native.QUNS_NOT_PRESENT);
 
             bool nextSuspended = globalSuspend || (_surfaces.Count > 0 && suspendedCount == _surfaces.Count);
             string nextReason = globalSuspend ? globalReason : (nextSuspended ? "被窗口遮住" : "none");
@@ -1482,6 +1634,8 @@ namespace PenguinWall
             _housekeeping.Stop();
             _cursor.Stop();
             _thumbs.Stop();
+            if (Taskbar != null) Taskbar.Dispose();
+            if (DesktopIcons != null) DesktopIcons.Dispose();
             if (Audio != null) Audio.Dispose();
             if (Core != null) Core.Dispose();
             if (Music != null) Music.Dispose();

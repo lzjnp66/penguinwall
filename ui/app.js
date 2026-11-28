@@ -32,6 +32,9 @@
     paused: false,
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
     settings: { fps: 30, clockHz: 30, musicTickMs: 250, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true, lyricTopmost: false, uiMotion: true,
+                taskbarMode: "off", taskbarDynamic: true, taskbarMaxMode: "acrylic", taskbarTint: "off",
+                desktopDblClick: false, desktopIconsHotkey: "off", desktopIconsVisible: true, desktopIconsAvailable: false,
+                iconLayoutAutoRestore: false, iconSnapshots: [],
                 lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false,
                          ai: { base: "", model: "", keySet: false, hint: "", busy: false, status: "" } } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
@@ -50,6 +53,9 @@
   var lyricRename = null;      // 正在改的名字（null = 没在改）
   var lyricMoodEdit = null;    // M29：正在手改画像的条目 id（null = 没在改）
   var lyricThumbs = {};        // M20：内核推来的预览缩略图（id -> {state, sha256, thumb, error}）
+  var iconSnapName = "";       // M40：待保存快照名草稿
+  var iconSnapSelected = "";   // M40：已选快照 id
+  var desktopHotkeyDraft = null; // M40：快捷键输入框草稿（null = 跟 settings）
   var lastStageId = null;
   var toastTimer = null;
 
@@ -370,8 +376,9 @@
 
   // ------------------------------------------------------------------ settings view
 
-  function switchHtml(id, checked) {
-    return '<label class="switch"><input type="checkbox" id="' + id + '"' + (checked ? " checked" : "") + "><span></span></label>";
+  function switchHtml(id, checked, asSwitch) {
+    return '<label class="switch"><input type="checkbox" id="' + id + '"' +
+      (asSwitch ? ' role="switch"' : "") + (checked ? " checked" : "") + "><span></span></label>";
   }
 
   // 音源脚本：文件层面的东西（装了哪些、开没开）+ 边车报的（真跑起来了吗、能取哪些平台）。
@@ -726,8 +733,10 @@
     // 这一页现在有输入框了，而状态推送会重渲染整页：先记住焦点和光标，插完 HTML 再放回去。
     var focused = document.activeElement;
     var focusField = focused && focused.dataset ? focused.dataset.llm : null;
+    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName")
+      ? focused.id : null;
     var caret = 0;
-    if (focusField) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
+    if (focusField || focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
     var html = "";
 
     html += '<div class="section">' + sectionHead("渲染") +
@@ -815,7 +824,17 @@
       '<div class="ctl"><button class="btn danger" data-cmd="quit">退出</button></div></div>' +
       "</div>";
 
-    html += '<div class="section">' + sectionHead("桌面挂载") +
+    var snaps = Array.isArray(s.iconSnapshots) ? s.iconSnapshots : [];
+    if (snaps.length && (!iconSnapSelected || !snaps.some(function (one) { return one.id === iconSnapSelected; }))) {
+      iconSnapSelected = snaps[0].id;
+    }
+    if (!snaps.length) iconSnapSelected = "";
+    var hotkeyVal = desktopHotkeyDraft !== null ? desktopHotkeyDraft : (s.desktopIconsHotkey || "off");
+    var optSel = function (cur, val, label) {
+      return '<option value="' + val + '"' + (cur === val ? " selected" : "") + ">" + label + "</option>";
+    };
+
+    html += '<div class="section">' + sectionHead("桌面与任务栏") +
       '<div class="row"><div class="info"><b>' +
         (S.status.attached ? "已经贴在图标下面" : "还没有挂上桌面") + "</b><span>" +
         (S.status.attached
@@ -823,6 +842,57 @@
           : esc(S.status.error || "正在重试…")) +
       "</span></div>" +
       '<div class="ctl"><button class="btn" data-cmd="retryAttach">重试挂载</button></div></div>' +
+      '<div class="row"><div class="info"><label for="setTaskbarMode"><b>任务栏样式</b><span>非注入方式调整任务栏透明、模糊或亚克力效果；退出即自动还原</span></label></div>' +
+      '<div class="ctl"><select id="setTaskbarMode">' +
+        optSel(s.taskbarMode || "off", "off", "系统默认") +
+        optSel(s.taskbarMode || "off", "clear", "全透明") +
+        optSel(s.taskbarMode || "off", "blur", "毛玻璃") +
+        optSel(s.taskbarMode || "off", "acrylic", "亚克力") +
+      "</select></div></div>" +
+      '<div class="row"><div class="info"><label for="setTaskbarDynamic"><b>最大化/开始菜单自动回退</b><span>前台最大化窗口或打开开始菜单时切换回退样式</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setTaskbarDynamic", s.taskbarDynamic !== false, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setTaskbarMaxMode"><b>遮挡回退样式</b><span>窗口最大化或开始菜单打开时使用的样式</span></label></div>' +
+      '<div class="ctl"><select id="setTaskbarMaxMode">' +
+        optSel(s.taskbarMaxMode || "acrylic", "acrylic", "亚克力磨砂") +
+        optSel(s.taskbarMaxMode || "acrylic", "default", "还原系统默认") +
+        optSel(s.taskbarMaxMode || "acrylic", "keep", "保持当前透明") +
+      "</select></div></div>" +
+      '<div class="row"><div class="info"><label for="setTaskbarTint"><b>随色微染</b><span>按歌曲情绪色或壁纸主色轻微染色（需开启非默认任务栏样式）</span></label></div>' +
+      '<div class="ctl"><select id="setTaskbarTint">' +
+        optSel(s.taskbarTint || "off", "off", "不染色") +
+        optSel(s.taskbarTint || "off", "mood", "跟随歌曲情绪") +
+        optSel(s.taskbarTint || "off", "wallpaper", "跟随壁纸主色") +
+      "</select></div></div>" +
+      '<div class="row"><div class="info"><b>桌面图标</b><span>' +
+        (s.desktopIconsAvailable === false
+          ? "当前隔离会话未挂 Explorer 桌面图标"
+          : (s.desktopIconsVisible === false ? "当前已隐藏，双击桌面空白或点右侧恢复" : "当前正在显示，可一键隐藏图标")) +
+      "</span></div>" +
+      '<div class="ctl"><button class="btn" id="btnDesktopIconsToggle" data-cmd="desktopIconsToggle">' +
+        (s.desktopIconsVisible === false ? "显示桌面图标" : "隐藏桌面图标") + "</button></div></div>" +
+      '<div class="row"><div class="info"><label for="setDesktopDblClick"><b>双击桌面空白显隐图标</b><span>双击无图标区域快速切换显隐，不注入 Explorer 进程</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setDesktopDblClick", !!s.desktopDblClick, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setDesktopIconsHotkey"><b>全局图标显隐快捷键</b><span>例：Ctrl+Alt+H；留空或 off 表示关闭</span></label></div>' +
+      '<div class="ctl"><span class="llm-field" style="width:148px"><input type="text" id="setDesktopIconsHotkey" value="' +
+        esc(hotkeyVal) + '" placeholder="off 或 Ctrl+Alt+H" autocomplete="off"></span></div></div>' +
+      '<div class="row"><div class="info"><label for="setIconAutoRestore"><b>屏幕变化自动恢复布局</b><span>分辨率或显示器拓扑变化时按最后匹配的快照归位</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setIconAutoRestore", !!s.iconLayoutAutoRestore, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="iconSnapshotName"><b>保存图标布局快照</b><span>记录当前各屏幕图标坐标，存进 data\\icon-layouts.json</span></label></div>' +
+      '<div class="ctl"><span class="llm-field" style="width:136px"><input type="text" id="iconSnapshotName" value="' +
+        esc(iconSnapName) + '" placeholder="快照名称（可空）" autocomplete="off"></span>' +
+        '<button class="btn" id="btnIconSnapSave" data-cmd="iconSnapshotSave">保存当前快照</button></div></div>' +
+      '<div class="row"><div class="info"><label for="iconSnapshotSelect"><b>已存布局快照</b><span>恢复前需在桌面右键「查看」取消勾选「自动排列图标」</span></label>' +
+        '<div class="llm-provider"><select id="iconSnapshotSelect" class="llm-select"' + (snaps.length ? "" : " disabled") + ">" +
+          (snaps.length
+            ? snaps.map(function (snap) {
+                var label = (snap.name || snap.id) + " (" + snap.count + " 个" + (snap.matchesCurrent ? " · 当前拓扑" : "") + ")";
+                return '<option value="' + esc(snap.id) + '"' + (snap.id === iconSnapSelected ? " selected" : "") + ">" + esc(label) + "</option>";
+              }).join("")
+            : '<option value="">（还没有快照）</option>') +
+        "</select></div></div>" +
+      '<div class="ctl"><button class="btn" id="btnIconSnapRestore" data-cmd="iconSnapshotRestore"' + (snaps.length ? "" : " disabled") +
+        '>恢复选中快照</button><button class="btn danger" id="btnIconSnapDelete" data-cmd="iconSnapshotDelete"' + (snaps.length ? "" : " disabled") +
+        ">删除选中快照</button></div></div>" +
       "</div>";
 
     $("content").innerHTML = html;
@@ -862,6 +932,30 @@
         else send({ cmd: "lyricPick" });     // 自定义必须挑一个文件
       };
     }
+    var tbMode = $("setTaskbarMode");
+    if (tbMode) tbMode.onchange = function () { send({ cmd: "setting", key: "taskbarMode", value: tbMode.value }); };
+    var tbDyn = $("setTaskbarDynamic");
+    if (tbDyn) tbDyn.onchange = function () { send({ cmd: "setting", key: "taskbarDynamic", value: tbDyn.checked }); };
+    var tbMax = $("setTaskbarMaxMode");
+    if (tbMax) tbMax.onchange = function () { send({ cmd: "setting", key: "taskbarMaxMode", value: tbMax.value }); };
+    var tbTint = $("setTaskbarTint");
+    if (tbTint) tbTint.onchange = function () { send({ cmd: "setting", key: "taskbarTint", value: tbTint.value }); };
+    var dblClick = $("setDesktopDblClick");
+    if (dblClick) dblClick.onchange = function () { send({ cmd: "setting", key: "desktopDblClick", value: dblClick.checked }); };
+    var hkInput = $("setDesktopIconsHotkey");
+    if (hkInput) {
+      hkInput.oninput = function () { desktopHotkeyDraft = hkInput.value; };
+      hkInput.onchange = function () {
+        desktopHotkeyDraft = null;
+        send({ cmd: "setting", key: "desktopIconsHotkey", value: hkInput.value });
+      };
+    }
+    var autoRestore = $("setIconAutoRestore");
+    if (autoRestore) autoRestore.onchange = function () { send({ cmd: "setting", key: "iconLayoutAutoRestore", value: autoRestore.checked }); };
+    var snapNameInput = $("iconSnapshotName");
+    if (snapNameInput) snapNameInput.oninput = function () { iconSnapName = snapNameInput.value; };
+    var snapSelect = $("iconSnapshotSelect");
+    if (snapSelect) snapSelect.onchange = function () { iconSnapSelected = snapSelect.value; };
     lxPoll();
 
     // AI 写动画：输入只动草稿（重渲染会按草稿还原），离开这一格才落盘。
@@ -879,6 +973,12 @@
       if (again && document.activeElement !== again) {
         again.focus();
         try { again.setSelectionRange(caret, caret); } catch (error) { }
+      }
+    } else if (focusId) {
+      var againById = $(focusId);
+      if (againById && document.activeElement !== againById) {
+        againById.focus();
+        try { againById.setSelectionRange(caret, caret); } catch (error) { }
       }
     }
   }
@@ -2712,6 +2812,26 @@
         llmDraft = null;      // 这三件事改的是内核里的配置：草稿作废，重渲染按新的来
         send({ cmd: cmd });
         log("ui: " + cmd);
+        return;
+      }
+      if (cmd === "desktopIconsToggle") {
+        send({ cmd: cmd });
+        log("ui: " + cmd);
+        return;
+      }
+      if (cmd === "iconSnapshotSave") {
+        var sname = ($("iconSnapshotName") && $("iconSnapshotName").value) || iconSnapName || "";
+        iconSnapName = "";
+        send({ cmd: cmd, name: sname.trim() });
+        log("ui: iconSnapshotSave " + sname.trim());
+        return;
+      }
+      if (cmd === "iconSnapshotRestore" || cmd === "iconSnapshotDelete") {
+        var sid = ($("iconSnapshotSelect") && $("iconSnapshotSelect").value) || iconSnapSelected || "";
+        if (!sid) { toast("先选一份快照", "warn"); return; }
+        if (cmd === "iconSnapshotDelete") iconSnapSelected = "";
+        send({ cmd: cmd, id: sid });
+        log("ui: " + cmd + " " + sid);
         return;
       }
       if (cmd === "addFolder" || cmd === "rescan" || cmd === "openLog" || cmd === "openWallpapers"

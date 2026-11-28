@@ -114,7 +114,7 @@ window.addEventListener('penguin:prop', function (e) { ... });  // 或者听事�
 | 开机自动启动 | 写 `HKCU\...\Run`，以 `--tray` 静默启动，只留托盘 |
 | 打开日志 / 退出 | 排错和真正退出 |
 
-七个分区（渲染 / 什么时候不画 / 壁纸库 / 音乐 / 歌词 / 系统 / 桌面挂载）用的是同一套**卡片头**：标题 + 一句说明 + 一个「?」（长说明点开才看，默认只留一句）。一行里的控件同高（按钮和下拉框都是 34px），开关看着是 24px 高、点得到的范围有 40px；键盘 Tab 走一遍每一步都有 focus ring；路径、版本号、计数用等宽字体。**窗口窄到 1080 时**右侧预览收到 336 宽，设置卡片自己封顶 980、左右留白对称，脚本卡片的平台 chips 换到名字下面一整行，长名字仍是一行省略号而不是撑破卡片。
+七个分区（渲染 / 什么时候不画 / 壁纸库 / 音乐 / 歌词 / 系统 / 桌面与任务栏）用的是同一套**卡片头**：标题 + 一句说明 + 一个「?」（长说明点开才看，默认只留一句）。其中第 7 分区提供任务栏透明模式/动态避让/微染、双击桌面空白与全局热键显隐桌面图标，以及多拓扑图标坐标快照的保存/恢复/删除与自动恢复。一行里的控件同高（按钮和下拉框都是 34px），开关看着是 24px 高、点得到的范围有 40px；键盘 Tab 走一遍每一步都有 focus ring；路径、版本号、计数用等宽字体。**窗口窄到 1080 时**右侧预览收到 336 宽，设置卡片自己封顶 980、左右留白对称，脚本卡片的平台 chips 换到名字下面一整行，长名字仍是一行省略号而不是撑破卡片。
 
 **换音源**：`设置 → 音乐 → 音源脚本`。脚本就是 LX 那种 `*.js`（`globalThis.lx` 那套契约），放在**程序自己的 `lx` 文件夹**里（`E:\penguin-wall2\lx`，不在 C 盘）：
 
@@ -207,6 +207,19 @@ window.addEventListener('penguin:prop', function (e) { ... });  // 或者听事�
 | `webview_suspend` | 1 | 0 / 1 | 壁纸暂停或被遮挡时真挂起桌面 WebView2（停 `<video>` + `MemoryUsageTargetLevel.Low` + `TrySuspendAsync`）；`=0` 回退仅设不可见 |
 | `panel_suspend` | 1 | 0 / 1 | 控制面板收进托盘或最小化后停 250ms `musicTick` 并将推送合并为脏标记，2s 后挂起面板 WebView2（托盘标题事件保留）；`=0` 退回旧轮询模式 |
 | `battery_mode` | `saver` | `saver` / `battery` / `off` | `saver` 仅在系统开启省电模式时自动暂停壁纸与置顶词；`battery` 拔电用电池即暂停；`off` 关闭电源策略（非法值 warn 回 fallback `saver`） |
+
+**任务栏透明与桌面图标整理（M40，默认全关即零开销）**：
+
+| ini 键 | 默认 | 取值 | 管什么 |
+| --- | --- | --- | --- |
+| `taskbar_mode` | `off` | `off` / `clear` / `blur` / `acrylic` | 非注入 Win32 `SetWindowCompositionAttribute` 任务栏样式（`=off` 零钩子且不触碰系统任务栏；退出或关闭即还原） |
+| `taskbar_dynamic` | `1` | `0` / `1` | 开始菜单/搜索在前台或当前屏被最大化窗口覆盖 ≥92% 时动态切换任务栏样式（仅在激活时挂 out-of-context WinEvent 钩子） |
+| `taskbar_max_mode` | `acrylic` | `acrylic` / `default` / `keep` | 动态避让时的回退样式（亚克力 / 系统默认 / 保持原样） |
+| `taskbar_tint` | `off` | `off` / `mood` / `wallpaper` | 亚克力/半透明背景微染取色来源（关闭 / 当前曲情绪主色 / 当前壁纸采样主色） |
+| `desktop_dblclick_hide` | `0` | `0` / `1` | 独立线程 `WH_MOUSE_LL` + `LVM_HITTEST` 检测双击桌面空白处一键显隐桌面图标（非注入 `explorer.exe`） |
+| `desktop_icons_hotkey` | `off` | `off` / `Ctrl+Alt+...` 等 | 全局显隐桌面图标快捷键（如 `Ctrl+Alt+I`） |
+| `icon_layout_auto_restore` | `0` | `0` / `1` | 分辨率/显示器拓扑变化（`DisplaySettingsChanged`）时自动按当前拓扑匹配并恢复 `data\icon-layouts.json` 快照 |
+| `desktop_icons_restore_on_exit` | `1` | `0` / `1` | 退出程序时若曾隐藏桌面图标则自动恢复显示 |
 
 ---
 
@@ -453,6 +466,8 @@ node tests\m34\run.mjs --dry    :: m34 静态定档（不起浏览器/真程序�
 node tests\m30\run.mjs --dry    :: 歌词置顶：静态自检（完整跑需自备音源脚本 + 网络）
 node tests\m39\run.mjs          :: M39 性能优化专项（S 静态 13 + D headless Edge 画布零重绘 12 + R 真程序挂起/睡眠/策略 9 + Z 现场 10 = 44 条）
 node tests\m39\run.mjs --dry    :: m39 静态定档（不起浏览器/真程序，含部署 SHA-256 核对）
+node tests\m40\run.mjs          :: M40 任务栏透明与桌面图标整理（S 16 + D 无头 Edge 5 + R --m40-selftest/钩子/GUI 7 + Z 现场 11 = 39 条）
+node tests\m40\run.mjs --dry    :: m40 静态定档（不起浏览器/真程序，含部署 SHA-256 核对）
 ```
 
 - 各套前置条件（哪些要 ffmpeg、哪些要使用者自备音源脚本、哪些要网络、哪些自包含）、环境变量覆盖表（`PENGUIN_DEPLOY` / `PENGUIN_FFMPEG` / `PENGUIN_LX_SOURCE` 等）、fixture 现造方法，全在 **[`tests/README.md`](tests/README.md)**。
@@ -496,6 +511,8 @@ node tests\m39\run.mjs --dry    :: m39 静态定档（不起浏览器/真程序�
 | `--no-tray` / `--no-dialog` / `--no-we-library` | 关托盘 / 关弹窗 / 不扫 WE 库 |
 | `--simulate-power <saver\|battery\|ac>` | 模拟系统省电/电池/插电状态（测试用，不写 ini） |
 | `--test-surface` | 无 `Progman` 隔离桌面下保活测试表面（测试用） |
+| `--no-taskbar` | 本次运行硬关任务栏透明样式与 WinEvent 钩子（不改 ini） |
+| `--m40-selftest` | 在单实例互斥锁之前运行 M40 结构体偏移/真实 WCA/ABGR/热键/布局存储自测并退出 |
 
 ---
 
@@ -568,6 +585,12 @@ node tests\m39\run.mjs --dry    :: m39 静态定档（不起浏览器/真程序�
 ---
 
 ## 更新日志
+
+**M40（2026-11-28）** 任务栏透明与桌面图标整理
+
+- **非注入任务栏透明/磨砂**：基于 `SetWindowCompositionAttribute(WCA_ACCENT_POLICY)` 适配 `Shell_TrayWnd` / `Shell_SecondaryTrayWnd`（`off`/`clear`/`blur`/`acrylic`），通过 out-of-context `SetWinEventHook` 与锁屏停表守护在开始菜单/搜索/全屏遮挡（≥92%）时动态切换 `taskbar_max_mode`（`acrylic`/`default`/`keep`），支持 `mood`/`wallpaper` 主色微染；关闭或退出自动还原且 `off` 态零接触系统任务栏。
+- **非注入桌面图标轻整理**：定位 `SHELLDLL_DefView` → `SysListView32` 实现设置页/托盘一键显隐、可选独立线程 `WH_MOUSE_LL` + `LVM_HITTEST` 双击桌面空白显隐与独立全局热键（`Ctrl`/`Alt`/`Shift`/`Win` + `A-Z`/`0-9`/`F1-F12`）；跨进程 `VirtualAllocEx(..., PAGE_READWRITE)` 读写图标坐标按屏幕拓扑懒存 `data\icon-layouts.json`，支持同名排队恢复、`LVS_AUTOARRANGE` 防护及分辨率变化自动恢复。
+- **默认零开销与回滚**：功能默认全关（`taskbar_mode=off` / `desktop_dblclick_hide=0` / `desktop_icons_hotkey=off` / `icon_layout_auto_restore=0`），零额外钩子/线程且不产生多余数据文件；提供 CLI `--no-taskbar` 与 `--m40-selftest`。
 
 **M39（2026-11-28）** 性能优化专项 + 升级文档整理 v4.0
 

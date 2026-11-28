@@ -14,6 +14,7 @@ namespace PenguinWall
         private readonly WF.ToolStripMenuItem _now = new WF.ToolStripMenuItem("还没有在放");
         private readonly WF.ToolStripMenuItem _pause;
         private readonly WF.ToolStripMenuItem _lyricTop = new WF.ToolStripMenuItem("歌词置顶");
+        private readonly WF.ToolStripMenuItem _desktopIcons = new WF.ToolStripMenuItem("隐藏桌面图标");
 
         public TrayIcon(Engine engine, MainWindow window, Action quit)
         {
@@ -56,6 +57,9 @@ namespace PenguinWall
             _lyricTop.Click += delegate { window.ToggleLyricTopmost("tray"); };
             menu.Items.Add(_lyricTop);
 
+            _desktopIcons.Click += delegate { window.ToggleDesktopIcons("tray"); };
+            menu.Items.Add(_desktopIcons);
+
             menu.Items.Add(new WF.ToolStripSeparator());
 
             WF.ToolStripMenuItem folder = new WF.ToolStripMenuItem("打开壁纸文件夹");
@@ -86,15 +90,17 @@ namespace PenguinWall
                 _icon.Text = text.Length > 63 ? text.Substring(0, 63) : text;
                 _pause.Text = engine.UserPaused ? "继续渲染" : "暂停渲染";
                 _lyricTop.Checked = engine.LyricTopmost;
+                _desktopIcons.Text = window.DesktopIconsVisible ? "隐藏桌面图标" : "显示桌面图标";
             };
             Refresh();
 
-            Log.Write("tray: menu ready (打开控制面板 / 音乐 4 项 / 渲染 3 项 / 文件夹 / 退出)");
+            Log.Write("tray: menu ready (打开控制面板 / 音乐 4 项 / 渲染 4 项 / 文件夹 / 退出)");
         }
 
         /// <summary>Labels follow the player: now playing, play-or-pause, and the queue arrows.</summary>
         private void Refresh()
         {
+            _desktopIcons.Text = _window.DesktopIconsVisible ? "隐藏桌面图标" : "显示桌面图标";
             string title = _window.MusicTitle;
             string label = title == null ? "还没有在放" : title;
             if (label.Length > 48) label = label.Substring(0, 47) + "…";
