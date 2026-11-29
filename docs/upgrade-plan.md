@@ -133,6 +133,33 @@
      修复方向：`#btnPause` 移出音乐页整条链路（只在「库」页出现，与壁纸轮换控制同域），
      音乐页仅保留 `#mToggle` + `#btnMotion`；并把 `SetPaused` 的"顺便停音乐"改为可配置（默认停，ini `pause_stops_music=0` 时只停壁纸渲染）。
 4. **🚧 带门禁收尾**：**用户目检认可 v2 后**再单独 commit 删掉 `ui_theme=v1` 旧皮及分支代码，不可自行跳过门禁。
+5. **开机自启开关（功能已有，需修准确性 —— 2026-11-29 用户提出）**：
+   - **现状（已交付，无需重做）**：`Settings.AutostartEnabled()` / `Settings.SetAutostart()`
+     读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `PenguinWall` 值，
+     写入内容为 `"<exe 完整路径>" --tray`（`--tray` 实测有效，启动即进托盘）；
+     设置页已有开关 `setAutostart`（`ui/app.js:820`），命令 `{cmd:"setting", key:"autostart"}` →
+     `MainWindow.cs:1001` → `Settings.SetAutostart()`，状态经 `settings["autostart"]` 回推（`MainWindow.cs:3963`）。
+   - **缺陷 1（必修为「说真话」）**：`AutostartEnabled()` 只判 `!string.IsNullOrEmpty(v)`，
+     **不校验注册表里的路径是否还存在、是否指向当前 exe**。用户把程序目录挪走后，
+     开机不会启动，开关却仍显示「已开启」——静默撒谎。
+     修法：读取时解析路径，`File.Exists` 不成立或与 `Assembly.GetEntryAssembly().Location` 不一致时，
+     视为「配置失效」并在 UI 上给出可点的一键修复（重写为当前路径），而不是简单显示 off。
+   - **缺陷 2（必修）**：`SetAutostart()` 捕获异常只 `Log.Write`，而 `MainWindow.cs:1003`
+     **无条件** `Toast("已设为开机自启")`。组策略锁 `Run` 键或权限不足时，用户看到成功提示但实际没写进去。
+     修法：`SetAutostart` 返回 `bool`，Toast 按真实结果分支，失败给出原因与替代方案（计划任务 / 启动文件夹）。
+   - **缺陷 3（必修，已实测复现）**：`--tray` 只设 `StartHidden`（`src/Options.cs:97`），
+     **不代表 `NoDialog`**（那是独立的 `--no-dialog`，`Options.cs:98`）。
+     撞单实例 `Mutex` 时 `src/Program.cs:50-63` 会弹模态 MessageBox「企鹅壁纸已经在运行了」，
+     **进程挂在那儿等人点 OK**。2026-11-29 实测日志：
+     ```
+     22:54:38.379  penguin-wall2 start pid=19620 args=--tray integrity=2000
+     22:54:38.379  another instance is already running
+     ```
+     进程随后以 22 MB 常驻直到被手动关掉 —— 登录自启 + 用户又点一次图标就会撞出这个卡住的弹窗。
+     修法：撞单实例且带 `--tray`（或新增 `--silent-if-running`）时静默 `return 0`，不弹窗；
+     只有交互式手动启动才提示。
+   - **验收**：开关写入后 `reg query` 内容逐字核对；挪走目录再启动，UI 显示「失效」而非「已开启」；
+     模拟写失败（只读键）时 Toast 不得报成功。
 
 ### 5.2 代码结构与推送治理
 
