@@ -1,0 +1,4 @@
+LIBRARY PenguinTaskbarTap
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

@@ -2,19 +2,32 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Text;
+using System.Threading;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using WF = System.Windows.Forms;
 
 namespace PenguinWall
 {
     /// <summary>
-    /// Non-injecting taskbar appearance controller (M40): applies DWM accent policies to
-    /// Shell_TrayWnd / Shell_SecondaryTrayWnd via SetWindowCompositionAttribute, guards against
-    /// Win11 XAML taskbar resets with out-of-context SetWinEventHook + lightweight timer, and
-    /// guarantees full restoration on disable or exit.
+    /// Taskbar appearance controller (M40): applies DWM accent policies to
+    /// Shell_TrayWnd / Shell_SecondaryTrayWnd via SetWindowCompositionAttribute, attaches a
+    /// lightweight XAML Diagnostics TAP on Win11 22H2+ so TaskbarFrame's BackgroundFill /
+    /// BackgroundStroke no longer occlude clear/tint effects, guards against resets with
+    /// out-of-context SetWinEventHook + lightweight timer, and guarantees full restoration on
+    /// disable or exit. Zero overhead and zero attachment while taskbar_mode=off.
     /// </summary>
     internal sealed class TaskbarStyle : IDisposable
     {
+        private static readonly Guid TapClsid = new Guid("9D84B2C1-5E7A-4F13-9B22-714E8AC35619");
+        private const string TapShmName = "Local\\PenguinWall2.TaskbarTap.State.v1";
+        private const string TapWakeName = "Local\\PenguinWall2.TaskbarTap.Wake.v1";
+        private const uint TapMagic = 0x50575431u;
+        private const uint TapVersion = 1u;
+
         private readonly Dispatcher _dispatcher;
         private readonly DispatcherTimer _guard;
         private readonly HashSet<IntPtr> _touched = new HashSet<IntPtr>();
@@ -28,6 +41,15 @@ namespace PenguinWall
         private string _wallpaperHex = "";
         private bool _wasActivated;
         private bool _disposed;
+
+        private MemoryMappedFile _tapMap;
+        private MemoryMappedViewAccessor _tapView;
+        private EventWaitHandle _tapWake;
+        private uint _tapAttachedPid;
+        private uint _tapSeq;
+        private bool _tapMissingDllLogged;
+        private bool _tapAttachFailedLogged;
+        private string _lastTapDiag = "";
 
         public TaskbarStyle(Dispatcher dispatcher)
         {
@@ -188,6 +210,8 @@ namespace PenguinWall
             bool startOpen = Dynamic && IsStartOrSearchForeground();
             string tintHex = Tint == "mood" ? _moodHex : (Tint == "wallpaper" ? _wallpaperHex : "");
             string primaryEffective = null;
+            bool wantTapTransparent = false;
+            bool allWcaOk = true;
 
             foreach (IntPtr hwnd in bars)
             {
@@ -209,20 +233,197 @@ namespace PenguinWall
 
                 string effective = EffectiveMode(Mode, Dynamic, MaxMode, obstructed);
                 if (primaryEffective == null) primaryEffective = effective;
+                if (effective == "clear" || effective == "blur" || effective == "acrylic")
+                    wantTapTransparent = true;
                 AccentPolicy policy = BuildPolicy(effective, tintHex);
-                Native.TrySetWindowCompositionAttribute(hwnd, policy);
+                if (!Native.TrySetWindowCompositionAttribute(hwnd, policy)) allWcaOk = false;
                 _touched.Add(hwnd);
             }
 
-            string logKey = (primaryEffective ?? Mode) + "|" + Tint + "|" + tintHex + "|" + bars.Count;
+            SyncTapState(bars[0], wantTapTransparent);
+
+            string logKey = (primaryEffective ?? Mode) + "|" + Tint + "|" + tintHex + "|" + bars.Count + "|" + (allWcaOk ? "1" : "0");
             if (logKey != _lastStateLog)
             {
                 _lastStateLog = logKey;
                 Log.Write("taskbar: applied mode=" + (primaryEffective ?? Mode)
                           + " (desktop=" + Mode + ", dynamic=" + (Dynamic ? "1" : "0") + ", max=" + MaxMode + ")"
                           + (string.IsNullOrEmpty(tintHex) ? "" : " tint=" + tintHex)
-                          + " taskbars=" + bars.Count);
+                          + " taskbars=" + bars.Count
+                          + (allWcaOk ? "" : " wca=failed"));
             }
+        }
+
+        private static bool IsWin11XamlTaskbar()
+        {
+            try
+            {
+                object raw = Registry.GetValue(
+                    @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+                    "CurrentBuildNumber", "0");
+                int build;
+                if (int.TryParse(Convert.ToString(raw, CultureInfo.InvariantCulture), out build))
+                    return build >= 22621;
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private bool EnsureTapIpc()
+        {
+            try
+            {
+                if (_tapMap == null)
+                    _tapMap = MemoryMappedFile.CreateOrOpen(TapShmName, 512);
+                if (_tapView == null)
+                    _tapView = _tapMap.CreateViewAccessor(0, 512);
+                if (_tapWake == null)
+                    _tapWake = new EventWaitHandle(false, EventResetMode.AutoReset, TapWakeName);
+                if (_tapView.ReadUInt32(0) != TapMagic || _tapView.ReadUInt32(4) != TapVersion)
+                {
+                    byte[] zeros = new byte[512];
+                    _tapView.WriteArray(0, zeros, 0, zeros.Length);
+                    _tapView.Write(0, TapMagic);
+                    _tapView.Write(4, TapVersion);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("taskbar: xaml tap ipc failed: " + ex.Message);
+                return false;
+            }
+        }
+
+        private void WriteTapDesired(bool transparent)
+        {
+            if (!EnsureTapIpc()) return;
+            _tapView.Write(8, (uint)Process.GetCurrentProcess().Id);
+            _tapView.Write(12, transparent ? 1u : 0u);
+            _tapView.Write(16, ++_tapSeq);
+            if (_tapWake != null) _tapWake.Set();
+        }
+
+        private static string StageTapDll(string srcPath)
+        {
+            try
+            {
+                FileInfo info = new FileInfo(srcPath);
+                if (!info.Exists) return null;
+                string tempDir = CoreSidecar.TempFolder;
+                Directory.CreateDirectory(tempDir);
+                string stagedName = "PenguinTaskbarTap-"
+                    + info.Length.ToString("x", CultureInfo.InvariantCulture) + "-"
+                    + info.LastWriteTimeUtc.Ticks.ToString("x", CultureInfo.InvariantCulture) + ".dll";
+                string stagedPath = Path.Combine(tempDir, stagedName);
+                foreach (string old in Directory.GetFiles(tempDir, "PenguinTaskbarTap-*.dll"))
+                {
+                    if (!string.Equals(old, stagedPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(old); }
+                        catch (Exception) { }
+                    }
+                }
+                if (!File.Exists(stagedPath)) File.Copy(srcPath, stagedPath, true);
+                return stagedPath;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("taskbar: xaml tap stage copy failed (" + ex.Message + "), using source dll");
+                return srcPath;
+            }
+        }
+
+        private void SyncTapState(IntPtr primaryBar, bool transparent)
+        {
+            if (!IsWin11XamlTaskbar() || primaryBar == IntPtr.Zero) return;
+
+            uint explorerPid;
+            Native.GetWindowThreadProcessId(primaryBar, out explorerPid);
+            if (explorerPid == 0) return;
+
+            WriteTapDesired(transparent);
+            if (_tapView == null) return;
+
+            uint liveTapPid = _tapView.ReadUInt32(20);
+            uint liveReady = _tapView.ReadUInt32(24);
+
+            if (liveReady != 1u || liveTapPid != explorerPid)
+            {
+                if (_tapAttachedPid != explorerPid)
+                {
+                    string srcDll = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PenguinTaskbarTap.dll");
+                    if (!File.Exists(srcDll))
+                    {
+                        if (!_tapMissingDllLogged)
+                        {
+                            _tapMissingDllLogged = true;
+                            Log.Write("taskbar: Win11 XAML TAP dll missing (" + srcDll + "), using WCA only");
+                        }
+                        return;
+                    }
+                    _tapMissingDllLogged = false;
+
+                    string stagedDll = StageTapDll(srcDll);
+                    if (string.IsNullOrEmpty(stagedDll)) return;
+
+                    int hr = -1;
+                    string usedEp = "";
+                    for (int ep = 1; ep <= 16; ep++)
+                    {
+                        string epName = "VisualDiagConnection" + ep.ToString(CultureInfo.InvariantCulture);
+                        Guid clsid = TapClsid;
+                        hr = Native.InitializeXamlDiagnosticsEx(epName, explorerPid, "", stagedDll, ref clsid, "");
+                        if (hr >= 0)
+                        {
+                            usedEp = epName;
+                            break;
+                        }
+                    }
+
+                    if (hr >= 0)
+                    {
+                        _tapAttachedPid = explorerPid;
+                        _tapAttachFailedLogged = false;
+                        Log.Write("taskbar: xaml tap attached pid=" + explorerPid
+                                  + " ep=" + usedEp + " hr=0x" + hr.ToString("X8", CultureInfo.InvariantCulture));
+                        WriteTapDesired(transparent);
+                    }
+                    else if (!_tapAttachFailedLogged)
+                    {
+                        _tapAttachFailedLogged = true;
+                        Log.Write("taskbar: xaml tap attach failed pid=" + explorerPid
+                                  + " hr=0x" + hr.ToString("X8", CultureInfo.InvariantCulture));
+                    }
+                }
+            }
+            else
+            {
+                _tapAttachedPid = explorerPid;
+            }
+
+            uint applied = _tapView.ReadUInt32(28);
+            uint matched = _tapView.ReadUInt32(32);
+            int lastHr = _tapView.ReadInt32(36);
+            string elems = ReadTapMatchedNames();
+            string diag = liveReady + "|" + applied + "|" + matched + "|" + lastHr + "|" + elems;
+            if (diag != _lastTapDiag && (liveReady == 1u || matched > 0u || elems.Length > 0))
+            {
+                _lastTapDiag = diag;
+                Log.Write("taskbar: xaml tap state ready=" + liveReady + " applied=" + applied
+                          + " matched=" + matched + " lastHr=0x" + lastHr.ToString("X8", CultureInfo.InvariantCulture)
+                          + (elems.Length == 0 ? "" : " elems=" + elems));
+            }
+        }
+
+        private string ReadTapMatchedNames()
+        {
+            if (_tapView == null) return "";
+            byte[] buf = new byte[256];
+            _tapView.ReadArray(40, buf, 0, buf.Length);
+            int len = 0;
+            while (len < buf.Length && buf[len] != 0) len++;
+            return len == 0 ? "" : Encoding.ASCII.GetString(buf, 0, len);
         }
 
         public void Restore()
@@ -246,6 +447,14 @@ namespace PenguinWall
                 _lastStateLog = "";
                 return;
             }
+
+            if (_tapView != null)
+            {
+                WriteTapDesired(false);
+                Thread.Sleep(40);
+            }
+            _tapAttachedPid = 0;
+            _lastTapDiag = "";
 
             List<IntPtr> targets = new List<IntPtr>(_touched);
             foreach (IntPtr bar in FindTaskbars())
@@ -297,21 +506,21 @@ namespace PenguinWall
             bool hasTint = ParseHexRgb(tintHex, out tr, out tg, out tb);
             if (hasTint)
             {
-                r = (byte)Math.Round(r * 0.72 + tr * 0.28);
-                g = (byte)Math.Round(g * 0.72 + tg * 0.28);
-                b = (byte)Math.Round(b * 0.72 + tb * 0.28);
+                r = (byte)Math.Round(r * 0.25 + tr * 0.75);
+                g = (byte)Math.Round(g * 0.25 + tg * 0.75);
+                b = (byte)Math.Round(b * 0.25 + tb * 0.75);
             }
 
             policy.AccentFlags = 2;
             if (mode == "clear")
             {
                 policy.AccentState = AccentState.ACCENT_ENABLE_TRANSPARENTGRADIENT;
-                policy.GradientColor = hasTint ? ToAbgr(0x44, r, g, b) : 0u;
+                policy.GradientColor = hasTint ? ToAbgr(0x5A, tr, tg, tb) : 0u;
             }
             else if (mode == "blur")
             {
                 policy.AccentState = AccentState.ACCENT_ENABLE_BLURBEHIND;
-                policy.GradientColor = hasTint ? ToAbgr(0x44, r, g, b) : 0u;
+                policy.GradientColor = hasTint ? ToAbgr(0x64, tr, tg, tb) : 0u;
             }
             else
             {
@@ -423,6 +632,9 @@ namespace PenguinWall
             if (_disposed) return;
             Restore();
             _disposed = true;
+            if (_tapView != null) { try { _tapView.Dispose(); } catch (Exception) { } _tapView = null; }
+            if (_tapMap != null) { try { _tapMap.Dispose(); } catch (Exception) { } _tapMap = null; }
+            if (_tapWake != null) { try { _tapWake.Dispose(); } catch (Exception) { } _tapWake = null; }
             if (_processExitHandler != null)
             {
                 AppDomain.CurrentDomain.ProcessExit -= _processExitHandler;

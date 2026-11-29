@@ -1,6 +1,9 @@
 # 编译产物（build.cmd 生成，并复制到 E:\penguin-wall2 部署）
 bin/
 
+# TAP 编译中间产物：zig/cl 生成的导入库，只有 .dll 需要入库
+lib/PenguinTaskbarTap.lib
+
 # 壁纸内容不随仓库分发：本地内置壁纸、用户丢进来的图片/视频
 wallpapers/
 

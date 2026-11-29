@@ -425,6 +425,15 @@ namespace PenguinWall
         [DllImport("user32.dll", SetLastError = true)]
         public static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
 
+        [DllImport("Windows.UI.Xaml.dll", CharSet = CharSet.Unicode)]
+        public static extern int InitializeXamlDiagnosticsEx(
+            string endPointName,
+            uint pid,
+            string wszDllXamlDiagnostics,
+            string wszTAPDllName,
+            ref Guid tapClsid,
+            string wszInitializationData);
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern bool SendNotifyMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
