@@ -167,6 +167,57 @@
 2. **拆分巨型单文件**：`src/MainWindow.cs` 借 C# 5 `partial class` 按域拆成多个 `.cs` 文件；`ui/app.js` 借 `MainWindow.Flatten()` 拆为清晰模块 + 设置页声明式字段表（保持零 npm 构建链与既有 `m18`/`m26`/`m34`/`m35` DOM 选择器契约）。
 3. **增量状态推送**：`SendState()` 按域拆包，配合 M39 窗口休眠治理减少全量 DOM 重建。
 
+### 5.3 待修缺陷登记
+
+#### 5.3.1 重启后缩小窗口 + 右键托盘图标 → 壁纸卡死不再播放（2026-11-29 用户实测，**根因未定**）
+
+**复现步骤**（用户原话顺序）：
+1. 让「鼠标垫」那张壁纸处于生效状态；
+2. **重启软件**（完整退出再启动）；
+3. **缩小软件窗口**（最小化或改小，待确认具体动作）；
+4. **右键点击任务栏右侧的托盘图标**（只弹出菜单，**不点任何菜单项**）；
+5. → 该壁纸**卡住不再播放**（画面冻结，不恢复）。
+
+**用户环境**：Win11 26100，`webview_suspend=1`、`battery_mode=saver`、`taskbar_mode=clear`（当日日志）。
+待确认：该壁纸是 **WE web 页壁纸**（`index.html` + `project.json`，走 `WebWallpaper` 且 `MediaPage=false`）
+还是**视频壁纸**（生成媒体页，`MediaPage=true`，`src/Engine.cs:958`）——**两者挂起/恢复路径完全不同**，先定类型再修。
+
+**已核实的事实（静态阅读，非假设）**：
+- 挂起统一由 `Engine.Evaluate()` 每分钟秒一次的 `_housekeeping` 驱动（`src/Engine.cs:1360-1386`），
+  逐屏 `surface.Suspend()/Resume()` 的切换判定本身是状态对比，逻辑闭合（`src/Engine.cs:1487-1506`）。
+- `WebWallpaper.SuspendCoreAsync`（`src/Sources.cs:1041-1085`）**只有 `MediaPage=true` 时才脚本暂停 `<video>`**；
+  web 页壁纸不走这段，恢复时 `Resume()` 也只对 `MediaPage` 重发 `v.play()`（`src/Sources.cs:1099-1133`）。
+  → **web 页壁纸的恢复完全依赖 `core.Resume()` 本身**，没有第二道兜底。
+- 鼠标跟随依赖 `Pointer.Attach/Detach`（`src/Sources.cs:661, 999-1000, 1095, 1127, 1142`），
+  而 `Pointer` 只在 `surface.WantsParallax` 为真时才保留 50ms 轮询（`src/Engine.cs:1409`，`src/Surface.cs:170`）。
+  「鼠标垫」这类**跟随鼠标的壁纸**如果 Pointer 没被重新 `Attach`，画面就会定住不动 —— 现象与用户描述高度吻合。
+
+**三条候选路径（均为假设，须用日志证伪/证实，不许先改代码）**：
+1. **Pointer 未重新挂上**：面板失焦/缩小/托盘菜单弹出期间 `Pointer.Detach` 生效，
+   恢复时只走了 `core.Resume()` 而没走 `Pointer.Attach`（或 `_bounds` 已失效导致坐标映射失败）。
+2. **WebView2 停在了悬挂态**：`TrySuspendAsync` 成功但 `Resume()` 因 `wasSuspended` 判定
+   （`_isSuspended || core.IsSuspended`）与实际不同步而被跳过，页面 rAF/定时器永久停摆。
+3. **`QUNS_NOT_PRESENT` 误判为锁屏**：托盘菜单弹出期间 `SHQueryUserNotificationState` 若返回 4，
+   `Evaluate()` 会以「锁屏」为由全局挂起（`src/Engine.cs:1464-1473`），菜单关闭后本应自动恢复；
+   若恢复被阻塞则表现为永久冻结。
+
+**必须先补的取证（下一步动作，先量后改）**：
+- 让用户复现一次，取 `E:\penguin-wall2\penguin-wall.log`，重点 grep：
+  `web: suspended` / `web: resumed` / `web: suspend failed` / `engine: paused` /
+  `surface` / `pointer:` / `housekeeping:` / `taskbar:`（时间窗覆盖整个复现过程）。
+- 判据：若「有 suspended 无 resumed」→ 路径 2/3；若「有 resumed 但画面不动」+ `pointer` 无新 Attach 行 → 路径 1。
+- 需要补的日志（当前缺失，需反重力加）：`Evaluate()` 每次 `globalSuspend` 的来源与 `NotificationState` 取值；
+  `Pointer.Attach/Detach` 的调用点与原因；`WebWallpaper.Resume()` 的 `wasSuspended` 实值与 `core.IsSuspended`。
+
+**修复方向（确认根因后再定，此处仅记倾向）**：
+- 无论哪条路径，都该加一个**冻结看门狗**：对 `MediaPage` 读 `video.currentTime`、对 web 页注入只读 rAF 计数器，
+  连续 N 秒不推进且未处于用户暂停/锁屏态 → 记一次 `freeze detected` 并自动重挂（`Resume()` + `Pointer.Attach`）。
+- `Pointer` 恢复条件应从「`WantsParallax` + 未挂起」扩展为「未挂起 且 该源需要鼠标输入」，
+  避免跟随型壁纸在恢复后失去输入。
+
+**验收口径**：按上述五步复现 3 次，壁纸均恢复正常播放且日志无 `freeze detected`；
+回归 `m39`（含 `--dry`）、`m40`（39 条）、`core/test` 148 条不变；用户现场 ini/密钥/资料零污染。
+
 ---
 
 ## 6. 已交付里程碑速查（M0–M37）
