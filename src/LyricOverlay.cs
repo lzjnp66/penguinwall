@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using WF = System.Windows.Forms;
@@ -127,6 +129,7 @@ namespace PenguinWall
         private readonly WF.Screen _screen;
         private readonly WebView2CompositionControl _view;
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
+        private readonly string _hostTag;
 
         private string _renderer;       // the text the current page was built from
         private bool _initialising;
@@ -135,6 +138,9 @@ namespace PenguinWall
         private bool _shown = true;
         private bool _docDirty;
         public bool WebViewSuspend = true;
+        private IntPtr _chromeHost;
+        private DispatcherTimer _hostPatchTimer;
+        private int _hostPatchAttempts;
         private Dictionary<string, object> _doc;
         private double _positionMs;
         private bool _playing;
@@ -146,6 +152,7 @@ namespace PenguinWall
         public LyricOverlayWindow(WF.Screen screen)
         {
             _screen = screen;
+            _hostTag = "PenguinWallLyricOverlayHost-" + Guid.NewGuid().ToString("N").Substring(0, 8);
             Title = "PenguinWallLyricOverlay";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -170,8 +177,103 @@ namespace PenguinWall
 
             SourceInitialized += OnSourceInitialized;
             IsVisibleChanged += delegate { if (IsVisible) EnsureClickThrough(true); };
+            SizeChanged += delegate { if (_shown && _ready) ScheduleHostPatch(); };
+            LocationChanged += delegate { if (_shown && _ready) ScheduleHostPatch(); };
             // Hide()/Show() can raise Loaded again; Initialise guards itself.
             Loaded += delegate { Initialise(); };
+        }
+
+        private void ScheduleHostPatch()
+        {
+            _hostPatchAttempts = 0;
+            PatchChromeHostWindow();
+            if (_hostPatchTimer == null)
+            {
+                _hostPatchTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
+                _hostPatchTimer.Interval = TimeSpan.FromMilliseconds(150);
+                _hostPatchTimer.Tick += delegate
+                {
+                    _hostPatchAttempts++;
+                    bool settled = PatchChromeHostWindow();
+                    if ((settled && _hostPatchAttempts >= 2) || _hostPatchAttempts >= 8)
+                        _hostPatchTimer.Stop();
+                };
+            }
+            _hostPatchTimer.Stop();
+            _hostPatchTimer.Start();
+        }
+
+        private bool PatchChromeHostWindow()
+        {
+            if (!_ready || _view == null) return false;
+            CoreWebView2 core;
+            try { core = _view.CoreWebView2; }
+            catch (Exception) { return false; }
+            if (core == null) return false;
+
+            uint browserPid = core.BrowserProcessId;
+            if (browserPid == 0) return false;
+
+            IntPtr ch = FindChromeHost(browserPid, _hostTag);
+            if (ch == IntPtr.Zero) return false;
+            _chromeHost = ch;
+
+            int ex = Native.GetWindowLong(ch, Native.GWL_EXSTYLE);
+            int want = ex | Native.WS_EX_TRANSPARENT | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW;
+            RECT r;
+            bool hasRect = Native.GetWindowRect(ch, out r);
+            bool needStyle = want != ex;
+            bool needMove = !hasRect || r.Left > -30000 || r.Top > -30000;
+
+            if (needStyle) Native.SetWindowLong(ch, Native.GWL_EXSTYLE, want);
+            if (needStyle || needMove)
+            {
+                Native.SetWindowPos(ch, IntPtr.Zero, -32000, -32000, 0, 0,
+                    Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+                int nowEx = Native.GetWindowLong(ch, Native.GWL_EXSTYLE);
+                Log.Write("lyric: overlay chrome-host patched hwnd=0x" + ch.ToString("X")
+                          + " ex=0x" + ex.ToString("X8", CultureInfo.InvariantCulture)
+                          + "->0x" + nowEx.ToString("X8", CultureInfo.InvariantCulture)
+                          + " pos=" + r.Left + "," + r.Top + "->-32000,-32000");
+            }
+
+            RECT after;
+            bool settledMove = Native.GetWindowRect(ch, out after) && after.Left <= -30000 && after.Top <= -30000;
+            bool settledStyle = (Native.GetWindowLong(ch, Native.GWL_EXSTYLE) & Native.WS_EX_TRANSPARENT) != 0;
+            return settledStyle && settledMove;
+        }
+
+        private IntPtr FindChromeHost(uint browserPid, string tag)
+        {
+            if (_chromeHost != IntPtr.Zero && Native.IsWindow(_chromeHost))
+            {
+                uint pid;
+                Native.GetWindowThreadProcessId(_chromeHost, out pid);
+                if (pid == browserPid && Native.ClassOf(_chromeHost) == "Chrome_WidgetWin_1")
+                {
+                    StringBuilder sb = new StringBuilder(256);
+                    Native.GetWindowTextW(_chromeHost, sb, sb.Capacity);
+                    if (sb.ToString().IndexOf(tag, StringComparison.Ordinal) >= 0) return _chromeHost;
+                }
+            }
+
+            IntPtr found = IntPtr.Zero;
+            Native.EnumWindows(delegate(IntPtr h, IntPtr lParam)
+            {
+                uint pid;
+                Native.GetWindowThreadProcessId(h, out pid);
+                if (pid != browserPid) return true;
+                if (Native.ClassOf(h) != "Chrome_WidgetWin_1") return true;
+                StringBuilder sb = new StringBuilder(256);
+                Native.GetWindowTextW(h, sb, sb.Capacity);
+                if (sb.ToString().IndexOf(tag, StringComparison.Ordinal) >= 0)
+                {
+                    found = h;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return found;
         }
 
         private void EnsureClickThrough(bool logDrop)
@@ -298,7 +400,8 @@ namespace PenguinWall
         {
             _pageReady = false;
             string renderer = Regex.Replace(_renderer ?? "", "</script", "<\\/script", RegexOptions.IgnoreCase);
-            string html = "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><style>"
+            string html = "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>"
+                + _hostTag + "</title><style>"
                 + "html,body{margin:0;height:100%;background:transparent;overflow:hidden}"
                 + "</style></head><body><script>" + renderer + "</script></body></html>";
             try
@@ -320,6 +423,7 @@ namespace PenguinWall
                 return;
             }
             _pageReady = true;
+            ScheduleHostPatch();
             if (_shown)
             {
                 SendDoc();
@@ -373,6 +477,7 @@ namespace PenguinWall
             {
                 Show();
                 EnsureClickThrough(true);
+                ScheduleHostPatch();
                 if (_pageReady)
                 {
                     if (_docDirty) SendDoc();
@@ -433,6 +538,7 @@ namespace PenguinWall
 
         public void Dispose()
         {
+            if (_hostPatchTimer != null) _hostPatchTimer.Stop();
             try { Close(); }
             catch (Exception) { }
             try { _view.Dispose(); }
