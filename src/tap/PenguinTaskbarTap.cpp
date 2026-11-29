@@ -1,10 +1,21 @@
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 #include <unknwn.h>
 #include <ocidl.h>
-#include <oleauto.h>
+#include <xamlOM.h>
+
+#include <winrt/base.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.Xaml.h>
+
 #include <stdint.h>
 #include <string.h>
+#include <stdio.h>
+#include <mutex>
+#include <vector>
 
 // Must match TaskbarStyle.TapClsid in src/TaskbarStyle.cs:
 // {9D84B2C1-5E7A-4F13-9B22-714E8AC35619}
@@ -12,128 +23,35 @@ static const CLSID CLSID_PenguinTaskbarTap = {
     0x9D84B2C1u, 0x5E7A, 0x4F13, { 0x9B, 0x22, 0x71, 0x4E, 0x8A, 0xC3, 0x56, 0x19 }
 };
 
-static const IID IID_IVisualTreeServiceCallback_Local = {
-    0xAA7A8931u, 0x80E4, 0x4FEC, { 0x8F, 0x3B, 0x55, 0x3F, 0x87, 0xB4, 0x96, 0x6E }
-};
-
-static const IID IID_IVisualTreeServiceCallback2_Local = {
-    0xBAD9EB88u, 0xAE77, 0x4397, { 0xB9, 0x48, 0x5F, 0xA2, 0xDB, 0x0A, 0x19, 0xEA }
-};
-
-static const IID IID_IVisualTreeService_Local = {
-    0xA593B11Au, 0xD17F, 0x48BB, { 0x8F, 0x66, 0x83, 0x91, 0x07, 0x31, 0xC8, 0xA5 }
-};
-
-static const IID IID_IVisualTreeService2_Local = {
-    0x130F5136u, 0xEC43, 0x4F61, { 0x89, 0xC7, 0x98, 0x01, 0xA3, 0x6D, 0x2E, 0x95 }
-};
-
-// ------------------------------------------------------------------ xamlOM ABI definitions
-
-typedef unsigned long long InstanceHandle;
-
-enum VisualMutationType {
-    VisualMutationType_Add = 0,
-    VisualMutationType_Remove = 1
-};
-
-enum VisualElementState {
-    ErrorResolved = 0,
-    ErrorResourceNotFound = 1,
-    ErrorInvalidResource = 2
-};
-
-struct ParentChildRelation {
-    InstanceHandle Parent;
-    InstanceHandle Child;
-    unsigned int ChildIndex;
-};
-
-struct SourceInfo {
-    BSTR FileName;
-    unsigned int LineNumber;
-    unsigned int ColumnNumber;
-    unsigned int CharPosition;
-    BSTR Hash;
-};
-
-struct VisualElement {
-    InstanceHandle Handle;
-    SourceInfo SrcInfo;
-    BSTR Type;
-    BSTR Name;
-    unsigned int NumChildren;
-};
-
-struct IVisualTreeServiceCallback : public IUnknown {
-    virtual HRESULT STDMETHODCALLTYPE OnVisualTreeChange(
-        ParentChildRelation relation,
-        VisualElement element,
-        VisualMutationType mutationType) = 0;
-};
-
-struct IVisualTreeServiceCallback2 : public IVisualTreeServiceCallback {
-    virtual HRESULT STDMETHODCALLTYPE OnElementStateChanged(
-        InstanceHandle element,
-        VisualElementState elementState,
-        LPCWSTR context) = 0;
-};
-
-struct IVisualTreeService : public IUnknown {
-    virtual HRESULT STDMETHODCALLTYPE AdviseVisualTreeChange(IVisualTreeServiceCallback* pCallback) = 0;
-    virtual HRESULT STDMETHODCALLTYPE UnadviseVisualTreeChange(IVisualTreeServiceCallback* pCallback) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetEnums(DWORD* pCount, void** ppEnums) = 0;
-    virtual HRESULT STDMETHODCALLTYPE CreateInstance(BSTR typeName, BSTR value, InstanceHandle* pInstanceHandle) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetPropertyValuesChain(
-        InstanceHandle instanceHandle, DWORD* pSourceCount, void** ppPropertySources,
-        DWORD* pPropertyCount, void** ppPropertyValues) = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetProperty(InstanceHandle instanceHandle, InstanceHandle value, unsigned int propertyIndex) = 0;
-    virtual HRESULT STDMETHODCALLTYPE ClearProperty(InstanceHandle instanceHandle, unsigned int propertyIndex) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetCollectionCount(InstanceHandle instanceHandle, unsigned int* pCollectionSize) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetCollectionElements(
-        InstanceHandle instanceHandle, unsigned int startIndex, unsigned int* pElementCount, void** ppCollectionElements) = 0;
-    virtual HRESULT STDMETHODCALLTYPE AddChild(InstanceHandle parent, InstanceHandle child, unsigned int index) = 0;
-    virtual HRESULT STDMETHODCALLTYPE RemoveChild(InstanceHandle parent, unsigned int index) = 0;
-    virtual HRESULT STDMETHODCALLTYPE ClearChildren(InstanceHandle instanceHandle) = 0;
-};
-
-struct IVisualTreeService2 : public IVisualTreeService {
-    virtual HRESULT STDMETHODCALLTYPE GetPropertyIndex(InstanceHandle object, LPCWSTR propertyName, unsigned int* pPropertyIndex) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetProperty(InstanceHandle object, unsigned int propertyIndex, InstanceHandle* pValue) = 0;
-    virtual HRESULT STDMETHODCALLTYPE ReplaceResource(InstanceHandle resourceDictionary, InstanceHandle key, InstanceHandle newValue) = 0;
-    virtual HRESULT STDMETHODCALLTYPE RenderTargetBitmap(
-        InstanceHandle handle, int options, unsigned int maxPixelWidth, unsigned int maxPixelHeight, void** ppBitmapData) = 0;
-};
-
-// ------------------------------------------------------------------ Shared IPC layout (512 bytes)
-
 static const uint32_t TAP_MAGIC = 0x50575431u; // "PWT1"
 static const uint32_t TAP_VERSION = 1u;
 
-#pragma pack(push, 1)
-struct TapSharedState {
-    uint32_t magic;            // offset 0
-    uint32_t version;          // offset 4
-    volatile uint32_t hostPid; // offset 8
-    volatile uint32_t desiredActive; // offset 12 (1=transparent, 0=restore)
-    volatile uint32_t seq;     // offset 16
-    volatile uint32_t tapPid;  // offset 20
-    volatile uint32_t tapReady;// offset 24
-    volatile uint32_t appliedActive; // offset 28
-    volatile uint32_t matchedCount;  // offset 32
-    volatile int32_t lastHr;   // offset 36
-    char matchedNames[256];    // offset 40
-    uint8_t reserved[216];     // offset 296..511
-};
-#pragma pack(pop)
-
-// ------------------------------------------------------------------ Module & IPC globals
-
-static volatile LONG g_dllRefs = 0;
 static const wchar_t* SHM_NAME = L"Local\\PenguinWall2.TaskbarTap.State.v1";
 static const wchar_t* WAKE_NAME = L"Local\\PenguinWall2.TaskbarTap.Wake.v1";
 
-static bool WideEqualsAsciiNoCase(LPCWSTR ws, const char* ascii) {
+// Byte-for-byte identical layout to TaskbarStyle.cs Read/Write offsets.
+#pragma pack(push, 1)
+struct TapSharedState {
+    uint32_t magic;                  // offset 0
+    uint32_t version;                // offset 4
+    volatile uint32_t hostPid;       // offset 8
+    volatile uint32_t desiredActive; // offset 12 (1=hide background, 0=restore)
+    volatile uint32_t seq;           // offset 16
+    volatile uint32_t tapPid;        // offset 20
+    volatile uint32_t tapReady;      // offset 24
+    volatile uint32_t appliedActive; // offset 28
+    volatile uint32_t matchedCount;  // offset 32
+    volatile int32_t lastHr;         // offset 36
+    char matchedNames[256];          // offset 40..295
+    uint8_t reserved[216];           // offset 296..511
+};
+#pragma pack(pop)
+
+static_assert(sizeof(TapSharedState) == 512, "TapSharedState must be 512 bytes");
+
+namespace {
+
+bool WideEqualsAsciiNoCase(LPCWSTR ws, const char* ascii) noexcept {
     if (!ws || !ascii) return false;
     while (*ws && *ascii) {
         wchar_t wc = *ws;
@@ -147,7 +65,7 @@ static bool WideEqualsAsciiNoCase(LPCWSTR ws, const char* ascii) {
     return *ws == 0 && *ascii == 0;
 }
 
-static bool WideContainsAsciiNoCase(LPCWSTR ws, const char* sub) {
+bool WideContainsAsciiNoCase(LPCWSTR ws, const char* sub) noexcept {
     if (!ws || !sub || !*sub) return false;
     for (; *ws; ++ws) {
         LPCWSTR w = ws;
@@ -166,32 +84,45 @@ static bool WideContainsAsciiNoCase(LPCWSTR ws, const char* sub) {
     return false;
 }
 
-static bool IsTargetBackgroundName(LPCWSTR name) {
+bool IsTargetBackgroundName(LPCWSTR name) noexcept {
     return WideEqualsAsciiNoCase(name, "BackgroundFill")
         || WideEqualsAsciiNoCase(name, "BackgroundStroke")
         || WideEqualsAsciiNoCase(name, "TaskbarBackground");
 }
 
-static void AppendAsciiTag(char* buf, size_t cap, const char* tag) {
+void CopyAsciiTruncated(char* dst, size_t cap, const char* src) noexcept {
+    if (!dst || cap == 0) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t i = 0;
+    while (i + 1 < cap && src[i] != '\0') {
+        dst[i] = src[i];
+        ++i;
+    }
+    dst[i] = '\0';
+}
+
+void AppendAsciiTag(char* buf, size_t cap, const char* tag) noexcept {
     if (!buf || cap == 0 || !tag || !*tag) return;
     size_t len = 0;
     while (len < cap && buf[len] != '\0') ++len;
-    if (len + 2 >= cap) return;
-    // Avoid duplicates when tag already exists in comma-separated list
-    const char* p = buf;
     size_t tagLen = strlen(tag);
+    const char* p = buf;
     while (*p) {
         if (strncmp(p, tag, tagLen) == 0 && (p[tagLen] == '\0' || p[tagLen] == ',')) return;
         const char* comma = strchr(p, ',');
         if (!comma) break;
         p = comma + 1;
     }
+    if (len + 2 >= cap) return;
     if (len > 0) buf[len++] = ',';
     for (size_t i = 0; i < tagLen && len + 1 < cap; ++i) buf[len++] = tag[i];
     buf[len] = '\0';
 }
 
-static void AppendWideNameAsAscii(char* buf, size_t cap, LPCWSTR ws) {
+void AppendWideNameAsAscii(char* buf, size_t cap, LPCWSTR ws) noexcept {
     if (!ws || !*ws) return;
     char tmp[64];
     size_t n = 0;
@@ -204,174 +135,175 @@ static void AppendWideNameAsAscii(char* buf, size_t cap, LPCWSTR ws) {
     AppendAsciiTag(buf, cap, tmp);
 }
 
-// ------------------------------------------------------------------ Taskbar TAP COM object
+} // namespace
 
-class TaskbarTap : public IObjectWithSite, public IVisualTreeServiceCallback2 {
-public:
-    TaskbarTap()
-        : _refCount(1),
-          _site(NULL),
-          _tree2(NULL),
-          _shm(NULL),
-          _state(NULL),
-          _wakeEvent(NULL),
-          _stopEvent(NULL),
-          _worker(NULL),
-          _zeroHandle(0),
-          _oneHandle(0),
-          _zeroReady(false),
-          _oneReady(false),
-          _lastAppliedState(-1),
-          _lastAppliedCount(0),
-          _handleCount(0),
-          _taskbarFrameCount(0) {
-        InitializeCriticalSection(&_lock);
-        memset(_handles, 0, sizeof(_handles));
-        memset(_taskbarFrames, 0, sizeof(_taskbarFrames));
-        memset(_diagNames, 0, sizeof(_diagNames));
-        InterlockedIncrement(&g_dllRefs);
+struct TapSite : winrt::implements<TapSite, IObjectWithSite, IVisualTreeServiceCallback2> {
+    TapSite() noexcept {
+        memset(m_targetNames, 0, sizeof(m_targetNames));
+        memset(m_frameChildNames, 0, sizeof(m_frameChildNames));
     }
 
-    ~TaskbarTap() {
+    ~TapSite() noexcept {
         Cleanup();
-        DeleteCriticalSection(&_lock);
-        InterlockedDecrement(&g_dllRefs);
-    }
-
-    // IUnknown
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
-        if (!ppv) return E_POINTER;
-        *ppv = NULL;
-        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IObjectWithSite)) {
-            *ppv = static_cast<IObjectWithSite*>(this);
-        } else if (IsEqualIID(riid, IID_IVisualTreeServiceCallback_Local)) {
-            *ppv = static_cast<IVisualTreeServiceCallback*>(this);
-        } else if (IsEqualIID(riid, IID_IVisualTreeServiceCallback2_Local)) {
-            *ppv = static_cast<IVisualTreeServiceCallback2*>(this);
-        } else {
-            return E_NOINTERFACE;
-        }
-        AddRef();
-        return S_OK;
-    }
-
-    ULONG STDMETHODCALLTYPE AddRef() override {
-        return (ULONG)InterlockedIncrement(&_refCount);
-    }
-
-    ULONG STDMETHODCALLTYPE Release() override {
-        LONG r = InterlockedDecrement(&_refCount);
-        if (r == 0) delete this;
-        return (ULONG)r;
     }
 
     // IObjectWithSite
-    HRESULT STDMETHODCALLTYPE SetSite(IUnknown* pUnkSite) override {
-        Cleanup();
-
-        if (!pUnkSite) {
-            return S_OK;
-        }
-
-        _site = pUnkSite;
-        _site->AddRef();
-
-        HRESULT hr = pUnkSite->QueryInterface(IID_IVisualTreeService2_Local, (void**)&_tree2);
-        if (FAILED(hr) || !_tree2) {
+    HRESULT __stdcall SetSite(IUnknown* site) noexcept override {
+        try {
             Cleanup();
-            return FAILED(hr) ? hr : E_NOINTERFACE;
+            if (!site) return S_OK;
+
+            winrt::com_ptr<IUnknown> siteRef;
+            siteRef.copy_from(site);
+
+            winrt::com_ptr<IXamlDiagnostics> diag;
+            HRESULT hr = site->QueryInterface(__uuidof(IXamlDiagnostics), diag.put_void());
+            if (FAILED(hr) || !diag) return FAILED(hr) ? hr : E_NOINTERFACE;
+
+            winrt::com_ptr<IVisualTreeService3> tree;
+            hr = site->QueryInterface(__uuidof(IVisualTreeService3), tree.put_void());
+            if (FAILED(hr) || !tree) return FAILED(hr) ? hr : E_NOINTERFACE;
+
+            winrt::Windows::UI::Core::CoreDispatcher coreDisp{ nullptr };
+            try {
+                winrt::com_ptr<::IInspectable> rawDisp;
+                if (SUCCEEDED(diag->GetDispatcher(rawDisp.put())) && rawDisp) {
+                    coreDisp = rawDisp.try_as<winrt::Windows::UI::Core::CoreDispatcher>();
+                }
+            } catch (...) {
+                coreDisp = nullptr;
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(m_lock);
+                m_site = siteRef;
+                m_diag = diag;
+                m_tree = tree;
+                m_coreDisp = coreDisp;
+                m_dirty = true;
+            }
+
+            OpenIpc();
+            if (!m_stopEvent) m_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            if (!m_worker) m_worker = CreateThread(nullptr, 0, WorkerProc, this, 0, nullptr);
+
+            hr = tree->AdviseVisualTreeChange(this);
+            if (m_state) {
+                m_state->tapPid = GetCurrentProcessId();
+                m_state->lastHr = (int32_t)hr;
+                m_state->tapReady = SUCCEEDED(hr) ? 1u : 0u;
+            }
+            if (m_wakeEvent) SetEvent(m_wakeEvent);
+            return hr;
+        } catch (...) {
+            return E_FAIL;
         }
-
-        OpenIpc();
-
-        if (!_stopEvent) _stopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-        if (!_worker) _worker = CreateThread(NULL, 0, WorkerProc, this, 0, NULL);
-
-        hr = _tree2->AdviseVisualTreeChange(static_cast<IVisualTreeServiceCallback*>(this));
-        if (_state) {
-            _state->tapPid = GetCurrentProcessId();
-            _state->lastHr = (int32_t)hr;
-            _state->tapReady = SUCCEEDED(hr) ? 1u : 0u;
-        }
-        if (_wakeEvent) SetEvent(_wakeEvent);
-        return hr;
     }
 
-    HRESULT STDMETHODCALLTYPE GetSite(REFIID riid, void** ppvSite) override {
-        if (!ppvSite) return E_POINTER;
-        *ppvSite = NULL;
-        if (!_site) return E_FAIL;
-        return _site->QueryInterface(riid, ppvSite);
+    HRESULT __stdcall GetSite(REFIID riid, void** ppv) noexcept override {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        winrt::com_ptr<IUnknown> site;
+        {
+            std::lock_guard<std::mutex> lock(m_lock);
+            site = m_site;
+        }
+        if (!site) return E_FAIL;
+        return site->QueryInterface(riid, ppv);
     }
 
-    // IVisualTreeServiceCallback
-    HRESULT STDMETHODCALLTYPE OnVisualTreeChange(
+    // IVisualTreeServiceCallback — runs synchronously on the XAML UI thread.
+    // Never invoke IXamlDiagnostics / IVisualTreeService methods from inside here.
+    HRESULT __stdcall OnVisualTreeChange(
         ParentChildRelation relation,
         VisualElement element,
-        VisualMutationType mutationType) override {
-        if (mutationType == VisualMutationType_Add) {
-            if (WideContainsAsciiNoCase(element.Type, "TaskbarFrame")
-                || WideContainsAsciiNoCase(element.Name, "TaskbarFrame")) {
-                AddFrame(element.Handle);
-            }
-
-            if (IsTargetBackgroundName(element.Name)) {
-                AddTarget(element.Handle, element.Name);
-                if (_wakeEvent) SetEvent(_wakeEvent);
-            } else if (IsTrackedFrame(relation.Parent) && element.Name && element.Name[0]) {
-                EnterCriticalSection(&_lock);
-                AppendWideNameAsAscii(_diagNames, sizeof(_diagNames), element.Name);
-                if (_state && _handleCount == 0) {
-                    lstrcpynA((char*)_state->matchedNames, _diagNames, sizeof(_state->matchedNames));
+        VisualMutationType mutation) noexcept override {
+        try {
+            bool wake = false;
+            {
+                std::lock_guard<std::mutex> lock(m_lock);
+                if (!m_queue) {
+                    try {
+                        m_queue = winrt::Windows::System::DispatcherQueue::GetForCurrentThread();
+                    } catch (...) {
+                        m_queue = nullptr;
+                    }
+                    if (m_queue) wake = true;
                 }
-                LeaveCriticalSection(&_lock);
+
+                if (mutation == Add) {
+                    if (WideContainsAsciiNoCase(element.Type, "TaskbarFrame")
+                        || WideContainsAsciiNoCase(element.Name, "TaskbarFrame")) {
+                        AddFrameLocked(element.Handle);
+                    }
+
+                    if (IsTargetBackgroundName(element.Name)) {
+                        AddTargetLocked(element.Handle, element.Name);
+                        m_dirty = true;
+                        wake = true;
+                    } else if (IsTrackedFrameLocked(relation.Parent) && element.Name && element.Name[0]) {
+                        AppendWideNameAsAscii(m_frameChildNames, sizeof(m_frameChildNames), element.Name);
+                        if (m_state && m_handles.empty()) {
+                            CopyAsciiTruncated((char*)m_state->matchedNames,
+                                               sizeof(m_state->matchedNames),
+                                               m_frameChildNames);
+                        }
+                    }
+                } else if (mutation == Remove) {
+                    if (RemoveTargetLocked(element.Handle)) m_dirty = true;
+                    RemoveFrameLocked(element.Handle);
+                }
             }
-        } else if (mutationType == VisualMutationType_Remove) {
-            RemoveTarget(element.Handle);
-            RemoveFrame(element.Handle);
+            if (wake && m_wakeEvent) SetEvent(m_wakeEvent);
+        } catch (...) {
         }
         return S_OK;
     }
 
     // IVisualTreeServiceCallback2
-    HRESULT STDMETHODCALLTYPE OnElementStateChanged(
-        InstanceHandle,
-        VisualElementState,
-        LPCWSTR) override {
+    HRESULT __stdcall OnElementStateChanged(InstanceHandle, VisualElementState, LPCWSTR) noexcept override {
         return S_OK;
     }
 
 private:
-    enum { MAX_TARGETS = 64, MAX_FRAMES = 32 };
+    static constexpr size_t MAX_TARGETS = 64;
+    static constexpr size_t MAX_FRAMES = 32;
 
-    static DWORD WINAPI WorkerProc(LPVOID param) {
-        TaskbarTap* self = reinterpret_cast<TaskbarTap*>(param);
-        HRESULT comHr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-        self->WorkerLoop();
+    static DWORD WINAPI WorkerProc(LPVOID param) noexcept {
+        TapSite* self = reinterpret_cast<TapSite*>(param);
+        HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        try {
+            self->WorkerLoop();
+        } catch (...) {
+        }
         if (SUCCEEDED(comHr)) CoUninitialize();
         return 0;
     }
 
-    void WorkerLoop() {
-        HANDLE hHost = NULL;
+    void WorkerLoop() noexcept {
+        HANDLE hHost = nullptr;
         uint32_t trackedHostPid = 0;
+        uint32_t lastHostSeq = 0;
+        bool lastWantActive = false;
 
         for (;;) {
-            if (_stopEvent && WaitForSingleObject(_stopEvent, 0) == WAIT_OBJECT_0) break;
+            if (m_stopEvent && WaitForSingleObject(m_stopEvent, 0) == WAIT_OBJECT_0) break;
 
             OpenIpc();
 
             uint32_t wantActive = 0;
             uint32_t hostPid = 0;
-            if (_state && _state->magic == TAP_MAGIC && _state->version == TAP_VERSION) {
-                hostPid = _state->hostPid;
-                wantActive = _state->desiredActive;
+            uint32_t hostSeq = 0;
+            if (m_state && m_state->magic == TAP_MAGIC && m_state->version == TAP_VERSION) {
+                hostPid = m_state->hostPid;
+                wantActive = m_state->desiredActive;
+                hostSeq = m_state->seq;
             }
 
             if (hostPid != trackedHostPid) {
                 if (hHost) {
                     CloseHandle(hHost);
-                    hHost = NULL;
+                    hHost = nullptr;
                 }
                 trackedHostPid = hostPid;
                 if (trackedHostPid != 0) {
@@ -380,315 +312,335 @@ private:
             }
 
             if (hHost && WaitForSingleObject(hHost, 0) == WAIT_OBJECT_0) {
-                // Host process exited/crashed: fail-safe restore taskbar background.
+                // Host process exited/crashed: fail-safe restore native Win11 taskbar background.
                 CloseHandle(hHost);
-                hHost = NULL;
+                hHost = nullptr;
                 trackedHostPid = 0;
                 wantActive = 0;
-                if (_state) {
-                    _state->hostPid = 0;
-                    _state->desiredActive = 0;
+                if (m_state) {
+                    m_state->hostPid = 0;
+                    m_state->desiredActive = 0;
+                    hostSeq = ++m_state->seq;
                 }
             }
 
-            ApplyDesired(wantActive != 0);
+            bool hasTargets = false;
+            bool dirty = false;
+            {
+                std::lock_guard<std::mutex> lock(m_lock);
+                hasTargets = !m_handles.empty();
+                dirty = m_dirty;
+                m_dirty = false;
+            }
+
+            bool hide = (wantActive != 0);
+            bool stateMismatch = (m_state && m_state->appliedActive != (hide ? 1u : 0u));
+            if (hasTargets && (hide || lastWantActive || stateMismatch || dirty || hostSeq != lastHostSeq)) {
+                if (DispatchApply(hide)) {
+                    lastWantActive = hide;
+                    lastHostSeq = hostSeq;
+                }
+            }
 
             HANDLE waits[3];
             DWORD count = 0;
-            if (_stopEvent) waits[count++] = _stopEvent;
-            if (_wakeEvent) waits[count++] = _wakeEvent;
+            if (m_stopEvent) waits[count++] = m_stopEvent;
+            if (m_wakeEvent) waits[count++] = m_wakeEvent;
             if (hHost) waits[count++] = hHost;
             if (count == 0) {
                 Sleep(250);
             } else {
                 DWORD w = WaitForMultipleObjects(count, waits, FALSE, 1500);
-                if (_stopEvent && w == WAIT_OBJECT_0) break;
+                if (m_stopEvent && w == WAIT_OBJECT_0) break;
             }
         }
 
-        ApplyDesired(false);
+        DispatchApply(false);
         if (hHost) CloseHandle(hHost);
     }
 
-    void ApplyDesired(bool hide) {
-        if (!_tree2) return;
+    bool DispatchApply(bool hide) noexcept {
+        winrt::Windows::System::DispatcherQueue dq{ nullptr };
+        winrt::Windows::UI::Core::CoreDispatcher cd{ nullptr };
+        {
+            std::lock_guard<std::mutex> lock(m_lock);
+            dq = m_queue;
+            cd = m_coreDisp;
+        }
 
-        InstanceHandle snapshot[MAX_TARGETS];
-        uint32_t count = 0;
-        EnterCriticalSection(&_lock);
-        count = _handleCount;
-        if (count > MAX_TARGETS) count = MAX_TARGETS;
-        for (uint32_t i = 0; i < count; ++i) snapshot[i] = _handles[i];
-        LeaveCriticalSection(&_lock);
-
-        if (_state) {
-            _state->matchedCount = count;
-            if (count > 0) {
-                lstrcpynA((char*)_state->matchedNames, _diagNames, sizeof(_state->matchedNames));
+        if (dq) {
+            try {
+                bool ok = dq.TryEnqueue([weak = get_weak(), hide]() {
+                    try {
+                        if (auto self = weak.get()) self->ApplyOnUiThread(hide, true);
+                    } catch (...) {
+                    }
+                });
+                if (!ok && m_state) m_state->lastHr = (int32_t)E_FAIL;
+                return ok;
+            } catch (winrt::hresult_error const& e) {
+                if (m_state) m_state->lastHr = (int32_t)e.code();
+            } catch (...) {
+                if (m_state) m_state->lastHr = (int32_t)E_FAIL;
             }
         }
+
+        if (cd) {
+            try {
+                cd.RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Normal,
+                    [weak = get_weak(), hide]() {
+                        try {
+                            if (auto self = weak.get()) self->ApplyOnUiThread(hide, false);
+                        } catch (...) {
+                        }
+                    });
+                return true;
+            } catch (winrt::hresult_error const& e) {
+                if (m_state) m_state->lastHr = (int32_t)e.code();
+            } catch (...) {
+                if (m_state) m_state->lastHr = (int32_t)E_FAIL;
+            }
+        }
+        return false;
+    }
+
+    void ApplyOnUiThread(bool hide, bool viaDispatcherQueue) noexcept {
+        winrt::com_ptr<IXamlDiagnostics> diag;
+        std::vector<InstanceHandle> handles;
+        char diagNames[256];
+        char fallbackNames[256];
+        {
+            std::lock_guard<std::mutex> lock(m_lock);
+            diag = m_diag;
+            handles = m_handles;
+            CopyAsciiTruncated(diagNames, sizeof(diagNames), m_targetNames);
+            CopyAsciiTruncated(fallbackNames, sizeof(fallbackNames), m_frameChildNames);
+        }
+
+        if (!diag) return;
+
+        uint32_t count = (uint32_t)handles.size();
+        if (m_state) {
+            m_state->matchedCount = count;
+        }
+
         if (count == 0) {
-            if (_state) _state->appliedActive = 0u;
-            return;
-        }
-        int wantState = hide ? 1 : 0;
-        if (!hide && _lastAppliedState == 0 && _lastAppliedCount == count) {
-            return;
-        }
-
-        if (hide && !_zeroReady) {
-            BSTR t = SysAllocString(L"Windows.Foundation.Double");
-            BSTR v = SysAllocString(L"0");
-            if (t && v) {
-                HRESULT hr = _tree2->CreateInstance(t, v, &_zeroHandle);
-                if (SUCCEEDED(hr) && _zeroHandle != 0) _zeroReady = true;
-                else if (_state) _state->lastHr = (int32_t)hr;
+            if (m_state) {
+                m_state->appliedActive = 0u;
+                CopyAsciiTruncated((char*)m_state->matchedNames, sizeof(m_state->matchedNames), fallbackNames);
             }
-            if (t) SysFreeString(t);
-            if (v) SysFreeString(v);
+            return;
         }
 
         int32_t lastHr = S_OK;
-        for (uint32_t i = 0; i < count; ++i) {
-            InstanceHandle h = snapshot[i];
-            unsigned int propIdx = 0;
-            HRESULT hr = _tree2->GetPropertyIndex(h, L"Opacity", &propIdx);
-            if (FAILED(hr)) {
-                lastHr = (int32_t)hr;
-                continue;
-            }
-            if (hide) {
-                if (_zeroReady) {
-                    hr = _tree2->SetProperty(h, _zeroHandle, propIdx);
+        for (InstanceHandle h : handles) {
+            try {
+                ::IInspectable* raw = nullptr;
+                HRESULT hr = diag->GetIInspectableFromHandle(h, &raw);
+                if (FAILED(hr) || !raw) {
                     if (FAILED(hr)) lastHr = (int32_t)hr;
+                    continue;
                 }
-            } else {
-                hr = _tree2->ClearProperty(h, propIdx);
-                if (FAILED(hr)) {
-                    if (!_oneReady) {
-                        BSTR t = SysAllocString(L"Windows.Foundation.Double");
-                        BSTR v = SysAllocString(L"1");
-                        if (t && v) {
-                            if (SUCCEEDED(_tree2->CreateInstance(t, v, &_oneHandle)) && _oneHandle != 0) {
-                                _oneReady = true;
-                            }
+                winrt::com_ptr<::IInspectable> holder;
+                holder.attach(raw);
+                auto obj = holder.as<::IInspectable>();
+                if (auto ui = obj.try_as<winrt::Windows::UI::Xaml::UIElement>()) {
+                    if (hide) {
+                        if (ui.Opacity() != 0.0) ui.Opacity(0.0);
+                    } else {
+                        try {
+                            ui.ClearValue(winrt::Windows::UI::Xaml::UIElement::OpacityProperty());
+                        } catch (...) {
+                            ui.Opacity(1.0);
                         }
-                        if (t) SysFreeString(t);
-                        if (v) SysFreeString(v);
                     }
-                    if (_oneReady) hr = _tree2->SetProperty(h, _oneHandle, propIdx);
-                    if (FAILED(hr)) lastHr = (int32_t)hr;
                 }
+            } catch (winrt::hresult_error const& e) {
+                lastHr = (int32_t)e.code();
+            } catch (...) {
+                lastHr = (int32_t)E_FAIL;
             }
         }
 
-        if (_state) {
-            _state->lastHr = lastHr;
-            _state->appliedActive = hide ? 1u : 0u;
+        if (m_state) {
+            char summary[256];
+            CopyAsciiTruncated(summary, sizeof(summary), diagNames[0] ? diagNames : fallbackNames);
+            AppendAsciiTag(summary, sizeof(summary), viaDispatcherQueue ? "dq=1" : "cd=1");
+            CopyAsciiTruncated((char*)m_state->matchedNames, sizeof(m_state->matchedNames), summary);
+            m_state->lastHr = lastHr;
+            m_state->appliedActive = hide ? 1u : 0u;
         }
-        _lastAppliedState = wantState;
-        _lastAppliedCount = count;
     }
 
-    void OpenIpc() {
-        if (!_shm) {
-            _shm = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0,
-                                      sizeof(TapSharedState), SHM_NAME);
-            if (_shm) {
-                _state = (TapSharedState*)MapViewOfFile(_shm, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(TapSharedState));
-                if (_state && _state->magic != TAP_MAGIC) {
-                    memset(_state, 0, sizeof(TapSharedState));
-                    _state->magic = TAP_MAGIC;
-                    _state->version = TAP_VERSION;
+    void OpenIpc() noexcept {
+        if (!m_shm) {
+            m_shm = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                       sizeof(TapSharedState), SHM_NAME);
+            if (m_shm) {
+                m_state = (TapSharedState*)MapViewOfFile(m_shm, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(TapSharedState));
+                if (m_state && m_state->magic != TAP_MAGIC) {
+                    memset(m_state, 0, sizeof(TapSharedState));
+                    m_state->magic = TAP_MAGIC;
+                    m_state->version = TAP_VERSION;
                 }
-                if (_state) _state->tapPid = GetCurrentProcessId();
+                if (m_state) m_state->tapPid = GetCurrentProcessId();
             }
         }
-        if (!_wakeEvent) {
-            _wakeEvent = CreateEventW(NULL, FALSE, FALSE, WAKE_NAME);
+        if (!m_wakeEvent) {
+            m_wakeEvent = CreateEventW(nullptr, FALSE, FALSE, WAKE_NAME);
         }
     }
 
-    void CloseIpc() {
-        if (_state) {
-            _state->tapReady = 0;
-            _state->appliedActive = 0;
-            UnmapViewOfFile(_state);
-            _state = NULL;
+    void CloseIpc() noexcept {
+        if (m_state) {
+            m_state->tapReady = 0;
+            m_state->appliedActive = 0;
+            UnmapViewOfFile(m_state);
+            m_state = nullptr;
         }
-        if (_shm) {
-            CloseHandle(_shm);
-            _shm = NULL;
+        if (m_shm) {
+            CloseHandle(m_shm);
+            m_shm = nullptr;
         }
-        if (_wakeEvent) {
-            CloseHandle(_wakeEvent);
-            _wakeEvent = NULL;
+        if (m_wakeEvent) {
+            CloseHandle(m_wakeEvent);
+            m_wakeEvent = nullptr;
         }
     }
 
-    void Cleanup() {
-        if (_tree2) {
-            _tree2->UnadviseVisualTreeChange(static_cast<IVisualTreeServiceCallback*>(this));
+    void Cleanup() noexcept {
+        winrt::com_ptr<IVisualTreeService3> tree;
+        {
+            std::lock_guard<std::mutex> lock(m_lock);
+            tree = m_tree;
         }
-        if (_stopEvent) SetEvent(_stopEvent);
-        if (_wakeEvent) SetEvent(_wakeEvent);
-        if (_worker) {
-            WaitForSingleObject(_worker, 2000);
-            CloseHandle(_worker);
-            _worker = NULL;
+        if (tree) {
+            try { tree->UnadviseVisualTreeChange(this); } catch (...) {}
         }
-        if (_stopEvent) {
-            CloseHandle(_stopEvent);
-            _stopEvent = NULL;
+
+        if (m_stopEvent) SetEvent(m_stopEvent);
+        if (m_wakeEvent) SetEvent(m_wakeEvent);
+        if (m_worker) {
+            WaitForSingleObject(m_worker, 2000);
+            CloseHandle(m_worker);
+            m_worker = nullptr;
         }
-        if (_tree2) {
-            _tree2->Release();
-            _tree2 = NULL;
+        if (m_stopEvent) {
+            CloseHandle(m_stopEvent);
+            m_stopEvent = nullptr;
         }
-        if (_site) {
-            _site->Release();
-            _site = NULL;
+
+        try {
+            std::lock_guard<std::mutex> lock(m_lock);
+            m_handles.clear();
+            m_frames.clear();
+            m_queue = nullptr;
+            m_coreDisp = nullptr;
+            m_tree = nullptr;
+            m_diag = nullptr;
+            m_site = nullptr;
+            m_dirty = false;
+        } catch (...) {
         }
+
         CloseIpc();
-        EnterCriticalSection(&_lock);
-        _handleCount = 0;
-        _taskbarFrameCount = 0;
-        LeaveCriticalSection(&_lock);
-        _zeroReady = false;
-        _oneReady = false;
-        _lastAppliedState = -1;
-        _lastAppliedCount = 0;
-        _zeroHandle = 0;
-        _oneHandle = 0;
     }
 
-    void AddTarget(InstanceHandle h, LPCWSTR name) {
-        if (h == 0) return;
-        EnterCriticalSection(&_lock);
-        bool exists = false;
-        for (uint32_t i = 0; i < _handleCount; ++i) {
-            if (_handles[i] == h) { exists = true; break; }
+    void AddTargetLocked(InstanceHandle h, LPCWSTR name) {
+        if (h == 0 || m_handles.size() >= MAX_TARGETS) return;
+        for (InstanceHandle cur : m_handles) {
+            if (cur == h) return;
         }
-        if (!exists && _handleCount < MAX_TARGETS) {
-            _handles[_handleCount++] = h;
-            AppendWideNameAsAscii(_diagNames, sizeof(_diagNames), name);
-        }
-        LeaveCriticalSection(&_lock);
+        m_handles.push_back(h);
+        AppendWideNameAsAscii(m_targetNames, sizeof(m_targetNames), name);
     }
 
-    void RemoveTarget(InstanceHandle h) {
-        EnterCriticalSection(&_lock);
-        for (uint32_t i = 0; i < _handleCount; ++i) {
-            if (_handles[i] == h) {
-                _handles[i] = _handles[--_handleCount];
-                break;
+    bool RemoveTargetLocked(InstanceHandle h) noexcept {
+        for (size_t i = 0; i < m_handles.size(); ++i) {
+            if (m_handles[i] == h) {
+                m_handles[i] = m_handles.back();
+                m_handles.pop_back();
+                return true;
             }
         }
-        LeaveCriticalSection(&_lock);
+        return false;
     }
 
-    void AddFrame(InstanceHandle h) {
-        if (h == 0) return;
-        EnterCriticalSection(&_lock);
-        bool exists = false;
-        for (uint32_t i = 0; i < _taskbarFrameCount; ++i) {
-            if (_taskbarFrames[i] == h) { exists = true; break; }
+    void AddFrameLocked(InstanceHandle h) {
+        if (h == 0 || m_frames.size() >= MAX_FRAMES) return;
+        for (InstanceHandle cur : m_frames) {
+            if (cur == h) return;
         }
-        if (!exists && _taskbarFrameCount < MAX_FRAMES) {
-            _taskbarFrames[_taskbarFrameCount++] = h;
-        }
-        LeaveCriticalSection(&_lock);
+        m_frames.push_back(h);
     }
 
-    bool IsTrackedFrame(InstanceHandle h) {
+    bool IsTrackedFrameLocked(InstanceHandle h) const noexcept {
         if (h == 0) return false;
-        bool found = false;
-        EnterCriticalSection(&_lock);
-        for (uint32_t i = 0; i < _taskbarFrameCount; ++i) {
-            if (_taskbarFrames[i] == h) { found = true; break; }
+        for (InstanceHandle cur : m_frames) {
+            if (cur == h) return true;
         }
-        LeaveCriticalSection(&_lock);
-        return found;
+        return false;
     }
 
-    void RemoveFrame(InstanceHandle h) {
-        EnterCriticalSection(&_lock);
-        for (uint32_t i = 0; i < _taskbarFrameCount; ++i) {
-            if (_taskbarFrames[i] == h) {
-                _taskbarFrames[i] = _taskbarFrames[--_taskbarFrameCount];
-                break;
+    void RemoveFrameLocked(InstanceHandle h) noexcept {
+        for (size_t i = 0; i < m_frames.size(); ++i) {
+            if (m_frames[i] == h) {
+                m_frames[i] = m_frames.back();
+                m_frames.pop_back();
+                return;
             }
         }
-        LeaveCriticalSection(&_lock);
     }
 
-    volatile LONG _refCount;
-    IUnknown* _site;
-    IVisualTreeService2* _tree2;
-    HANDLE _shm;
-    TapSharedState* _state;
-    HANDLE _wakeEvent;
-    HANDLE _stopEvent;
-    HANDLE _worker;
-    CRITICAL_SECTION _lock;
-    InstanceHandle _zeroHandle;
-    InstanceHandle _oneHandle;
-    bool _zeroReady;
-    bool _oneReady;
-    int _lastAppliedState;
-    uint32_t _lastAppliedCount;
-    InstanceHandle _handles[MAX_TARGETS];
-    uint32_t _handleCount;
-    InstanceHandle _taskbarFrames[MAX_FRAMES];
-    uint32_t _taskbarFrameCount;
-    char _diagNames[256];
+    std::mutex m_lock;
+    winrt::com_ptr<IUnknown> m_site;
+    winrt::com_ptr<IXamlDiagnostics> m_diag;
+    winrt::com_ptr<IVisualTreeService3> m_tree;
+    winrt::Windows::System::DispatcherQueue m_queue{ nullptr };
+    winrt::Windows::UI::Core::CoreDispatcher m_coreDisp{ nullptr };
+    std::vector<InstanceHandle> m_handles;
+    std::vector<InstanceHandle> m_frames;
+    bool m_dirty = false;
+    char m_targetNames[256];
+    char m_frameChildNames[256];
+
+    HANDLE m_shm = nullptr;
+    TapSharedState* m_state = nullptr;
+    HANDLE m_wakeEvent = nullptr;
+    HANDLE m_stopEvent = nullptr;
+    HANDLE m_worker = nullptr;
 };
 
-// ------------------------------------------------------------------ Class factory & COM exports
-
-class TapClassFactory : public IClassFactory {
-public:
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+struct TapClassFactory : winrt::implements<TapClassFactory, IClassFactory> {
+    HRESULT __stdcall CreateInstance(IUnknown* outer, REFIID riid, void** ppv) noexcept override {
+        if (outer) return CLASS_E_NOAGGREGATION;
         if (!ppv) return E_POINTER;
-        *ppv = NULL;
-        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IClassFactory)) {
-            *ppv = static_cast<IClassFactory*>(this);
-            AddRef();
-            return S_OK;
+        *ppv = nullptr;
+        try {
+            auto obj = winrt::make_self<TapSite>();
+            return obj->QueryInterface(riid, ppv);
+        } catch (...) {
+            return E_OUTOFMEMORY;
         }
-        return E_NOINTERFACE;
     }
 
-    ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
-    ULONG STDMETHODCALLTYPE Release() override { return 1; }
-
-    HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* pUnkOuter, REFIID riid, void** ppv) override {
-        if (pUnkOuter) return CLASS_E_NOAGGREGATION;
-        if (!ppv) return E_POINTER;
-        *ppv = NULL;
-        TaskbarTap* tap = new TaskbarTap();
-        if (!tap) return E_OUTOFMEMORY;
-        HRESULT hr = tap->QueryInterface(riid, ppv);
-        tap->Release();
-        return hr;
-    }
-
-    HRESULT STDMETHODCALLTYPE LockServer(BOOL fLock) override {
-        if (fLock) InterlockedIncrement(&g_dllRefs);
-        else InterlockedDecrement(&g_dllRefs);
+    HRESULT __stdcall LockServer(BOOL) noexcept override {
         return S_OK;
     }
 };
 
-static TapClassFactory g_factory;
-
-extern "C" HRESULT STDAPICALLTYPE DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv) {
+extern "C" HRESULT __stdcall DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv) {
     if (!ppv) return E_POINTER;
-    *ppv = NULL;
+    *ppv = nullptr;
     if (!IsEqualCLSID(rclsid, CLSID_PenguinTaskbarTap)) return CLASS_E_CLASSNOTAVAILABLE;
-    return g_factory.QueryInterface(riid, ppv);
+    try {
+        auto factory = winrt::make_self<TapClassFactory>();
+        return factory->QueryInterface(riid, ppv);
+    } catch (...) {
+        return E_OUTOFMEMORY;
+    }
 }
 
-extern "C" HRESULT STDAPICALLTYPE DllCanUnloadNow(void) {
-    return g_dllRefs == 0 ? S_OK : S_FALSE;
+extern "C" HRESULT __stdcall DllCanUnloadNow(void) {
+    return S_FALSE;
 }
