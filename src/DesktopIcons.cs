@@ -264,6 +264,9 @@ namespace PenguinWall
         private int _lastClickTick;
         private POINT _lastClickPt;
         private bool _hasLastClick;
+        private uint _dblMs = 500;
+        private int _maxDx = 8;
+        private int _maxDy = 8;
         private EventHandler _processExitHandler;
 
         public DesktopIcons(Dispatcher dispatcher, string storePath)
@@ -686,6 +689,10 @@ namespace PenguinWall
             if (_hookThread != null) return;
 
             _hasLastClick = false;
+            uint dbl = Native.GetDoubleClickTime();
+            _dblMs = dbl == 0 ? 500 : dbl;
+            _maxDx = Math.Max(8, Native.GetSystemMetrics(Native.SM_CXDOUBLECLK));
+            _maxDy = Math.Max(8, Native.GetSystemMetrics(Native.SM_CYDOUBLECLK));
             ManualResetEvent started = new ManualResetEvent(false);
             _hookThread = new Thread(delegate()
             {
@@ -737,30 +744,31 @@ namespace PenguinWall
 
         private IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && wParam == (IntPtr)Native.WM_LBUTTONDOWN && lParam != IntPtr.Zero)
+            try
             {
-                MSLLHOOKSTRUCT ms = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
-                int now = Environment.TickCount;
-                uint dblMs = Native.GetDoubleClickTime();
-                int maxDx = Math.Max(2, Native.GetSystemMetrics(Native.SM_CXDOUBLECLK) / 2);
-                int maxDy = Math.Max(2, Native.GetSystemMetrics(Native.SM_CYDOUBLECLK) / 2);
+                if (nCode >= 0 && wParam == (IntPtr)Native.WM_LBUTTONDOWN && lParam != IntPtr.Zero)
+                {
+                    MSLLHOOKSTRUCT ms = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+                    int now = Environment.TickCount;
 
-                if (_hasLastClick
-                    && unchecked((uint)(now - _lastClickTick)) <= dblMs
-                    && Math.Abs(ms.pt.X - _lastClickPt.X) <= maxDx
-                    && Math.Abs(ms.pt.Y - _lastClickPt.Y) <= maxDy)
-                {
-                    _hasLastClick = false;
-                    POINT clickPt = ms.pt;
-                    _dispatcher.BeginInvoke((Action)delegate { OnDoubleClickAt(clickPt); });
-                }
-                else
-                {
-                    _hasLastClick = true;
-                    _lastClickTick = now;
-                    _lastClickPt = ms.pt;
+                    if (_hasLastClick
+                        && unchecked((uint)(now - _lastClickTick)) <= _dblMs
+                        && Math.Abs(ms.pt.X - _lastClickPt.X) <= _maxDx
+                        && Math.Abs(ms.pt.Y - _lastClickPt.Y) <= _maxDy)
+                    {
+                        _hasLastClick = false;
+                        POINT clickPt = ms.pt;
+                        _dispatcher.BeginInvoke((Action)delegate { OnDoubleClickAt(clickPt); });
+                    }
+                    else
+                    {
+                        _hasLastClick = true;
+                        _lastClickTick = now;
+                        _lastClickPt = ms.pt;
+                    }
                 }
             }
+            catch (Exception) { }
             return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         }
 
@@ -775,18 +783,37 @@ namespace PenguinWall
             IntPtr hit = Native.WindowFromPoint(pt);
             if (hit == IntPtr.Zero) return;
 
+            IntPtr root = Native.GetAncestor(hit, Native.GA_ROOT);
+            string cls = Native.ClassOf(hit);
+            string rootCls = root != IntPtr.Zero ? Native.ClassOf(root) : "";
+            if (rootCls == "Shell_TrayWnd" || rootCls == "Shell_SecondaryTrayWnd") return;
+
             IntPtr lv = DesktopHost.FindIconListView();
             IntPtr defView = DesktopHost.FindDefView();
             IntPtr progman = DesktopHost.Progman;
-            string cls = Native.ClassOf(hit);
+            IntPtr defRoot = defView != IntPtr.Zero ? Native.GetAncestor(defView, Native.GA_ROOT) : IntPtr.Zero;
+
+            uint hitPid;
+            Native.GetWindowThreadProcessId(hit, out hitPid);
+            bool ownHit = hitPid == (uint)Process.GetCurrentProcess().Id;
 
             bool onDesktop = (lv != IntPtr.Zero && hit == lv)
                 || (defView != IntPtr.Zero && hit == defView)
-                || (progman != IntPtr.Zero && hit == progman)
-                || cls == "WorkerW" || cls == "SHELLDLL_DefView" || cls == "Progman";
-            if (!onDesktop) return;
+                || (progman != IntPtr.Zero && (hit == progman || root == progman))
+                || (defRoot != IntPtr.Zero && root == defRoot)
+                || cls == "WorkerW" || cls == "SHELLDLL_DefView" || cls == "Progman"
+                || (rootCls == "WorkerW" && (ownHit || Native.FindWindowEx(root, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero));
+            if (!onDesktop)
+            {
+                if (ownHit)
+                {
+                    Log.Write("icons: dblclick ignored (own window hit=" + hit.ToString("X")
+                              + " cls=" + cls + " root=" + root.ToString("X") + " rootCls=" + rootCls + ")");
+                }
+                return;
+            }
 
-            if (lv != IntPtr.Zero && Native.IsWindowVisible(lv) && hit == lv)
+            if (lv != IntPtr.Zero && Native.IsWindowVisible(lv))
             {
                 if (HitTestDesktopIcon(lv, pt) != -1) return;
             }

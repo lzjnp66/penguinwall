@@ -69,10 +69,11 @@ namespace PenguinWall
             // New layout first, and without asking Explorer for anything: 0x052C spawns an
             // extra WorkerW every time it is sent, which churns the desktop and makes the
             // surface disappear from under us.
+            Log.Write("attach: progman=" + progman.ToString("X") + " children=" + DescribeChildren(progman));
             IntPtr defView = Native.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
             if (defView != IntPtr.Zero)
             {
-                IntPtr childWorker = Native.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
+                IntPtr childWorker = FindWorkerChildBehindDefView(progman, defView);
                 if (childWorker != IntPtr.Zero)
                 {
                     LastError = "ok";
@@ -85,9 +86,10 @@ namespace PenguinWall
             Native.SendMessageTimeout(progman, Native.WM_SPAWN_WORKER, IntPtr.Zero, IntPtr.Zero,
                 Native.SMTO_NORMAL, 1000, out ignore);
 
+            defView = Native.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
             if (defView != IntPtr.Zero)
             {
-                IntPtr childWorker = Native.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
+                IntPtr childWorker = FindWorkerChildBehindDefView(progman, defView);
                 if (childWorker != IntPtr.Zero)
                 {
                     LastError = "ok";
@@ -118,6 +120,34 @@ namespace PenguinWall
             LastError = "找不到 WorkerW 壁纸层";
             Log.Write("attach: no WorkerW found at all, falling back to Progman");
             return progman;
+        }
+
+        private static IntPtr FindWorkerChildBehindDefView(IntPtr progman, IntPtr defView)
+        {
+            IntPtr behind = Native.FindWindowEx(progman, defView, "WorkerW", null);
+            if (behind != IntPtr.Zero) return behind;
+            IntPtr first = Native.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
+            if (first != IntPtr.Zero)
+                Log.Write("attach: warn WorkerW is above SHELLDLL_DefView (" + first.ToString("X") + ")");
+            return first;
+        }
+
+        private static string DescribeChildren(IntPtr parent)
+        {
+            if (parent == IntPtr.Zero) return "none";
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            IntPtr child = IntPtr.Zero;
+            for (int i = 0; i < 12; i++)
+            {
+                child = Native.FindWindowEx(parent, child, null, null);
+                if (child == IntPtr.Zero) break;
+                if (sb.Length > 0) sb.Append(",");
+                sb.Append(Native.ClassOf(child))
+                  .Append("(").Append(child.ToString("X"))
+                  .Append(",vis=").Append(Native.IsWindowVisible(child) ? "1" : "0")
+                  .Append(")");
+            }
+            return sb.Length == 0 ? "none" : sb.ToString();
         }
 
         private static IntPtr FindWorkerBehindIcons()

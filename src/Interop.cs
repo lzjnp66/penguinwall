@@ -312,6 +312,10 @@ namespace PenguinWall
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
         public const int WM_NCLBUTTONDOWN = 0x00A1;
+        public const int WM_NCHITTEST = 0x0084;
+        public const int HTTRANSPARENT = -1;
+        public const int WM_MOUSEACTIVATE = 0x0021;
+        public const int MA_NOACTIVATE = 3;
         public const int HTCAPTION = 2;
 
         public const int SW_HIDE = 0;
@@ -319,7 +323,7 @@ namespace PenguinWall
         public const int SW_MINIMIZE = 6;
         public const int SW_RESTORE = 9;
 
-        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern IntPtr ShellExecute(IntPtr hwnd, string lpOperation, string lpFile,
             string lpParameters, string lpDirectory, int nShowCmd);
 

@@ -154,17 +154,60 @@ namespace PenguinWall
             ShowActivated = false;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
+            AllowDrop = false;
+            IsHitTestVisible = false;
+            Focusable = false;
             WindowStartupLocation = WindowStartupLocation.Manual;
 
             _view = new WebView2CompositionControl();
             _view.DefaultBackgroundColor = System.Drawing.Color.Transparent;
+            _view.IsHitTestVisible = false;
+            _view.Focusable = false;
             Grid root = new Grid();
+            root.IsHitTestVisible = false;
             root.Children.Add(_view);
             Content = root;
 
             SourceInitialized += OnSourceInitialized;
+            IsVisibleChanged += delegate { if (IsVisible) EnsureClickThrough(true); };
             // Hide()/Show() can raise Loaded again; Initialise guards itself.
             Loaded += delegate { Initialise(); };
+        }
+
+        private void EnsureClickThrough(bool logDrop)
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            int ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
+            int want = ex | Native.WS_EX_TRANSPARENT | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW;
+            if (want != ex)
+            {
+                Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE, want);
+                Native.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                    Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+                if (logDrop)
+                {
+                    int now = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
+                    Log.Write("lyric: overlay click-through restored (was=0x"
+                              + ex.ToString("X8", CultureInfo.InvariantCulture)
+                              + " now=0x" + now.ToString("X8", CultureInfo.InvariantCulture) + ")");
+                }
+            }
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == Native.WM_NCHITTEST)
+            {
+                handled = true;
+                return new IntPtr(Native.HTTRANSPARENT);
+            }
+            if (msg == Native.WM_MOUSEACTIVATE)
+            {
+                handled = true;
+                return new IntPtr(Native.MA_NOACTIVATE);
+            }
+            return IntPtr.Zero;
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)
@@ -184,14 +227,14 @@ namespace PenguinWall
             Width = b.Width / sx;
             Height = b.Height / sy;
 
+            if (source != null) source.AddHook(WndProc);
+
             // Click-through: the overlay must never eat a click meant for the window below.
             // Native.SetWindowLong is the 32-bit flavour (Interop.cs has no SetWindowLongPtr);
             // that is safe here because WS_EX_TRANSPARENT / NOACTIVATE / TOOLWINDOW all live
             // in the low 32 bits of GWL_EXSTYLE - no pointer-sized value is involved.
+            EnsureClickThrough(false);
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
-            int ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
-            Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE,
-                ex | Native.WS_EX_TRANSPARENT | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW);
             int read = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
             Log.Write("lyric: overlay styles=0x" + read.ToString("X8", CultureInfo.InvariantCulture));
         }
@@ -285,11 +328,6 @@ namespace PenguinWall
             else
             {
                 _docDirty = _doc != null;
-                if (WebViewSuspend && _view.CoreWebView2 != null)
-                {
-                    try { _view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
-                    catch (Exception) { }
-                }
             }
             Log.Write("lyric: overlay page ready");
         }
@@ -333,12 +371,8 @@ namespace PenguinWall
             // again after becoming visible (M30 smoke: pure backdrop, zero lyric pixels).
             if (shown)
             {
-                if (WebViewSuspend && _ready && _view.CoreWebView2 != null)
-                {
-                    try { _view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; }
-                    catch (Exception) { }
-                }
                 Show();
+                EnsureClickThrough(true);
                 if (_pageReady)
                 {
                     if (_docDirty) SendDoc();
@@ -348,11 +382,6 @@ namespace PenguinWall
             else
             {
                 if (_pageReady) PostClockWithPlaying(false);
-                if (WebViewSuspend && _ready && _view.CoreWebView2 != null)
-                {
-                    try { _view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
-                    catch (Exception) { }
-                }
                 Hide();
                 Log.Write("lyric: overlay idle (clock paused)");
             }

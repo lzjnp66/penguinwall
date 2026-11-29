@@ -948,6 +948,21 @@ namespace PenguinWall
                 Log.Write("video: page stalled " + _uri + " " + Shorten(text));
                 return;
             }
+            if (text.IndexOf("penguin-media-playing", StringComparison.Ordinal) >= 0)
+            {
+                Log.Write("video: page playing " + _uri + " " + MediaReason(text));
+                return;
+            }
+            if (text.IndexOf("penguin-media-play-error", StringComparison.Ordinal) >= 0)
+            {
+                Log.Write("video: page play() rejected " + _uri + " " + MediaReason(text));
+                return;
+            }
+            if (text.IndexOf("penguin-media-check", StringComparison.Ordinal) >= 0)
+            {
+                Log.Write("video: page watchdog " + _uri + " " + MediaReason(text));
+                return;
+            }
             if (text.IndexOf("penguin-ack", StringComparison.Ordinal) >= 0)
             {
                 if (_lyrics) OnAck(text);

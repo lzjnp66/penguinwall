@@ -161,16 +161,26 @@ namespace PenguinWall
             return file;
         }
 
-        /// <summary>Page -&gt; kernel: this file will not decode here, and why (MediaError code).</summary>
+        /// <summary>Page -&gt; kernel: decode failures, stall, and playback watchdog telemetry.</summary>
         private const string Report =
             "<script>(function(){" +
             "var v=document.querySelector('video');" +
             "if(!v)return;" +
             "function tell(kind,detail){try{window.chrome.webview.postMessage(" +
             "JSON.stringify({penguinMedia:kind,detail:detail}));}catch(e){}}" +
+            "function kick(){if(v.paused){try{var p=v.play();if(p&&p.catch)p.catch(function(err){tell('penguin-media-play-error',String(err));});}catch(e){}}}" +
             "v.addEventListener('error',function(){var e=v.error||{};" +
             "tell('penguin-media-error','MEDIA_ERR '+(e.code||0)+' '+(e.message||'')+' '+v.currentSrc);});" +
             "v.addEventListener('stalled',function(){tell('penguin-media-stalled',v.currentSrc);});" +
+            "v.addEventListener('loadedmetadata',kick);" +
+            "v.addEventListener('canplay',kick);" +
+            "var toldPlay=false;" +
+            "v.addEventListener('playing',function(){if(toldPlay)return;toldPlay=true;" +
+            "tell('penguin-media-playing',v.videoWidth+'x'+v.videoHeight+' t='+v.currentTime.toFixed(2)+' rs='+v.readyState);});" +
+            "kick();" +
+            "setTimeout(function(){if(v.paused||v.currentTime===0){" +
+            "tell('penguin-media-check','paused='+v.paused+' t='+v.currentTime.toFixed(2)+' rs='+v.readyState+' ns='+v.networkState+' '+v.videoWidth+'x'+v.videoHeight);" +
+            "}},3000);" +
             "})();</script>";
 
         private static string Hash(string text)
