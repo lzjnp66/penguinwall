@@ -29,7 +29,7 @@
 
 ## 下载与安装
 
-**最新版**：[Releases](https://gitee.com/lzjisyyds/penguin-wall/releases) → 下载 `penguin-wall2-v1.2.2.zip`（约 5.6 MB）。
+**最新版**：[Releases](https://github.com/lzjnp66/penguinwall/releases) → 下载 `penguin-wall2-v1.3.0.zip`（约 2.1 MB）。
 
 1. 解压到**任意普通文件夹**（例：`D:\penguin-wall2\`）。
    - ⚠️ **不要**解压到带「低完整性」标签的沙箱目录（某些安全软件/沙箱的下载区）。那种目录里 Windows 会拒绝把壁纸贴到桌面，程序会弹窗告诉你换个位置跑。
@@ -591,6 +591,18 @@ node tests\m40\run.mjs --dry    :: m40 静态定档（不起浏览器/真程序�
 - **非注入任务栏透明/磨砂**：基于 `SetWindowCompositionAttribute(WCA_ACCENT_POLICY)` 适配 `Shell_TrayWnd` / `Shell_SecondaryTrayWnd`（`off`/`clear`/`blur`/`acrylic`），通过 out-of-context `SetWinEventHook` 与锁屏停表守护在开始菜单/搜索/全屏遮挡（≥92%）时动态切换 `taskbar_max_mode`（`acrylic`/`default`/`keep`），支持 `mood`/`wallpaper` 主色微染；关闭或退出自动还原且 `off` 态零接触系统任务栏。
 - **非注入桌面图标轻整理**：定位 `SHELLDLL_DefView` → `SysListView32` 实现设置页/托盘一键显隐、可选独立线程 `WH_MOUSE_LL` + `LVM_HITTEST` 双击桌面空白显隐与独立全局热键（`Ctrl`/`Alt`/`Shift`/`Win` + `A-Z`/`0-9`/`F1-F12`）；跨进程 `VirtualAllocEx(..., PAGE_READWRITE)` 读写图标坐标按屏幕拓扑懒存 `data\icon-layouts.json`，支持同名排队恢复、`LVS_AUTOARRANGE` 防护及分辨率变化自动恢复。
 - **默认零开销与回滚**：功能默认全关（`taskbar_mode=off` / `desktop_dblclick_hide=0` / `desktop_icons_hotkey=off` / `icon_layout_auto_restore=0`），零额外钩子/线程且不产生多余数据文件；提供 CLI `--no-taskbar` 与 `--m40-selftest`。
+
+**v1.3.0（2026-11-29）** 任务栏透明真的透出来了
+
+- **Win11 任务栏透明（重点修复）**：上一版任务栏只是"看起来设了"，实际被 Explorer 的 XAML 底板
+  （`BackgroundFill` / `BackgroundStroke`）盖住。这一版接入 XAML Diagnostics TAP，把底板透明度置 0，
+  底层模糊/亚克力/微染才真正透出来。**实测**：底板消失后壁纸直接透到任务栏，图标/搜索框/天气保持清晰。
+- **为什么这版才成**：TAP 是加载进 `explorer.exe` 的原生组件，早先用 zig/mingw 手写 WinRT 接口，
+  ABI 跟 XAML 调度器对不上，`TryEnqueue` 返回成功但 XAML 线程随后崩 `0xc0000005`，**连带 Explorer 重启**。
+  改用官方 C++/WinRT 投影（MSVC 编译）后彻底解决，`lastHr=0x00000000`、`dq=1`、连续实测 Explorer 零崩溃。
+- **透明不再依赖注入**：只用官方 `InitializeXamlDiagnosticsEx` 挂载 + 属性置 0，退出/关闭时自动还原；
+  `taskbar_mode=off` 下零挂接、零后台开销。
+- 若你的系统是 Win10 或 Build < 22621，功能自动不启用，行为与上一版一致。
 
 **M39（2026-11-28）** 性能优化专项 + 升级文档整理 v4.0
 
