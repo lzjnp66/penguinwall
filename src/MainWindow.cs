@@ -18,7 +18,7 @@ namespace PenguinWall
     /// The control panel. Its whole UI is one HTML page in a WebView2 - the same shape as
     /// Wallpaper Engine's own CEF panel - and it talks to the engine over postMessage JSON.
     /// </summary>
-    internal sealed class MainWindow : Window
+    internal sealed partial class MainWindow : Window
     {
         private readonly Engine _engine;
         private readonly Options _options;
@@ -732,6 +732,18 @@ namespace PenguinWall
 
                 case "lyricTemplate":
                     NewLyricLayerFromTemplate();
+                    break;
+
+                case "lyricExport":
+                    ExportCurrentLyric(Str(message, "format"));
+                    break;
+
+                case "lyricManualImport":
+                    ImportManualLyric(Str(message, "path"));
+                    break;
+
+                case "lyricManualReset":
+                    ResetManualLyric();
                     break;
 
                 // 动画库视图（M18）：绑定 / 解绑 / 设默认 / 改名 / 移除 / 导入 / 整理 / 打开文件夹。
@@ -1781,6 +1793,7 @@ namespace PenguinWall
                 // M22: analyse the local file too (the sidecar fingerprints sha256+mtime).
                 _engine.Audio.Request(SongKey.TrackKey(track), id, Num(track, "durationMs"));
                 SendMusicState();
+                if (_engine.Core != null) ResolveLyrics(source, id);
                 return;
             }
 
@@ -2236,7 +2249,8 @@ namespace PenguinWall
             CoreSidecar core = _engine.Core;
             if (core == null || string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id)) return;
             Log.Write("lyric: asking " + source + ":" + id);
-            core.ResolveLyric(source, id, TrackIfCurrent(source, id), LyricQsParam(), delegate(Dictionary<string, object> doc, string error)
+            bool fromDefault = string.IsNullOrEmpty(_lyricQs);
+            core.ResolveLyric(source, id, TrackIfCurrent(source, id), LyricQsParam(), fromDefault, delegate(Dictionary<string, object> doc, string error)
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
@@ -3970,6 +3984,7 @@ namespace PenguinWall
             settings["lyric"] = LyricPayload();
             settings["lyricQs"] = _lyricQs ?? "";
             settings["lyricSource"] = LyricSourceMode();
+            settings["lyricManualIo"] = _engine.Config.GetBool("lyric_manual_io", true);
             settings["lyricShadow"] = _engine.Config.GetBool("lyric_shadow", true);
             settings["lyricShadowStrength"] = _engine.Config.GetInt("lyric_shadow_strength", 70);
             settings["taskbarMode"] = _engine.Taskbar.Mode;

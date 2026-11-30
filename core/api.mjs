@@ -8,7 +8,7 @@
  * lyric pipeline arrive in M5 and M6 as more routes on this same router.
  */
 
-import { parseLyric, mergeTranslation, detectFormat } from './lyric.mjs';
+import { parseLyric, mergeTranslation, detectFormat, exportLyric, normalizeManualDoc, normalizeTitleKey } from './lyric.mjs';
 import { chartList, loadChart } from './charts.mjs';
 
 const IDLE = {
@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, playlists, audio }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, playlists, audio, lyricManualIo = true }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -136,7 +136,6 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
         // ---- 歌词：问音源要一份，解析成页面认识的文档，然后缓存 --------------------
         // /v1/lx/lyric 给的是脚本原样返回的字符串，这个路由给的是能直接画的文档。
         case '/v1/lyric': {
-          if (!lx) { send(res, 503, { ok: false, error: 'lx 音源未启用' }); return; }
           const source = url.searchParams.get('source') || '';
           const musicInfo = musicInfoOf(url.searchParams);
           const id = musicInfo.id || musicInfo.songmid || musicInfo.hash || '';
@@ -145,13 +144,46 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             return;
           }
 
-          const key = 'lx:' + source + ':' + id;
+          const key = lyricKeyOf(source, id);
           // qs= 是「换源」：不管是关掉汽水、换一首汽水，还是强制重新匹配，都必须重取，
           // 否则用户点了没反应（缓存里那份还是上次的结果）。
-          const qsParam = url.searchParams.get('qs');   // null | 'auto' | 'off' | id/链接
+          const qsParam = url.searchParams.get('qs');   // null | 'auto' | 'off' | 'manual' | id/链接
+          const fromDefault = url.searchParams.get('fromDefault') === '1';
+
+          // 独立表 lyric_manual 优先：普通播放、refresh=1、全局默认覆盖(fromDefault=1)、
+          // 或显式选 manual 时均直接返回手工版，且绝不触发远端抓取或覆盖。
+          const manualDoc = lyricManualIo ? readManual(store, key) : null;
+          if (manualDoc && (qsParam === null || qsParam === 'manual' || fromDefault)) {
+            if (manualDoc.source) {
+              manualDoc.source.wordSync = 'manual';
+              manualDoc.source.wordByWord = true;
+            }
+            send(res, 200, { ok: true, doc: manualDoc, cached: true, manual: true, from: 'manual' });
+            return;
+          }
+          if (qsParam === 'manual') {
+            send(res, 404, { ok: false, error: '这首歌还没有手工歌词' });
+            return;
+          }
+          if (source === 'file') {
+            send(res, 200, { ok: true, doc: null, reason: '本地文件暂无手工歌词' });
+            return;
+          }
+          if (!lx) { send(res, 503, { ok: false, error: 'lx 音源未启用' }); return; }
+
           let cached = null;
           if (!url.searchParams.get('refresh') && qsParam === null) {
             cached = store.getLyric(key);
+            // 同表兜底守卫：若既有 lyric 表里直接存着 wordSync='manual'，免疫一切过期判旧。
+            const isManualCached = !!(cached && cached.source && cached.source.wordSync === 'manual');
+            if (isManualCached) {
+              if (cached.source.wordByWord !== true) {
+                cached.source.wordByWord = true;
+                store.putLyric(key, cached);
+              }
+              send(res, 200, { ok: true, doc: cached, cached: true, manual: true, from: 'manual' });
+              return;
+            }
             // 老缓存是按行级 LRC 生成的（`source.wordSync` 缺失）。这一次重新问平台，拿到逐字就
             // 换掉；问完打上 wordSync 标记，之后不再重复问——不再问是重点，否则每首歌每次播放
             // 都去多打一次接口，而那 11/14 没有逐字的歌永远问不到，就成了无限重试。
@@ -250,7 +282,12 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
               if (qsMode === 'forced') doc.source.qsForcedMiss = String(qsParam).slice(0, 120);
             }
           }
-          if (doc.lines.length) store.putLyric(key, doc);
+          if (doc.lines.length) {
+            const existing = store.getLyric(key);
+            if (!(existing && existing.source && existing.source.wordSync === 'manual')) {
+              store.putLyric(key, doc);
+            }
+          }
           send(res, 200, {
             ok: true,
             doc,
@@ -258,6 +295,127 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             from,
             translated: doc.lines.filter((line) => line.translation).length,
           });
+          return;
+        }
+
+        // ---- 歌词导出：只生成并返回文本，落盘由 C# SaveFileDialog 完成 --------------
+        case '/v1/lyric/export': {
+          if (!lyricManualIo) {
+            send(res, 503, { ok: false, error: '歌词导入导出功能已关闭（lyric_manual_io=0）' });
+            return;
+          }
+          let source = '';
+          let id = '';
+          let format = 'lrc';
+          let meta = {};
+          let fallbackDoc = null;
+          if (req.method === 'POST') {
+            const body = await readJson(req, 8 * 1024 * 1024);
+            if (!body) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+            source = String(body.source || '');
+            id = String(body.id || '');
+            format = String(body.format || 'lrc');
+            meta = (body.meta && typeof body.meta === 'object') ? body.meta : {};
+            fallbackDoc = (body.doc && typeof body.doc === 'object') ? body.doc : null;
+          } else {
+            source = url.searchParams.get('source') || '';
+            id = url.searchParams.get('id') || '';
+            format = url.searchParams.get('format') || 'lrc';
+            meta = {
+              name: url.searchParams.get('name') || url.searchParams.get('title') || '',
+              singer: url.searchParams.get('singer') || url.searchParams.get('artist') || '',
+              album: url.searchParams.get('album') || '',
+            };
+          }
+
+          let doc = null;
+          if (source && id) {
+            const key = lyricKeyOf(source, id);
+            doc = readManual(store, key) || store.getLyric(key);
+          }
+          if (!doc || !Array.isArray(doc.lines) || doc.lines.length === 0) doc = fallbackDoc;
+          if (!doc || !Array.isArray(doc.lines) || doc.lines.length === 0) {
+            send(res, 404, { ok: false, error: '当前歌曲没有可导出的歌词' });
+            return;
+          }
+
+          try {
+            const exported = exportLyric(doc, format, meta);
+            send(res, 200, {
+              ok: true,
+              format: exported.format,
+              ext: exported.ext,
+              mime: exported.mime,
+              content: exported.content,
+              lines: doc.lines.length,
+              wordSync: (doc.source && doc.source.wordSync) || '',
+            });
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
+        // ---- 手工逐字歌词导入/保存：独立写进 lyric_manual，与自动缓存物理隔离 -----
+        case '/v1/lyric/manual': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!lyricManualIo) {
+            send(res, 503, { ok: false, error: '歌词导入导出功能已关闭（lyric_manual_io=0）' });
+            return;
+          }
+          const body = await readJson(req, 4 * 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          const source = String(body.source || '').trim();
+          const id = String(body.id || '').trim();
+          if (!source || !id) {
+            send(res, 400, { ok: false, error: 'source 和 id 都要给' });
+            return;
+          }
+          const rawInput = body.doc !== undefined ? body.doc : body.content;
+          if (rawInput === undefined || rawInput === null || rawInput === '') {
+            send(res, 400, { ok: false, error: '要提供歌词文本 content 或结构化 doc' });
+            return;
+          }
+          let normalized;
+          try {
+            normalized = normalizeManualDoc(rawInput, {
+              providerId: 'manual:' + source,
+              format: body.format ? String(body.format) : undefined,
+            });
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
+            return;
+          }
+          const key = lyricKeyOf(source, id);
+          const titleKey = normalizeTitleKey(body.title || body.name || '');
+          writeManual(store, key, normalized, titleKey);
+          send(res, 200, {
+            ok: true,
+            key,
+            doc: normalized,
+            manual: true,
+            lines: normalized.lines.length,
+          });
+          return;
+        }
+
+        case '/v1/lyric/manual/reset': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!lyricManualIo) {
+            send(res, 503, { ok: false, error: '歌词导入导出功能已关闭（lyric_manual_io=0）' });
+            return;
+          }
+          const body = await readJson(req, 64 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          const source = String(body.source || '').trim();
+          const id = String(body.id || '').trim();
+          if (!source || !id) {
+            send(res, 400, { ok: false, error: 'source 和 id 都要给' });
+            return;
+          }
+          const key = lyricKeyOf(source, id);
+          const removed = removeManual(store, key);
+          send(res, 200, { ok: true, key, removed });
           return;
         }
 
@@ -516,4 +674,25 @@ function musicInfoOf(params) {
     if (value !== null && value !== '') info[key] = value;
   }
   return info;
+}
+
+function lyricKeyOf(source, id) {
+  return source === 'file' ? ('file:' + id) : ('lx:' + source + ':' + id);
+}
+
+function readManual(store, key) {
+  if (!store || typeof store.getManualLyric !== 'function') return null;
+  return store.getManualLyric(key);
+}
+
+function writeManual(store, key, doc, titleKey) {
+  if (!store || typeof store.putManualLyric !== 'function') {
+    throw new Error('当前存储不支持手工歌词');
+  }
+  store.putManualLyric(key, doc, titleKey);
+}
+
+function removeManual(store, key) {
+  if (!store || typeof store.deleteManualLyric !== 'function') return false;
+  return store.deleteManualLyric(key);
 }

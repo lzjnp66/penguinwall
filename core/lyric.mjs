@@ -21,23 +21,31 @@ const LRC_META = /^\[([a-zA-Z]+):(.*)\]$/;
 const INLINE_TIME = /<([0-9:.]+)>/;
 const YRC_LINE = /^\[(\d+),(\d+)\](.*)$/;
 const YRC_WORD = /\((\d+),(\d+),(\d*)\)([^(]*)/g;
+const KRC_LINE_TAG = /^\s*\[\d+,\d+\]\s*<\d+,\d+,/m;
+const KRC_GROUP = /<(\d+),(\d+),(-?\d+)>([^<]*)/g;
 
 /** Picks the dialect from the text itself; `format` in the options wins when given. */
 export function detectFormat(text) {
   const body = String(text || '');
   if (/^\s*WEBVTT/.test(body)) return 'vtt';
+  if (KRC_LINE_TAG.test(body)) return 'krc';
   if (/^\s*\[\d+,\d+\]/m.test(body)) return 'yrc';
   return 'lrc';
 }
 
 export function parseLyric(text, options = {}) {
   const raw = typeof text === 'string' ? text : '';
-  const format = options.format || detectFormat(raw);
+  const requested = options.format === 'elrc' ? 'lrc' : options.format;
+  const format = requested || detectFormat(raw);
   let lines = [];
   let offsetMs = 0;
 
   if (format === 'vtt') {
     lines = parseVtt(raw);
+  } else if (format === 'krc') {
+    const result = parseKrc(raw);
+    lines = result.lines;
+    offsetMs = result.offsetMs;
   } else if (format === 'yrc') {
     const result = parseYrc(raw);
     lines = result.lines;
@@ -250,6 +258,64 @@ function parseYrc(text) {
   return { offsetMs, lines: finish(collected) };
 }
 
+// ---------------------------------------------------------------- plain KRC
+
+function parseKrc(text) {
+  let offsetMs = 0;
+  const collected = [];
+
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const meta = LRC_META.exec(line);
+    if (meta && !YRC_LINE.test(line)) {
+      if (/^offset$/i.test(meta[1])) offsetMs = Number(meta[2].trim()) || 0;
+      continue;
+    }
+
+    const head = YRC_LINE.exec(line);
+    if (!head) continue;
+    const lineStartMs = Number(head[1]) || 0;
+    const lineDurMs = Number(head[2]) || 0;
+    const body = head[3] || '';
+    if (!body.trim()) continue;
+
+    const words = [];
+    let cursor = 0;
+    let bad = false;
+    KRC_GROUP.lastIndex = 0;
+    let group;
+    while ((group = KRC_GROUP.exec(body))) {
+      if (group.index !== cursor) { bad = true; break; }
+      cursor = group.index + group[0].length;
+      const chars = Array.from(group[4] || '');
+      if (!chars.length) continue;
+      const at = lineStartMs + (Number(group[1]) || 0);
+      const span = Math.max(10, Number(group[2]) || 0);
+      for (let i = 0; i < chars.length; i++) {
+        words.push({
+          text: chars[i],
+          start: (at + span * i / chars.length) / 1000,
+          end: (at + span * (i + 1) / chars.length) / 1000,
+        });
+      }
+    }
+    if (bad || !words.length) continue;
+
+    const start = lineStartMs / 1000;
+    collected.push({
+      text: words.map((word) => word.text).join(''),
+      start,
+      end: lineDurMs > 0 ? (lineStartMs + lineDurMs) / 1000 : null,
+      timed: true,
+      words,
+    });
+  }
+
+  return { offsetMs, lines: finish(collected) };
+}
+
 // ---------------------------------------------------------------- shared pieces
 
 /** Splits "<00:12.30>字<00:12.90>符" into plain text plus timed parts. */
@@ -349,4 +415,272 @@ function clock(value) {
 
 function round(value) {
   return Math.round(value * 1000) / 1000;
+}
+
+// ---------------------------------------------------------------- export & manual validation
+
+/** Formats seconds as `mm:ss.xx` using total centiseconds to avoid `00:60.00` carryovers. */
+export function formatLrcClock(seconds) {
+  const num = Number(seconds);
+  const cs = Number.isFinite(num) ? Math.max(0, Math.round(num * 100)) : 0;
+  const min = Math.floor(cs / 6000);
+  const sec = Math.floor((cs % 6000) / 100);
+  const frac = cs % 100;
+  return String(min).padStart(2, '0') + ':' + String(sec).padStart(2, '0') + '.' + String(frac).padStart(2, '0');
+}
+
+function cleanMetaValue(value) {
+  return String(value || '').replace(/[\r\n\]]+/g, ' ').trim();
+}
+
+function metaHeaderLines(doc, meta = {}) {
+  const lines = [];
+  const title = cleanMetaValue(meta.title || meta.name);
+  const artist = cleanMetaValue(meta.artist || meta.singer);
+  const album = cleanMetaValue(meta.album || meta.albumName);
+  if (title) lines.push('[ti:' + title + ']');
+  if (artist) lines.push('[ar:' + artist + ']');
+  if (album) lines.push('[al:' + album + ']');
+  const offsetMs = Math.round(Number(doc && doc.offsetMs) || 0);
+  if (offsetMs !== 0) {
+    lines.push('[offset:' + (offsetMs > 0 ? '+' + offsetMs : String(offsetMs)) + ']');
+  }
+  return lines;
+}
+
+function assertExportable(doc) {
+  if (!doc || !Array.isArray(doc.lines) || doc.lines.length === 0) {
+    throw new Error('没有可导出的歌词内容');
+  }
+}
+
+function wordsForExport(line) {
+  const start = Number(line.start) || 0;
+  const end = Number(line.end) > start ? Number(line.end) : start + MIN_SPAN;
+  if (Array.isArray(line.words) && line.words.length > 0) {
+    return line.words.map((word) => {
+      const ws = Number.isFinite(Number(word.start)) ? Number(word.start) : start;
+      const we = Number.isFinite(Number(word.end)) && Number(word.end) > ws ? Number(word.end) : ws + 0.01;
+      return { text: String(word.text || ''), start: ws, end: we };
+    });
+  }
+  return synthesize(String(line.text || ''), start, end);
+}
+
+/** Standard line-level LRC (with metadata header and optional translation lines). */
+export function serializeLrc(doc, meta = {}) {
+  assertExportable(doc);
+  const out = metaHeaderLines(doc, meta);
+  for (const line of doc.lines) {
+    const stamp = '[' + formatLrcClock(line.start) + ']';
+    out.push(stamp + String(line.text || ''));
+    const trans = String(line.translation || '').replace(/[\r\n]+/g, ' ').trim();
+    if (trans) out.push(stamp + trans);
+  }
+  return out.join('\n') + '\n';
+}
+
+/** Enhanced word-level LRC (`[mm:ss.xx]<mm:ss.xx>word...`). */
+export function serializeEnhancedLrc(doc, meta = {}) {
+  assertExportable(doc);
+  const out = metaHeaderLines(doc, meta);
+  for (const line of doc.lines) {
+    const lineStamp = '[' + formatLrcClock(line.start) + ']';
+    const words = wordsForExport(line);
+    const body = words.map((word) => '<' + formatLrcClock(word.start) + '>' + word.text).join('');
+    out.push(lineStamp + body);
+    const trans = String(line.translation || '').replace(/[\r\n]+/g, ' ').trim();
+    if (trans) out.push(lineStamp + trans);
+  }
+  return out.join('\n') + '\n';
+}
+
+/** NetEase YRC (`[lineStartMs,lineDurMs](wordStartMs,wordDurMs,0)word...`). */
+export function serializeYrc(doc, meta = {}) {
+  assertExportable(doc);
+  const out = metaHeaderLines(doc, meta);
+  for (const line of doc.lines) {
+    const startMs = Math.max(0, Math.round((Number(line.start) || 0) * 1000));
+    const endMs = Math.max(startMs + 1, Math.round((Number(line.end) || 0) * 1000));
+    const durMs = Math.max(1, endMs - startMs);
+    const words = wordsForExport(line);
+    const body = words.map((word) => {
+      const ws = Math.max(0, Math.round(word.start * 1000));
+      const we = Math.max(ws + 1, Math.round(word.end * 1000));
+      return '(' + ws + ',' + (we - ws) + ',0)' + word.text;
+    }).join('');
+    out.push('[' + startMs + ',' + durMs + ']' + body);
+  }
+  return out.join('\n') + '\n';
+}
+
+/** Lossless lyra.lyric.v1 JSON export (safe for re-importing). */
+export function serializeJson(doc, meta = {}) {
+  assertExportable(doc);
+  const payload = {
+    schema: SCHEMA,
+    offsetMs: Math.round(Number(doc.offsetMs) || 0),
+    lines: doc.lines,
+    source: doc.source || { providerId: 'unknown', format: 'lrc', wordByWord: false },
+  };
+  const title = cleanMetaValue(meta.title || meta.name);
+  const artist = cleanMetaValue(meta.artist || meta.singer);
+  const album = cleanMetaValue(meta.album || meta.albumName);
+  if (title || artist || album) {
+    payload.meta = {};
+    if (title) payload.meta.title = title;
+    if (artist) payload.meta.artist = artist;
+    if (album) payload.meta.album = album;
+  }
+  return JSON.stringify(payload, null, 2) + '\n';
+}
+
+/** Exports a LyricDoc in one of: lrc | elrc | yrc | json. */
+export function exportLyric(doc, format = 'lrc', meta = {}) {
+  assertExportable(doc);
+  const kind = String(format || 'lrc').trim().toLowerCase();
+  if (kind === 'lrc') {
+    return { format: 'lrc', ext: '.lrc', mime: 'text/plain; charset=utf-8', content: serializeLrc(doc, meta) };
+  }
+  if (kind === 'elrc') {
+    return { format: 'elrc', ext: '.lrc', mime: 'text/plain; charset=utf-8', content: serializeEnhancedLrc(doc, meta) };
+  }
+  if (kind === 'yrc') {
+    return { format: 'yrc', ext: '.yrc', mime: 'text/plain; charset=utf-8', content: serializeYrc(doc, meta) };
+  }
+  if (kind === 'json') {
+    return { format: 'json', ext: '.json', mime: 'application/json; charset=utf-8', content: serializeJson(doc, meta) };
+  }
+  throw new Error('不支持的导出格式：' + format);
+}
+
+/** Matches SongKey.TitleKey in src/SongKey.cs (strips bracketed suffixes, keeps letters/digits). */
+export function normalizeTitleKey(title) {
+  if (!title) return '';
+  let out = '';
+  let depth = 0;
+  for (const ch of String(title).toLowerCase()) {
+    if (ch === '(' || ch === '（' || ch === '[' || ch === '【') { depth++; continue; }
+    if (ch === ')' || ch === '）' || ch === ']' || ch === '】') { if (depth > 0) depth--; continue; }
+    if (depth > 0) continue;
+    if (/[\p{L}\p{N}]/u.test(ch)) out += ch;
+  }
+  return out;
+}
+
+/**
+ * Validates and normalizes a manual lyric document (from JSON object/string or external .lrc/.yrc/.krc/.vtt).
+ * Enforces monotonic timestamps, `line.text === words.map(w => w.text).join('')`,
+ * and sets both `wordSync: 'manual'` and `wordByWord: true`.
+ */
+export function normalizeManualDoc(input, options = {}) {
+  let doc;
+  let manualFormat = '';
+  let fromText = false;
+
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    doc = input;
+    manualFormat = 'json';
+  } else if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!trimmed) throw new Error('导入的歌词内容是空的');
+    if (trimmed.startsWith('{')) {
+      try { doc = JSON.parse(trimmed); }
+      catch (err) { throw new Error('JSON 歌词解析失败：' + ((err && err.message) || err)); }
+      manualFormat = 'json';
+    } else {
+      fromText = true;
+      const hint = options.format ? String(options.format).trim().toLowerCase() : '';
+      const detected = detectFormat(trimmed);
+      const effectiveFormat = hint && hint !== 'elrc'
+        ? (hint !== 'yrc' && detected === 'yrc' ? 'yrc'
+          : (hint !== 'krc' && detected === 'krc' ? 'krc' : hint))
+        : (hint === 'elrc' ? 'elrc' : detected);
+      doc = parseLyric(trimmed, { providerId: options.providerId || 'manual', format: effectiveFormat });
+      if (effectiveFormat === 'lrc' && doc.source && doc.source.wordByWord) {
+        manualFormat = 'elrc';
+      } else {
+        manualFormat = effectiveFormat || detected;
+      }
+    }
+  } else {
+    throw new Error('手工歌词必须是文本或 JSON 文档');
+  }
+
+  if (!doc || !Array.isArray(doc.lines) || doc.lines.length === 0) {
+    throw new Error('没有解析出有效的歌词行（需要带时间戳的 .lrc / .yrc / .json）');
+  }
+
+  const rawOffset = doc.offsetMs === undefined ? 0 : Number(doc.offsetMs);
+  if (!Number.isFinite(rawOffset)) throw new Error('offsetMs 必须是有效数字');
+  const offsetMs = Math.round(rawOffset);
+
+  const normalizedLines = [];
+  for (let i = 0; i < doc.lines.length; i++) {
+    const line = doc.lines[i];
+    if (!line || typeof line !== 'object') throw new Error('第 ' + (i + 1) + ' 行格式无效');
+
+    const start = Number(line.start);
+    const end = Number(line.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || !(end > start)) {
+      throw new Error('第 ' + (i + 1) + ' 行起止时间无效（要求 0 <= start < end）');
+    }
+    if (i > 0 && start < normalizedLines[i - 1].start - 1e-6) {
+      throw new Error('第 ' + (i + 1) + ' 行时间早于上一行，不是单调递增');
+    }
+
+    if (!Array.isArray(line.words) || line.words.length === 0) {
+      throw new Error('第 ' + (i + 1) + ' 行缺少 words 字时间数组');
+    }
+
+    const words = [];
+    for (let k = 0; k < line.words.length; k++) {
+      const w = line.words[k];
+      if (!w || typeof w !== 'object' || typeof w.text !== 'string') {
+        throw new Error('第 ' + (i + 1) + ' 行第 ' + (k + 1) + ' 个字缺少 text');
+      }
+      const ws = Number(w.start);
+      const we = Number(w.end);
+      if (!Number.isFinite(ws) || !Number.isFinite(we) || !(we > ws)) {
+        throw new Error('第 ' + (i + 1) + ' 行第 ' + (k + 1) + ' 个字起止时间无效（要求 start < end）');
+      }
+      if (ws < start - 1e-3) {
+        throw new Error('第 ' + (i + 1) + ' 行第 ' + (k + 1) + ' 个字早于行起点');
+      }
+      if (k > 0 && ws < words[k - 1].start - 1e-6) {
+        throw new Error('第 ' + (i + 1) + ' 行第 ' + (k + 1) + ' 个字时间早于上一字，不是单调递增');
+      }
+      words.push({ text: w.text, start: round(ws), end: round(we) });
+    }
+
+    const joined = words.map((w) => w.text).join('');
+    const text = fromText ? joined : String(line.text || '');
+    if (text !== joined) {
+      throw new Error('第 ' + (i + 1) + ' 行文本与逐字拼接不一致（line.text !== words.join）');
+    }
+
+    normalizedLines.push({
+      text,
+      start: round(start),
+      end: round(end),
+      words,
+      translation: typeof line.translation === 'string' ? line.translation : '',
+    });
+  }
+
+  const prevSource = doc.source && typeof doc.source === 'object' ? doc.source : {};
+  return {
+    schema: SCHEMA,
+    offsetMs,
+    lines: normalizedLines,
+    source: {
+      providerId: options.providerId || prevSource.providerId || 'manual',
+      format: prevSource.format || manualFormat || 'lrc',
+      wordByWord: true,
+      wordSync: 'manual',
+      qsVersion: 3,
+      manualAt: Date.now(),
+      manualFormat: manualFormat || prevSource.manualFormat || prevSource.format || 'lrc',
+    },
+  };
 }

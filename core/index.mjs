@@ -94,7 +94,8 @@ const llm = createLlm({ log, audio });
 const mood = createMood({ log, audio });
 // 歌单：链接解析 / .lxmc 导入 / 我的喜欢。存进同一个 sqlite。
 const playlists = createPlaylists({ store, lookup: resolver.lookup, log });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, playlists, audio });
+const lyricManualIo = !args['no-lyric-manual-io'];
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, playlists, audio, lyricManualIo });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }

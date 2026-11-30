@@ -65,6 +65,9 @@ namespace PenguinWall
         /// 默认关是有意的——它会在播放路径上多打两个网络请求，宁可让人主动开。Set before Start().</summary>
         public bool LyricQs;
 
+        /// <summary>ini lyric_manual_io（默认开）：歌词导出、独立手工歌词表与外部导入总开关。</summary>
+        public bool LyricManualIo = true;
+
         public CoreSidecar(Settings config)
         {
             _config = config;
@@ -438,6 +441,12 @@ namespace PenguinWall
         public void ResolveLyric(string source, string id, Dictionary<string, object> track, string qs,
             Action<Dictionary<string, object>, string> done)
         {
+            ResolveLyric(source, id, track, qs, false, done);
+        }
+
+        public void ResolveLyric(string source, string id, Dictionary<string, object> track, string qs,
+            bool fromDefault, Action<Dictionary<string, object>, string> done)
+        {
             if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id))
             {
                 if (done != null) done(null, "没有音源，取不了歌词");
@@ -447,7 +456,8 @@ namespace PenguinWall
             string path = "/v1/lyric?source=" + Uri.EscapeDataString(source)
                           + "&id=" + Uri.EscapeDataString(id)
                           + TrackQuery(track)
-                          + (string.IsNullOrEmpty(qs) ? "" : "&qs=" + Uri.EscapeDataString(qs));
+                          + (string.IsNullOrEmpty(qs) ? "" : "&qs=" + Uri.EscapeDataString(qs))
+                          + (fromDefault && !string.IsNullOrEmpty(qs) ? "&fromDefault=1" : "");
 
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -889,7 +899,8 @@ namespace PenguinWall
                              + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg))
                              + (_doh == null ? "" : " --doh " + Quote(_doh))
                              + (NoAudio ? " --no-audio" : "")
-                             + (LyricQs ? " --lyric-qs" : "");
+                             + (LyricQs ? " --lyric-qs" : "")
+                             + (LyricManualIo ? "" : " --no-lyric-manual-io");
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardInput = true;   // kept open: EOF is how node learns we died

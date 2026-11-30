@@ -77,13 +77,35 @@ create table if not exists state (key text primary key, value text not null);
 const UPSERT = 'insert into state(key, value) values(?, ?) '
              + 'on conflict(key) do update set value = excluded.value';
 
+// 懒建表：没导过手工歌词时不动既有 core.db 表结构（保持历史 Z5 表数基线）。
+const MANUAL_LYRIC_DDL = `
+create table if not exists lyric_manual (
+  track_id   text primary key,
+  title_key  text not null default '',
+  doc        text not null,
+  updated_at integer not null
+);`;
+
 export function openStore(file) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('pragma journal_mode = wal');
   db.exec('pragma synchronous = normal');
   db.exec(DDL);
   stampSchema(db);
+
+  let manualTableReady = false;
+  function hasManualTable() {
+    if (manualTableReady) return true;
+    const row = db.prepare("select 1 from sqlite_master where type = 'table' and name = 'lyric_manual'").get();
+    if (row) { manualTableReady = true; return true; }
+    return false;
+  }
+  function ensureManualTable() {
+    if (manualTableReady) return;
+    db.exec(MANUAL_LYRIC_DDL);
+    manualTableReady = true;
+  }
 
   return {
     file,
@@ -118,6 +140,27 @@ export function openStore(file) {
       db.prepare('insert into lyric(track_id, doc, fetched_at) values(?, ?, ?) '
                + 'on conflict(track_id) do update set doc = excluded.doc, fetched_at = excluded.fetched_at')
         .run(trackId, JSON.stringify(doc), Date.now());
+    },
+
+    getManualLyric(trackId) {
+      if (!hasManualTable()) return null;
+      const row = db.prepare('select doc, title_key, updated_at from lyric_manual where track_id = ?').get(trackId);
+      if (!row) return null;
+      try { return JSON.parse(row.doc); } catch { return null; }
+    },
+
+    putManualLyric(trackId, doc, titleKey = '') {
+      ensureManualTable();
+      db.prepare('insert into lyric_manual(track_id, title_key, doc, updated_at) values(?, ?, ?, ?) '
+               + 'on conflict(track_id) do update set title_key = excluded.title_key, '
+               + 'doc = excluded.doc, updated_at = excluded.updated_at')
+        .run(String(trackId), String(titleKey || ''), JSON.stringify(doc), Date.now());
+    },
+
+    deleteManualLyric(trackId) {
+      if (!hasManualTable()) return false;
+      const info = db.prepare('delete from lyric_manual where track_id = ?').run(String(trackId));
+      return Number(info.changes) > 0;
     },
 
     close() {

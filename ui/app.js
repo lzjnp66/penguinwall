@@ -1408,7 +1408,8 @@
   function lyricSourceBar() {
     var src = (lyricDoc && lyricDoc.source) || {};
     var kind = src.wordSync || "";
-    var label = kind === "yrc" ? "网易云逐字"
+    var label = kind === "manual" ? ("手工逐字" + (src.manualFormat ? " · " + String(src.manualFormat).toUpperCase() : ""))
+      : kind === "yrc" ? "网易云逐字"
       : kind === "qs" ? ("汽水逐字" + (src.qsMatched ? " · " + src.qsMatched + " 行" : "") + (src.qsForced ? " · 指定" : ""))
       : ((lyricDoc && lyricDoc.lines && lyricDoc.lines.length) ? "平台行级" : "—");
     // 点了先自己高亮：内核换了之后还会推一次状态，但等那一下会有"点了没反应"的错觉。
@@ -1442,6 +1443,26 @@
     return '<div class="lsrc">' +
       '<span class="ls-label">播放平台</span>' +
       '<span class="ls-cur">' + esc(cur ? platformLabel(cur) : "—") + "</span>" + chips +
+      "</div>";
+  }
+
+  /** 歌词导出与手工导入（P1，受 ini lyric_manual_io 控制）。 */
+  function lyricIoBar() {
+    if (S.settings && S.settings.lyricManualIo === false) return "";
+    var track = S.music && S.music.track;
+    var hasLines = !!(lyricDoc && lyricDoc.lines && lyricDoc.lines.length);
+    var src = (lyricDoc && lyricDoc.source) || {};
+    var isManual = src.wordSync === "manual";
+    var expDis = hasLines ? "" : " disabled";
+    var impDis = track ? "" : " disabled";
+    return '<div class="lsrc">' +
+      '<span class="ls-label">歌词文件</span>' +
+      '<button class="btn tiny ghost" data-lyric-export="lrc"' + expDis + ' title="导出标准行级 .lrc（含标题/歌手与翻译）">导出 LRC</button>' +
+      '<button class="btn tiny ghost" data-lyric-export="elrc"' + expDis + ' title="导出带逐字时间标签的增强 .lrc">增强 LRC</button>' +
+      '<button class="btn tiny ghost" data-lyric-export="yrc"' + expDis + ' title="导出网易云逐字 .yrc">导出 YRC</button>' +
+      '<button class="btn tiny ghost" data-lyric-export="json"' + expDis + ' title="导出完整结构 .json（供无损再导入）">导出 JSON</button>' +
+      '<button class="btn tiny" data-lyric-import="1"' + impDis + ' title="从本地导入外部做好的 .yrc / .lrc / .krc / .vtt / .json 歌词并独立保存">导入歌词…</button>' +
+      (isManual ? '<button class="btn tiny ghost" data-lyric-reset="1" title="移除当前这首歌的手工歌词，恢复平台自动获取">恢复自动</button>' : "") +
       "</div>";
   }
 
@@ -1485,6 +1506,7 @@
 
     html += playSourceBar();
     html += lyricSourceBar();
+    html += lyricIoBar();
     html += lyricOwnBar();
 
     html += '<div class="lyrics" id="mLyrics">' +
@@ -2157,6 +2179,21 @@
       var value = ((input && input.value) || "").trim();
       if (!value) { toast("先粘汽水链接或 ID", "warn"); return; }
       send({ cmd: "lyricSource", value: value });
+      return;
+    }
+    var expBtn = event.target.closest("[data-lyric-export]");
+    if (expBtn && !expBtn.disabled) {
+      send({ cmd: "lyricExport", format: expBtn.getAttribute("data-lyric-export") || "lrc" });
+      return;
+    }
+    var impBtn = event.target.closest("[data-lyric-import]");
+    if (impBtn && !impBtn.disabled) {
+      send({ cmd: "lyricManualImport" });
+      return;
+    }
+    var resetBtn = event.target.closest("[data-lyric-reset]");
+    if (resetBtn && !resetBtn.disabled) {
+      send({ cmd: "lyricManualReset" });
     }
   });
 
