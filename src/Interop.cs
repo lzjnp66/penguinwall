@@ -130,7 +130,9 @@ namespace PenguinWall
         // window styles
         public const int WS_CHILD = 0x40000000;
         public const int WS_VISIBLE = 0x10000000;
+        public const int WS_DISABLED = 0x08000000;
         public const int WS_POPUP = unchecked((int)0x80000000);
+        public const int WS_EX_LAYERED = 0x00080000;
         public const int WS_EX_NOACTIVATE = 0x08000000;
         public const int WS_EX_TOOLWINDOW = 0x00000080;
         /// <summary>Click-through: the window never receives mouse input (M30 overlay).</summary>
@@ -150,6 +152,7 @@ namespace PenguinWall
         public const int DWMWCP_DEFAULT = 0;
         public const int DWMWCP_DONOTROUND = 1;
         public const int DWMWCP_ROUND = 2;
+        public const int DWMWA_CAPTION_COLOR = 35;
         public const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
         public const int DWMSBT_AUTO = 0;
         public const int DWMSBT_NONE = 1;
@@ -173,10 +176,13 @@ namespace PenguinWall
         public const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
         public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
         public const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
+        public const uint EVENT_OBJECT_SHOW = 0x8002;
+        public const int OBJID_WINDOW = 0;
 
         public const int WM_THEMECHANGED = 0x031A;
         public const int WM_DWMCOMPOSITIONCHANGED = 0x031E;
         public const int WM_SETREDRAW = 0x000B;
+        public const int WM_CLOSE = 0x0010;
         public const int SW_SHOW = 5;
 
         public const int WH_MOUSE_LL = 14;
@@ -488,8 +494,14 @@ namespace PenguinWall
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
         [DllImport("kernel32.dll")]
         public static extern uint GetCurrentThreadId();
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetCurrentProcessId();
 
         [DllImport("user32.dll")]
         public static extern uint GetDoubleClickTime();
@@ -560,6 +572,19 @@ namespace PenguinWall
             {
                 int val = preference;
                 return DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref val, sizeof(int)) == 0;
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return false;
+        }
+
+        public static bool TrySetCaptionColor(IntPtr hwnd, int colorRef)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                int val = colorRef;
+                return DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref val, sizeof(int)) == 0;
             }
             catch (DllNotFoundException) { }
             catch (EntryPointNotFoundException) { }

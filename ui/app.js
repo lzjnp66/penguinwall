@@ -32,6 +32,7 @@
     paused: false,
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
     settings: { fps: 30, clockHz: 30, musicTickMs: 250, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true, lyricTopmost: false, uiMotion: true,
+                uiWallAccent: true,
                 taskbarMode: "off", taskbarDynamic: true, taskbarMaxMode: "acrylic", taskbarTint: "off",
                 desktopDblClick: false, desktopIconsHotkey: "off", desktopIconsVisible: true, desktopIconsAvailable: false,
                 iconLayoutAutoRestore: false, iconSnapshots: [],
@@ -208,12 +209,113 @@
     return lyricEntry(library.currentId) || aiEntryNow();
   }
 
+  var wallSampleCache = {};
+  var wallSamplingUrl = "";
+  var lastAccentLog = "";
+
+  function analyzeSamplePixels(data) {
+    var px = data ? Math.floor(data.length / 4) : 0;
+    if (px <= 0) return { lum: 0.25, hex: "" };
+    var lumSum = 0;
+    var bins = [];
+    for (var b = 0; b < 12; b++) bins.push({ w: 0, r: 0, g: 0, b: 0 });
+    for (var i = 0; i < px * 4; i += 4) {
+      var r = data[i], g = data[i + 1], bch = data[i + 2];
+      lumSum += (0.2126 * r + 0.7152 * g + 0.0722 * bch) / 255;
+      var hsl = rgbToHsl({ r: r, g: g, b: bch });
+      if (hsl.l < 0.08 || hsl.l > 0.94 || hsl.s < 0.14) continue;
+      var w = hsl.s * hsl.s * (0.35 + 0.65 * Math.max(0, 1 - Math.abs(hsl.l - 0.5) * 1.6));
+      var idx = Math.floor(hsl.h / 30) % 12;
+      bins[idx].w += w;
+      bins[idx].r += r * w;
+      bins[idx].g += g * w;
+      bins[idx].b += bch * w;
+    }
+    var best = null;
+    for (var k = 0; k < 12; k++) {
+      if (!best || bins[k].w > best.w) best = bins[k];
+    }
+    var hex = "";
+    if (best && best.w >= 0.8) {
+      var toHex = function (n) {
+        return ("0" + Math.max(0, Math.min(255, Math.round(n))).toString(16)).slice(-2);
+      };
+      hex = "#" + toHex(best.r / best.w) + toHex(best.g / best.w) + toHex(best.b / best.w);
+    }
+    return { lum: lumSum / px, hex: hex };
+  }
+
+  function sampleWallpaperThumb(url) {
+    if (!url || wallSampleCache[url] || wallSamplingUrl === url || typeof Image !== "function") return;
+    wallSamplingUrl = url;
+    try {
+      var img = new Image();
+      img.onload = function () {
+        wallSamplingUrl = "";
+        try {
+          var canvas = document.createElement("canvas");
+          if (!canvas || !canvas.getContext) return;
+          canvas.width = 16;
+          canvas.height = 16;
+          var ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, 16, 16);
+          wallSampleCache[url] = analyzeSamplePixels(ctx.getImageData(0, 0, 16, 16).data);
+          applyMoodAccent();
+          if (document.documentElement.classList.contains("win-transparent")) applyPanelTextShadow();
+        } catch (e) { }
+      };
+      img.onerror = function () { wallSamplingUrl = ""; };
+      img.src = url;
+    } catch (e) { wallSamplingUrl = ""; }
+  }
+
   function applyMoodAccent() {
     var root = document.documentElement;
     var entry = accentEntry();
-    var palette = entry && entry.mood && entry.mood.palette;
-    var raw = (palette && palette[1]) ? String(palette[1]).trim().toLowerCase() : "";
-    var rgb = parseHexColor(raw);
+    var songRaw = (entry && entry.mood && entry.mood.palette && entry.mood.palette[1])
+      ? String(entry.mood.palette[1]).trim().toLowerCase() : "";
+    var songRgb = parseHexColor(songRaw);
+    var musicPlaying = !!(S.music && S.music.playing);
+    var preferSongMood = musicPlaying || view === "lyrics" || view === "player";
+    var wallAccentOn = !S.settings || S.settings.uiWallAccent !== false;
+
+    var source = "fallback";
+    var raw = "";
+    var rgb = null;
+    var arousal = 0.45;
+
+    if (preferSongMood && songRgb) {
+      source = "mood";
+      raw = songRaw;
+      rgb = songRgb;
+      arousal = (entry.mood && isFinite(Number(entry.mood.arousal)))
+        ? clamp01(Number(entry.mood.arousal)) : 0.55;
+    } else if (wallAccentOn) {
+      var cur = itemById(S.current);
+      var url = cur && cur.thumb ? String(cur.thumb) : "";
+      if (url) {
+        var sample = wallSampleCache[url];
+        if (sample) {
+          if (sample.hex) {
+            var wallRgb = parseHexColor(sample.hex);
+            if (wallRgb) {
+              source = "wallpaper";
+              raw = sample.hex;
+              rgb = wallRgb;
+            }
+          }
+        } else {
+          sampleWallpaperThumb(url);
+        }
+      }
+    } else if (songRgb) {
+      source = "mood";
+      raw = songRaw;
+      rgb = songRgb;
+      arousal = (entry.mood && isFinite(Number(entry.mood.arousal)))
+        ? clamp01(Number(entry.mood.arousal)) : 0.55;
+    }
+
     if (!rgb) {
       root.style.removeProperty("--accent");
       root.style.removeProperty("--accent-raw");
@@ -221,6 +323,11 @@
       root.style.removeProperty("--neon-a");
       root.style.removeProperty("--neon-b");
       root.style.removeProperty("--neon-c");
+      if (source + "|" !== lastAccentLog) {
+        lastAccentLog = source + "|";
+        log("ui: accent source=" + source);
+      }
+      if (root.classList.contains("win-transparent")) applyPanelTextShadow();
       return;
     }
     var effectiveCss = raw;
@@ -236,8 +343,6 @@
     var ink = contrastOf(effectiveRgb, ACCENT_DARK) >= contrastOf(effectiveRgb, ACCENT_LIGHT)
       ? "#0d1014" : "#f0f4f7";
 
-    var arousal = (entry.mood && isFinite(Number(entry.mood.arousal)))
-      ? clamp01(Number(entry.mood.arousal)) : 0.55;
     var hsl = rgbToHsl(rgb);
     var baseH = hsl.s < 0.08 ? 206 : hsl.h;
     var satA = Math.max(0.84, Math.min(0.98, Math.max(hsl.s, 0.84 + arousal * 0.14)));
@@ -255,6 +360,12 @@
     root.style.setProperty("--neon-a", neonA);
     root.style.setProperty("--neon-b", neonB);
     root.style.setProperty("--neon-c", neonC);
+    var accentKey = source + "|" + raw + "|" + neonA;
+    if (accentKey !== lastAccentLog) {
+      lastAccentLog = accentKey;
+      log("ui: accent source=" + source + " hex=" + raw + " neon=" + neonA);
+    }
+    if (root.classList.contains("win-transparent")) applyPanelTextShadow();
   }
 
   function updateAmbientBackdrop() {
@@ -272,9 +383,6 @@
       wall.classList.remove("has-wall");
     }
   }
-
-  var shadowLumCache = {};
-  var shadowSamplingUrl = "";
 
   function fallbackBgLum() {
     var entry = accentEntry();
@@ -314,38 +422,13 @@
       paintShadowLum(fallbackBgLum());
       return;
     }
-    if (typeof shadowLumCache[url] === "number") {
-      paintShadowLum(shadowLumCache[url]);
+    var sample = wallSampleCache[url];
+    if (sample && typeof sample.lum === "number") {
+      paintShadowLum(sample.lum);
       return;
     }
     paintShadowLum(fallbackBgLum());
-    if (shadowSamplingUrl === url || typeof Image !== "function") return;
-    shadowSamplingUrl = url;
-    try {
-      var img = new Image();
-      img.onload = function () {
-        shadowSamplingUrl = "";
-        try {
-          var canvas = document.createElement("canvas");
-          if (!canvas || !canvas.getContext) return;
-          canvas.width = 16;
-          canvas.height = 16;
-          var ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0, 16, 16);
-          var data = ctx.getImageData(0, 0, 16, 16).data;
-          var sum = 0;
-          var px = data.length / 4;
-          for (var i = 0; i < data.length; i += 4) {
-            sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
-          }
-          var lum = px > 0 ? sum / px : 0.25;
-          shadowLumCache[url] = lum;
-          if (root.classList.contains("win-transparent")) paintShadowLum(lum);
-        } catch (e) { }
-      };
-      img.onerror = function () { shadowSamplingUrl = ""; };
-      img.src = url;
-    } catch (e) { shadowSamplingUrl = ""; }
+    sampleWallpaperThumb(url);
   }
 
   function applyWindowTransparency() {
@@ -354,10 +437,12 @@
     var acrylic = trans ? String((S.settings && S.settings.windowAcrylic) || "acrylic") : "off";
     var round = !!(S.settings && S.settings.windowRound);
     var inset = !!(S.settings && S.settings.windowInset);
+    var layered = !!(S.settings && S.settings.windowLayered);
     root.classList.toggle("win-transparent", trans);
     root.classList.toggle("win-acrylic", trans && acrylic !== "off");
     root.classList.toggle("win-round", round);
     root.classList.toggle("win-inset", inset);
+    root.classList.toggle("win-layered", layered);
     applyPanelTextShadow();
   }
 
@@ -3286,6 +3371,7 @@
     renderHeader();
     renderWindowState(!!S.status.maximized);
     updateAmbientBackdrop();
+    applyMoodAccent();
     applyPanelTextShadow();
     if (view === "settings" || view === "desktop") renderContent();
     if (view === "library") {
@@ -3341,6 +3427,7 @@
     }
     if (item.id === S.current) {
       updateAmbientBackdrop();
+      applyMoodAccent();
       applyPanelTextShadow();
     }
   }
@@ -3538,8 +3625,15 @@
 
     if (target.dataset.card) {
       selectedId = target.dataset.card;
-      if (view !== "library") view = "library";
-      renderAll();
+      if (view !== "library") {
+        view = "library";
+        renderAll();
+      } else {
+        document.querySelectorAll(".card").forEach(function (el) {
+          el.classList.toggle("selected", el.dataset.card === selectedId);
+        });
+        renderSide();
+      }
       return;
     }
 
@@ -3715,6 +3809,7 @@
   document.addEventListener("dblclick", function (event) {
     var card = event.target.closest("[data-card]");
     if (!card) return;
+    log("ui: dblclick apply " + card.dataset.card + " (detail=" + event.detail + ")");
     send({ cmd: "apply", id: card.dataset.card });
   });
 
@@ -3769,13 +3864,29 @@
   });
 
   var titlebar = $("titlebar");
+  var tbDragStart = null;
   titlebar.addEventListener("pointerdown", function (event) {
     if (event.target.closest("[data-win]")) return;
     if (event.button !== 0) return;
-    send({ cmd: "drag" });
+    tbDragStart = { x: event.clientX, y: event.clientY };
   });
+  window.addEventListener("pointermove", function (event) {
+    if (!tbDragStart) return;
+    if ((event.buttons & 1) === 0) { tbDragStart = null; return; }
+    var dx = event.clientX - tbDragStart.x;
+    var dy = event.clientY - tbDragStart.y;
+    if (dx * dx + dy * dy >= 16) {
+      tbDragStart = null;
+      send({ cmd: "drag" });
+    }
+  });
+  window.addEventListener("pointerup", function () { tbDragStart = null; });
+  window.addEventListener("pointercancel", function () { tbDragStart = null; });
+  window.addEventListener("blur", function () { tbDragStart = null; });
   titlebar.addEventListener("dblclick", function (event) {
+    tbDragStart = null;
     if (event.target.closest("[data-win]")) return;
+    log("ui: titlebar dblclick maximize (detail=" + event.detail + ")");
     send({ cmd: "maximize" });
   });
 

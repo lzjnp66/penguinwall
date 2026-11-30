@@ -37,6 +37,8 @@ namespace PenguinWall
         private string _lastBackdropLog;
         private string _lastShapeLog;
         private Microsoft.Win32.SessionSwitchEventHandler _sessionSwitchHandler;
+        private IntPtr _ciceroHook;
+        private Native.WinEventDelegate _ciceroHookProc;
         private const double WindowCornerDip = 20.0;
         private bool _uiReady;
         private bool _reallyClosing;
@@ -98,6 +100,24 @@ namespace PenguinWall
 
         /// <summary>The flattened panel document in %TEMP%; deleted on exit.</summary>
         public string RuntimeFile { get; private set; }
+
+        /// <summary>
+        /// Workaround for MicrosoftEdge/WebView2Feedback #5099 (WebView2.Wpf 1.0.3179.45 on .NET 4.8):
+        /// On ClickCount==2, UIElement.OnMouseDownThunk calls OnMouseDown (0x201 LeftButtonDown) BEFORE
+        /// Control.HandleDoubleClick calls OnMouseDoubleClick (0x203 LeftButtonDoubleClick). Sending
+        /// 0x201 + 0x203 back-to-back without an intervening Up corrupts Chromium's click_count so DOM
+        /// dblclick never fires. Suppressing the redundant OnMouseDoubleClick lets Chromium receive
+        /// clean Down->Up->Down->Up pairs and synthesize native click(detail=2) + dblclick everywhere.
+        /// </summary>
+        private sealed class PanelWebView2 : WebView2CompositionControl
+        {
+            protected override void OnMouseDoubleClick(System.Windows.Input.MouseButtonEventArgs e)
+            {
+                Log.Write("ui: web-dblclick suppressed-dup btn="
+                          + (e == null ? "?" : e.ChangedButton.ToString())
+                          + " count=" + (e == null ? 0 : e.ClickCount));
+            }
+        }
 
         public MainWindow(Engine engine, Options options)
         {
@@ -180,7 +200,7 @@ namespace PenguinWall
             {
                 // M30 proved standard windowed WebView2 (child HWND) ignores AllowsTransparency;
                 // WebView2CompositionControl composites into WPF visual tree with true per-pixel alpha.
-                WebView2CompositionControl comp = new WebView2CompositionControl();
+                WebView2CompositionControl comp = new PanelWebView2();
                 comp.DefaultBackgroundColor = Color.Transparent;
                 _web = comp;
                 _webElement = comp;
@@ -211,12 +231,17 @@ namespace PenguinWall
             {
                 frame.Background = System.Windows.Media.Brushes.Transparent;
             }
-            if (_windowTransparent)
+            if (_windowTransparent && _useLayered)
             {
                 frame.BorderThickness = new Thickness(1);
                 frame.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(56, 255, 255, 255));
+                frame.CornerRadius = _windowRound ? new CornerRadius(WindowCornerDip) : new CornerRadius(0);
             }
-            frame.CornerRadius = _windowRound ? new CornerRadius(WindowCornerDip) : new CornerRadius(0);
+            else
+            {
+                frame.BorderThickness = new Thickness(0);
+                frame.CornerRadius = new CornerRadius(0);
+            }
             // Transparent WebView2CompositionControl has no child HWND, so ResizeBorderThickness
             // handles edge resizing without exposing a dark 8px ring around the web layer.
             frame.Padding = new Thickness(_windowTransparent ? 0 : Grip);
@@ -245,11 +270,26 @@ namespace PenguinWall
                     Microsoft.Win32.SystemEvents.SessionSwitch -= _sessionSwitchHandler;
                     _sessionSwitchHandler = null;
                 }
+                if (_ciceroHook != IntPtr.Zero)
+                {
+                    Native.UnhookWinEvent(_ciceroHook);
+                    _ciceroHook = IntPtr.Zero;
+                    _ciceroHookProc = null;
+                }
             };
             // M30: the topmost lyric layer hides while the panel is in the foreground.
-            Activated += delegate { _engine.SetPanelActive(true); };
+            Activated += delegate { _engine.SetPanelActive(true); HideGhostCiceroFrames("activated"); };
             Deactivated += delegate { _engine.SetPanelActive(false); };
-            IsVisibleChanged += delegate { SyncPanelActivity(); if (IsVisible) ApplyWindowBackdrop("visible"); };
+            IsVisibleChanged += delegate
+            {
+                SyncPanelActivity();
+                if (IsVisible)
+                {
+                    ApplyWindowBackdrop("visible");
+                    HideGhostCiceroFrames("visible");
+                }
+            };
+            LocationChanged += delegate { HideGhostCiceroFrames("moved"); };
             if (_windowTransparent)
             {
                 _sessionSwitchHandler = delegate(object s, Microsoft.Win32.SessionSwitchEventArgs e)
@@ -270,7 +310,11 @@ namespace PenguinWall
             {
                 ScheduleSaveBounds();
                 SyncPanelActivity();
-                if (WindowState != WindowState.Minimized) ApplyWindowBackdrop("state");
+                if (WindowState != WindowState.Minimized)
+                {
+                    ApplyWindowBackdrop("state");
+                    HideGhostCiceroFrames("state");
+                }
                 ApplyWindowShape("state");
                 if (WindowState != WindowState.Minimized)
                 {
@@ -544,6 +588,8 @@ namespace PenguinWall
 
             if (!_useLayered && !_dwmFrameExtended)
                 _dwmFrameExtended = Native.TryExtendFrameIntoClientArea(hwnd);
+            if (!_useLayered)
+                Native.TrySetCaptionColor(hwnd, 0x0014100D);
 
             bool wcaOk;
             bool sbtOk;
@@ -578,22 +624,35 @@ namespace PenguinWall
             bool wantRound = _windowRound && !max;
             bool wantInset = _windowInset && !max;
             int pad = _windowTransparent ? 0 : (max ? 0 : Grip);
-            bool useRgn = wantRound && (_windowRgnMode == "on" || (_windowRgnMode == "auto" && _windowAcrylicMode != "dwm"));
+            // On Win11, SetWindowRgn on a non-layered DwmExtendFrameIntoClientArea(-1) window forces DWM
+            // out of Acrylic blur into a solid Accent-Color frame. Default to native DWMWCP_ROUND when
+            // non-layered, and keep SetWindowRgn for layered mode (or explicit window_rgn=1).
+            bool useRgn = wantRound && (_windowRgnMode == "on" || (_windowRgnMode == "auto" && _useLayered));
             double cornerDip = !wantRound ? 0.0 : (useRgn ? WindowCornerDip : 8.0);
 
             if (_frame != null)
             {
                 _frame.Padding = new Thickness(pad);
-                _frame.CornerRadius = new CornerRadius(cornerDip);
-                if (_windowTransparent)
-                    _frame.BorderThickness = max ? new Thickness(0) : new Thickness(1);
-                double w = _frame.ActualWidth > 0 ? _frame.ActualWidth : ActualWidth;
-                double h = _frame.ActualHeight > 0 ? _frame.ActualHeight : ActualHeight;
-                if (wantRound && w > 0 && h > 0)
-                    _frame.Clip = new System.Windows.Media.RectangleGeometry(
-                        new Rect(0, 0, w, h), cornerDip, cornerDip);
+                if (wantRound && useRgn)
+                {
+                    _frame.CornerRadius = new CornerRadius(WindowCornerDip);
+                    _frame.BorderThickness = _windowTransparent ? new Thickness(1) : new Thickness(0);
+                    double w = _frame.ActualWidth > 0 ? _frame.ActualWidth : ActualWidth;
+                    double h = _frame.ActualHeight > 0 ? _frame.ActualHeight : ActualHeight;
+                    if (w > 0 && h > 0)
+                        _frame.Clip = new System.Windows.Media.RectangleGeometry(
+                            new Rect(0, 0, w, h), WindowCornerDip, WindowCornerDip);
+                    else
+                        _frame.Clip = null;
+                }
                 else
+                {
+                    // Non-layered Win11 DWMWCP_ROUND (or unrounded/maximized): let DWM clip the outer
+                    // edge cleanly without drawing an extra inner white WPF corner curve or RectangleGeometry.
+                    _frame.CornerRadius = new CornerRadius(0);
+                    _frame.BorderThickness = new Thickness(0);
                     _frame.Clip = null;
+                }
             }
 
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
@@ -643,6 +702,138 @@ namespace PenguinWall
             }
         }
 
+        private static bool RectOverlaps(RECT a, int left, int top, int right, int bottom)
+        {
+            return a.Left < right && a.Right > left && a.Top < bottom && a.Bottom > top;
+        }
+
+        private void LogCornerOverlap(string reason)
+        {
+            try
+            {
+                IntPtr self = new WindowInteropHelper(this).Handle;
+                if (self == IntPtr.Zero) return;
+                RECT winRect;
+                if (!Native.GetWindowRect(self, out winRect)) return;
+
+                uint webPid = 0;
+                try
+                {
+                    if (_web != null && _web.CoreWebView2 != null)
+                        webPid = _web.CoreWebView2.BrowserProcessId;
+                }
+                catch (Exception) { }
+
+                int logged = 0;
+                Native.EnumWindows(delegate(IntPtr h, IntPtr lParam)
+                {
+                    if (h == self || !Native.IsWindowVisible(h)) return true;
+                    RECT r;
+                    if (!Native.GetWindowRect(h, out r) || r.Width <= 0 || r.Height <= 0) return true;
+
+                    uint pid = 0;
+                    Native.GetWindowThreadProcessId(h, out pid);
+                    string cls = Native.ClassOf(h);
+                    bool hitScreenCorner = RectOverlaps(r, 0, 0, 260, 260);
+                    bool hitWinCorner = RectOverlaps(r, winRect.Left - 20, winRect.Top - 20, winRect.Left + 240, winRect.Top + 240);
+                    bool isWebHost = webPid != 0 && pid == webPid && cls.StartsWith("Chrome_WidgetWin", StringComparison.Ordinal);
+                    if (!hitScreenCorner && !hitWinCorner && !isWebHost) return true;
+
+                    System.Text.StringBuilder sb = new System.Text.StringBuilder(256);
+                    Native.GetWindowTextW(h, sb, sb.Capacity);
+                    int style = Native.GetWindowLong(h, Native.GWL_STYLE);
+                    int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
+                    Log.Write("ui: corner-diag (" + reason + ") hwnd=0x" + h.ToString("X")
+                              + " pid=" + pid + " webPid=" + webPid
+                              + " cls=" + cls + " title=\"" + sb.ToString() + "\""
+                              + " rect=" + r.Left + "," + r.Top + "," + r.Right + "," + r.Bottom
+                              + " (" + r.Width + "x" + r.Height + ")"
+                              + " style=0x" + style.ToString("X8", CultureInfo.InvariantCulture)
+                              + " ex=0x" + ex.ToString("X8", CultureInfo.InvariantCulture));
+                    logged++;
+                    return logged < 8;
+                }, IntPtr.Zero);
+
+                if (logged == 0)
+                {
+                    Log.Write("ui: corner-diag (" + reason + ") none (win="
+                              + winRect.Left + "," + winRect.Top + " webPid=" + webPid + ")");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("ui: corner-diag (" + reason + ") failed: " + ex.Message);
+            }
+        }
+
+        private void InstallCiceroGuard()
+        {
+            if (_ciceroHook != IntPtr.Zero) return;
+            try
+            {
+                uint selfPid = Native.GetCurrentProcessId();
+                _ciceroHookProc = delegate(IntPtr hHook, uint eventType, IntPtr hwnd,
+                    int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+                {
+                    if (idObject == Native.OBJID_WINDOW && hwnd != IntPtr.Zero)
+                        TrySuppressGhostCicero(hwnd, "show-hook");
+                };
+                _ciceroHook = Native.SetWinEventHook(
+                    Native.EVENT_OBJECT_SHOW, Native.EVENT_OBJECT_SHOW,
+                    IntPtr.Zero, _ciceroHookProc, selfPid, 0, Native.WINEVENT_OUTOFCONTEXT);
+                Log.Write("ui: cicero-guard installed (pid=" + selfPid
+                          + " hook=0x" + _ciceroHook.ToString("X") + ")");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("ui: cicero-guard failed: " + ex.Message);
+            }
+        }
+
+        private void HideGhostCiceroFrames(string reason)
+        {
+            try
+            {
+                uint selfPid = Native.GetCurrentProcessId();
+                Native.EnumWindows(delegate(IntPtr h, IntPtr lParam)
+                {
+                    uint pid = 0;
+                    Native.GetWindowThreadProcessId(h, out pid);
+                    if (pid == selfPid) TrySuppressGhostCicero(h, reason);
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch (Exception) { }
+        }
+
+        private void TrySuppressGhostCicero(IntPtr h, string reason)
+        {
+            try
+            {
+                IntPtr self = new WindowInteropHelper(this).Handle;
+                if (h == IntPtr.Zero || h == self || !Native.IsWindow(h) || !Native.IsWindowVisible(h)) return;
+                uint pid = 0;
+                Native.GetWindowThreadProcessId(h, out pid);
+                if (pid != Native.GetCurrentProcessId()) return;
+                if (Native.ClassOf(h) != "CiceroUIWndFrame") return;
+
+                int style = Native.GetWindowLong(h, Native.GWL_STYLE);
+                int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
+                if ((style & Native.WS_DISABLED) == 0 || (ex & Native.WS_EX_LAYERED) == 0) return;
+
+                RECT r;
+                Native.GetWindowRect(h, out r);
+                Native.ShowWindow(h, Native.SW_HIDE);
+                Native.PostMessage(h, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                Log.Write("ui: cicero-ghost suppressed hwnd=0x" + h.ToString("X")
+                          + " rect=" + r.Left + "," + r.Top + " (" + r.Width + "x" + r.Height + ")"
+                          + " style=0x" + style.ToString("X8", CultureInfo.InvariantCulture)
+                          + " ex=0x" + ex.ToString("X8", CultureInfo.InvariantCulture)
+                          + " (" + reason + ")");
+            }
+            catch (Exception) { }
+        }
+
         private void SetPanelWebVisible(bool visible)
         {
             WebView2 host = _web as WebView2;
@@ -656,7 +847,9 @@ namespace PenguinWall
             if (_web == null) return;
             try
             {
-                FieldInfo baseField = _web.GetType().GetField("m_webview2Base",
+                FieldInfo baseField = typeof(WebView2CompositionControl).GetField("m_webview2Base",
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? _web.GetType().GetField("m_webview2Base",
                     BindingFlags.Instance | BindingFlags.NonPublic);
                 object webBase = baseField == null ? null : baseField.GetValue(_web);
                 if (webBase == null) return;
@@ -761,6 +954,8 @@ namespace PenguinWall
                 RuntimeFile = WriteRuntimeDocument(document);
                 _web.CoreWebView2.Navigate(new Uri(RuntimeFile).AbsoluteUri);
                 Log.Write("ui: loaded " + index + " -> " + RuntimeFile);
+                HideGhostCiceroFrames("web-ready");
+                LogCornerOverlap("web-ready");
             }
             catch (Exception ex)
             {
@@ -4279,6 +4474,7 @@ namespace PenguinWall
             settings["windowLayered"] = _useLayered;
             settings["windowRound"] = _windowRound;
             settings["windowInset"] = _windowInset;
+            settings["uiWallAccent"] = _engine.Config.GetBool("ui_wall_accent", true);
             settings["lyric"] = LyricPayload();
             settings["lyricQs"] = _lyricQs ?? "";
             settings["lyricSource"] = LyricSourceMode();
@@ -4374,10 +4570,13 @@ namespace PenguinWall
                 HwndSource src = PresentationSource.FromVisual(this) as HwndSource;
                 if (src != null && src.CompositionTarget != null)
                     src.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
+                Native.TrySetCaptionColor(handle, 0x0014100D);
                 _dwmFrameExtended = Native.TryExtendFrameIntoClientArea(handle);
             }
             ApplyWindowBackdrop("init");
             ApplyWindowShape("init");
+            InstallCiceroGuard();
+            HideGhostCiceroFrames("init");
 
             // Media keys need a window to post WM_HOTKEY to. The panel window lives for the whole
             // session (closing it only hides), so it is the right home for them.
