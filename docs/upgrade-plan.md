@@ -12,7 +12,13 @@
 - **主干版本**：M0–M37、M39 与 M40 主干能力已落地（桌面 `WorkerW` 底层渲染、视频双解码路 + 原因卡、LX 沙箱音源、五平台搜索/歌单/排行榜、M22 离线音频分析、M23 自动风格、M24 外置提示词 + 重试、M29 情绪画像两段式生成、M20 动画缩略图、M30 置顶歌词层、M34 原生选择器与动效无障碍、M35 v2 视觉 token、M36 歌词阴影、M37 逐字歌词 + 汽水 KRC、M39 性能优化专项：WebView2 真挂起/画布空闲零重绘/后台轮询停推/逐屏遮挡与电池策略、M40 任务栏透明与桌面图标整理：非注入 WCA 样式守护/双击与热键显隐/跨进程坐标快照与拓扑恢复）。
 - **单测基线**：`node --test core/test/` **148/148**；`cmd /c build.cmd` → `BUILD OK` + `DEPLOYED -> E:\penguin-wall2\penguin-wall.exe`。
 - **面板运行时**：锁定 **WebView2 Chromium 157**，无框架、零 npm 构建链；C# 5（系统 `csc.exe` 14.8 / .NET Framework 4.8）。
-- **下一执行项**：**阶段 3 · 歌词体验补齐（§13.8/§13.4/§13.7）+ M38 面板整理**。
+- **下一执行项（2026-11-30 定序，详见 §5.5.4）**：
+  1. **P0 前置**：修 §5.3.1 壁纸卡死（`Resume()` 在 `!_ready` 静默早退）+ §5.3.2 切壁纸误注歌词层 +
+     顺手核查 `core/api.mjs:235-240` 汽水增强漏写 `wordByWord` 的现存缺陷。
+  2. **P1 最高 ROI**：歌词导出（`.lrc/.yrc/.json`）+ `lyric_manual` 独立表与防覆盖机制 + 手动导入外部 `.lrc/.yrc`。
+  3. **P2**：单曲音频下载 + 本地播放自动加载同目录同名歌词。
+  4. **P3**：内置轻量逐词打拍界面（待 M38 拆分后）。
+  - 原计划「§13.8 无词兜底 / §13.4 鼓点对齐 / §13.7 非逐字增强 + M38 面板整理」顺延为 P3 之后。
 
 ---
 
@@ -24,7 +30,7 @@
 |---|---|---|---|---|
 | **阶段 1** | **M39 · 性能优化专项** | WebView2 真挂起 + 歌词画布空闲零重绘 + 后台轮询与隐藏面板停推 + 逐屏遮挡与电池/省电策略 + 量化验收 | `webview_suspend=0` / `panel_suspend=0` / `battery_mode=off` | **✅ 已交付（2026-11-28）** |
 | **阶段 2** | **M40 · 任务栏透明与桌面图标整理** | 非注入 `SetWindowCompositionAttribute` 任务栏透明/磨砂 + 双击/热键显隐桌面图标 + 图标位置快照与恢复 | `taskbar_mode=off` / `--no-taskbar` / `desktop_dblclick_hide=0` / `desktop_icons_hotkey=off` / `icon_layout_auto_restore=0` | **✅ 已交付（2026-11-28）**；**任务栏真实透明于 2026-11-29 补修（C++/WinRT TAP，`ab39a89`）** |
-| **阶段 3** | **歌词体验补齐 + M38 面板整理** | §13.8 无词歌曲兜底 → §13.4 鼓点对齐 → §13.7 非逐字增强；`MainWindow.cs`/`ui/app.js`/`style.css` 拆分与界面精修（注：`b2a678a` 已先移除 `ui_theme=v1` 旧皮） | 模块独立开关 / `git revert` | 📋 待排期（下一项） |
+| **阶段 3** | **歌词体验补齐 + M38 面板整理** | §13.8 无词歌曲兜底 → §13.4 鼓点对齐 → §13.7 非逐字增强；`MainWindow.cs`/`ui/app.js`/`style.css` 拆分与界面精修（注：`b2a678a` 已先移除 `ui_theme=v1` 旧皮）；内测反馈（AI 歌词成本与多版本、粒子线条可见度、切壁纸误注歌词缺陷、视频预览/拖放/热加载/倍速与受控音量） | 模块独立开关 / `git revert` | 📋 待排期（下一项） |
 | **阶段 4** | **独立桌面收纳盒（远期评估）** | 若轻整理仍不够，独立透明抽屉读写桌面文件夹（零 Explorer 注入）；需先评估日常体验再决定是否立项 | 关闭即恢复原生桌面图标 | 🔍 待评估 |
 
 **架构底线**：模块化按需拉起、关闭即零开销（不开音乐不依赖高频音频/歌词循环；不开任务栏美化/桌面整理不挂全局 `SetWinEventHook` 或额外窗口）。
@@ -134,7 +140,12 @@
        **在解开之前不要写代码**——避免又拿错误算法去套。
      - **验收口径**：解出后必须与平台侧对照证明是真逐字（同一首歌的行数、每行字数、字时间单调递增），
        且写入 `wordSync: 'krc'` 让渲染器走逐字路径；解析失败必须退回行级 LRC 而不是整首无词。
-4. **§13.9 其他歌词体验（低优先级）**：置顶歌词层是否复用 `assets/lyric/shadow.js` 可读性阴影（保持开关独立）。
+4. **§13.9 其他歌词体验（低优先级）**：
+   - 置顶歌词层是否复用 `assets/lyric/shadow.js` 可读性阴影（保持开关独立）。
+   - **粒子线条动画可见度调优（2026-11-30 内测反馈）**：针对歌词动画层（内置模板 `assets/lyric/layer-template.js` 与 AI 生成渲染器提示词）中粒子与线条不明显的问题，调优线宽、透明度、对比度与音频驱动增益，确保在常见亮/暗壁纸背景下清晰可辨且不喧宾夺主。
+5. **§13.10 AI 歌词动画成本治理与多版本保留（2026-11-30 内测反馈）**：
+   - **生成成本治理（「歌词有点贵了」）**：针对当前 M29 两段式 + 思考模型单首生成 token 消耗偏高（`MOOD_MAX_TOKENS=8000` / `llm_tokens=32000`、每次附带参考渲染器全文）的问题，规划 Pass 1/Pass 2 模型分档或独立轻量档、精简参考提示词上下文、以及「情绪画像驱动参数化模板（零 token）优先，用户按需再调 AI 定制」分层路线，并在面板显示单次消耗/预估。
+   - **同一首歌多版本保留（「同一首歌歌词动画不要给我删掉」）**：修改 `src/LyricLibrary.cs` `GenerateFile()`（L506–550）当前对 `FindRegenerable(trackKey)` 原地 `File.WriteAllText` 覆写旧文件的策略；改为重新生成时新建版本文件（自动编号如 `歌名 (2).js`）、把当前歌曲绑定切换到新版，**旧版完整保留在动画库中供随时切回或手动移除**（与 `LyricLibrary.Remove` 不擅自删用户资产口径一致）。
 
 ---
 
@@ -263,6 +274,108 @@ if (!_ready) return;          // ← 早退，后面全部跳过
 **验收口径**：按上述五步复现 3 次，壁纸均恢复正常播放且日志无 `freeze detected`；
 若复现不出来，用 `tests/` 里合成视频壁纸脚本化复现（页面延迟就绪 + 立即 Suspend/Resume 的竞态）；
 回归 `m39`（含 `--dry`）、`m40`（39 条）、`core/test` 148 条不变；用户现场 ini/密钥/资料零污染。
+
+#### 5.3.2 切换壁纸后未播音乐仍注入/残留歌词层，需开关置顶歌词才关闭（2026-11-30 内测反馈，高优）
+
+- **用户现象**：切换壁纸后，在不开音乐的情况下壁纸页面也会注入/显示歌词层，必须开关一次「置顶歌词」才能关掉。
+- **已核实的静态事实**：`src/Engine.cs:868-913` `BuildSource()` 仅判 `LyricsEnabled` 即向新壁纸注入歌词脚本或包 `media-page`，未区分当前是否处于音乐播放态或 `LyricTopmost` 单层画词态；而 `SetLyricTopmost()`（`src/Engine.cs:598-615`）开关时会向桌面页下发空文档，导致必须开关一次才能清掉。
+- **修复方向**：对齐 §1 架构底线，未播音乐或已启用 `LyricTopmost` 置顶层时，新切壁纸不向桌面壁纸页注入/显示歌词层（或确保与当前播放/置顶状态严格同步、发空文档并停循环）；切歌、开/关桌面歌词与置顶歌词状态闭环一致。
+- **验收口径**：未播音乐时连续切换图片/视频/网页壁纸均无歌词层残留或误注入；开/关置顶歌词后再切壁纸仍保持单层画词且不复发。
+
+### 5.4 壁纸库易用性与壁纸播放控制（2026-11-30 内测反馈）
+
+1. **视频壁纸预览（缩略图抽帧缓存）**：补齐 `src/Library.cs:229-231` 与 `src/Thumbs.cs` 仅读伴生 `preview.jpg`/`thumb.jpg`、裸视频无封面的缺口；复用本机 `ffmpeg` 异步抽帧（按路径+大小+mtime 缓存至 `data\` 缩略图目录），无 `ffmpeg` 时降级占位图且不阻塞扫库。
+2. **面板拖放导入文件**：在 `src/MainWindow.cs` 与 `ui/` 接入文件/文件夹拖放导入（经 WebView2 `AdditionalObjects`/`CoreWebView2File` 或 WPF 侧拿到真实本机路径），支持将视频/图片/网页工程目录直接拖入壁纸库。
+3. **壁纸目录热加载**：在 `src/Library.cs` / `Engine.cs` 接入 `FileSystemWatcher`（防抖合并事件、忽略临时文件）监听已配置壁纸目录的增删改，自动刷新库并在当前壁纸文件变更时支持热重载；遵循 §1 架构底线，退出或移除目录时完整释放 watcher。
+4. **壁纸播放微调（倍速播放 + 受控音量开关）**：
+   - **倍速播放**：视频壁纸同步支持 Chromium `<video>`（`playbackRate`）与 WPF `MediaElement`（`SpeedRatio`），面板提供常用倍速挡位（如 `0.5x / 0.75x / 1x / 1.25x / 1.5x / 2x`）并按壁纸持久化。
+   - **音量开关（修订 `HANDOFF.md` D4 静音约束，已拍板保护规则）**：放开 D4「壁纸永远静音」为可控开关，强制遵守四条保护规则——① **默认静音**；② **仅主屏出声**（防多屏叠音）；③ **播放音乐时自动静音壁纸**（不与 `Music.cs` 抢通道，音乐停/暂停后按开关恢复）；④ **锁屏/全屏/遮挡挂起同步静音**，并配 ini 回滚开关。
+
+### 5.5 歌词导出 / 音频下载 / 逐词打拍（2026-11-30 反重力 CLI 技术评估，**方案已定、未开工**）
+
+> 来源：Herdr `hc:t8` 会话，Antigravity CLI 1.5.20（`Orchestrator · Gemini 4 Neon`），只读评估未改代码。
+> 结论：两项功能均可行，但**优先级差距大**；按下面 P1→P2→P3 推进，不要打包成一次大改。
+
+#### 5.5.1 歌词导出（P1，极高可行性、近乎零风险）
+
+- **现状（已具备）**：`core/store.mjs:45-49` 的 `lyric` 表已按 `lx:<source>:<id>` 缓存结构化 `lyra.lyric.v1` 文档
+  （`offsetMs`、`lines[].{text,start,end,words[],translation}`、`source`）；正在播放页持有同一份 `lyricDoc`。
+- **缺口**：只存解析后的 doc，**不保留上游原始字符串**（`core/api.mjs:245`），但时间轴与翻译完整，
+  导出时用当前 track 的 name/singer/album 补标签头即可无损还原。
+- **目标格式**：标准行级 `.lrc`（可选含翻译与 `[ti:]/[ar:]/[al:]/[offset:]`）、增强逐字 `.lrc`（`[mm:ss.xx]<mm:ss.xx>字`）、
+  网易云逐字 `.yrc`（`[行起点ms,行时长ms](字起点ms,字时长ms,0)字`）、原始结构 `.json`（供无损再导入）。
+- **落点**：`core/lyric.mjs` 新增 `serializeLrc / serializeEnhancedLrc / serializeYrc`；`core/api.mjs` 新增 `GET /v1/lyric/export`；
+  `src/Core.cs` 封装；`src/MainWindow.cs`（建议抽 `MainWindow.Download.cs` partial，`build.cmd` 通配 `src\*.cs` 自动编译）
+  加 `lyricExport` 命令 + `WF.SaveFileDialog` + Windows 非法文件名清洗 + `(2)` 防覆盖；`ui/app.js`/`style.css` 在
+  正在播放页（`app.js:1408-1489`）加入口。
+- **铁律**：导出文本由边车返回、**C# 侧写盘**，不让边车拥有任意路径写权限。
+
+#### 5.5.2 音频下载（P2，高可行性，重点在防盗链与合规边界）
+
+- **可复用底座**：`core/api.mjs:90-114` `/v1/lx/url` 已支持 `quality`（默认 320k，档位来自 `core/lx.mjs:69-80` 的
+  `lx.sources()`）；`core/proxy.mjs:107-138` 已封装 302 跟踪、UA/Referer 透传、DoH 回退；
+  `src/Music.cs:105` 的 `Music.Target` 已是当前曲直链。
+- **推荐传输架构**：C# 弹 `SaveFileDialog`（或按配置写入 `<exe>\downloads\`）→ 走边车 `/proxy?u=<url>`
+  用 `HttpWebRequest` 流式拉取 → 写 `.part` → 完成后原子 `File.Move`。
+  **禁止在 WebView2 前端用 `<a download>`**（丢 DoH、丢 Referer、受 file:// CORS 限制）。
+- **四个必须处理的风险**：
+  1. **直链数分钟即过期** → 下载前校验 `Content-Type`（拒 `text/*`、`application/json`）+ 前 16 字节魔数
+     （ID3 / FF FB / fLaC / OggS / ftyp / RIFF），失败自动重调一次 `/v1/lx/url`。
+  2. **真实格式与扩展名不符** → 综合 `Content-Type` + 魔数 + URL 后缀推断，**不要硬写 `.mp3`**。
+  3. **音源脚本封卡密风控** → **只做单曲手动下载**，明确不做歌单/榜单批量，并发锁 1。
+  4. **本地播放不读同目录歌词**（`src/MainWindow.cs:1777-1785` `source == "file"` 直接 return）→
+     顺带补齐同目录同名 `.lrc/.yrc` 自动加载，才算闭环，也为 P3 慢速打拍提供零卡顿本地音源。
+- 回滚开关：ini `download_enabled`（默认开）/ 关闭后命令不可用。
+
+#### 5.5.3 逐词逐字打拍（P3，技术可行但交互密集，放在 M38 拆分之后）
+
+- **有利条件**：`core/lyric.mjs:52-71` 的 `lyra.lyric.v1` + `assets/lyric/lyric-layer.js:458-470` 已原生按
+  `lines[].words[].{start,end}` 做逐字扫光；`src/Music.cs:140-195` 高精度时钟；WPF `MediaPlayer.SpeedRatio`
+  可做慢速跟唱；`core/audio.mjs`/`src/Audio.cs` 已有能量与鼓点缓存可二期复用。
+- **产品形态（收敛，不要做重型波形编辑器，前端会膨胀 1500–2500 行）**：轻量「逐行跟唱打拍工作台」——
+  载入歌词或粘贴纯文本 → 中英智能切词（中文按字、英文按词、标点附前字）→ 选定行从行前 1.5s 起播
+  → `0.75x/0.5x` 慢速 + 点击/按住空格打拍（点按闭合上一字，按住-松开记录长拖音）→ Backspace 撤销回退 1.5s、
+  R 重打本行 → 实时扫光预览 → 一键应用/导出。
+
+##### 🔴 P3 前置：手工成果必须与自动缓存彻底隔离（否则必被覆盖）
+
+**现状 `core/api.mjs:153-167` 及上下游确定会冲掉手工成果，共 5 条覆写/丢失路径。**
+因此**不要在 `wordSync` 上再加枚举值了事**，改为：
+
+- `core/store.mjs` 新增**独立表** `lyric_manual(track_id, title_key, doc, updated_at)`，与自动抓取表 `lyric` 物理隔离；
+- `core/api.mjs`：`/v1/lyric` 读取时 manual 优先；新增 `POST /v1/lyric/manual`（保存前校验单调性）与
+  `POST /v1/lyric/manual/reset`（恢复自动源）；
+- `core/lyric.mjs`：新增 `normalizeManualDoc()`——保证 `word.start < word.end`、时间单调递增、
+  行首尾对齐、**`line.text === words.map(w=>w.text).join('')` 严格相等**（否则 `lyric-layer.js:461-470`
+  按字宽累加做 `ctx.clip()` 会扫光错位）；
+- **必须同时写 `doc.source.wordSync = 'manual'` 与 `doc.source.wordByWord = true`** ——
+  `lyric-layer.js:114` 判据是 `wordByWord !== false`，只写 `wordSync` 会让手工成果在桌面**退化成整行亮**；
+- `src/Music.cs` 新增 `SetSpeed(double)` 包装 `_player.SpeedRatio` 并暴露属性；
+- 打拍期临时加密 `musicTick`（50–60ms）、禁止自动切下一首、拦截全局 Escape（`app.js:3003-3008` 会触发 `renderAll()`）
+  与 Space、草稿防丢暂存；保存后即时 `ApplyLyricDoc` + `SendLyricDoc`，并同步备份 `.yrc` 到
+  `<exe>\data\lyrics-manual\` 防库损；
+- 测试 `core/test/lyric-route.test.mjs` 钉死：`qsVersion` 升级、`qs=off/auto`、`refresh=1`、`qsRetry`
+  **均不可覆盖手工逐字**。
+
+##### 打拍的两个已定位技术坑
+
+1. **`ui/app.js:1912` `interpPos()` 按 1.0x 线性外推**，开 `0.5x/0.75x` 时每个 250ms tick 会产生
+   最高 60–125ms 锯齿误差 → 插值必须乘 `speedRatio`。
+2. **远程流媒体频繁小步 Seek + 变速易缓冲卡顿**（VBR MP3 尤甚）→ 打拍模式优先用本地/已下载缓冲文件。
+
+##### 顺带发现的现存缺陷（P0 顺手核查）
+
+`core/api.mjs:235-240` 汽水 KRC 增强成功后**只写了 `wordSync='qs'`，没写 `wordByWord`** ——
+可能导致部分歌曲逐字不生效。修复时一并补上并回归。
+
+#### 5.5.4 优先级结论（采纳）
+
+| 优先级 | 内容 | 理由 |
+|---|---|---|
+| **P0（前置）** | 先清 §5.3.1 壁纸卡死 + §5.3.2 切壁纸误注歌词，顺手核查汽水 `wordByWord` 标记 | 稳定性缺陷优先；且避免在 `MainWindow.cs`(4202 行)/`ui/app.js`(3121 行) 拆分前继续堆高交互逻辑 |
+| **P1（最高 ROI）** | 歌词导出 + `lyric_manual` 独立存储/防覆盖 + **手动导入外部 `.lrc/.yrc`** | 改动小、零版权风险；内置打拍器上线前，用户可先用外部工具做好再导入，**立刻解决当前痛点** |
+| **P2** | 单曲音频下载 + 本地播放自动加载同目录同名歌词 | 底座现成、实用度高；为 P3 提供零卡顿本地音源，形成闭环 |
+| **P3** | 内置轻量逐词打拍界面 | 待 M38 拆分后作为独立模块（`ui/lyric-tap.js` + `MainWindow.LyricTap.cs`）开发，复用 P1 存储与 P2 本地音频 |
 
 ---
 
