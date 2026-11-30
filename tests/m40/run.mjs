@@ -156,8 +156,17 @@ function staticChecks() {
     'S9 MainWindow/TrayIcon：完整设置/快照命令、情绪色联动与托盘菜单项');
 
   const appJs = read(path.join(repoRoot, 'ui/app.js'));
-  check(appJs.includes('sectionHead("桌面与任务栏")')
-    && !appJs.includes('sectionHead("桌面挂载")')
+  // 判据变更（2026-12-01，登记见 tests/README.md §M40 判据变更）：原断言写死
+  // appJs.includes('sectionHead("桌面与任务栏")')，M38 把该分区从 sectionHead() 调用改成
+  // 手写 '<div class="section-head"><h3>桌面与任务栏</h3>' + extraHead（因为要动态插 extraHead），
+  // 函数名消失导致假失败。改为检查**标题文本真的渲染在分区头里**（两种写法都算），
+  // 并且旧标题「桌面挂载」无论哪种写法都不许回来 —— 标准不降，只是不再绑实现形式。
+  const hasDeskSectionTitle = appJs.includes('<h3>桌面与任务栏</h3>')
+    || appJs.includes('sectionHead("桌面与任务栏")');
+  const hasStaleDeskTitle = appJs.includes('sectionHead("桌面挂载")')
+    || appJs.includes('<h3>桌面挂载</h3>');
+  check(hasDeskSectionTitle
+    && !hasStaleDeskTitle
     && appJs.includes('<label for="setTaskbarMode">')
     && appJs.includes('<label for="setTaskbarDynamic">')
     && appJs.includes('<label for="setTaskbarMaxMode">')

@@ -1124,3 +1124,39 @@ PASS bei/bei-65538.js P3 … palette命中=#3f6078,#c78a3a,#eef2f4 | intensity�
 
 **明确未验证项**：① 真 Explorer 桌面下任务栏视觉透明/模糊/亚克力、动态避让与主色微染实观感（`Shell_TrayWnd=0`）；② 真桌面 `SysListView32` 图标实际隐藏/显示、双击桌面空白处触发切换及跨进程读/写图标坐标快照恢复（`Progman=0` / `SysListView32=0`）；③ 物理多显示器副屏任务栏 `Shell_SecondaryTrayWnd` 与显示拓扑变化自动恢复布局。
 
+### 判据变更登记（2026-12-01，M38 面板重设计收口后）
+
+1. **`S10` 分区标题断言改写（绑实现形式 → 绑语义；**不是放宽**）**：
+   - **原判据**：`appJs.includes('sectionHead("桌面与任务栏")')` —— 要求 `ui/app.js` 里**必须出现这个函数调用字面量**。
+   - **为什么失效**：M38（`443db3c`）把「桌面与任务栏」分区从
+     `html += '<div class="section">' + sectionHead("桌面与任务栏") + …`
+     改成手写
+     `'<div class="section-head"><h3>桌面与任务栏</h3>' + extraHead`，
+     因为该分区要动态插入 `extraHead`（依赖 `opts.fromSettings` / 当前壁纸状态）。**标题文本没变，9 个控件一个没少**，
+     但函数名从源码里消失 → S10 一跑就失败，属于**判据写死实现形式**造成的假失败，不是产品回归。
+   - **改法**：`hasDeskSectionTitle` = 出现 `<h3>桌面与任务栏</h3>` **或** `sectionHead("桌面与任务栏")`（两种写法都认可）；
+     `hasStaleDeskTitle` = 出现旧标题「桌面挂载」的**任一写法**（`sectionHead(...)` 或 `<h3>`），必须为假。
+   - **标准有没有降**：没有，反而更严 ——
+     ① 标题必须真在分区头里渲染（不再只认某一种写法）；
+     ② **旧标题的两种写法都被封死**（原来只封 `sectionHead("桌面挂载")` 一种）；
+     ③ 其余 12 条断言（9 个 `label[for]` + 3 个 `switchHtml`）**逐字未动**；
+     ④ `D2`（headless Edge 真实 DOM 校验）本来就在查同一件事且全过（`labelsOk=true switchesOk=true minH=true secShadows=0`），
+        改后 S10 与 D2 口径一致。
+   - **验证**：改前 `m40` 全套 38/39（S10 FAIL）；改后 **39/39 ALL PASS**
+     （首跑 38/39 仅 `Z4 core.db` 抖动，重跑即 39/39 —— 该抖动为已登记的边车写库竞态，非本次改动引入）。
+   - **反证（证明未放宽，6 条全符合预期）**：用 `ui/app.js` 真实源码做 6 组变异喂给同一判据逻辑 ——
+
+     | 变异 | 期望 | 实得 |
+     |---|---|---|
+     | 真实源码 | PASS | PASS ✅ |
+     | 标题改成 `sectionHead("桌面挂载")`（旧名·函数写法） | FAIL | FAIL ✅ |
+     | 标题改成 `<h3>桌面挂载</h3>`（旧名·标签写法） | FAIL | FAIL ✅ |
+     | 删掉 `<label for="setTaskbarTint">` | FAIL | FAIL ✅ |
+     | 删掉 `switchHtml("setIconAutoRestore", …)` | FAIL | FAIL ✅ |
+     | 换回 `sectionHead("桌面与任务栏")` 且语义正确 | PASS | PASS ✅ |
+
+     即：**漏标题 / 旧标题回潮 / 漏任一控件 全部判 FAIL**，只有「标题正确且控件齐全」才 PASS。
+     反证脚本**入库**在 `tests/m40/s10-probe.mjs`（`node tests/m40/s10-probe.mjs`，零依赖、不碰产品文件，
+     读 `ui/app.js` 原文后做纯内存变异），随时可复跑。
+   - **未退役任何断言。**
+
