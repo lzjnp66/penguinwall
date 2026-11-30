@@ -276,10 +276,16 @@ namespace PenguinWall
     {
         private readonly MediaElement _media;
         private readonly Canvas _canvas;
+        private readonly string _path;
         private bool _reported;
+        private bool _playing;
+        private bool _opened;
+        private bool _disposed;
+        private System.Windows.Threading.DispatcherTimer _stallTimer;
 
         public VideoWallpaper(string path, double width, double height)
         {
+            _path = path;
             _media = new MediaElement();
             _media.LoadedBehavior = MediaState.Manual;
             _media.UnloadedBehavior = MediaState.Manual;
@@ -299,15 +305,22 @@ namespace PenguinWall
             };
             _media.MediaOpened += delegate
             {
+                _opened = true;
                 Log.Write("video: opened " + Path.GetFileName(path)
                           + " " + _media.NaturalVideoWidth + "x" + _media.NaturalVideoHeight
                           + " duration=" + _media.NaturalDuration);
+                if (_playing && !_disposed)
+                {
+                    try { _media.Play(); } catch (Exception) { }
+                    StartStallCheck();
+                }
             };
             // MediaFailed is the only place Media Foundation says anything useful: keep the whole
             // exception (HResult included - the message alone is a localized sentence like
             // "媒体文件下载失败。") and hand it to the engine, which tries the page next.
             _media.MediaFailed += delegate(object s, ExceptionRoutedEventArgs e)
             {
+                StopStallCheck();
                 string reason = DescribeFailure(e.ErrorException);
                 Log.Write("video: failed " + path + " hresult=" + HResultOf(e.ErrorException)
                           + " msg=" + reason + " size=" + SizeOf(path));
@@ -323,6 +336,38 @@ namespace PenguinWall
             _canvas.Background = Brushes.Black;
             _canvas.Children.Add(_media);
             Visual = _canvas;
+        }
+
+        private void StartStallCheck()
+        {
+            if (_disposed || !_playing || !_opened || _reported) return;
+            if (_stallTimer == null)
+            {
+                _stallTimer = new System.Windows.Threading.DispatcherTimer(
+                    System.Windows.Threading.DispatcherPriority.Background, _media.Dispatcher);
+                _stallTimer.Interval = TimeSpan.FromSeconds(4);
+                _stallTimer.Tick += delegate
+                {
+                    StopStallCheck();
+                    if (_disposed || !_playing || !_opened || _reported) return;
+                    double posMs = 0;
+                    try { posMs = _media.Position.TotalMilliseconds; }
+                    catch (Exception) { return; }
+                    if (posMs < 50.0)
+                    {
+                        Log.Write("video: wpf opened but stalled at 0ms for " + _path + ", falling back");
+                        _reported = true;
+                        RaiseFailed("MediaElement opened but did not advance");
+                    }
+                };
+            }
+            _stallTimer.Stop();
+            _stallTimer.Start();
+        }
+
+        private void StopStallCheck()
+        {
+            if (_stallTimer != null) _stallTimer.Stop();
         }
 
         /// <summary>"异常来自 HRESULT:0xC00D11B1" adds nothing once the HResult is on the line.</summary>
@@ -348,24 +393,33 @@ namespace PenguinWall
 
         public override void Start()
         {
+            _playing = true;
             try { _media.Play(); }
             catch (Exception ex) { Log.Write("video: play failed " + ex.Message); }
+            if (_opened) StartStallCheck();
         }
 
         public override void Suspend()
         {
+            _playing = false;
+            StopStallCheck();
             try { _media.Pause(); }
             catch (Exception) { }
         }
 
         public override void Resume()
         {
+            _playing = true;
             try { _media.Play(); }
             catch (Exception) { }
+            if (_opened) StartStallCheck();
         }
 
         public override void Dispose()
         {
+            _disposed = true;
+            _playing = false;
+            StopStallCheck();
             try
             {
                 _media.Stop();
@@ -521,21 +575,41 @@ namespace PenguinWall
 
     internal static class WebViewSuspendHelper
     {
+        private static CoreWebView2Controller ControllerOf(WebView2 view)
+        {
+            if (view == null) return null;
+            FieldInfo baseField = typeof(WebView2).GetField("m_webview2Base",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            object webBase = baseField == null ? null : baseField.GetValue(view);
+            if (webBase == null) return null;
+            PropertyInfo ctrlProp = webBase.GetType().GetProperty("CoreWebView2Controller",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            return ctrlProp == null ? null : ctrlProp.GetValue(webBase, null) as CoreWebView2Controller;
+        }
+
         public static void SetVisible(WebView2 view, bool visible)
         {
             if (view == null) return;
             view.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             try
             {
-                FieldInfo baseField = typeof(WebView2).GetField("m_webview2Base",
-                    BindingFlags.Instance | BindingFlags.NonPublic);
-                object webBase = baseField == null ? null : baseField.GetValue(view);
-                if (webBase == null) return;
-                PropertyInfo ctrlProp = webBase.GetType().GetProperty("CoreWebView2Controller",
-                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                CoreWebView2Controller ctrl = ctrlProp == null
-                    ? null : ctrlProp.GetValue(webBase, null) as CoreWebView2Controller;
+                CoreWebView2Controller ctrl = ControllerOf(view);
                 if (ctrl != null && ctrl.IsVisible != visible) ctrl.IsVisible = visible;
+            }
+            catch (Exception) { }
+        }
+
+        public static void BounceVisible(WebView2 view)
+        {
+            if (view == null) return;
+            try
+            {
+                CoreWebView2Controller ctrl = ControllerOf(view);
+                if (ctrl != null)
+                {
+                    ctrl.IsVisible = false;
+                    ctrl.IsVisible = true;
+                }
             }
             catch (Exception) { }
         }
@@ -836,6 +910,11 @@ namespace PenguinWall
                 if (core == null) return;
                 core.PostWebMessageAsJson(_json.Serialize(payload));
             }
+            catch (ObjectDisposedException)
+            {
+                _disposed = true;
+                StopWatchdog();
+            }
             catch (Exception ex)
             {
                 Log.Write("lyric: post failed for " + _uri + ": " + ex.Message);
@@ -1059,7 +1138,7 @@ namespace PenguinWall
                     " --disable-backgrounding-occluded-windows" +
                     " --disable-renderer-backgrounding" +
                     " --disable-background-timer-throttling" +
-                    " --disable-features=CalculateNativeWinOcclusion" +
+                    " --disable-features=CalculateNativeWinOcclusion,BackgroundVideoTrackOptimization" +
                     " --mute-audio");
                 _environment = CoreWebView2Environment.CreateAsync(null, data, options);
             }
@@ -1300,8 +1379,9 @@ namespace PenguinWall
                 if (_watchdogStallSec >= 5)
                 {
                     Log.Write("video: freeze detected (coreSuspended=True while visible, stall="
-                              + _watchdogStallSec + "s) for " + _uri.GetLeftPart(UriPartial.Path));
-                    TriggerFreezeRecovery();
+                              + _watchdogStallSec + "s attempt=" + (_watchdogRecoveries + 1) + ") for "
+                              + _uri.GetLeftPart(UriPartial.Path));
+                    TriggerFreezeRecovery(core);
                 }
                 return;
             }
@@ -1313,18 +1393,24 @@ namespace PenguinWall
                 string raw = await core.ExecuteScriptAsync(
                     "(function(){var v=document.querySelector('video');if(!v)return 'none';"
                     + "if(v.readyState<2||v.ended)return 'loading';"
-                    + "return (v.paused?'paused:':'play:')+v.currentTime.toFixed(3);})()");
+                    + "var q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():null;"
+                    + "var df=q?q.totalVideoFrames:-1;"
+                    + "return (v.paused?'paused:':'play:')+v.currentTime.toFixed(3)+'|rs='+v.readyState+'|ns='+v.networkState+'|df='+df;})()");
                 if (_disposed || !_visible || _isSuspended || (CanWatchdog != null && !CanWatchdog())) return;
                 if (string.IsNullOrEmpty(raw)) return;
-                string stateStr = raw.Trim();
-                if (stateStr.Length >= 2 && stateStr[0] == '"' && stateStr[stateStr.Length - 1] == '"')
-                    stateStr = stateStr.Substring(1, stateStr.Length - 2);
-                if (stateStr == "none" || stateStr == "loading" || stateStr == "null")
+                string payload = raw.Trim();
+                if (payload.Length >= 2 && payload[0] == '"' && payload[payload.Length - 1] == '"')
+                    payload = payload.Substring(1, payload.Length - 2);
+                if (payload == "none" || payload == "loading" || payload == "null")
                 {
                     _watchdogStallSec = 0;
                     _watchdogLastTime = -1;
                     return;
                 }
+
+                int bar = payload.IndexOf('|');
+                string stateStr = bar >= 0 ? payload.Substring(0, bar) : payload;
+                string diag = bar >= 0 ? payload.Substring(bar + 1) : "";
 
                 bool isPaused = stateStr.StartsWith("paused:", StringComparison.Ordinal);
                 int colon = stateStr.IndexOf(':');
@@ -1335,13 +1421,26 @@ namespace PenguinWall
                     return;
                 }
 
-                if (isPaused || (_watchdogLastTime >= 0 && Math.Abs(t - _watchdogLastTime) < 0.01))
+                if (!isPaused && _watchdogLastTime < 0)
+                {
+                    _watchdogLastTime = t;
+                    _watchdogStallSec = 0;
+                    return;
+                }
+
+                if (isPaused || Math.Abs(t - _watchdogLastTime) < 0.01)
                 {
                     if (_watchdogLastTime < 0) _watchdogLastTime = t;
                     _watchdogStallSec++;
                 }
                 else
                 {
+                    if (_watchdogRecoveries > 0)
+                    {
+                        Log.Write("video: freeze recovered (t=" + t.ToString("0.000", CultureInfo.InvariantCulture)
+                                  + " after " + _watchdogRecoveries + " attempt(s)) for "
+                                  + _uri.GetLeftPart(UriPartial.Path));
+                    }
                     _watchdogLastTime = t;
                     _watchdogStallSec = 0;
                     _watchdogRecoveries = 0;
@@ -1350,10 +1449,13 @@ namespace PenguinWall
 
                 if (_watchdogStallSec >= 5)
                 {
-                    Log.Write("video: freeze detected (state=" + stateStr + " stall=" + _watchdogStallSec
-                              + "s ready=" + _ready + " coreSuspended=" + coreSuspended
-                              + " recoveries=" + _watchdogRecoveries + ") for " + _uri.GetLeftPart(UriPartial.Path));
-                    TriggerFreezeRecovery();
+                    Log.Write("video: freeze detected (state=" + stateStr
+                              + (diag.Length > 0 ? " " + diag : "")
+                              + " stall=" + _watchdogStallSec + "s ready=" + _ready
+                              + " coreSuspended=" + coreSuspended
+                              + " attempt=" + (_watchdogRecoveries + 1) + ") for "
+                              + _uri.GetLeftPart(UriPartial.Path));
+                    TriggerFreezeRecovery(core);
                 }
             }
             catch (Exception) { }
@@ -1363,13 +1465,63 @@ namespace PenguinWall
             }
         }
 
-        private void TriggerFreezeRecovery()
+        private void TriggerFreezeRecovery(CoreWebView2 core)
         {
             _watchdogStallSec = 0;
             _watchdogLastTime = -1;
             _watchdogRecoveries++;
-            if (_watchdogRecoveries >= 3) _watchdogCooldownSec = 30;
-            Resume("watchdog-freeze");
+            int attempt = _watchdogRecoveries;
+
+            if (attempt == 1)
+            {
+                Resume("watchdog-freeze-L1");
+                WebViewSuspendHelper.BounceVisible(_view);
+                if (core != null)
+                {
+                    try
+                    {
+                        core.ExecuteScriptAsync(
+                            "(function(){var v=document.querySelector('video');if(!v)return;"
+                            + "try{v.pause();}catch(e){}"
+                            + "try{if(isFinite(v.duration)&&v.duration>0.2){v.currentTime=(v.currentTime+0.05<v.duration)?(v.currentTime+0.05):0;}}catch(e){}"
+                            + "try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}})();");
+                    }
+                    catch (Exception) { }
+                }
+                return;
+            }
+
+            if (attempt == 2)
+            {
+                Resume("watchdog-freeze-L2");
+                WebViewSuspendHelper.BounceVisible(_view);
+                if (core != null)
+                {
+                    Log.Write("video: freeze recovery L2 video.load() for " + _uri.GetLeftPart(UriPartial.Path));
+                    try
+                    {
+                        core.ExecuteScriptAsync(
+                            "(function(){var v=document.querySelector('video');if(!v)return;"
+                            + "var t=v.currentTime||0;"
+                            + "try{v.pause();v.load();}catch(e){}"
+                            + "v.addEventListener('loadeddata',function(){try{if(t>0&&isFinite(v.duration)&&t<v.duration)v.currentTime=t;}catch(e){}"
+                            + "try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}},{once:true});"
+                            + "try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}})();");
+                    }
+                    catch (Exception) { }
+                }
+                return;
+            }
+
+            _watchdogCooldownSec = attempt >= 4 ? 60 : 20;
+            WebViewSuspendHelper.BounceVisible(_view);
+            if (core != null)
+            {
+                Log.Write("video: freeze recovery L3 reload (attempt=" + attempt + ") for "
+                          + _uri.GetLeftPart(UriPartial.Path));
+                try { core.Reload(); }
+                catch (Exception ex) { Log.Write("video: reload failed: " + ex.Message); }
+            }
         }
 
         public override void Dispose()

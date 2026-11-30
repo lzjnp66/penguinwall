@@ -68,6 +68,7 @@ namespace PenguinWall
             WebViewSuspend = config.GetBool("webview_suspend", true);
             MediaFreezeWatchdog = config.GetBool("media_freeze_watchdog", true);
             LyricInjectOnDemand = config.GetBool("lyric_inject_on_demand", true);
+            VideoPreferPage = NormalizeVideoPreferPage(config.Get("video_prefer_page", "auto"));
             BatteryMode = NormalizeBatteryMode(config.Get("battery_mode", "saver"));
             // M34: the user's "pause animations" switch (ini ui_motion, default on). Separate
             // from audio_reactive - that one kills the whole audio reaction, this one only
@@ -137,6 +138,23 @@ namespace PenguinWall
             return "saver";
         }
 
+        private static string NormalizeVideoPreferPage(string raw)
+        {
+            string value = (raw ?? "").Trim().ToLowerInvariant();
+            if (value == "" || value == "auto") return "auto";
+            if (value == "1" || value == "true" || value == "always" || value == "page") return "1";
+            if (value == "0" || value == "false" || value == "wpf") return "0";
+            Log.Write("engine: warn video_prefer_page=" + raw + " not in whitelist auto/1/0, falling back to auto");
+            return "auto";
+        }
+
+        private bool ShouldPreferVideoPage()
+        {
+            if (VideoPreferPage == "1") return true;
+            if (VideoPreferPage == "0") return false;
+            return !Options.NoLyrics;
+        }
+
         private void OnMusicTick(double positionMs, bool playing, double durationMs)
         {
             // M22: a --music request made before the file opened learns its duration here.
@@ -202,6 +220,7 @@ namespace PenguinWall
         public bool WebViewSuspend { get; private set; }
         public bool MediaFreezeWatchdog { get; private set; }
         public bool LyricInjectOnDemand { get; private set; }
+        public string VideoPreferPage { get; private set; }
         public string BatteryMode { get; private set; }
         public TaskbarStyle Taskbar { get; private set; }
         public DesktopIcons DesktopIcons { get; private set; }
@@ -309,7 +328,8 @@ namespace PenguinWall
                       + " auto_restore=" + (DesktopIcons.AutoRestoreOnTopologyChange ? "1" : "0"));
             Log.Write("engine: perf webview_suspend=" + (WebViewSuspend ? "1" : "0") + " battery_mode=" + BatteryMode);
             Log.Write("engine: policy media_freeze_watchdog=" + (MediaFreezeWatchdog ? "1" : "0")
-                      + " lyric_inject_on_demand=" + (LyricInjectOnDemand ? "1" : "0"));
+                      + " lyric_inject_on_demand=" + (LyricInjectOnDemand ? "1" : "0")
+                      + " video_prefer_page=" + VideoPreferPage);
             Log.Write("engine: started, wallpaper=" + (CurrentId ?? "<built-in gradient>")
                       + " fps=" + Fps + " playlist=" + (_playlist.Enabled ? "on" : "off"));
 
@@ -1024,10 +1044,10 @@ namespace PenguinWall
                 Log.Write("lyric: no renderer, " + item.Kind.ToString().ToLowerInvariant()
                           + " keeps the plain path");
             // Three reasons to put the file in a page instead of Media Foundation: the lyrics
-            // already need that page, the probe says MF has no decoder for the codec, or the
-            // decoder has just refused this very file (retry).
+            // already need that page, the default page-first video policy is active, the probe
+            // says MF has no decoder for the codec, or the decoder has just refused this very file.
             bool preferPage = pageOk
-                              && (wantLyrics || NoDecoder(facts) || _pageFallback.Contains(id));
+                              && (wantLyrics || ShouldPreferVideoPage() || NoDecoder(facts) || _pageFallback.Contains(id));
             if (preferPage)
             {
                 string page = Lyrics.MediaPage(item.MediaPath, true);
@@ -1753,13 +1773,16 @@ namespace PenguinWall
             if (Core != null) Core.Dispose();
             if (Music != null) Music.Dispose();
             // 退出前先把歌词画布清空：注入式歌词是画在壁纸页面上的，进程一走没人重绘，
-            // 最后一帧就留在桌面上（"残影"）。推一份空文档 + 给一帧时间，页面会自己擦掉。
-            try
+            // 最后一帧就留在桌面上（"残影"）。仅在确有歌词层时推一份空文档 + 给一帧时间。
+            if (_desktopLyricsInjected || _overlay != null)
             {
-                ApplyLyricDoc(EmptyLyric());
-                System.Threading.Thread.Sleep(160);
+                try
+                {
+                    ApplyLyricDoc(EmptyLyric());
+                    System.Threading.Thread.Sleep(160);
+                }
+                catch (Exception ex) { Log.Write("engine: clear lyrics before exit failed: " + ex.Message); }
             }
-            catch (Exception ex) { Log.Write("engine: clear lyrics before exit failed: " + ex.Message); }
             if (_overlay != null)
             {
                 _overlay.Dispose();
