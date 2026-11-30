@@ -299,11 +299,21 @@ if (!_ready) return;          // ← 早退，后面全部跳过
     ```
   - 这几次 apply 之后**没有** `engine: rebuild` / `attach:` / `surface \\.\DISPLAY1` 之类的行，
     即走的是既有 surface 换源（`surface.Load`），不是重建。
-- **尚未确认（决定方向的关键，需用户补一句）**：
-  1. 双击后**完全无反应**（卡片无高亮、无 toast）；
-  2. 卡片状态变了、但**桌面画面没变**；
-  3. 桌面画面变了、但**切走再切回/重启后回退**；
-  4. 只在某类壁纸（视频 / 网页 / 本地）上复现，另一些正常。
+- **表现已确认为第 2 类（用户 2026-11-30 17:46 确认）**：
+  > **卡片状态变了、但桌面画面没变。**
+  即：双击派发链路与 UI 状态更新都正常，问题在「渲染层没有跟着换画面」这一环。
+- **对应日志（`17:36:08` 那次，与用户操作时间吻合）**：
+  ```
+  17:36:08.441  engine: apply E:\penguin-wall2\wallpapers\极光雪原\index.html
+  17:36:08.442  pointer: timer stopped (no active feeds)
+  17:36:08.581  pointer: forwarding mouse to 1920x1080 surface (1536x864 dip)
+  17:36:08.581  web: file:///E:/penguin-wall2/wallpapers/极光雪原/index.html
+  17:36:09.246  ui: panel dormant (musicTick & pushes paused)
+  17:36:10.885  ui: panel active (suppressed=0)
+  ```
+  可见：`engine: apply` 收到了、`web:` 行说明新页面对象也建了、`pointer: forwarding` 说明
+  surface 也被认为在正常服务——**但用户看到桌面没变**。之后到 17:36:26 之间没有
+  `engine: rebuild` / `attach:` / `surface \\.\DISPLAY1` 行。
 - **不予记录方案**：按 2026-11-30 定的分工，根因与修法由反重力（哈基米）负责，
   本节只保留现象与证据。
 
