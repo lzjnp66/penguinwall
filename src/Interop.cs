@@ -24,6 +24,15 @@ namespace PenguinWall
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct MARGINS
+    {
+        public int Left;
+        public int Right;
+        public int Top;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct SYSTEM_POWER_STATUS
     {
         public byte ACLineStatus;
@@ -121,7 +130,9 @@ namespace PenguinWall
         // window styles
         public const int WS_CHILD = 0x40000000;
         public const int WS_VISIBLE = 0x10000000;
+        public const int WS_DISABLED = 0x08000000;
         public const int WS_POPUP = unchecked((int)0x80000000);
+        public const int WS_EX_LAYERED = 0x00080000;
         public const int WS_EX_NOACTIVATE = 0x08000000;
         public const int WS_EX_TOOLWINDOW = 0x00000080;
         /// <summary>Click-through: the window never receives mouse input (M30 overlay).</summary>
@@ -138,7 +149,16 @@ namespace PenguinWall
         public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         public const int DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
         public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        public const int DWMWCP_DEFAULT = 0;
+        public const int DWMWCP_DONOTROUND = 1;
         public const int DWMWCP_ROUND = 2;
+        public const int DWMWA_CAPTION_COLOR = 35;
+        public const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+        public const int DWMSBT_AUTO = 0;
+        public const int DWMSBT_NONE = 1;
+        public const int DWMSBT_MAINWINDOW = 2;
+        public const int DWMSBT_TRANSIENTWINDOW = 3;
+        public const int DWMSBT_TABBEDWINDOW = 4;
 
         public const uint RDW_INVALIDATE = 0x0001;
         public const uint RDW_UPDATENOW = 0x0100;
@@ -156,10 +176,13 @@ namespace PenguinWall
         public const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
         public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
         public const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
+        public const uint EVENT_OBJECT_SHOW = 0x8002;
+        public const int OBJID_WINDOW = 0;
 
         public const int WM_THEMECHANGED = 0x031A;
         public const int WM_DWMCOMPOSITIONCHANGED = 0x031E;
         public const int WM_SETREDRAW = 0x000B;
+        public const int WM_CLOSE = 0x0010;
         public const int SW_SHOW = 5;
 
         public const int WH_MOUSE_LL = 14;
@@ -256,6 +279,9 @@ namespace PenguinWall
 
         [DllImport("dwmapi.dll")]
         public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
 
         [DllImport("user32.dll")]
         public static extern bool GetCursorPos(out POINT lpPoint);
@@ -468,8 +494,14 @@ namespace PenguinWall
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
         [DllImport("kernel32.dll")]
         public static extern uint GetCurrentThreadId();
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetCurrentProcessId();
 
         [DllImport("user32.dll")]
         public static extern uint GetDoubleClickTime();
@@ -501,6 +533,15 @@ namespace PenguinWall
         public static extern bool WriteProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress,
             IntPtr lpBuffer, UIntPtr nSize, out UIntPtr lpNumberOfBytesWritten);
 
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateRoundRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidthEllipse, int nHeightEllipse);
+
+        [DllImport("gdi32.dll")]
+        public static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("user32.dll")]
+        public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
+
         public static bool TrySetWindowCompositionAttribute(IntPtr hwnd, AccentPolicy policy)
         {
             if (hwnd == IntPtr.Zero) return false;
@@ -521,6 +562,94 @@ namespace PenguinWall
             {
                 Marshal.FreeHGlobal(ptr);
             }
+            return false;
+        }
+
+        public static bool TrySetWindowCornerPreference(IntPtr hwnd, int preference)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                int val = preference;
+                return DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref val, sizeof(int)) == 0;
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return false;
+        }
+
+        public static bool TrySetCaptionColor(IntPtr hwnd, int colorRef)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                int val = colorRef;
+                return DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref val, sizeof(int)) == 0;
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return false;
+        }
+
+        public static bool TryExtendFrameIntoClientArea(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                MARGINS margins = new MARGINS();
+                margins.Left = -1;
+                margins.Right = -1;
+                margins.Top = -1;
+                margins.Bottom = -1;
+                return DwmExtendFrameIntoClientArea(hwnd, ref margins) == 0;
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return false;
+        }
+
+        public static bool TrySetSystemBackdropType(IntPtr hwnd, int backdropType)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                int val = backdropType;
+                return DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref val, sizeof(int)) == 0;
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return false;
+        }
+
+        /// <summary>
+        /// Clips the physical HWND (including WCA Acrylic backdrop) to a rounded rectangle in physical pixels.
+        /// Pass radiusPx <= 0 to clear any custom region (e.g. when maximized or window_round=0).
+        /// </summary>
+        public static bool TrySetRoundedRegion(IntPtr hwnd, int radiusPx)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                if (radiusPx <= 0)
+                    return SetWindowRgn(hwnd, IntPtr.Zero, true) != 0;
+
+                RECT rect;
+                if (!GetWindowRect(hwnd, out rect)) return false;
+                int w = rect.Width;
+                int h = rect.Height;
+                if (w <= 0 || h <= 0) return false;
+
+                int d = radiusPx * 2;
+                IntPtr rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
+                if (rgn == IntPtr.Zero) return false;
+
+                if (SetWindowRgn(hwnd, rgn, true) != 0)
+                    return true;
+
+                DeleteObject(rgn);
+                return false;
+            }
+            catch (Exception) { }
             return false;
         }
 

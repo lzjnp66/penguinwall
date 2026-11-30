@@ -1507,3 +1507,1423 @@ select {
 @media (prefers-reduced-motion: no-preference) {
   :root:not(.motion-off) .dot.on { animation: pulse-v2 3s infinite; }
 }
+
+/* ================================================================== M38 · 面板视觉与结构整理
+   遵循 §5.1 / §5.6：保持中性墨阶 v2 token 与零卡片阴影，仅借鉴参考图左侧扩展导航、
+   单张切换发现条、7:5 音乐布局、~72px 全局迷你播放栏与设置页全宽化。
+   情绪霓虹扩展：默认冷钢蓝回退停靠点，运行时由当前歌曲画像 palette[1] 的 HSL 色相与 arousal 实时推导。
+   严格遵守 M35 字阶 {12,13,14,16,20,26}、圆角 {0,4,6,10,999,50%}、目标尺寸 ≥24 与 in oklab。 */
+
+:root {
+  --neon-a: #22d3ee;
+  --neon-b: #6366f1;
+  --neon-c: #38bdf8;
+  --neon-grad: linear-gradient(135deg, var(--neon-a) 0%, var(--neon-b) 100%);
+  --neon-grad-h: linear-gradient(90deg, var(--neon-c) 0%, var(--neon-a) 50%, var(--neon-b) 100%);
+  --neon-border: color-mix(in oklab, var(--neon-a) 68%, var(--neon-b));
+  --txt-shadow: none;
+  --txt-shadow-ink: none;
+}
+
+/* ---- 左侧扩展导航栏 (~216px) ---- */
+:root .app { grid-template-columns: 216px minmax(0, 1fr) 404px; }
+:root .app.no-side { grid-template-columns: 216px minmax(0, 1fr); }
+
+:root .rail {
+  align-items: stretch;
+  gap: 4px;
+  padding: 16px 12px 14px;
+}
+:root .brand {
+  width: 100%;
+  height: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+:root .brand svg { width: 32px; height: 32px; flex: 0 0 auto; }
+:root .brand-txt { min-width: 0; display: flex; flex-direction: column; }
+:root .brand-txt b { font-size: 14px; font-weight: 600; color: var(--text-hi); line-height: 1.35; }
+:root .brand-txt span { font-size: 12px; color: var(--text-faint); line-height: 1.35; }
+
+:root .nav {
+  width: 100%;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  text-align: left;
+  border: 1px solid transparent;
+}
+:root .nav svg { width: 18px; height: 18px; flex: 0 0 auto; }
+:root .nav.active {
+  border-color: color-mix(in oklab, var(--accent) 32%, transparent);
+}
+
+:root .rail-status {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--ink-0);
+  text-align: left;
+}
+:root .rail-status .dot { flex: 0 0 auto; }
+:root .rail-status #statusText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- 主区双停靠情绪霓虹顶光 + 状态/情绪解耦 ---- */
+:root .main {
+  background:
+    radial-gradient(880px 420px at 8% -6%, color-mix(in oklab, var(--neon-a) 13%, transparent), transparent 62%),
+    radial-gradient(640px 320px at 36% -10%, color-mix(in oklab, var(--neon-b) 5%, transparent), transparent 64%),
+    var(--ink-0);
+}
+:root .header { height: 68px; }
+:root .content { padding: 18px 24px 28px; }
+
+:root .card,
+:root .section,
+:root .discover-strip,
+:root .music-side-card,
+:root .lyb-list,
+:root .lyb-detail,
+:root .pl-lead {
+  border-top-color: rgba(255, 255, 255, 0.14);
+}
+
+:root .dot.on { background: var(--ok); }
+:root .using { background: var(--ok); color: var(--ink-0); font-weight: 600; }
+:root .chip-using {
+  background: color-mix(in oklab, var(--ok) 16%, transparent);
+  border-color: color-mix(in oklab, var(--ok) 42%, transparent);
+  color: var(--ok);
+}
+:root .state-badge {
+  color: var(--ok);
+  background: color-mix(in oklab, var(--ok) 14%, transparent);
+  border-color: color-mix(in oklab, var(--ok) 42%, transparent);
+}
+:root .state-badge i { background: var(--ok); }
+:root .lx-state.on { color: var(--ok); }
+:root .lx-state.on i { background: var(--ok); }
+:root .lyb-flag.on {
+  color: var(--ok);
+  border-color: color-mix(in oklab, var(--ok) 42%, transparent);
+  background: color-mix(in oklab, var(--ok) 12%, transparent);
+}
+
+/* ---- 库卡片矢量纹理占位 + hover 药丸 ---- */
+:root .thumb .placeholder.ph-vec {
+  position: relative;
+  display: grid;
+  place-items: center;
+  color: hsla(var(--ph-h, 210), 42%, 74%, 0.55);
+}
+:root .placeholder.ph-vec .ph-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+:root .placeholder.ph-vec .ph-ic {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  color: hsla(var(--ph-h, 210), 35%, 82%, 0.6);
+}
+:root .hover-pill {
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: color-mix(in oklab, var(--ink-1) 90%, transparent);
+  border: 1px solid var(--line-strong);
+  color: var(--text-hi);
+}
+
+/* ---- 播放列表内联样式收口 ---- */
+:root .pl-ctl-label { font-size: 12px; color: var(--text-dim); }
+:root .pl-add-head { margin: 20px 0 4px; font-size: 12px; color: var(--text-dim); font-weight: 600; }
+:root .add-kind { font-size: 12px; color: var(--text-dim); flex: 0 0 auto; }
+:root .pl-chip .pl-del {
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---- 设置页全宽化 + 杂项间距对齐 ---- */
+:root .content.settings > .section {
+  max-width: 1040px;
+  margin-left: auto;
+  margin-right: auto;
+}
+:root .lyb-bind button {
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---- 音乐页（去盒子套盒子：搜索与平台 -> 单张发现条 -> 7:5 主列表 + 控制卡）---- */
+:root .music { gap: 14px; }
+:root .mq-top {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+:root .discover-strip {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ink-1);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+:root .discover-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+:root .discover-body .charts,
+:root .discover-body .pl-chips,
+:root .discover-body .pl-bar {
+  margin: 0;
+}
+:root .discover-empty {
+  font-size: 12px;
+  color: var(--text-dim);
+  padding: 2px 0;
+}
+
+:root .music-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(300px, 5fr);
+  gap: 16px;
+  align-items: start;
+}
+:root .music-main-pane { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+:root .mlist-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+:root .mlist { max-height: calc(100vh - 380px); min-height: 240px; }
+
+:root .music-side-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ink-1);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+:root .ms-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+:root .ms-track { min-width: 0; flex: 1 1 auto; }
+:root .ms-track .now-title { font-size: 16px; font-weight: 600; color: var(--text-hi); }
+:root .ms-head .btn { flex: 0 0 auto; white-space: nowrap; }
+:root .music-side-card .now-tags { margin-top: 0; }
+
+:root .ms-mood {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink-2);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+:root .ms-mood-title { font-size: 12px; font-weight: 600; color: var(--text); }
+:root .ms-mood-empty { font-size: 12px; color: var(--text-dim); line-height: 1.5; }
+:root .ms-mood-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+:root .ms-mood-meta { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+:root .ms-mood-swatches { margin-left: auto; display: inline-flex; align-items: center; }
+:root .ms-sec-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 28px;
+  padding-top: 4px;
+}
+:root .ms-sec-col {
+  flex: 1 1 0;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--ink-3);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+:root .ms-sec-fill {
+  display: block;
+  width: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+:root .music-side-card .lyric-bar {
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+:root .music-side-card .lyric-bar .lb-sep { display: none; }
+:root .music-side-card .own-anim {
+  border-radius: 6px;
+  background: var(--ink-2);
+  padding: 8px 10px;
+  flex-wrap: wrap;
+}
+:root .ms-lyric-preview {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink-0);
+  padding: 10px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+:root .ms-lyric-preview:hover { border-color: var(--line-strong); }
+:root .ms-lyric-preview.empty { font-size: 12px; color: var(--text-dim); }
+:root .ms-lp-line {
+  font-size: 12px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root .ms-lp-line.on { font-size: 13px; font-weight: 600; color: var(--accent); }
+
+/* ---- 正在播放双栏沉浸化 ---- */
+:root .player-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 410px) minmax(0, 1fr);
+  gap: 20px;
+  height: 100%;
+  min-height: 0;
+}
+:root .player-left {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+:root .player-left .hero {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ink-1);
+}
+:root .player-left .hero .art.xl { width: 88px; height: 88px; }
+:root .player-left .hero-title { font-size: 20px; }
+:root .player-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ink-1);
+}
+:root .player-tools .lsrc { margin-bottom: 0; font-size: 12px; }
+:root .player-tools .own-anim { padding: 8px 10px; border-radius: 6px; background: var(--ink-2); flex-wrap: wrap; }
+:root .player-right { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+:root .player-right .lyrics { height: 100%; }
+
+/* ---- 动画库画廊优先（16:9 舞台 + 色板与分段强度前置 + 折叠技术细节）---- */
+:root .lyb { grid-template-columns: minmax(280px, 350px) minmax(0, 1fr); }
+:root .lyb-avatar { width: 80px; height: 45px; border-radius: 6px; font-size: 13px; }
+:root .lyb-stage {
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--ink-0);
+  margin: 0 0 14px;
+}
+:root .lyb-stage img { width: 100%; height: 100%; object-fit: cover; border: 0; border-radius: 0; }
+:root .lyb-stage-empty {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+:root .lyb-stage-empty .placeholder { width: 100%; height: 100%; }
+:root .lyb-stage-caption {
+  position: absolute;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--ink-1) 88%, transparent);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+:root .lyb-mood-panel {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ink-2);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+:root .lyb-mood-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+:root .lyb-mood-label { font-size: 14px; }
+:root .lyb-mood-en { font-size: 12px; color: var(--text-dim); }
+:root .lyb-mood-metrics { font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
+:root .lyb-mood-src { margin-left: auto; font-size: 12px; }
+:root .lyb-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+:root .lyb-swatch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--ink-1);
+  font-size: 12px;
+  color: var(--text);
+}
+:root .lyb-swatch-chip em { font-style: normal; font-size: 12px; color: var(--text-dim); }
+:root .lyb-swatch-chip .lyb-swatch { margin-right: 0; }
+:root .lyb-sec-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+:root .lyb-sec-item {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink-1);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+:root .lyb-sec-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+}
+:root .lyb-sec-top em { font-style: normal; color: var(--accent); font-size: 12px; }
+:root .lyb-sec-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ink-3);
+  overflow: hidden;
+}
+:root .lyb-sec-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+:root .lyb-sec-time { font-size: 12px; color: var(--text-dim); }
+:root .lyb-motif-row { display: flex; flex-wrap: wrap; gap: 6px; }
+:root .lyb-tech {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink-2);
+  padding: 6px 12px;
+}
+:root .lyb-tech summary {
+  display: flex;
+  align-items: center;
+  min-block-size: 28px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-dim);
+  list-style: none;
+}
+:root .lyb-tech summary::-webkit-details-marker { display: none; }
+:root .lyb-tech summary::before {
+  content: "▸";
+  margin-right: 6px;
+  color: var(--text-faint);
+}
+:root .lyb-tech[open] summary::before { content: "▾"; }
+:root .lyb-tech summary:hover { color: var(--text); }
+:root .lyb-kv-tech { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+
+/* ---- 全局底部 ~72px 迷你播放栏 ---- */
+:root .mini-player {
+  height: 72px;
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(210px, 270px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 0 20px;
+  background: var(--ink-1);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+:root .mp-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+:root .mp-art {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--ink-2);
+  color: var(--text-dim);
+  font-size: 16px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+:root .mp-art:hover { border-color: var(--line-strong); color: var(--text-hi); }
+:root .mp-meta { min-width: 0; flex: 1 1 auto; }
+:root .mp-title {
+  display: flex;
+  align-items: center;
+  min-block-size: 24px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-hi);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+:root .mp-title:hover { color: var(--accent); }
+:root .mp-sub {
+  font-size: 12px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root .mp-left .fav {
+  min-width: 28px;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+  border-radius: 6px;
+}
+:root .mp-left .fav svg { width: 16px; height: 16px; }
+:root .mp-left .fav svg path { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+:root .mp-left .fav.on,
+:root .mp-left .fav:hover { color: var(--danger); }
+:root .mp-left .fav.on svg path { fill: currentColor; }
+
+:root .mp-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+:root .mp-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:root .mini-player .btn.tiny-ctl { width: 28px; height: 28px; padding: 0; }
+:root .mini-player .btn.round { width: 32px; height: 32px; }
+:root .mini-player .btn.round svg { width: 15px; height: 15px; }
+:root .mp-prog {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:root .mp-prog .bar { flex: 1 1 auto; margin: 0; }
+:root .mp-prog .times {
+  font-size: 12px;
+  color: var(--text-dim);
+  min-width: 34px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+:root .mp-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+:root .mp-right .vol { margin-left: 0; }
+:root .mp-right .vol input[type="range"] { width: 72px; }
+:root .mp-sw {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+:root body.with-mini-player .toast { bottom: 88px; }
+
+/* ================================================================== M38c · 三行锁定布局 + 赛博毛玻璃与强情绪霓虹层
+   1) .shell 使用显式 3 行 CSS Grid（34px / minmax(0,1fr) / auto），彻底锁住底栏 #miniPlayer 永不被挤出
+   2) .ambient-bg 实时壁纸/曲目封面虚化底 + 34%~42% 情绪霓虹多停靠光晕，无图壁纸也具赛博光网层次
+   3) 烟熏通透毛玻璃（48%~60% 半透明底 + blur 16~26px saturate 1.5~1.7）+ 左栏强高亮选中态 + 1px 霓虹渐变边框
+   严守：全页除 #toast 外 box-shadow:none；字号仅 {12,13,14,16,20,26}px；圆角仅 {0,4,6,10,999,50%}；仅 in oklab */
+
+:root,
+:root body {
+  height: 100%;
+  background-color: var(--ink-0);
+  overflow: hidden;
+}
+:root .shell {
+  display: grid;
+  grid-template-rows: 34px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--ink-0);
+  position: relative;
+}
+:root body.with-mini-player .shell {
+  padding-bottom: 72px;
+}
+
+:root .ambient-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 90% at 15% 0%, color-mix(in oklab, var(--neon-a) 22%, var(--ink-0)), var(--ink-0) 64%),
+    var(--ink-0);
+}
+:root .ambient-wall {
+  position: absolute;
+  inset: -32px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(36px) saturate(1.65);
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+:root .ambient-wall.has-wall { opacity: 0.34; }
+:root .ambient-orbs {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(820px 560px at 6% 14%, color-mix(in oklab, var(--neon-a) 42%, transparent), transparent 64%),
+    radial-gradient(760px 520px at 90% 16%, color-mix(in oklab, var(--neon-b) 36%, transparent), transparent 64%),
+    radial-gradient(840px 400px at 50% 98%, color-mix(in oklab, var(--neon-c) 34%, transparent), transparent 66%),
+    radial-gradient(560px 420px at 34% 62%, color-mix(in oklab, var(--neon-a) 22%, transparent), transparent 68%),
+    repeating-linear-gradient(125deg,
+      color-mix(in oklab, var(--neon-a) 4%, transparent) 0 1px,
+      transparent 1px 64px);
+}
+
+:root .titlebar {
+  grid-row: 1;
+  position: relative;
+  z-index: 2;
+  background: color-mix(in oklab, var(--ink-1) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(1.5);
+  border-bottom: 1px solid color-mix(in oklab, var(--neon-a) 26%, rgba(255, 255, 255, 0.08));
+}
+:root .app {
+  grid-row: 2;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+}
+:root .main {
+  background: transparent;
+}
+:root .header {
+  background: color-mix(in oklab, var(--ink-1) 46%, transparent);
+  backdrop-filter: blur(18px) saturate(1.5);
+  border-bottom: 1px solid color-mix(in oklab, var(--neon-a) 28%, rgba(255, 255, 255, 0.10));
+}
+
+/* ---- 4 项毛玻璃左栏导航 + 高亮选中态 + 左下角状态/设置入口 ---- */
+:root .app { grid-template-columns: 228px minmax(0, 1fr) 404px; }
+:root .app.no-side { grid-template-columns: 228px minmax(0, 1fr); }
+:root .rail {
+  background:
+    radial-gradient(280px 320px at 20% 8%, color-mix(in oklab, var(--neon-a) 22%, transparent), transparent 70%),
+    color-mix(in oklab, var(--ink-1) 52%, transparent);
+  backdrop-filter: blur(24px) saturate(1.65);
+  border-right: 1px solid color-mix(in oklab, var(--neon-a) 34%, rgba(255, 255, 255, 0.12));
+  padding: 14px 12px;
+  gap: 10px;
+}
+:root .nav {
+  position: relative;
+  overflow: hidden;
+  padding: 12px 13px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--ink-2) 44%, transparent);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 18%, rgba(255, 255, 255, 0.10));
+  backdrop-filter: blur(14px);
+  gap: 12px;
+  align-items: center;
+  min-height: 48px;
+}
+:root .nav svg {
+  width: 22px;
+  height: 22px;
+  color: var(--neon-a);
+  filter: drop-shadow(0 0 6px color-mix(in oklab, var(--neon-a) 60%, transparent));
+}
+.nav-lbl {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+.nav-lbl b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-hi);
+  line-height: 1.25;
+}
+.nav-lbl em {
+  font-size: 12px;
+  font-style: normal;
+  color: var(--text-dim);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root .nav:hover {
+  background: color-mix(in oklab, var(--neon-a) 22%, color-mix(in oklab, var(--ink-2) 56%, transparent));
+  border-color: color-mix(in oklab, var(--neon-a) 54%, transparent);
+}
+:root .nav.active {
+  background:
+    radial-gradient(120% 140% at 12% 0%, color-mix(in oklab, white 18%, transparent), transparent 56%),
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 48%, var(--ink-0)),
+      color-mix(in oklab, var(--neon-b) 44%, var(--ink-0))) padding-box,
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 72%, white),
+      color-mix(in oklab, var(--neon-b) 72%, white)) border-box;
+  border: 1px solid transparent;
+  color: var(--text-hi);
+}
+:root .nav.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--neon-a) 55%, white), var(--neon-b));
+  pointer-events: none;
+}
+:root .nav.active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--neon-a) 60%, white), transparent);
+  pointer-events: none;
+}
+:root .nav.active svg {
+  color: var(--text-hi);
+  filter: drop-shadow(0 0 10px color-mix(in oklab, var(--neon-a) 90%, white));
+}
+:root .nav.active .nav-lbl b {
+  color: var(--text-hi);
+}
+:root .nav.active .nav-lbl em {
+  color: color-mix(in oklab, var(--text-hi) 85%, var(--neon-a));
+}
+
+.rail-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:root .rail-foot .rail-status {
+  margin-top: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 34px;
+  background: color-mix(in oklab, var(--ink-2) 48%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 22%, rgba(255, 255, 255, 0.10));
+}
+.rail-settings {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  flex: 0 0 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in oklab, var(--ink-2) 48%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 24%, rgba(255, 255, 255, 0.12));
+  color: var(--text);
+  cursor: pointer;
+  transition: color 0.16s, background-color 0.16s, border-color 0.16s;
+}
+.rail-settings svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+}
+.rail-settings:hover,
+.rail-settings.active {
+  background:
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 42%, var(--ink-1)),
+      color-mix(in oklab, var(--neon-b) 36%, var(--ink-1))) padding-box,
+    var(--neon-grad) border-box;
+  border-color: transparent;
+  color: var(--text-hi);
+}
+
+/* ---- 页内合并子标签 (.sub-tabs) ---- */
+.sub-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--ink-1) 54%, transparent);
+  backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 32%, rgba(255, 255, 255, 0.12));
+}
+.sub-tab {
+  min-height: 30px;
+  padding: 5px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.2;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: color 0.16s, background-color 0.16s, border-color 0.16s;
+}
+.sub-tab:hover {
+  color: var(--text-hi);
+  background: color-mix(in oklab, var(--ink-2) 60%, transparent);
+}
+.sub-tab.active {
+  background:
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 42%, var(--ink-1)),
+      color-mix(in oklab, var(--neon-b) 36%, var(--ink-1))) padding-box,
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 68%, white),
+      color-mix(in oklab, var(--neon-b) 68%, white)) border-box;
+  border-color: transparent;
+  color: var(--text-hi);
+  font-weight: 600;
+}
+.sub-cnt {
+  font-size: 12px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.sub-tab.active .sub-cnt { color: color-mix(in oklab, var(--text-hi) 85%, var(--neon-a)); }
+
+/* ---- 烟熏毛玻璃侧栏、面板与卡片（透出底层光影 + 1px 霓虹描边 + 零 box-shadow） ---- */
+:root .side {
+  background:
+    radial-gradient(360px 260px at 85% 0%, color-mix(in oklab, var(--neon-b) 20%, transparent), transparent 68%),
+    color-mix(in oklab, var(--ink-1) 54%, transparent);
+  backdrop-filter: blur(24px) saturate(1.6);
+  border-left: 1px solid color-mix(in oklab, var(--neon-b) 32%, rgba(255, 255, 255, 0.12));
+}
+:root .section,
+:root .discover-strip,
+:root .music-main-pane,
+:root .pl-lead,
+:root .lyb-list,
+:root .lyb-detail,
+:root .lyb-head,
+:root .empty-state {
+  background:
+    linear-gradient(180deg, color-mix(in oklab, var(--neon-a) 10%, transparent) 0%, transparent 42%),
+    color-mix(in oklab, var(--ink-1) 56%, transparent);
+  backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 32%, rgba(255, 255, 255, 0.12));
+  border-top-color: color-mix(in oklab, var(--neon-a) 52%, rgba(255, 255, 255, 0.22));
+  box-shadow: none;
+}
+
+:root .stage,
+:root .lyb-stage {
+  position: relative;
+}
+:root .stage::after,
+:root .lyb-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg,
+      transparent 4%,
+      color-mix(in oklab, var(--neon-c) 86%, transparent) 22%,
+      color-mix(in oklab, var(--neon-a) 95%, white) 52%,
+      color-mix(in oklab, var(--neon-b) 86%, transparent) 82%,
+      transparent 96%) top / 100% 1px no-repeat,
+    radial-gradient(78% 48% at 50% 0%, color-mix(in oklab, var(--neon-a) 28%, transparent), transparent 72%);
+}
+
+:root .music-side-card,
+:root .player-left .hero,
+:root .desk-hero,
+:root .ai-hero {
+  background:
+    radial-gradient(480px 260px at 0% 0%, color-mix(in oklab, var(--neon-a) 32%, transparent), transparent 68%),
+    radial-gradient(400px 220px at 100% 100%, color-mix(in oklab, var(--neon-b) 26%, transparent), transparent 70%),
+    color-mix(in oklab, var(--ink-1) 58%, transparent);
+  backdrop-filter: blur(20px) saturate(1.55);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 48%, rgba(255, 255, 255, 0.16));
+  border-top-color: color-mix(in oklab, var(--neon-a) 78%, white);
+  box-shadow: none;
+}
+
+:root .hero .art.xl:not(.empty),
+:root .mp-art:not(.empty) {
+  background:
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 34%, var(--ink-2)),
+      color-mix(in oklab, var(--neon-b) 28%, var(--ink-2)));
+  border-color: color-mix(in oklab, var(--neon-a) 68%, var(--neon-b));
+}
+
+:root .mini-player {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  height: 72px;
+  min-height: 72px;
+  display: grid;
+  background:
+    radial-gradient(660px 150px at 50% 120%, color-mix(in oklab, var(--neon-a) 36%, transparent), transparent 70%),
+    radial-gradient(480px 120px at 14% 100%, color-mix(in oklab, var(--neon-b) 28%, transparent), transparent 72%),
+    radial-gradient(440px 120px at 86% 100%, color-mix(in oklab, var(--neon-c) 26%, transparent), transparent 72%),
+    color-mix(in oklab, var(--ink-1) 60%, transparent);
+  backdrop-filter: blur(26px) saturate(1.7);
+  border-top: 1px solid color-mix(in oklab, var(--neon-a) 48%, rgba(255, 255, 255, 0.16));
+  box-shadow: none;
+}
+:root .mini-player[hidden] {
+  display: none !important;
+}
+:root .mini-player::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--neon-grad-h);
+  opacity: 1;
+  pointer-events: none;
+}
+:root .mp-play {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background:
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 40%, var(--ink-2)),
+      color-mix(in oklab, var(--neon-b) 34%, var(--ink-2))) padding-box,
+    var(--neon-grad) border-box;
+  border: 2px solid transparent;
+  color: var(--text-hi);
+}
+:root .mp-play:hover {
+  background:
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 52%, var(--ink-2)),
+      color-mix(in oklab, var(--neon-b) 44%, var(--ink-2))) padding-box,
+    var(--neon-grad) border-box;
+  border-color: transparent;
+}
+:root .mp-play svg {
+  filter: drop-shadow(0 0 8px color-mix(in oklab, var(--neon-a) 90%, white));
+}
+
+:root .bar-fill,
+:root .lyb-sec-fill {
+  background: var(--neon-grad-h);
+}
+:root .ms-sec-fill {
+  background: linear-gradient(180deg, var(--neon-b) 0%, var(--neon-a) 100%);
+}
+
+:root .btn.primary:not(.mp-play),
+:root .chipf.active {
+  background: var(--neon-grad);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+:root .btn.primary:not(.mp-play):hover {
+  background: linear-gradient(135deg,
+    color-mix(in oklab, var(--neon-a) 86%, white),
+    color-mix(in oklab, var(--neon-b) 86%, white));
+  border-color: transparent;
+}
+
+:root .card,
+:root .card:hover,
+:root .card.selected {
+  box-shadow: none;
+}
+:root .card {
+  background:
+    linear-gradient(180deg, color-mix(in oklab, var(--neon-a) 10%, transparent) 0%, transparent 45%),
+    color-mix(in oklab, var(--ink-1) 56%, transparent);
+  backdrop-filter: blur(16px) saturate(1.5);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 34%, rgba(255, 255, 255, 0.14));
+}
+:root .card:hover,
+:root .card.selected {
+  background:
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 24%, color-mix(in oklab, var(--ink-2) 66%, transparent)),
+      color-mix(in oklab, var(--neon-b) 20%, color-mix(in oklab, var(--ink-2) 68%, transparent))) padding-box,
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 72%, white),
+      var(--neon-b)) border-box;
+  border-color: transparent;
+}
+:root .card:hover .hover {
+  background:
+    linear-gradient(180deg,
+      color-mix(in oklab, var(--neon-a) 18%, transparent) 0%,
+      color-mix(in oklab, var(--ink-0) 70%, var(--neon-b)) 100%);
+}
+:root .hover-pill {
+  background:
+    linear-gradient(color-mix(in oklab, var(--ink-1) 80%, var(--neon-a)),
+                    color-mix(in oklab, var(--ink-1) 80%, var(--neon-b))) padding-box,
+    var(--neon-grad) border-box;
+  border: 1px solid transparent;
+  color: var(--text-hi);
+}
+
+/* ---- 独立「桌面」与「AI 工作台」组件样式 ---- */
+.desk-hero,
+.ai-hero {
+  border-radius: 10px;
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.desk-hero-main,
+.ai-hero-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.desk-hero-main b,
+.ai-hero-main b {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-hi);
+  line-height: 1.35;
+}
+.desk-hero-main span,
+.ai-hero-main span {
+  font-size: 13px;
+  color: var(--text);
+}
+.desk-hero-ops,
+.ai-hero-ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.ai-hero-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.desk-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.desk-mode-card {
+  min-height: 64px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: color-mix(in oklab, var(--ink-1) 56%, transparent);
+  backdrop-filter: blur(16px) saturate(1.45);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 24%, rgba(255, 255, 255, 0.12));
+  color: var(--text-hi);
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 0.16s, border-color 0.16s;
+}
+.desk-mode-card b {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.desk-mode-card span {
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.35;
+}
+.desk-mode-card:hover {
+  border-color: color-mix(in oklab, var(--neon-a) 58%, transparent);
+  background: color-mix(in oklab, var(--ink-2) 64%, var(--neon-a) 14%);
+}
+.desk-mode-card.active {
+  background:
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 42%, var(--ink-1)),
+      color-mix(in oklab, var(--neon-b) 36%, var(--ink-1))) padding-box,
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 68%, white),
+      color-mix(in oklab, var(--neon-b) 68%, white)) border-box;
+  border-color: transparent;
+}
+.desk-mode-card.active span { color: color-mix(in oklab, var(--text-hi) 86%, var(--neon-a)); }
+
+.ai-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.ai-presets-label {
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-right: 4px;
+}
+.ai-preset {
+  min-height: 28px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.2;
+  background: color-mix(in oklab, var(--ink-2) 62%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 30%, rgba(255, 255, 255, 0.10));
+  color: var(--text);
+  cursor: pointer;
+  transition: color 0.16s, background-color 0.16s, border-color 0.16s;
+}
+.ai-preset:hover {
+  color: var(--text-hi);
+  background:
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 22%, var(--ink-2)),
+      color-mix(in oklab, var(--neon-b) 18%, var(--ink-2))) padding-box,
+    var(--neon-grad) border-box;
+  border-color: transparent;
+}
+
+.ai-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.ai-work-card {
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: color-mix(in oklab, var(--ink-2) 64%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 24%, rgba(255, 255, 255, 0.09));
+  color: var(--text-hi);
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: none;
+  transition: border-color 0.16s, background-color 0.16s;
+}
+.ai-work-card:hover {
+  background:
+    linear-gradient(135deg,
+      color-mix(in oklab, var(--neon-a) 18%, var(--ink-2)),
+      color-mix(in oklab, var(--neon-b) 14%, var(--ink-2))) padding-box,
+    var(--neon-grad) border-box;
+  border-color: transparent;
+}
+.ai-work-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ai-work-src {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.ai-work-card b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-hi);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-work-card span {
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ================================================================== M38d · 真透明 + WCA 亚克力窗口模式
+   当 C# 推来 settings.windowTransparent=true 时挂 html.win-transparent：
+   - html/body/.shell/.ambient-bg 全透，.ambient-wall 停用，.ambient-orbs 退到 12%~16% 微染，避免与真实桌面 WCA 亚克力打架
+   - 面板/侧栏/卡片用半透明墨底保留区域层次，叠加按壁纸亮度自动切换的文字阴影（--txt-shadow / --txt-shadow-ink） */
+
+:root.win-transparent,
+:root.win-transparent body,
+:root.win-transparent .shell,
+:root.win-transparent .ambient-bg {
+  background: transparent;
+  background-color: transparent;
+}
+:root.win-transparent .ambient-wall {
+  display: none;
+}
+:root.win-transparent .ambient-orbs {
+  background:
+    radial-gradient(760px 500px at 8% 12%, color-mix(in oklab, var(--neon-a) 16%, transparent), transparent 64%),
+    radial-gradient(680px 460px at 88% 18%, color-mix(in oklab, var(--neon-b) 14%, transparent), transparent 64%),
+    radial-gradient(740px 340px at 50% 98%, color-mix(in oklab, var(--neon-c) 12%, transparent), transparent 66%);
+}
+
+:root.win-transparent .titlebar {
+  background: color-mix(in oklab, var(--ink-0) 44%, transparent);
+}
+:root.win-transparent .header {
+  background: color-mix(in oklab, var(--ink-0) 34%, transparent);
+}
+:root.win-transparent .rail {
+  background:
+    radial-gradient(280px 320px at 20% 8%, color-mix(in oklab, var(--neon-a) 14%, transparent), transparent 70%),
+    color-mix(in oklab, var(--ink-1) 42%, transparent);
+}
+:root.win-transparent .side {
+  background:
+    radial-gradient(360px 260px at 85% 0%, color-mix(in oklab, var(--neon-b) 14%, transparent), transparent 68%),
+    color-mix(in oklab, var(--ink-1) 44%, transparent);
+}
+:root.win-transparent .card,
+:root.win-transparent .section,
+:root.win-transparent .discover-strip,
+:root.win-transparent .music-main-pane,
+:root.win-transparent .pl-lead,
+:root.win-transparent .lyb-list,
+:root.win-transparent .lyb-detail,
+:root.win-transparent .lyb-head,
+:root.win-transparent .empty-state,
+:root.win-transparent .sub-tabs,
+:root.win-transparent .desk-mode-card,
+:root.win-transparent .ai-work-card {
+  background: color-mix(in oklab, var(--ink-1) 44%, transparent);
+}
+:root.win-transparent .mini-player {
+  background:
+    radial-gradient(620px 140px at 50% 120%, color-mix(in oklab, var(--neon-a) 22%, transparent), transparent 72%),
+    color-mix(in oklab, var(--ink-1) 52%, transparent);
+}
+
+:root.win-transparent.win-bg-bright .titlebar,
+:root.win-transparent.win-bg-bright .rail,
+:root.win-transparent.win-bg-bright .side {
+  background: color-mix(in oklab, var(--ink-1) 60%, transparent);
+}
+:root.win-transparent.win-bg-bright .card,
+:root.win-transparent.win-bg-bright .section,
+:root.win-transparent.win-bg-bright .discover-strip,
+:root.win-transparent.win-bg-bright .music-main-pane,
+:root.win-transparent.win-bg-bright .pl-lead,
+:root.win-transparent.win-bg-bright .lyb-list,
+:root.win-transparent.win-bg-bright .lyb-detail,
+:root.win-transparent.win-bg-bright .lyb-head,
+:root.win-transparent.win-bg-bright .empty-state,
+:root.win-transparent.win-bg-bright .sub-tabs,
+:root.win-transparent.win-bg-bright .desk-mode-card,
+:root.win-transparent.win-bg-bright .ai-work-card,
+:root.win-transparent.win-bg-bright .mini-player {
+  background: color-mix(in oklab, var(--ink-1) 58%, transparent);
+}
+
+:root.win-transparent {
+  --txt-shadow: 0 1px 4px rgba(0, 0, 0, 0.80), 0 0 8px rgba(0, 0, 0, 0.50);
+  --txt-shadow-ink: 0 1px 2px rgba(255, 255, 255, 0.35);
+}
+:root.win-transparent .titlebar,
+:root.win-transparent .rail,
+:root.win-transparent .header,
+:root.win-transparent .content,
+:root.win-transparent .side,
+:root.win-transparent .mini-player {
+  text-shadow: var(--txt-shadow);
+}
+:root.win-transparent .btn.primary:not(.mp-play),
+:root.win-transparent .chipf.active,
+:root.win-transparent .using {
+  text-shadow: var(--txt-shadow-ink);
+}
+
+/* ================================================================== M38e · 内缩悬浮层级与圆角收口
+   同心圆角纪律：外层 WPF/HWND 物理圆角 16px DIP，内层各浮动玻璃块统一 10px（严守 M35 圆角档 {0,4,6,10,999,50%}）
+   窗口最大化时（.win-maximized）自动还原贴边全屏，正常态留出外周桌面呼吸间隙与分区间隙。 */
+
+:root.win-round:not(.win-maximized) .shell {
+  border-radius: 10px;
+  overflow: hidden;
+}
+:root.win-round:not(.win-maximized) .mini-player {
+  border-radius: 0px 0px 10px 10px;
+  overflow: hidden;
+}
+
+:root.win-inset:not(.win-maximized) .shell {
+  padding: 10px;
+  gap: 8px;
+  border-radius: 10px;
+}
+:root.win-transparent.win-round:not(.win-maximized):not(.win-layered) .shell {
+  border-radius: 0px;
+}
+:root.win-inset:not(.win-maximized) body.with-mini-player .shell {
+  padding-bottom: 90px;
+}
+:root.win-inset:not(.win-maximized) .titlebar {
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--neon-a) 30%, rgba(255, 255, 255, 0.14));
+  overflow: hidden;
+}
+:root.win-inset:not(.win-maximized) .app {
+  gap: 8px;
+}
+:root.win-inset:not(.win-maximized) .rail {
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--neon-a) 32%, rgba(255, 255, 255, 0.14));
+  overflow: hidden;
+}
+:root.win-inset:not(.win-maximized) .main {
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--neon-a) 22%, rgba(255, 255, 255, 0.10));
+  background: color-mix(in oklab, var(--ink-0) 24%, transparent);
+  overflow: hidden;
+}
+:root.win-inset:not(.win-maximized) .side {
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--neon-b) 32%, rgba(255, 255, 255, 0.14));
+  overflow: hidden;
+}
+:root.win-inset:not(.win-maximized) .mini-player {
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--neon-a) 44%, rgba(255, 255, 255, 0.16));
+  overflow: hidden;
+}
+:root.win-inset:not(.win-maximized) body.with-mini-player .toast {
+  bottom: 98px;
+}
+
+/* ---- 窄窗响应式收口 ---- */
+@media (max-width: 1200px) {
+  :root .app { grid-template-columns: 192px minmax(0, 1fr) 336px; }
+  :root .app.no-side { grid-template-columns: 192px minmax(0, 1fr); }
+  :root .mini-player { grid-template-columns: minmax(170px, 210px) minmax(0, 1fr) auto; gap: 12px; padding: 0 14px; }
+  :root .mp-right .vol input[type="range"] { width: 58px; }
+}
+@media (max-width: 1120px) {
+  :root .music-grid,
+  :root .player-grid { grid-template-columns: minmax(0, 1fr); }
+  .desk-mode-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .desk-hero,
+  .ai-hero { flex-direction: column; align-items: flex-start; }
+}
