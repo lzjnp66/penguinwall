@@ -43,6 +43,16 @@ namespace PenguinWall
         public abstract void Suspend();
         public abstract void Resume();
 
+        public virtual void Suspend(string reason)
+        {
+            Suspend();
+        }
+
+        public virtual void Resume(string reason)
+        {
+            Resume();
+        }
+
         public virtual void SetParallax(double nx, double ny)
         {
         }
@@ -558,10 +568,19 @@ namespace PenguinWall
         private bool _propsDirty;
 
         public bool WebViewSuspend = true;
+        public bool FreezeWatchdog = true;
+        public Func<bool> CanWatchdog;
 
         /// <summary>This page was generated to show one video/image file (Lyrics.MediaPage). Only
         /// then is a media error in the page worth reporting to the engine.</summary>
         public bool MediaPage;
+
+        private System.Windows.Threading.DispatcherTimer _watchdogTimer;
+        private bool _watchdogInFlight;
+        private double _watchdogLastTime = -1;
+        private int _watchdogStallSec;
+        private int _watchdogRecoveries;
+        private int _watchdogCooldownSec;
 
         // Clock channel - alive when this page carries a lyric layer OR subscribed to audio
         // (M22, v1 §5.5: the gate is "lyrics on OR page subscribed", the two are independent).
@@ -657,8 +676,15 @@ namespace PenguinWall
 
                 _view.CoreWebView2.Navigate(_uri.AbsoluteUri);
                 _ready = true;
-                if (!_visible) WebViewSuspendHelper.SetVisible(_view, false);
-                else Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
+                if (!_visible)
+                {
+                    WebViewSuspendHelper.SetVisible(_view, false);
+                }
+                else
+                {
+                    WebViewSuspendHelper.SetVisible(_view, true);
+                    Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
+                }
                 Log.Write("web: " + _uri + (_lyrics ? " (lyric layer)" : ""));
             }
             catch (Exception ex)
@@ -691,12 +717,14 @@ namespace PenguinWall
                 Log.Write("lyric: page ready " + _uri
                           + (_extraScript == null ? " (renderer from the page)" : " (renderer injected)"));
                 if (!_visible && WebViewSuspend && !_isSuspended) SuspendCoreAsync(++_suspendGen);
+                else if (_visible && MediaPage && FreezeWatchdog) StartWatchdog();
                 return;
             }
             // M22: a plain web page that already subscribed gets its first clock sample too -
             // but only through the same gate (--no-audio means not one clock, as before M22).
             if (_audioSubscribed && Audio != null && Audio.WantsClock) PostClock();
             if (!_visible && WebViewSuspend && !_isSuspended) SuspendCoreAsync(++_suspendGen);
+            else if (_visible && MediaPage && FreezeWatchdog) StartWatchdog();
         }
 
         // ---------------------------------------------------------------- properties
@@ -1053,7 +1081,20 @@ namespace PenguinWall
                             "document.querySelectorAll('video').forEach(function(v){try{v.pause();}catch(e){}});");
                     }
                     catch (Exception) { }
-                    if (_disposed || _visible || gen != _suspendGen) return;
+                    if (_disposed || _visible || gen != _suspendGen)
+                    {
+                        if (!_disposed)
+                        {
+                            WebViewSuspendHelper.SetVisible(_view, true);
+                            try
+                            {
+                                await core.ExecuteScriptAsync(
+                                    "document.querySelectorAll('video').forEach(function(v){try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}});");
+                            }
+                            catch (Exception) { }
+                        }
+                        return;
+                    }
                 }
                 WebViewSuspendHelper.SetVisible(_view, false);
                 try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
@@ -1063,7 +1104,23 @@ namespace PenguinWall
                 if (!ok && WebViewSuspend && !_disposed && !_visible && gen == _suspendGen)
                 {
                     await Task.Delay(150);
-                    if (_disposed || _visible || gen != _suspendGen) return;
+                    if (_disposed || _visible || gen != _suspendGen)
+                    {
+                        if (!_disposed)
+                        {
+                            WebViewSuspendHelper.SetVisible(_view, true);
+                            if (MediaPage)
+                            {
+                                try
+                                {
+                                    await core.ExecuteScriptAsync(
+                                        "document.querySelectorAll('video').forEach(function(v){try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}});");
+                                }
+                                catch (Exception) { }
+                            }
+                        }
+                        return;
+                    }
                     WebViewSuspendHelper.SetVisible(_view, false);
                     ok = await core.TrySuspendAsync();
                 }
@@ -1073,6 +1130,19 @@ namespace PenguinWall
                     {
                         try { core.Resume(); } catch (Exception) { }
                         try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; } catch (Exception) { }
+                    }
+                    if (!_disposed)
+                    {
+                        WebViewSuspendHelper.SetVisible(_view, true);
+                        if (MediaPage)
+                        {
+                            try
+                            {
+                                await core.ExecuteScriptAsync(
+                                    "document.querySelectorAll('video').forEach(function(v){try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}});");
+                            }
+                            catch (Exception) { }
+                        }
                     }
                     return;
                 }
@@ -1087,11 +1157,19 @@ namespace PenguinWall
 
         public override void Suspend()
         {
+            Suspend("unknown");
+        }
+
+        public override void Suspend(string reason)
+        {
             _visible = false;
             int gen = ++_suspendGen;
+            StopWatchdog();
+            Log.Write("web: suspend enter ready=" + _ready + " pageReady=" + _pageReady
+                      + " reason=" + (reason ?? "unknown") + " for " + _uri.GetLeftPart(UriPartial.Path));
+            WebViewSuspendHelper.SetVisible(_view, false);
             if (_ready)
             {
-                WebViewSuspendHelper.SetVisible(_view, false);
                 Pointer.Detach(_view.CoreWebView2);
                 if (WebViewSuspend && _pageReady) SuspendCoreAsync(gen);
             }
@@ -1099,21 +1177,57 @@ namespace PenguinWall
 
         public override void Resume()
         {
+            Resume("unknown");
+        }
+
+        public override void Resume(string reason)
+        {
             _visible = true;
             _suspendGen++;
-            if (!_ready) return;
-
-            CoreWebView2 core = _view.CoreWebView2;
-            bool wasSuspended = _isSuspended || (core != null && core.IsSuspended);
-            _isSuspended = false;
-            if (core != null && wasSuspended)
+            CoreWebView2 core = null;
+            if (_view != null)
             {
-                try { core.Resume(); }
-                catch (Exception ex) { Log.Write("web: resume failed: " + ex.Message); }
-                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; }
+                try { core = _view.CoreWebView2; }
                 catch (Exception) { }
-                Log.Write("web: resumed for " + _uri.GetLeftPart(UriPartial.Path));
             }
+            bool coreSuspended = false;
+            if (core != null)
+            {
+                try { coreSuspended = core.IsSuspended; }
+                catch (Exception) { }
+            }
+            bool wasSuspended = _isSuspended || coreSuspended;
+            WebViewSuspendHelper.SetVisible(_view, true);
+
+            Log.Write("web: resume enter ready=" + _ready + " wasSuspended=" + wasSuspended
+                      + " coreSuspended=" + coreSuspended + " mediaPage=" + MediaPage
+                      + " reason=" + (reason ?? "unknown") + " for " + _uri.GetLeftPart(UriPartial.Path));
+
+            if (!_ready)
+            {
+                Log.Write("web: resume skipped (not ready, visibility restored) for " + _uri.GetLeftPart(UriPartial.Path));
+                return;
+            }
+
+            _isSuspended = false;
+            if (core != null)
+            {
+                if (wasSuspended)
+                {
+                    try { core.Resume(); }
+                    catch (Exception ex) { Log.Write("web: resume failed: " + ex.Message); }
+                    try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; }
+                    catch (Exception) { }
+                    Log.Write("web: resumed for " + _uri.GetLeftPart(UriPartial.Path));
+                }
+                else
+                {
+                    try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; }
+                    catch (Exception) { }
+                }
+            }
+
+            WebViewSuspendHelper.SetVisible(_view, true);
             if (core != null && MediaPage)
             {
                 try
@@ -1122,8 +1236,8 @@ namespace PenguinWall
                         "document.querySelectorAll('video').forEach(function(v){try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}});");
                 }
                 catch (Exception) { }
+                if (FreezeWatchdog && _pageReady) StartWatchdog();
             }
-            WebViewSuspendHelper.SetVisible(_view, true);
             if (core != null) Pointer.Attach(core, _view.Width, _view.Height, _bounds);
             if (_propsDirty) SendProps();
             bool lyricLive = _lyrics && _lyricReady;
@@ -1132,11 +1246,138 @@ namespace PenguinWall
             if (lyricLive || audioLive) PostClock();
         }
 
+        private void StartWatchdog()
+        {
+            if (_disposed || !MediaPage || !FreezeWatchdog) return;
+            _watchdogStallSec = 0;
+            _watchdogLastTime = -1;
+            _watchdogInFlight = false;
+            if (_watchdogTimer == null)
+            {
+                _watchdogTimer = new System.Windows.Threading.DispatcherTimer(
+                    System.Windows.Threading.DispatcherPriority.Background, _view.Dispatcher);
+                _watchdogTimer.Interval = TimeSpan.FromSeconds(1);
+                _watchdogTimer.Tick += delegate { TickWatchdog(); };
+            }
+            _watchdogTimer.Start();
+        }
+
+        private void StopWatchdog()
+        {
+            if (_watchdogTimer != null) _watchdogTimer.Stop();
+            _watchdogStallSec = 0;
+            _watchdogLastTime = -1;
+            _watchdogInFlight = false;
+            _watchdogCooldownSec = 0;
+        }
+
+        private async void TickWatchdog()
+        {
+            if (_disposed || !_visible || !_ready || !_pageReady || _isSuspended || !MediaPage || !FreezeWatchdog) return;
+            if (CanWatchdog != null && !CanWatchdog())
+            {
+                _watchdogStallSec = 0;
+                _watchdogLastTime = -1;
+                return;
+            }
+            if (_watchdogCooldownSec > 0)
+            {
+                _watchdogCooldownSec--;
+                return;
+            }
+
+            CoreWebView2 core = null;
+            try { core = _view == null ? null : _view.CoreWebView2; }
+            catch (Exception) { return; }
+            if (core == null) return;
+
+            bool coreSuspended = false;
+            try { coreSuspended = core.IsSuspended; }
+            catch (Exception) { }
+            if (coreSuspended)
+            {
+                _watchdogStallSec++;
+                if (_watchdogStallSec >= 5)
+                {
+                    Log.Write("video: freeze detected (coreSuspended=True while visible, stall="
+                              + _watchdogStallSec + "s) for " + _uri.GetLeftPart(UriPartial.Path));
+                    TriggerFreezeRecovery();
+                }
+                return;
+            }
+
+            if (_watchdogInFlight) return;
+            _watchdogInFlight = true;
+            try
+            {
+                string raw = await core.ExecuteScriptAsync(
+                    "(function(){var v=document.querySelector('video');if(!v)return 'none';"
+                    + "if(v.readyState<2||v.ended)return 'loading';"
+                    + "return (v.paused?'paused:':'play:')+v.currentTime.toFixed(3);})()");
+                if (_disposed || !_visible || _isSuspended || (CanWatchdog != null && !CanWatchdog())) return;
+                if (string.IsNullOrEmpty(raw)) return;
+                string stateStr = raw.Trim();
+                if (stateStr.Length >= 2 && stateStr[0] == '"' && stateStr[stateStr.Length - 1] == '"')
+                    stateStr = stateStr.Substring(1, stateStr.Length - 2);
+                if (stateStr == "none" || stateStr == "loading" || stateStr == "null")
+                {
+                    _watchdogStallSec = 0;
+                    _watchdogLastTime = -1;
+                    return;
+                }
+
+                bool isPaused = stateStr.StartsWith("paused:", StringComparison.Ordinal);
+                int colon = stateStr.IndexOf(':');
+                double t;
+                if (colon < 0 || !double.TryParse(stateStr.Substring(colon + 1),
+                    NumberStyles.Float, CultureInfo.InvariantCulture, out t))
+                {
+                    return;
+                }
+
+                if (isPaused || (_watchdogLastTime >= 0 && Math.Abs(t - _watchdogLastTime) < 0.01))
+                {
+                    if (_watchdogLastTime < 0) _watchdogLastTime = t;
+                    _watchdogStallSec++;
+                }
+                else
+                {
+                    _watchdogLastTime = t;
+                    _watchdogStallSec = 0;
+                    _watchdogRecoveries = 0;
+                    return;
+                }
+
+                if (_watchdogStallSec >= 5)
+                {
+                    Log.Write("video: freeze detected (state=" + stateStr + " stall=" + _watchdogStallSec
+                              + "s ready=" + _ready + " coreSuspended=" + coreSuspended
+                              + " recoveries=" + _watchdogRecoveries + ") for " + _uri.GetLeftPart(UriPartial.Path));
+                    TriggerFreezeRecovery();
+                }
+            }
+            catch (Exception) { }
+            finally
+            {
+                _watchdogInFlight = false;
+            }
+        }
+
+        private void TriggerFreezeRecovery()
+        {
+            _watchdogStallSec = 0;
+            _watchdogLastTime = -1;
+            _watchdogRecoveries++;
+            if (_watchdogRecoveries >= 3) _watchdogCooldownSec = 30;
+            Resume("watchdog-freeze");
+        }
+
         public override void Dispose()
         {
             _disposed = true;
             _suspendGen++;
             _isSuspended = false;
+            StopWatchdog();
             try
             {
                 if (_ready) Pointer.Detach(_view.CoreWebView2);

@@ -42,6 +42,12 @@ namespace PenguinWall
         private bool _panelActive;
         /// <summary>True while the desktop layer hands its lyrics to the overlay (single layer).</summary>
         private bool _desktopPaused;
+        /// <summary>True when the current desktop surfaces were built with lyric injection active.</summary>
+        private bool _desktopLyricsInjected;
+        private bool _evalLogged;
+        private bool _lastGlobalSuspend;
+        private string _lastGlobalReason = "";
+        private int _lastNotifyState = -1;
 
         public Engine(Dispatcher dispatcher, Settings config, Options options)
         {
@@ -60,6 +66,8 @@ namespace PenguinWall
             PauseOnFullscreen = config.GetBool("pause_fullscreen", true);
             PauseOnMaximized = config.GetBool("pause_maximized", false);
             WebViewSuspend = config.GetBool("webview_suspend", true);
+            MediaFreezeWatchdog = config.GetBool("media_freeze_watchdog", true);
+            LyricInjectOnDemand = config.GetBool("lyric_inject_on_demand", true);
             BatteryMode = NormalizeBatteryMode(config.Get("battery_mode", "saver"));
             // M34: the user's "pause animations" switch (ini ui_motion, default on). Separate
             // from audio_reactive - that one kills the whole audio reaction, this one only
@@ -92,6 +100,7 @@ namespace PenguinWall
             // One audio player for the whole app: it is the clock every wallpaper layer follows.
             Music = new MusicEngine(dispatcher, config);
             Music.Tick += OnMusicTick;
+            Music.TargetOpened += OnMusicTargetOpened;
             Music.SetClockHz(ClockHz);
             Log.Write("music: clock_hz=" + ClockHz);
 
@@ -191,6 +200,8 @@ namespace PenguinWall
         public bool PauseOnFullscreen;
         public bool PauseOnMaximized;
         public bool WebViewSuspend { get; private set; }
+        public bool MediaFreezeWatchdog { get; private set; }
+        public bool LyricInjectOnDemand { get; private set; }
         public string BatteryMode { get; private set; }
         public TaskbarStyle Taskbar { get; private set; }
         public DesktopIcons DesktopIcons { get; private set; }
@@ -297,6 +308,8 @@ namespace PenguinWall
                       + " hotkey=" + (Config.Get("desktop_icons_hotkey", "off") ?? "off")
                       + " auto_restore=" + (DesktopIcons.AutoRestoreOnTopologyChange ? "1" : "0"));
             Log.Write("engine: perf webview_suspend=" + (WebViewSuspend ? "1" : "0") + " battery_mode=" + BatteryMode);
+            Log.Write("engine: policy media_freeze_watchdog=" + (MediaFreezeWatchdog ? "1" : "0")
+                      + " lyric_inject_on_demand=" + (LyricInjectOnDemand ? "1" : "0"));
             Log.Write("engine: started, wallpaper=" + (CurrentId ?? "<built-in gradient>")
                       + " fps=" + Fps + " playlist=" + (_playlist.Enabled ? "on" : "off"));
 
@@ -563,19 +576,71 @@ namespace PenguinWall
             Apply(previous.Id, true);
         }
 
+        private void OnMusicTargetOpened()
+        {
+            EnsureDesktopLyricsInjection("music started");
+        }
+
+        public bool ShouldInjectDesktopLyrics()
+        {
+            if (Options.LyricDemo) return true;
+            if (!LyricsEnabled) return false;
+            if (!LyricInjectOnDemand) return true;
+            if (LyricTopmost) return false;
+            return HasMusicForDesktopLyrics();
+        }
+
+        private bool HasMusicForDesktopLyrics()
+        {
+            if (Options.Lyrics) return true;
+            if (!string.IsNullOrEmpty(Options.Music) || !string.IsNullOrEmpty(Options.MusicLx)) return true;
+            if (Music != null && !string.IsNullOrEmpty(Music.Target)) return true;
+            return HasLyricLines(_lyricDoc);
+        }
+
+        private static bool HasLyricLines(Dictionary<string, object> doc)
+        {
+            if (doc == null) return false;
+            object raw;
+            if (!doc.TryGetValue("lines", out raw) || raw == null) return false;
+            object[] list = AsArray(raw);
+            return list != null && list.Length > 0;
+        }
+
+        private void EnsureDesktopLyricsInjection(string reason)
+        {
+            if (!LyricInjectOnDemand || _surfaces.Count == 0) return;
+            bool want = ShouldInjectDesktopLyrics();
+            if (want && !_desktopLyricsInjected)
+            {
+                Log.Write("lyric: desktop layer inject (" + reason + ")");
+                ApplyAll();
+            }
+        }
+
         private void ApplyAll()
         {
             WallpaperItem item = Current;
             LoadProperties(item);
+            bool wantDesktopLyrics = ShouldInjectDesktopLyrics();
+            _desktopLyricsInjected = wantDesktopLyrics;
             foreach (Surface surface in _surfaces)
             {
-                WallpaperSource source = BuildSource(surface, item);
+                WallpaperSource source = BuildSource(surface, item, wantDesktopLyrics);
                 if (source != null) source.Failed = OnSourceFailed;
                 if (source != null) source.ClockHz = ClockHz;   // M25: penguin-clock carries it
                 if (source != null) source.Audio = Audio;       // M22: the same cached frames for every screen
                 if (source != null) source.Motion = UiMotion;   // M34: penguin-clock carries it too
                 WebWallpaper web = source as WebWallpaper;
-                if (web != null) web.WebViewSuspend = WebViewSuspend;
+                if (web != null)
+                {
+                    web.WebViewSuspend = WebViewSuspend;
+                    web.FreezeWatchdog = MediaFreezeWatchdog;
+                    web.CanWatchdog = delegate
+                    {
+                        return !UserPaused && !_suspended && Native.NotificationState() != Native.QUNS_NOT_PRESENT;
+                    };
+                }
                 surface.Load(source);
             }
             // A page that was just created has no document yet: hand it what we already have
@@ -623,6 +688,11 @@ namespace PenguinWall
             }
             RefreshOverlay();
             SyncLyricDocToSurfaces();
+            if (!on && ShouldInjectDesktopLyrics() && !_desktopLyricsInjected)
+            {
+                Log.Write("lyric: desktop layer inject (overlay off)");
+                ApplyAll();
+            }
             Changed();
             RaiseStatus();
         }
@@ -802,7 +872,10 @@ namespace PenguinWall
             Log.Write("lyric: doc " + lines + " lines, " + words + " words, " + translated
                       + " translated, format=" + format);
             if (_overlay != null) _overlay.SetDoc(doc);
-            SyncLyricDocToSurfaces();
+            if (ShouldInjectDesktopLyrics() && !_desktopLyricsInjected)
+                EnsureDesktopLyricsInjection("lyric doc");
+            else
+                SyncLyricDocToSurfaces();
         }
 
         /// <summary>The document the pages are drawing right now (null until the first song).</summary>
@@ -845,7 +918,7 @@ namespace PenguinWall
         /// through <see cref="BuildVideo"/>, whatever the lyric switch says: that is the only way
         /// a file cannot play on one path and go black on the other (M28).
         /// </summary>
-        private WallpaperSource BuildSource(Surface surface, WallpaperItem item)
+        private WallpaperSource BuildSource(Surface surface, WallpaperItem item, bool wantDesktopLyrics)
         {
             double width = surface.StageWidth;
             double height = surface.StageHeight;
@@ -865,7 +938,14 @@ namespace PenguinWall
                 return WallpaperSource.Create(item, width, height, Fps, bounds);
             }
 
-            string script = LyricsEnabled
+            if (LyricsEnabled && !wantDesktopLyrics && item != null)
+            {
+                Log.Write("lyric: desktop inject skipped ("
+                          + (LyricTopmost ? "topmost overlay on" : "no active music")
+                          + ") for " + item.MediaPath);
+            }
+
+            string script = wantDesktopLyrics
                 ? Lyrics.Script(string.IsNullOrEmpty(Options.LyricLayer)
                     ? Config.Get("lyric_layer", null) : Options.LyricLayer)
                 : null;
@@ -885,9 +965,9 @@ namespace PenguinWall
             }
 
             if (item != null && item.Kind == WallpaperKind.Video)
-                return BuildVideo(item, width, height, bounds, script);
+                return BuildVideo(item, width, height, bounds, script, wantDesktopLyrics);
 
-            if (!LyricsEnabled || item == null)
+            if (!wantDesktopLyrics || item == null)
                 return WallpaperSource.Create(item, width, height, Fps, bounds);
 
             if (script == null)
@@ -926,7 +1006,7 @@ namespace PenguinWall
         /// takes - the same file never silently plays on one and goes black on the other.
         /// </summary>
         private WallpaperSource BuildVideo(WallpaperItem item, double width, double height,
-                                           Rectangle bounds, string script)
+                                           Rectangle bounds, string script, bool wantDesktopLyrics)
         {
             string id = item.Id;
             MediaFacts facts = MediaProbe.Get(item.MediaPath, Config);
@@ -939,8 +1019,8 @@ namespace PenguinWall
             }
 
             bool pageOk = Lyrics.PageCanRender(item);
-            bool wantLyrics = LyricsEnabled && script != null;
-            if (LyricsEnabled && script == null)
+            bool wantLyrics = wantDesktopLyrics && script != null;
+            if (wantDesktopLyrics && script == null)
                 Log.Write("lyric: no renderer, " + item.Kind.ToString().ToLowerInvariant()
                           + " keeps the plain path");
             // Three reasons to put the file in a page instead of Media Foundation: the lyrics
@@ -971,7 +1051,7 @@ namespace PenguinWall
             }
 
             Log.Write("video: mode=wpf " + item.MediaPath
-                      + (LyricsEnabled ? " (Chromium cannot take this file, so no lyrics)" : ""));
+                      + (wantDesktopLyrics ? " (Chromium cannot take this file, so no lyrics)" : ""));
             return WallpaperSource.Create(item, width, height, Fps, bounds);
         }
 
@@ -1268,7 +1348,8 @@ namespace PenguinWall
             Config.Set("lyrics", on);
             Config.Save();
             Log.Write("lyric: desktop lyrics " + (on ? "on" : "off") + " (panel)");
-            ApplyAll();
+            if (!LyricInjectOnDemand || ShouldInjectDesktopLyrics() != _desktopLyricsInjected)
+                ApplyAll();
             Changed();
             RaiseStatus();
         }
@@ -1285,7 +1366,8 @@ namespace PenguinWall
             Config.Set("lyric_layer", value);
             Config.Save();
             Log.Write("lyric: renderer -> " + (value.Length == 0 ? "built-in" : value));
-            ApplyAll();
+            if (ShouldInjectDesktopLyrics()) ApplyAll();
+            else RefreshOverlay();
             Changed();
             RaiseStatus();
         }
@@ -1316,11 +1398,11 @@ namespace PenguinWall
             Config.Set("lyric_layer", value);
             Config.Save();
             string label = value.Length == 0 ? "built-in" : value;
-            if (!LyricsEnabled)
+            if (!ShouldInjectDesktopLyrics())
             {
                 // 不写 "renderer ->"：那行表示"页面重建过"，关掉桌面歌词时什么都没重建。
                 Log.Write("lyric: renderer saved -> " + label + " (" + (why ?? "")
-                          + ", desktop lyrics are off, nothing is rebuilt)");
+                          + ", desktop lyrics inactive, nothing is rebuilt)");
                 // The topmost layer is independent of the desktop lyrics switch: it still
                 // has to follow the song's renderer even when no page is rebuilt (M30).
                 RefreshOverlay();
@@ -1448,12 +1530,27 @@ namespace PenguinWall
             return null;
         }
 
+        private static string NotifyStateName(int state)
+        {
+            switch (state)
+            {
+                case 1: return "QUNS_NOT_PRESENT";
+                case 2: return "QUNS_BUSY";
+                case 3: return "QUNS_RUNNING_D3D_FULL_SCREEN";
+                case 4: return "QUNS_PRESENTATION_MODE";
+                case 5: return "QUNS_ACCEPTS_NOTIFICATIONS";
+                case 6: return "QUNS_QUIET_TIME";
+                case 7: return "QUNS_APP";
+                default: return "UNKNOWN";
+            }
+        }
+
         private void Evaluate()
         {
             if (Options.Preview) return;
 
             bool globalSuspend = UserPaused;
-            string globalReason = "user";
+            string globalReason = UserPaused ? "user" : "none";
             int state = Native.NotificationState();
 
             if (!globalSuspend)
@@ -1502,10 +1599,26 @@ namespace PenguinWall
                 {
                     if (surface.Suspended)
                     {
-                        surface.Resume();
+                        string prevReason = surface.SuspendReason;
+                        surface.Resume("evaluate:" + (string.IsNullOrEmpty(prevReason) ? "none" : prevReason));
                         anySurfaceChanged = true;
                     }
                 }
+            }
+
+            if (!_evalLogged || globalSuspend != _lastGlobalSuspend || globalReason != _lastGlobalReason
+                || state != _lastNotifyState || anySurfaceChanged)
+            {
+                _evalLogged = true;
+                _lastGlobalSuspend = globalSuspend;
+                _lastGlobalReason = globalReason;
+                _lastNotifyState = state;
+                Log.Write("evaluate: globalSuspend=" + globalSuspend
+                          + " source=" + globalReason
+                          + " notifyState=" + state + "(" + NotifyStateName(state) + ")"
+                          + " userPaused=" + UserPaused
+                          + " hasCover=" + hasCover
+                          + " surfaces=" + suspendedCount + "/" + _surfaces.Count);
             }
 
             // Music ignores a fullscreen game (that is the whole point of a music wallpaper) and

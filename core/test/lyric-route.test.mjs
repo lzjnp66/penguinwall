@@ -184,6 +184,7 @@ test('汽水开着：没有 yrc 的歌被增强，并记成 qs', async () => {
   try {
     const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=347230');
     assert.equal(body.doc.source.wordSync, 'qs');
+    assert.equal(body.doc.source.wordByWord, true, '汽水增强后必须开启逐字扫光标记');
     assert.equal(body.doc.source.qsTrackId, '6705077352415627266');
     assert.equal(body.doc.source.qsMatched, 1);
   } finally { await wire.close(); }
@@ -198,6 +199,7 @@ test('汽水没匹配到：记 qsMiss，歌词原样返回', async () => {
     const { status, body } = await wire.get('token=' + TOKEN + '&source=wy&id=347230');
     assert.equal(status, 200);
     assert.equal(body.doc.source.wordSync, 'lrc-only');
+    assert.equal(body.doc.source.wordByWord, false, '未匹配到汽水时保持行级');
     assert.ok(body.doc.source.qsMiss > 0, '记住问过，7 天内不再重问');
     assert.equal(body.doc.lines.length, 2);
   } finally { await wire.close(); }
@@ -248,6 +250,7 @@ test('换源 指定 id：把 id 交给汽水，不走搜索', async () => {
     const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=347230&qs=6705077352415627266');
     assert.deepEqual(seen, ['6705077352415627266'], '指定值原样传下去');
     assert.equal(body.doc.source.wordSync, 'qs');
+    assert.equal(body.doc.source.wordByWord, true);
     assert.equal(body.doc.source.qsTrackId, '6705077352415627266');
     assert.equal(body.doc.source.qsForced, true);
   } finally { await wire.close(); }
@@ -296,6 +299,7 @@ test('显式选汽水：压过 yrc（用户点了那一档）', async () => {
     const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513&qs=auto');
     assert.equal(called, 1);
     assert.equal(body.doc.source.wordSync, 'qs');
+    assert.equal(body.doc.source.wordByWord, true);
   } finally { await wire.close(); }
 });
 
@@ -307,5 +311,34 @@ test('显式选汽水但没匹配到：退回 yrc，不丢逐字', async () => {
   try {
     const { body } = await wire.get('token=' + TOKEN + '&source=wy&id=186513&qs=auto');
     assert.equal(body.doc.source.wordSync, 'yrc', '一次汽水失败不该把已有的逐字带走');
+  } finally { await wire.close(); }
+});
+
+test('汽水旧缓存缺 wordByWord=true 时命中缓存自动补正且不重打接口', async () => {
+  const staleQs = JSON.stringify({
+    schema: 'lyra.lyric.v1',
+    offsetMs: 0,
+    lines: [{
+      text: '别 再 哭 泣',
+      start: 182.6,
+      end: 185.6,
+      words: [{ text: '别', start: 182.6, end: 184 }],
+      translation: '',
+    }],
+    source: { providerId: 'lx:wy', format: 'lrc', wordByWord: false, wordSync: 'qs', qsVersion: 3 },
+  });
+  const store = makeStore(['lx:wy:347230', staleQs]);
+  const plan = services({ lyric: LRC });
+  plan.store = store;
+  const wire = await serve(plan);
+  try {
+    const { status, body } = await wire.get('token=' + TOKEN + '&source=wy&id=347230');
+    assert.equal(status, 200);
+    assert.equal(body.cached, true);
+    assert.equal(body.doc.source.wordSync, 'qs');
+    assert.equal(body.doc.source.wordByWord, true, '命中旧 qs 缓存时自动补齐 wordByWord=true');
+    assert.equal(plan.calls.ask, 0, '命中缓存不应重打音源');
+    assert.equal(plan.calls.fetch, 0, '命中缓存不应重打平台');
+    assert.equal(JSON.parse(store.rows.get('lx:wy:347230')).source.wordByWord, true, '补正结果写回缓存');
   } finally { await wire.close(); }
 });

@@ -226,20 +226,27 @@ namespace PenguinWall
         }
 
         public void Suspend(string reason)
-        {            if (Suspended) return;
+        {
+            if (Suspended) return;
             Suspended = true;
             SuspendReason = reason;
-            if (_content != null) _content.Suspend();
+            if (_content != null) _content.Suspend(reason);
             Log.Write("suspend " + (Monitor == null ? "?" : Monitor.DeviceName) + " (" + reason + ")");
         }
 
         public void Resume()
         {
+            Resume("unknown");
+        }
+
+        public void Resume(string reason)
+        {
             if (!Suspended) return;
             Suspended = false;
             SuspendReason = "none";
-            if (_content != null) _content.Resume();
-            Log.Write("resume " + (Monitor == null ? "?" : Monitor.DeviceName));
+            if (_content != null) _content.Resume(reason);
+            Log.Write("resume " + (Monitor == null ? "?" : Monitor.DeviceName)
+                      + (string.IsNullOrEmpty(reason) ? "" : " (" + reason + ")"));
         }
 
         /// <summary>Renders the live stage into a PNG - used to verify what is actually on screen.</summary>

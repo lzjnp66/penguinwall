@@ -92,6 +92,7 @@ namespace PenguinWall
         /// <summary>positionMs, playing, durationMs - read from the player, never accumulated.</summary>
         public event Action<double, bool, double> Tick;
         public event Action Ended;
+        public event Action TargetOpened;
 
         /// <summary>
         /// Remote address -> loopback address that supplies Range/206 and a Referer. Null from the
@@ -232,6 +233,7 @@ namespace PenguinWall
             _policyPaused = false;
             _opened = false;
             _ticks = 0;
+            if (TargetOpened != null) TargetOpened();
 
             // A remote track goes through the sidecar's proxy: Media Foundation opens with
             // `Range: bytes=0-`, needs 206, and many hosts refuse without their own Referer.

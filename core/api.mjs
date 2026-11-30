@@ -163,7 +163,14 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             // 之后不再重复问。
             const staleVersion = cached && cached.source && cached.source.qsVersion !== 3;
             const stale = cached && (!(cached.source && cached.source.wordSync) || qsRetry || staleVersion);
-            if (cached && !stale) { send(res, 200, { ok: true, doc: cached, cached: true }); return; }
+            if (cached && !stale) {
+              if (cached.source && cached.source.wordSync === 'qs' && cached.source.wordByWord !== true) {
+                cached.source.wordByWord = true;
+                store.putLyric(key, cached);
+              }
+              send(res, 200, { ok: true, doc: cached, cached: true });
+              return;
+            }
           }
 
           let raw;
@@ -234,6 +241,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             }, qsMode === 'forced' ? qsParam : null);
             if (added && added.ok) {
               doc.source.wordSync = 'qs';
+              doc.source.wordByWord = true;
               doc.source.qsTrackId = added.id;
               doc.source.qsMatched = added.matched;
               doc.source.qsForced = qsMode === 'forced';
