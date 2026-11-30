@@ -282,6 +282,31 @@ if (!_ready) return;          // ← 早退，后面全部跳过
 - **修复方向**：对齐 §1 架构底线，未播音乐或已启用 `LyricTopmost` 置顶层时，新切壁纸不向桌面壁纸页注入/显示歌词层（或确保与当前播放/置顶状态严格同步、发空文档并停循环）；切歌、开/关桌面歌词与置顶歌词状态闭环一致。
 - **验收口径**：未播音乐时连续切换图片/视频/网页壁纸均无歌词层残留或误注入；开/关置顶歌词后再切壁纸仍保持单层画词且不复发。
 
+#### 5.3.3 双击应用壁纸"不生效"（2026-11-30 用户报，**现象待精确化，根因未定**）
+
+- **用户原话**：「双击应用壁纸不生效」。
+- **已核实的事实（截至 `3fc570b`）**：
+  - 双击派发链路是通的：`ui/app.js:2961` 的 `document.addEventListener("dblclick")` 命中
+    `[data-card]` 后 `send({cmd:"apply", id: card.dataset.card})`。
+  - 日志确有 apply 记录，且新页面确实加载（`penguin-wall.log`，2026-11-30 17:35–17:36）：
+    ```
+    17:35:18.683  engine: apply d:\...\3799142774\index.html
+    17:35:18.895  web: file:///d:/steam/.../3799142774/index.html
+    17:36:00.551  engine: apply E:\penguin-wall2\wallpapers\雨窗城市\index.html
+    17:36:00.742  web: file:///E:/penguin-wall2/wallpapers/雨窗城市/index.html
+    17:36:08.441  engine: apply E:\penguin-wall2\wallpapers\极光雪原\index.html
+    17:36:08.581  web: file:///E:/penguin-wall2/wallpapers/极光雪原/index.html
+    ```
+  - 这几次 apply 之后**没有** `engine: rebuild` / `attach:` / `surface \\.\DISPLAY1` 之类的行，
+    即走的是既有 surface 换源（`surface.Load`），不是重建。
+- **尚未确认（决定方向的关键，需用户补一句）**：
+  1. 双击后**完全无反应**（卡片无高亮、无 toast）；
+  2. 卡片状态变了、但**桌面画面没变**；
+  3. 桌面画面变了、但**切走再切回/重启后回退**；
+  4. 只在某类壁纸（视频 / 网页 / 本地）上复现，另一些正常。
+- **不予记录方案**：按 2026-11-30 定的分工，根因与修法由反重力（哈基米）负责，
+  本节只保留现象与证据。
+
 ### 5.4 壁纸库易用性与壁纸播放控制（2026-11-30 内测反馈）
 
 1. **视频壁纸预览（缩略图抽帧缓存）**：补齐 `src/Library.cs:229-231` 与 `src/Thumbs.cs` 仅读伴生 `preview.jpg`/`thumb.jpg`、裸视频无封面的缺口；复用本机 `ffmpeg` 异步抽帧（按路径+大小+mtime 缓存至 `data\` 缩略图目录），无 `ffmpeg` 时降级占位图且不阻塞扫库。
