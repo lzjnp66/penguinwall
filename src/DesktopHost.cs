@@ -124,12 +124,71 @@ namespace PenguinWall
 
         private static IntPtr FindWorkerChildBehindDefView(IntPtr progman, IntPtr defView)
         {
-            IntPtr behind = Native.FindWindowEx(progman, defView, "WorkerW", null);
-            if (behind != IntPtr.Zero) return behind;
+            IntPtr firstBehind = IntPtr.Zero;
+            IntPtr cur = defView;
+            for (int i = 0; i < 16; i++)
+            {
+                cur = Native.FindWindowEx(progman, cur, "WorkerW", null);
+                if (cur == IntPtr.Zero) break;
+                if (firstBehind == IntPtr.Zero) firstBehind = cur;
+                if (Native.IsWindowVisible(cur)) return cur;
+            }
+            if (firstBehind != IntPtr.Zero) return firstBehind;
             IntPtr first = Native.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
             if (first != IntPtr.Zero)
                 Log.Write("attach: warn WorkerW is above SHELLDLL_DefView (" + first.ToString("X") + ")");
             return first;
+        }
+
+        public static bool IsHostHealthy(IntPtr progman, IntPtr host, bool expectVisible, out string reason)
+        {
+            if (progman == IntPtr.Zero || !Native.IsWindow(progman))
+            {
+                reason = "progman invalid";
+                return false;
+            }
+            if (Progman != progman)
+            {
+                reason = "progman changed";
+                return false;
+            }
+            if (host == IntPtr.Zero || !Native.IsWindow(host))
+            {
+                reason = "host invalid";
+                return false;
+            }
+            if (expectVisible && !Native.IsWindowVisible(host))
+            {
+                reason = "host hidden (" + host.ToString("X") + ")";
+                return false;
+            }
+            if (host != progman)
+            {
+                IntPtr defView = Native.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (defView != IntPtr.Zero)
+                {
+                    IntPtr activeWorker = FindWorkerChildBehindDefView(progman, defView);
+                    if (activeWorker != IntPtr.Zero && activeWorker != host)
+                    {
+                        reason = "workerW changed (attached=" + host.ToString("X")
+                               + " active=" + activeWorker.ToString("X")
+                               + " children=" + DescribeChildren(progman) + ")";
+                        return false;
+                    }
+                }
+                else
+                {
+                    IntPtr legacyWorker = FindWorkerBehindIcons();
+                    if (legacyWorker != IntPtr.Zero && legacyWorker != host)
+                    {
+                        reason = "legacy workerW changed (attached=" + host.ToString("X")
+                               + " active=" + legacyWorker.ToString("X") + ")";
+                        return false;
+                    }
+                }
+            }
+            reason = null;
+            return true;
         }
 
         private static string DescribeChildren(IntPtr parent)

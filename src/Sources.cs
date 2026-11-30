@@ -26,6 +26,14 @@ namespace PenguinWall
         /// </summary>
         public Func<bool, bool> Overlay;
 
+        public Action<string> VisualReady;
+
+        protected void RaiseVisualReady(string reason)
+        {
+            Action<string> handler = VisualReady;
+            if (handler != null) handler(reason);
+        }
+
         /// <summary>
         /// Playback died after the source was built (the video decoder refused the file, the page
         /// could not load it). The engine answers with a second attempt on the other path and,
@@ -613,6 +621,89 @@ namespace PenguinWall
             }
             catch (Exception) { }
         }
+
+        public static string SyncLayoutAndBounds(WebView2 view, int pixelWidth, int pixelHeight, bool visible)
+        {
+            if (view == null) return "view=null";
+            try { view.UpdateLayout(); }
+            catch (Exception) { }
+            try { view.UpdateWindowPos(); }
+            catch (Exception) { }
+
+            IntPtr hwnd = IntPtr.Zero;
+            try { hwnd = view.Handle; }
+            catch (Exception) { }
+
+            RECT wr = new RECT();
+            bool hwVis = false;
+            bool repaired = false;
+            if (hwnd != IntPtr.Zero)
+            {
+                try
+                {
+                    Native.GetWindowRect(hwnd, out wr);
+                    hwVis = Native.IsWindowVisible(hwnd);
+                    if (visible && (!hwVis || (pixelWidth > 0 && pixelHeight > 0 && (wr.Width <= 0 || wr.Height <= 0))))
+                    {
+                        int tw = pixelWidth > 0 ? pixelWidth : wr.Width;
+                        int th = pixelHeight > 0 ? pixelHeight : wr.Height;
+                        Native.SetWindowPos(hwnd, Native.HWND_TOP, 0, 0, tw, th,
+                            Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+                        Native.GetWindowRect(hwnd, out wr);
+                        hwVis = Native.IsWindowVisible(hwnd);
+                        repaired = true;
+                    }
+                }
+                catch (Exception) { }
+            }
+
+            string ctrlBounds = "none";
+            string ctrlVis = "?";
+            string ctrlParent = "0";
+            try
+            {
+                CoreWebView2Controller ctrl = ControllerOf(view);
+                if (ctrl != null)
+                {
+                    System.Drawing.Rectangle cb = ctrl.Bounds;
+                    if (pixelWidth > 0 && pixelHeight > 0
+                        && (cb.Width <= 0 || cb.Height <= 0 || cb.Width != pixelWidth || cb.Height != pixelHeight))
+                    {
+                        ctrl.Bounds = new System.Drawing.Rectangle(0, 0, pixelWidth, pixelHeight);
+                        cb = ctrl.Bounds;
+                        repaired = true;
+                    }
+                    if (ctrl.IsVisible != visible)
+                    {
+                        ctrl.IsVisible = visible;
+                        repaired = true;
+                    }
+                    if (visible)
+                    {
+                        ctrl.NotifyParentWindowPositionChanged();
+                        if (repaired && hwnd != IntPtr.Zero)
+                        {
+                            Native.RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero,
+                                Native.RDW_INVALIDATE | Native.RDW_UPDATENOW | Native.RDW_ALLCHILDREN);
+                        }
+                    }
+                    ctrlBounds = cb.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                               + cb.Height.ToString(CultureInfo.InvariantCulture);
+                    ctrlVis = ctrl.IsVisible.ToString();
+                    ctrlParent = ctrl.ParentWindow.ToString("X");
+                }
+            }
+            catch (Exception) { }
+
+            return "hwnd=" + hwnd.ToString("X")
+                 + " hw=" + wr.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                 + wr.Height.ToString(CultureInfo.InvariantCulture)
+                 + " hwVis=" + (hwVis ? "1" : "0")
+                 + " ctrl=" + ctrlBounds
+                 + " ctrlVis=" + ctrlVis
+                 + " ctrlParent=" + ctrlParent
+                 + " repaired=" + (repaired ? "1" : "0");
+        }
     }
 
     /// <summary>
@@ -643,6 +734,7 @@ namespace PenguinWall
 
         public bool WebViewSuspend = true;
         public bool FreezeWatchdog = true;
+        public bool SyncLayoutOnReady = true;
         public Func<bool> CanWatchdog;
 
         /// <summary>This page was generated to show one video/image file (Lyrics.MediaPage). Only
@@ -720,7 +812,9 @@ namespace PenguinWall
                         new System.Windows.Threading.DispatcherSynchronizationContext(_view.Dispatcher));
                 }
                 CoreWebView2Environment environment = await Environment();
+                if (_disposed) return;
                 await _view.EnsureCoreWebView2Async(environment);
+                if (_disposed) return;
 
                 CoreWebView2Settings settings = _view.CoreWebView2.Settings;
                 settings.AreDefaultContextMenusEnabled = false;
@@ -737,11 +831,15 @@ namespace PenguinWall
 
                 // Runs in every document this view loads, before the page's own scripts.
                 await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(Bridge);
+                if (_disposed) return;
 
                 // The lyric renderer, for pages that do not carry it themselves. Injected at the
                 // same moment, so it exists before the page starts drawing anything.
                 if (!string.IsNullOrEmpty(_extraScript))
+                {
                     await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(_extraScript);
+                    if (_disposed) return;
+                }
 
                 // The page tells us when it wants the top layer (a dialog, a fullscreen card):
                 // the wallpaper layer itself is always behind the desktop icons.
@@ -757,6 +855,12 @@ namespace PenguinWall
                 else
                 {
                     WebViewSuspendHelper.SetVisible(_view, true);
+                    if (SyncLayoutOnReady)
+                    {
+                        string diag = WebViewSuspendHelper.SyncLayoutAndBounds(_view, _bounds.Width, _bounds.Height, true);
+                        RaiseVisualReady("web-init");
+                        Log.Write("web: layout " + diag + " for " + _uri.GetLeftPart(UriPartial.Path));
+                    }
                     Pointer.Attach(_view.CoreWebView2, _view.Width, _view.Height, _bounds);
                 }
                 Log.Write("web: " + _uri + (_lyrics ? " (lyric layer)" : ""));
@@ -775,6 +879,7 @@ namespace PenguinWall
         /// </summary>
         private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
         {
+            if (_disposed) return;
             if (!e.IsSuccess)
             {
                 Log.Write("lyric: page failed to load " + _uri + " (" + e.WebErrorStatus + ")");
@@ -783,6 +888,12 @@ namespace PenguinWall
             }
             _pageReady = true;
             SendProps();
+            if (_visible && SyncLayoutOnReady)
+            {
+                string diag = WebViewSuspendHelper.SyncLayoutAndBounds(_view, _bounds.Width, _bounds.Height, true);
+                RaiseVisualReady("web-nav");
+                Log.Write("web: nav-ready " + _uri.GetLeftPart(UriPartial.Path) + " (" + diag + ")");
+            }
             if (_lyrics)
             {
                 _lyricReady = true;
@@ -1307,6 +1418,11 @@ namespace PenguinWall
             }
 
             WebViewSuspendHelper.SetVisible(_view, true);
+            if (_visible && SyncLayoutOnReady)
+            {
+                WebViewSuspendHelper.SyncLayoutAndBounds(_view, _bounds.Width, _bounds.Height, true);
+                RaiseVisualReady("web-resume");
+            }
             if (core != null && MediaPage)
             {
                 try

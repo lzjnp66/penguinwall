@@ -48,6 +48,8 @@ namespace PenguinWall
         private bool _lastGlobalSuspend;
         private string _lastGlobalReason = "";
         private int _lastNotifyState = -1;
+        private bool _hostWasVisibleAtAttach;
+        private DateTime _lastHealthRebuild = DateTime.MinValue;
 
         public Engine(Dispatcher dispatcher, Settings config, Options options)
         {
@@ -69,6 +71,8 @@ namespace PenguinWall
             MediaFreezeWatchdog = config.GetBool("media_freeze_watchdog", true);
             LyricInjectOnDemand = config.GetBool("lyric_inject_on_demand", true);
             VideoPreferPage = NormalizeVideoPreferPage(config.Get("video_prefer_page", "auto"));
+            SurfaceHealthCheck = config.GetBool("surface_health_check", true);
+            ApplyRebuildSurface = config.GetBool("apply_rebuild_surface", false);
             BatteryMode = NormalizeBatteryMode(config.Get("battery_mode", "saver"));
             // M34: the user's "pause animations" switch (ini ui_motion, default on). Separate
             // from audio_reactive - that one kills the whole audio reaction, this one only
@@ -221,6 +225,8 @@ namespace PenguinWall
         public bool MediaFreezeWatchdog { get; private set; }
         public bool LyricInjectOnDemand { get; private set; }
         public string VideoPreferPage { get; private set; }
+        public bool SurfaceHealthCheck { get; private set; }
+        public bool ApplyRebuildSurface { get; private set; }
         public string BatteryMode { get; private set; }
         public TaskbarStyle Taskbar { get; private set; }
         public DesktopIcons DesktopIcons { get; private set; }
@@ -329,7 +335,9 @@ namespace PenguinWall
             Log.Write("engine: perf webview_suspend=" + (WebViewSuspend ? "1" : "0") + " battery_mode=" + BatteryMode);
             Log.Write("engine: policy media_freeze_watchdog=" + (MediaFreezeWatchdog ? "1" : "0")
                       + " lyric_inject_on_demand=" + (LyricInjectOnDemand ? "1" : "0")
-                      + " video_prefer_page=" + VideoPreferPage);
+                      + " video_prefer_page=" + VideoPreferPage
+                      + " surface_health_check=" + (SurfaceHealthCheck ? "1" : "0")
+                      + " apply_rebuild_surface=" + (ApplyRebuildSurface ? "1" : "0"));
             Log.Write("engine: started, wallpaper=" + (CurrentId ?? "<built-in gradient>")
                       + " fps=" + Fps + " playlist=" + (_playlist.Enabled ? "on" : "off"));
 
@@ -460,6 +468,7 @@ namespace PenguinWall
                 RaiseStatus();
                 return;
             }
+            _hostWasVisibleAtAttach = Native.IsWindowVisible(_host);
 
             POINT origin = DesktopHost.Origin(_host);
             foreach (WF.Screen screen in WF.Screen.AllScreens)
@@ -560,6 +569,34 @@ namespace PenguinWall
 
         // ---------------------------------------------------------------- selection
 
+        private bool CheckDesktopSurfaceHealth(out string reason)
+        {
+            if (Options.Preview || Options.TestSurface)
+            {
+                reason = null;
+                return true;
+            }
+            if (!DesktopHost.IsHostHealthy(_progman, _host, _hostWasVisibleAtAttach, out reason))
+                return false;
+            if (_surfaces.Count == 0)
+            {
+                reason = "no surfaces";
+                return false;
+            }
+            WF.Screen[] screens = WF.Screen.AllScreens;
+            if (screens.Length != _surfaces.Count)
+            {
+                reason = "screen count changed (" + _surfaces.Count + "->" + screens.Length + ")";
+                return false;
+            }
+            foreach (Surface surface in _surfaces)
+            {
+                if (!surface.IsHealthy(_host, out reason)) return false;
+            }
+            reason = null;
+            return true;
+        }
+
         public void Apply(string id, bool persist)
         {
             WallpaperItem item = Find(id);
@@ -576,6 +613,32 @@ namespace PenguinWall
             {
                 Config.Set("current", id);
                 Config.Save();
+            }
+            if (!Options.Preview && !Options.TestSurface)
+            {
+                if (ApplyRebuildSurface)
+                {
+                    Log.Write("engine: apply rebuild surface (apply_rebuild_surface=1)");
+                    Rebuild();
+                    _lastSwitch = DateTime.UtcNow;
+                    Changed();
+                    RaiseStatus();
+                    return;
+                }
+                if (SurfaceHealthCheck)
+                {
+                    string healthReason;
+                    if (!CheckDesktopSurfaceHealth(out healthReason))
+                    {
+                        _lastHealthRebuild = DateTime.UtcNow;
+                        Log.Write("engine: apply detected unhealthy surface (" + healthReason + "), rebuilding");
+                        Rebuild();
+                        _lastSwitch = DateTime.UtcNow;
+                        Changed();
+                        RaiseStatus();
+                        return;
+                    }
+                }
             }
             ApplyAll();
             _lastSwitch = DateTime.UtcNow;
@@ -647,6 +710,7 @@ namespace PenguinWall
             _desktopLyricsInjected = wantDesktopLyrics;
             foreach (Surface surface in _surfaces)
             {
+                surface.EnsureSwapPresentation = SurfaceHealthCheck;
                 WallpaperSource source = BuildSource(surface, item, wantDesktopLyrics);
                 if (source != null) source.Failed = OnSourceFailed;
                 if (source != null) source.ClockHz = ClockHz;   // M25: penguin-clock carries it
@@ -657,6 +721,7 @@ namespace PenguinWall
                 {
                     web.WebViewSuspend = WebViewSuspend;
                     web.FreezeWatchdog = MediaFreezeWatchdog;
+                    web.SyncLayoutOnReady = SurfaceHealthCheck;
                     web.CanWatchdog = delegate
                     {
                         return !UserPaused && !_suspended && Native.NotificationState() != Native.QUNS_NOT_PRESENT;
@@ -1472,6 +1537,21 @@ namespace PenguinWall
                     Log.Write("housekeeping: desktop host changed, re-attaching");
                     Rebuild();
                     return;
+                }
+
+                if (SurfaceHealthCheck && !_suspended && _surfaces.Count > 0)
+                {
+                    string healthReason;
+                    if (!CheckDesktopSurfaceHealth(out healthReason))
+                    {
+                        if ((DateTime.UtcNow - _lastHealthRebuild).TotalSeconds >= 3)
+                        {
+                            _lastHealthRebuild = DateTime.UtcNow;
+                            Log.Write("housekeeping: desktop surface unhealthy (" + healthReason + "), re-attaching");
+                            Rebuild();
+                            return;
+                        }
+                    }
                 }
 
                 if (_surfaces.Count == 0)

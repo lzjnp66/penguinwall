@@ -22,11 +22,13 @@ namespace PenguinWall
         private IntPtr _progman = IntPtr.Zero;
         private System.Drawing.Rectangle _bounds;
         private bool _aboveIcons;
+        private bool _visibleAtAttach;
 
         public WF.Screen Monitor;
         public double Scale = 1.0;
         public bool Suspended;
         public string SuspendReason = "none";
+        public bool EnsureSwapPresentation = true;
 
         public IntPtr Handle
         {
@@ -78,6 +80,7 @@ namespace PenguinWall
             }
 
             surface.AttachStage(b);
+            surface._visibleAtAttach = Native.IsWindowVisible(src.Handle);
             Log.Write(string.Format(CultureInfo.InvariantCulture,
                 "surface {0}: {1}x{2} @ {3}x{4} scale={5:0.##} dip={6:0.#}x{7:0.#} hwnd={8:X}",
                 screen.DeviceName, b.Width, b.Height, b.X, b.Y, surface.Scale,
@@ -120,10 +123,117 @@ namespace PenguinWall
             if (source == null) return;
             _content = source;
             _content.Overlay = SetAboveIcons;
+            _content.VisualReady = delegate(string why)
+            {
+                if (EnsureSwapPresentation && !Suspended) EnsurePresentation(why);
+            };
             _stage.Children.Add(source.Visual);
+            if (EnsureSwapPresentation)
+            {
+                try { _stage.UpdateLayout(); }
+                catch (Exception) { }
+            }
 
             if (Suspended) source.Suspend();
             else source.Start();
+
+            if (EnsureSwapPresentation && !Suspended) EnsurePresentation("load");
+            Log.Write("surface: load " + source.GetType().Name + " (" + DescribeState() + ")");
+        }
+
+        public bool IsHealthy(IntPtr expectedHost, out string reason)
+        {
+            if (_source == null || _source.Handle == IntPtr.Zero || !Native.IsWindow(_source.Handle))
+            {
+                reason = "surface hwnd invalid";
+                return false;
+            }
+            IntPtr handle = _source.Handle;
+            if (expectedHost != IntPtr.Zero)
+            {
+                IntPtr expectedParent = _aboveIcons ? _progman : expectedHost;
+                IntPtr actualParent = Native.GetAncestor(handle, Native.GA_PARENT);
+                if (actualParent != expectedParent)
+                {
+                    reason = "surface parent drifted (actual=" + actualParent.ToString("X")
+                           + " expected=" + expectedParent.ToString("X") + ")";
+                    return false;
+                }
+            }
+            int style = Native.GetWindowLong(handle, Native.GWL_STYLE);
+            if ((style & Native.WS_VISIBLE) == 0)
+            {
+                reason = "surface WS_VISIBLE cleared (" + handle.ToString("X") + ")";
+                return false;
+            }
+            if (_visibleAtAttach && !Native.IsWindowVisible(handle))
+            {
+                reason = "surface hwnd hidden (" + handle.ToString("X") + ")";
+                return false;
+            }
+            RECT r;
+            if (!Native.GetWindowRect(handle, out r) || r.Width <= 0 || r.Height <= 0)
+            {
+                reason = "surface empty rect (" + handle.ToString("X") + ")";
+                return false;
+            }
+            reason = null;
+            return true;
+        }
+
+        public string DescribeState()
+        {
+            if (_source == null || _source.Handle == IntPtr.Zero) return "hwnd=0";
+            IntPtr h = _source.Handle;
+            IntPtr parent = IntPtr.Zero;
+            bool vis = false;
+            bool styleVis = false;
+            bool hostVis = false;
+            RECT r = new RECT();
+            try
+            {
+                parent = Native.GetAncestor(h, Native.GA_PARENT);
+                vis = Native.IsWindowVisible(h);
+                styleVis = (Native.GetWindowLong(h, Native.GWL_STYLE) & Native.WS_VISIBLE) != 0;
+                hostVis = _host != IntPtr.Zero && Native.IsWindowVisible(_host);
+                Native.GetWindowRect(h, out r);
+            }
+            catch (Exception) { }
+            return "hwnd=" + h.ToString("X")
+                 + " parent=" + parent.ToString("X")
+                 + " vis=" + (vis ? "1" : "0")
+                 + " styleVis=" + (styleVis ? "1" : "0")
+                 + " hostVis=" + (hostVis ? "1" : "0")
+                 + " rect=" + r.Width.ToString(CultureInfo.InvariantCulture) + "x"
+                 + r.Height.ToString(CultureInfo.InvariantCulture) + "@"
+                 + r.Left.ToString(CultureInfo.InvariantCulture) + ","
+                 + r.Top.ToString(CultureInfo.InvariantCulture)
+                 + " susp=" + (Suspended ? "1" : "0");
+        }
+
+        public void EnsurePresentation(string reason)
+        {
+            if (_source == null || _source.Handle == IntPtr.Zero || !Native.IsWindow(_source.Handle)) return;
+            if (_stage != null)
+            {
+                try { _stage.UpdateLayout(); }
+                catch (Exception) { }
+            }
+            IntPtr handle = _source.Handle;
+            if (_host != IntPtr.Zero && !_aboveIcons && Native.IsWindow(_host))
+            {
+                POINT origin = DesktopHost.Origin(_host);
+                Native.SetWindowPos(handle, Native.HWND_TOP,
+                    _bounds.X - origin.X, _bounds.Y - origin.Y, _bounds.Width, _bounds.Height,
+                    Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+            }
+            Native.RedrawWindow(handle, IntPtr.Zero, IntPtr.Zero,
+                Native.RDW_INVALIDATE | Native.RDW_UPDATENOW | Native.RDW_ALLCHILDREN);
+            if (_host != IntPtr.Zero && Native.IsWindow(_host))
+            {
+                Native.RedrawWindow(_host, IntPtr.Zero, IntPtr.Zero,
+                    Native.RDW_INVALIDATE | Native.RDW_ALLCHILDREN);
+            }
         }
 
         /// <summary>
