@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
@@ -23,7 +24,20 @@ namespace PenguinWall
         private readonly Engine _engine;
         private readonly Options _options;
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
-        private WebView2 _web;
+        private IWebView2 _web;
+        private UIElement _webElement;
+        private readonly bool _windowTransparent;
+        private readonly string _windowAcrylicMode;
+        private readonly bool _useLayered;
+        private readonly bool _windowRound;
+        private readonly bool _windowInset;
+        private readonly string _windowRgnMode;
+        private System.Windows.Controls.Border _frame;
+        private bool _dwmFrameExtended;
+        private string _lastBackdropLog;
+        private string _lastShapeLog;
+        private Microsoft.Win32.SessionSwitchEventHandler _sessionSwitchHandler;
+        private const double WindowCornerDip = 20.0;
         private bool _uiReady;
         private bool _reallyClosing;
         private bool _panelDormant;
@@ -109,16 +123,34 @@ namespace PenguinWall
             WindowStartupLocation = WindowStartupLocation.Manual;
             Left = area.Left + (area.Width - Width) / 2;
             Top = area.Top + (area.Height - Height) / 2;
+            _windowTransparent = _engine.Config.GetBool("window_transparent", true);
+            _windowAcrylicMode = _windowTransparent
+                ? ParseWindowAcrylicMode(_engine.Config.Get("window_acrylic", "1"))
+                : "off";
+            _useLayered = ResolveWindowLayered(
+                _engine.Config.Get("window_layered", "auto"), _windowTransparent, _windowAcrylicMode);
+            _windowRound = _engine.Config.GetBool("window_round", true);
+            _windowInset = _engine.Config.GetBool("window_inset", true);
+            _windowRgnMode = ParseWindowRgnMode(_engine.Config.Get("window_rgn", "auto"));
+
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.CanResize;
-            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(15, 17, 22));
+            if (_windowTransparent)
+            {
+                if (_useLayered) AllowsTransparency = true;
+                Background = System.Windows.Media.Brushes.Transparent;
+            }
+            else
+            {
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(13, 16, 20));
+            }
             try { Icon = Imaging.CreateBitmapSourceFromHIcon(Icons.App.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions()); }
             catch (Exception) { }
 
             System.Windows.Shell.WindowChrome chrome = new System.Windows.Shell.WindowChrome();
             chrome.CaptionHeight = 0;
-            chrome.ResizeBorderThickness = new Thickness(6);
-            chrome.GlassFrameThickness = new Thickness(0);
+            chrome.ResizeBorderThickness = new Thickness(_windowTransparent || _windowInset ? 8 : Grip);
+            chrome.GlassFrameThickness = (_windowTransparent && !_useLayered) ? new Thickness(-1) : new Thickness(0);
             chrome.UseAeroCaptionButtons = false;
             System.Windows.Shell.WindowChrome.SetWindowChrome(this, chrome);
 
@@ -144,18 +176,53 @@ namespace PenguinWall
                 else Log.Write("thumb: off (lyric_thumbs=0)");
             }
 
-            _web = new WebView2();
-            _web.DefaultBackgroundColor = Color.FromArgb(15, 17, 22);
+            if (_windowTransparent)
+            {
+                // M30 proved standard windowed WebView2 (child HWND) ignores AllowsTransparency;
+                // WebView2CompositionControl composites into WPF visual tree with true per-pixel alpha.
+                WebView2CompositionControl comp = new WebView2CompositionControl();
+                comp.DefaultBackgroundColor = Color.Transparent;
+                _web = comp;
+                _webElement = comp;
+            }
+            else
+            {
+                WebView2 host = new WebView2();
+                host.DefaultBackgroundColor = Color.FromArgb(13, 16, 20);
+                _web = host;
+                _webElement = host;
+            }
 
             // The WebView2 is a native child window covering the whole client area, so mouse
             // messages (including WM_NCHITTEST) go straight to it and the WindowChrome resize
             // borders never get a chance to answer: the window was impossible to resize. Leaving
             // a few pixels of WPF around it gives the edges something to hit.
             System.Windows.Controls.Border frame = new System.Windows.Controls.Border();
-            frame.Background = Background;
-            frame.Padding = new Thickness(Grip);
+            _frame = frame;
+            if (!_windowTransparent)
+            {
+                frame.Background = Background;
+            }
+            else if (_useLayered)
+            {
+                frame.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(1, 13, 16, 20));
+            }
+            else
+            {
+                frame.Background = System.Windows.Media.Brushes.Transparent;
+            }
+            if (_windowTransparent)
+            {
+                frame.BorderThickness = new Thickness(1);
+                frame.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(56, 255, 255, 255));
+            }
+            frame.CornerRadius = _windowRound ? new CornerRadius(WindowCornerDip) : new CornerRadius(0);
+            // Transparent WebView2CompositionControl has no child HWND, so ResizeBorderThickness
+            // handles edge resizing without exposing a dark 8px ring around the web layer.
+            frame.Padding = new Thickness(_windowTransparent ? 0 : Grip);
             frame.SnapsToDevicePixels = true;
-            frame.Child = _web;
+            frame.SizeChanged += delegate { ApplyWindowShape("frame-size"); };
+            frame.Child = _webElement;
             Content = frame;
 
             Loaded += delegate
@@ -173,13 +240,46 @@ namespace PenguinWall
                 if (_musicTimer != null) _musicTimer.Stop();
                 if (_preview != null) _preview.Dispose();
                 if (_hotkeys != null) _hotkeys.Dispose();
+                if (_sessionSwitchHandler != null)
+                {
+                    Microsoft.Win32.SystemEvents.SessionSwitch -= _sessionSwitchHandler;
+                    _sessionSwitchHandler = null;
+                }
             };
             // M30: the topmost lyric layer hides while the panel is in the foreground.
             Activated += delegate { _engine.SetPanelActive(true); };
             Deactivated += delegate { _engine.SetPanelActive(false); };
-            IsVisibleChanged += delegate { SyncPanelActivity(); };
-            SizeChanged += delegate { ScheduleSaveBounds(); };
-            StateChanged += delegate { ScheduleSaveBounds(); SyncPanelActivity(); };
+            IsVisibleChanged += delegate { SyncPanelActivity(); if (IsVisible) ApplyWindowBackdrop("visible"); };
+            if (_windowTransparent)
+            {
+                _sessionSwitchHandler = delegate(object s, Microsoft.Win32.SessionSwitchEventArgs e)
+                {
+                    if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionUnlock)
+                    {
+                        Dispatcher.BeginInvoke(new Action(delegate { ApplyWindowBackdrop("unlock"); }));
+                    }
+                };
+                Microsoft.Win32.SystemEvents.SessionSwitch += _sessionSwitchHandler;
+            }
+            SizeChanged += delegate
+            {
+                ScheduleSaveBounds();
+                ApplyWindowShape("size");
+            };
+            StateChanged += delegate
+            {
+                ScheduleSaveBounds();
+                SyncPanelActivity();
+                if (WindowState != WindowState.Minimized) ApplyWindowBackdrop("state");
+                ApplyWindowShape("state");
+                if (WindowState != WindowState.Minimized)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (WindowState != WindowState.Minimized) ApplyWindowShape("state-post");
+                    }));
+                }
+            };
 
             _engine.Changed += OnEngineChanged;
             _engine.StatusChanged += OnStatusChanged;
@@ -378,6 +478,197 @@ namespace PenguinWall
             }
         }
 
+        private static string ParseWindowAcrylicMode(string raw)
+        {
+            string s = (raw ?? "1").Trim().ToLowerInvariant();
+            if (s == "0" || s == "false" || s == "no" || s == "off") return "off";
+            if (s == "blur") return "blur";
+            if (s == "dwm") return "dwm";
+            return "acrylic";
+        }
+
+        private static bool ResolveWindowLayered(string raw, bool transparent, string acrylicMode)
+        {
+            if (!transparent) return false;
+            string s = (raw ?? "auto").Trim().ToLowerInvariant();
+            if (s == "1" || s == "true" || s == "yes") return true;
+            if (s == "0" || s == "false" || s == "no") return false;
+            return acrylicMode == "off";
+        }
+
+        private static string ParseWindowRgnMode(string raw)
+        {
+            string s = (raw ?? "auto").Trim().ToLowerInvariant();
+            if (s == "1" || s == "true" || s == "yes" || s == "on") return "on";
+            if (s == "0" || s == "false" || s == "no" || s == "off") return "off";
+            return "auto";
+        }
+
+        private static AccentPolicy BuildWindowAccentPolicy(string mode)
+        {
+            AccentPolicy policy = new AccentPolicy();
+            if (mode == "off" || mode == "dwm")
+            {
+                policy.AccentState = AccentState.ACCENT_DISABLED;
+                policy.AccentFlags = 0;
+                policy.GradientColor = 0u;
+                return policy;
+            }
+            policy.AccentFlags = 2;
+            if (mode == "blur")
+            {
+                policy.AccentState = AccentState.ACCENT_ENABLE_BLURBEHIND;
+                policy.GradientColor = 0x5214100Du;
+            }
+            else
+            {
+                policy.AccentState = AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND;
+                policy.GradientColor = 0x6614100Du;
+            }
+            return policy;
+        }
+
+        private void ApplyWindowBackdrop(string reason)
+        {
+            if (!_windowTransparent)
+            {
+                if (_lastBackdropLog != "opaque")
+                {
+                    _lastBackdropLog = "opaque";
+                    Log.Write("ui: window transparent=0 layered=0 acrylic=off (" + reason + ")");
+                }
+                return;
+            }
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            if (!_useLayered && !_dwmFrameExtended)
+                _dwmFrameExtended = Native.TryExtendFrameIntoClientArea(hwnd);
+
+            bool wcaOk;
+            bool sbtOk;
+            if (_windowAcrylicMode == "dwm")
+            {
+                wcaOk = Native.TrySetWindowCompositionAttribute(hwnd, BuildWindowAccentPolicy("off"));
+                sbtOk = Native.TrySetSystemBackdropType(hwnd, Native.DWMSBT_TRANSIENTWINDOW);
+            }
+            else
+            {
+                sbtOk = Native.TrySetSystemBackdropType(hwnd, Native.DWMSBT_NONE);
+                wcaOk = Native.TrySetWindowCompositionAttribute(hwnd, BuildWindowAccentPolicy(_windowAcrylicMode));
+            }
+
+            string key = _windowAcrylicMode + "|" + (_useLayered ? "1" : "0") + "|"
+                + (_dwmFrameExtended ? "1" : "0") + "|" + (wcaOk ? "1" : "0") + "|" + (sbtOk ? "1" : "0");
+            if (reason == "init" || key != _lastBackdropLog)
+            {
+                _lastBackdropLog = key;
+                Log.Write("ui: window transparent=1 layered=" + (_useLayered ? "1" : "0")
+                          + " acrylic=" + _windowAcrylicMode
+                          + " dwmExt=" + (_useLayered ? "skip" : (_dwmFrameExtended ? "ok" : "fail"))
+                          + " wca=" + (wcaOk ? "ok" : "failed")
+                          + " sbt=" + (_windowAcrylicMode == "dwm" ? (sbtOk ? "ok" : "fail") : "none")
+                          + " (" + reason + ")");
+            }
+        }
+
+        private void ApplyWindowShape(string reason)
+        {
+            bool max = WindowState == WindowState.Maximized;
+            bool wantRound = _windowRound && !max;
+            bool wantInset = _windowInset && !max;
+            int pad = _windowTransparent ? 0 : (max ? 0 : Grip);
+            bool useRgn = wantRound && (_windowRgnMode == "on" || (_windowRgnMode == "auto" && _windowAcrylicMode != "dwm"));
+            double cornerDip = !wantRound ? 0.0 : (useRgn ? WindowCornerDip : 8.0);
+
+            if (_frame != null)
+            {
+                _frame.Padding = new Thickness(pad);
+                _frame.CornerRadius = new CornerRadius(cornerDip);
+                if (_windowTransparent)
+                    _frame.BorderThickness = max ? new Thickness(0) : new Thickness(1);
+                double w = _frame.ActualWidth > 0 ? _frame.ActualWidth : ActualWidth;
+                double h = _frame.ActualHeight > 0 ? _frame.ActualHeight : ActualHeight;
+                if (wantRound && w > 0 && h > 0)
+                    _frame.Clip = new System.Windows.Media.RectangleGeometry(
+                        new Rect(0, 0, w, h), cornerDip, cornerDip);
+                else
+                    _frame.Clip = null;
+            }
+
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            HwndSource src = PresentationSource.FromVisual(this) as HwndSource;
+            double dpi = src != null && src.CompositionTarget != null && src.CompositionTarget.TransformToDevice.M11 > 0
+                ? src.CompositionTarget.TransformToDevice.M11 : 1.0;
+
+            bool dwmOk;
+            int radPx;
+            bool rgnOk;
+            if (useRgn)
+            {
+                // Avoid fighting Win11 native 8px DWM corner against custom WindowCornerDip SetWindowRgn.
+                dwmOk = Native.TrySetWindowCornerPreference(hwnd, Native.DWMWCP_DONOTROUND);
+                radPx = Math.Max(8, (int)Math.Round(WindowCornerDip * dpi));
+                rgnOk = Native.TrySetRoundedRegion(hwnd, radPx);
+            }
+            else if (wantRound)
+            {
+                radPx = 0;
+                rgnOk = Native.TrySetRoundedRegion(hwnd, 0);
+                dwmOk = Native.TrySetWindowCornerPreference(hwnd, Native.DWMWCP_ROUND);
+            }
+            else
+            {
+                radPx = 0;
+                rgnOk = Native.TrySetRoundedRegion(hwnd, 0);
+                dwmOk = Native.TrySetWindowCornerPreference(hwnd, Native.DWMWCP_DONOTROUND);
+            }
+
+            string key = (wantRound ? "1" : "0") + "|" + (wantInset ? "1" : "0") + "|" + pad + "|"
+                + cornerDip + "|" + (useRgn ? "1" : "0") + "|" + radPx + "|" + (dwmOk ? "1" : "0") + "|" + (rgnOk ? "1" : "0");
+            if (reason == "init" || key != _lastShapeLog)
+            {
+                _lastShapeLog = key;
+                Log.Write("ui: window shape round=" + (wantRound ? "1" : "0")
+                          + " inset=" + (wantInset ? "1" : "0")
+                          + " pad=" + pad
+                          + " cornerDip=" + cornerDip
+                          + " useRgn=" + (useRgn ? "1" : "0")
+                          + " radPx=" + radPx
+                          + " dwm=" + (dwmOk ? "ok" : "skip")
+                          + " rgn=" + (rgnOk ? "ok" : "fail")
+                          + " (" + reason + ")");
+            }
+        }
+
+        private void SetPanelWebVisible(bool visible)
+        {
+            WebView2 host = _web as WebView2;
+            if (host != null)
+            {
+                WebViewSuspendHelper.SetVisible(host, visible);
+                return;
+            }
+            if (_webElement != null)
+                _webElement.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (_web == null) return;
+            try
+            {
+                FieldInfo baseField = _web.GetType().GetField("m_webview2Base",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                object webBase = baseField == null ? null : baseField.GetValue(_web);
+                if (webBase == null) return;
+                PropertyInfo ctrlProp = webBase.GetType().GetProperty("CoreWebView2Controller",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                CoreWebView2Controller ctrl = ctrlProp == null
+                    ? null : ctrlProp.GetValue(webBase, null) as CoreWebView2Controller;
+                if (ctrl != null && ctrl.IsVisible != visible) ctrl.IsVisible = visible;
+            }
+            catch (Exception) { }
+        }
+
         private async void SuspendPanelWebViewAsync(int gen)
         {
             if (!_panelDormant || _reallyClosing || !_uiReady || !_engine.WebViewSuspend) return;
@@ -385,7 +676,7 @@ namespace PenguinWall
             if (core == null) return;
             try
             {
-                WebViewSuspendHelper.SetVisible(_web, false);
+                SetPanelWebVisible(false);
                 try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
                 catch (Exception) { }
 
@@ -394,12 +685,12 @@ namespace PenguinWall
                 {
                     await Task.Delay(150);
                     if (!_panelDormant || _reallyClosing || !_engine.WebViewSuspend || gen != _panelSuspendGen) return;
-                    WebViewSuspendHelper.SetVisible(_web, false);
+                    SetPanelWebVisible(false);
                     ok = await core.TrySuspendAsync();
                 }
                 if (!_panelDormant || _reallyClosing || !_engine.WebViewSuspend || gen != _panelSuspendGen)
                 {
-                    WebViewSuspendHelper.SetVisible(_web, true);
+                    SetPanelWebVisible(true);
                     if (ok)
                     {
                         try { core.Resume(); } catch (Exception) { }
@@ -412,7 +703,7 @@ namespace PenguinWall
             }
             catch (Exception ex)
             {
-                WebViewSuspendHelper.SetVisible(_web, true);
+                SetPanelWebVisible(true);
                 Log.Write("ui: panel suspend failed: " + ex.Message);
             }
         }
@@ -431,7 +722,7 @@ namespace PenguinWall
                 catch (Exception) { }
                 Log.Write("ui: panel resumed");
             }
-            WebViewSuspendHelper.SetVisible(_web, true);
+            SetPanelWebVisible(true);
         }
 
         // ---------------------------------------------------------------- webview
@@ -929,7 +1220,9 @@ namespace PenguinWall
                 string info = await _web.CoreWebView2.ExecuteScriptAsync(
                     "JSON.stringify({titlebar:!!document.querySelector('.titlebar')," +
                     "w:innerWidth,h:innerHeight,dpr:devicePixelRatio,url:location.href," +
-                    "css:getComputedStyle(document.querySelector('.titlebar')||document.body).height})");
+                    "css:getComputedStyle(document.querySelector('.titlebar')||document.body).height," +
+                    "app:(function(){var a=document.getElementById('app');if(!a)return null;var r=a.getBoundingClientRect();return{t:Math.round(r.top),b:Math.round(r.bottom),h:Math.round(r.height)};})()," +
+                    "mini:(function(){var m=document.getElementById('miniPlayer');if(!m)return null;var r=m.getBoundingClientRect();return{hidden:m.hidden,t:Math.round(r.top),b:Math.round(r.bottom),w:Math.round(r.width),h:Math.round(r.height),inView:r.height>=60&&r.bottom<=innerHeight+1&&r.top>=0};})()})");
                 Log.Write("ui: geometry " + info);
             }
             catch (Exception ex)
@@ -3981,6 +4274,11 @@ namespace PenguinWall
             settings["lyrics"] = _engine.LyricsEnabled;
             settings["lyricTopmost"] = _engine.LyricTopmost;
             settings["uiMotion"] = _engine.UiMotion;   // M34: the pause button's state (ini ui_motion)
+            settings["windowTransparent"] = _windowTransparent;
+            settings["windowAcrylic"] = _windowTransparent ? _windowAcrylicMode : "off";
+            settings["windowLayered"] = _useLayered;
+            settings["windowRound"] = _windowRound;
+            settings["windowInset"] = _windowInset;
             settings["lyric"] = LyricPayload();
             settings["lyricQs"] = _lyricQs ?? "";
             settings["lyricSource"] = LyricSourceMode();
@@ -4070,6 +4368,16 @@ namespace PenguinWall
             int dark = 1;
             Native.DwmSetWindowAttribute(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, 4);
             Native.DwmSetWindowAttribute(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, ref dark, 4);
+
+            if (_windowTransparent && !_useLayered)
+            {
+                HwndSource src = PresentationSource.FromVisual(this) as HwndSource;
+                if (src != null && src.CompositionTarget != null)
+                    src.CompositionTarget.BackgroundColor = System.Windows.Media.Colors.Transparent;
+                _dwmFrameExtended = Native.TryExtendFrameIntoClientArea(handle);
+            }
+            ApplyWindowBackdrop("init");
+            ApplyWindowShape("init");
 
             // Media keys need a window to post WM_HOTKEY to. The panel window lives for the whole
             // session (closing it only hides), so it is the right home for them.

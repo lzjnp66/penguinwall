@@ -8,6 +8,10 @@
 </head>
 <body>
 <div class="shell">
+  <div class="ambient-bg" id="ambientBg" aria-hidden="true">
+    <div class="ambient-wall" id="ambientWall"></div>
+    <div class="ambient-orbs"></div>
+  </div>
 
   <div class="titlebar" id="titlebar">
     <div class="tb-left">
@@ -39,32 +43,34 @@
         <circle cx="18.6" cy="12.6" r="1.1" fill="#0c1018"/>
         <path d="M16 14.6 L18 16 L16 16.9 L14 16 Z" fill="#f6b24a"/>
       </svg>
+      <div class="brand-txt"><b>企鹅壁纸</b><span>桌面与音乐</span></div>
     </div>
 
     <button class="nav active" data-view="library">
       <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>
-      <span>库</span>
-    </button>
-    <button class="nav" data-view="playlist">
-      <svg viewBox="0 0 24 24"><path d="M4 6h12M4 12h12M4 18h8"/><circle cx="18.5" cy="17" r="2.5"/><path d="M21 17V9"/></svg>
-      <span>播放列表</span>
+      <span class="nav-lbl"><b>壁纸</b><em>壁纸库与轮换</em></span>
     </button>
     <button class="nav" data-view="music">
       <svg viewBox="0 0 24 24"><path d="M9 17.5V5.2l10-1.9v12.1"/><circle cx="6.4" cy="17.8" r="2.6"/><circle cx="16.4" cy="15.8" r="2.6"/></svg>
-      <span>音乐</span>
+      <span class="nav-lbl"><b>音乐</b><em>曲库与歌词动画</em></span>
     </button>
-    <button class="nav" data-view="lyrics">
-      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6.5" rx="2"/><rect x="3" y="13.5" width="18" height="6.5" rx="2"/></svg>
-      <span>动画库</span>
+    <button class="nav" data-view="desktop">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M7 9h4M13 11h4"/></svg>
+      <span class="nav-lbl"><b>桌面</b><em>任务栏与图标</em></span>
     </button>
-    <button class="nav" data-view="settings">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M4.5 12H2.1M21.9 12h-2.4M6.7 6.7 5 5M19 19l-1.7-1.7M6.7 17.3 5 19M19 5l-1.7 1.7"/></svg>
-      <span>设置</span>
+    <button class="nav" data-view="ai">
+      <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v3M20.5 4.5h-3M5 17v3M6.5 18.5h-3"/></svg>
+      <span class="nav-lbl"><b>AI 工作台</b><em>智能生成动画</em></span>
     </button>
 
-    <div class="rail-status" id="railStatus" title="点击查看详情">
-      <span class="dot" id="statusDot"></span>
-      <span id="statusText">连接中</span>
+    <div class="rail-foot">
+      <div class="rail-status" id="railStatus" title="点击查看详情">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">连接中</span>
+      </div>
+      <button class="rail-settings" data-view="settings" title="系统设置" aria-label="系统设置">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M4.5 12H2.1M21.9 12h-2.4M6.7 6.7 5 5M19 19l-1.7-1.7M6.7 17.3 5 19M19 5l-1.7 1.7"/></svg>
+      </button>
     </div>
   </nav>
 
@@ -121,9 +127,10 @@
       </div>
     </div>
   </aside>
-</div>
-</div>
+</div><!-- /#app -->
+</div><!-- /.shell -->
 
+<footer class="mini-player" id="miniPlayer" aria-label="迷你播放栏"></footer>
 <div class="toast" id="toast"></div>
 
 <script src="app.js"></script>
