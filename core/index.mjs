@@ -72,7 +72,8 @@ const lx = createLx({
   lookup: resolver.lookup,
   log,
 });
-const lyricApi = createLyricApi({ lookup: resolver.lookup, log });
+const lyricKgKrc = !args['no-lyric-kg-krc'];
+const lyricApi = createLyricApi({ lookup: resolver.lookup, log, kgKrc: lyricKgKrc });
 // 汽水逐字是可选增强（ini lyric_qs，默认关）：关着就整个不建，播放路径一个字都不多问。
 // 借中转搜 id，拿到 id 后歌词自己直连官方取（见 qs-lyric.mjs 头部的取舍说明）。
 // 服务永远建：「换源」里手动指定汽水时，即使自动那档关着也要能用。
@@ -95,7 +96,7 @@ const mood = createMood({ log, audio });
 // 歌单：链接解析 / .lxmc 导入 / 我的喜欢。存进同一个 sqlite。
 const playlists = createPlaylists({ store, lookup: resolver.lookup, log });
 const lyricManualIo = !args['no-lyric-manual-io'];
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, playlists, audio, lyricManualIo });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, playlists, audio, lyricManualIo, lyricKgKrc });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }

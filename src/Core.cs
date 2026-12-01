@@ -68,6 +68,9 @@ namespace PenguinWall
         /// <summary>ini lyric_manual_io（默认开）：歌词导出、独立手工歌词表与外部导入总开关。</summary>
         public bool LyricManualIo = true;
 
+        /// <summary>ini lyric_kg_krc（默认开）：酷狗歌曲经官方接口直取并解密 KRC 逐字歌词。</summary>
+        public bool LyricKgKrc = true;
+
         public CoreSidecar(Settings config)
         {
             _config = config;
@@ -482,6 +485,7 @@ namespace PenguinWall
 
             string path = "/v1/lyric?source=" + Uri.EscapeDataString(source)
                           + "&id=" + Uri.EscapeDataString(id)
+                          + (source == "kg" ? "&hash=" + Uri.EscapeDataString(id) : "")
                           + TrackQuery(track)
                           + (string.IsNullOrEmpty(qs) ? "" : "&qs=" + Uri.EscapeDataString(qs))
                           + (fromDefault && !string.IsNullOrEmpty(qs) ? "&fromDefault=1" : "");
@@ -956,7 +960,8 @@ namespace PenguinWall
                              + (_doh == null ? "" : " --doh " + Quote(_doh))
                              + (NoAudio ? " --no-audio" : "")
                              + (LyricQs ? " --lyric-qs" : "")
-                             + (LyricManualIo ? "" : " --no-lyric-manual-io");
+                             + (LyricManualIo ? "" : " --no-lyric-manual-io")
+                             + (LyricKgKrc ? "" : " --no-lyric-kg-krc");
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardInput = true;   // kept open: EOF is how node learns we died

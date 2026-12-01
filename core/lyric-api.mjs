@@ -10,12 +10,51 @@
  * "音源没给歌词" as before.
  */
 
+import { inflateSync } from 'node:zlib';
 import { getJson } from './http.mjs';
+import { detectFormat, parseLyric } from './lyric.mjs';
 
-export function createLyricApi({ lookup, log }) {
+const KRC_MAGIC = Buffer.from('krc1', 'ascii');
+const KRC_KEY = Uint8Array.from([
+  0x40, 0x47, 0x61, 0x77, 0x5E, 0x32, 0x74, 0x47,
+  0x51, 0x36, 0x31, 0x2D, 0xCE, 0xD2, 0x6E, 0x69,
+]);
+
+/** Decrypts a Kugou KRC payload (base64 or raw bytes): 4-byte 'krc1' header + 16-byte XOR + zlib. */
+export function decryptKrc(encoded) {
+  let raw;
+  if (Buffer.isBuffer(encoded)) {
+    raw = encoded;
+  } else if (encoded instanceof Uint8Array) {
+    raw = Buffer.from(encoded);
+  } else if (typeof encoded === 'string') {
+    const trimmed = encoded.trim();
+    if (!trimmed) throw new Error('empty KRC payload');
+    raw = Buffer.from(trimmed, 'base64');
+  } else {
+    throw new Error('invalid KRC payload type');
+  }
+
+  if (raw.length <= KRC_MAGIC.length || !raw.subarray(0, 4).equals(KRC_MAGIC)) {
+    throw new Error('invalid KRC header');
+  }
+
+  // Only the 4-byte 'krc1' header is skipped; byte 5 ('8', 0x38) is ciphertext (0x38 ^ 0x40 = 0x78 zlib).
+  const payload = raw.subarray(4);
+  const xored = Buffer.allocUnsafe(payload.length);
+  for (let i = 0; i < payload.length; i++) {
+    xored[i] = payload[i] ^ KRC_KEY[i & 15];
+  }
+
+  const text = inflateSync(xored).toString('utf8').replace(/^\uFEFF/, '');
+  if (!text.trim()) throw new Error('empty KRC text after inflate');
+  return text;
+}
+
+export function createLyricApi({ lookup, log, kgKrc = true, fetchJson } = {}) {
   return { fetchLyric };
 
-  /** -> { lyric, tlyric } or null when the platform has nothing. */
+  /** -> { lyric, tlyric, yrc?, krc? } or null when the platform has nothing. */
   async function fetchLyric(source, info) {
     const id = info && (info.id || info.songmid || info.hash);
     if (!id) return null;
@@ -23,8 +62,9 @@ export function createLyricApi({ lookup, log }) {
     try {
       if (source === 'wy') return await netease(String(id));
       if (source === 'tx') return await qq(String(info.songmid || id));
+      if (source === 'kg') return await kugou(info);
     } catch (error) {
-      log('lyric: platform api for ' + source + ' ' + id + ' failed: ' + ((error && error.message) || error));
+      if (log) log('lyric: platform api for ' + source + ' ' + id + ' failed: ' + ((error && error.message) || error));
       return null;
     }
     return null;
@@ -42,9 +82,11 @@ export function createLyricApi({ lookup, log }) {
       const yrc = (body.yrc && body.yrc.lyric) || '';
       if (!lyric && !yrc) return null;
       const tlyric = (body.tlyric && body.tlyric.lyric) || '';
-      log('lyric: platform api hit for wy ' + id + ' ('
-          + (yrc ? 'yrc ' + yrc.length : 'lrc ' + lyric.length) + ' bytes'
-          + (tlyric ? ', translated' : '') + ')');
+      if (log) {
+        log('lyric: platform api hit for wy ' + id + ' ('
+            + (yrc ? 'yrc ' + yrc.length : 'lrc ' + lyric.length) + ' bytes'
+            + (tlyric ? ', translated' : '') + ')');
+      }
       return { lyric, tlyric, yrc };
     });
   }
@@ -55,14 +97,74 @@ export function createLyricApi({ lookup, log }) {
       if (!body || !body.lyric) return null;
       const lyric = decodeEntities(body.lyric);
       const tlyric = body.trans ? decodeEntities(body.trans) : '';
-      log('lyric: platform api hit for tx ' + mid + ' (' + lyric.length + ' bytes'
-          + (tlyric ? ', translated' : '') + ')');
+      if (log) {
+        log('lyric: platform api hit for tx ' + mid + ' (' + lyric.length + ' bytes'
+            + (tlyric ? ', translated' : '') + ')');
+      }
       return { lyric, tlyric };
     });
   }
 
+  async function kugou(info) {
+    const hash = String((info && (info.hash || info.id)) || '').trim().toUpperCase();
+    if (!hash) return null;
+
+    const rawDur = Number(info && (info.durationMs ?? info.duration ?? info.interval)) || 0;
+    const durationMs = rawDur > 0 && rawDur < 10000 ? Math.round(rawDur * 1000) : Math.round(rawDur);
+    const searchUrl = 'http://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration='
+      + (durationMs > 0 ? String(durationMs) : '')
+      + '&hash=' + encodeURIComponent(hash);
+
+    const search = await ask(searchUrl, 'http://kugou.com/');
+    const candidates = search && Array.isArray(search.candidates) ? search.candidates : [];
+    const cand = candidates.find((item) => item && item.id && item.accesskey);
+    if (!cand) return null;
+
+    const candId = String(cand.id).trim();
+    const candKey = String(cand.accesskey).trim();
+    const downloadUrl = (fmt) => 'http://lyrics.kugou.com/download?ver=1&client=pc&id='
+      + encodeURIComponent(candId)
+      + '&accesskey=' + encodeURIComponent(candKey)
+      + '&fmt=' + fmt
+      + '&charset=utf8';
+
+    if (kgKrc) {
+      try {
+        const dl = await ask(downloadUrl('krc'), 'http://kugou.com/');
+        if (dl && typeof dl.content === 'string' && dl.content.trim()) {
+          const krc = decryptKrc(dl.content);
+          if (detectFormat(krc) === 'krc' && parseLyric(krc, { format: 'krc' }).lines.length > 0) {
+            if (log) log('lyric: platform api hit for kg ' + hash + ' (krc ' + krc.length + ' chars)');
+            return { krc, lyric: '', tlyric: '' };
+          }
+        }
+      } catch (error) {
+        if (log) log('lyric: kg krc decrypt/parse failed for ' + hash + ': ' + ((error && error.message) || error));
+      }
+    }
+
+    try {
+      const dl = await ask(downloadUrl('lrc'), 'http://kugou.com/');
+      const rawContent = dl && typeof dl.content === 'string' ? dl.content.trim() : '';
+      if (rawContent) {
+        const lrc = (rawContent.startsWith('[')
+          ? rawContent
+          : Buffer.from(rawContent, 'base64').toString('utf8')).replace(/^\uFEFF/, '');
+        if (lrc.trim()) {
+          if (log) log('lyric: platform api hit for kg ' + hash + ' (lrc ' + lrc.length + ' chars)');
+          return { lyric: lrc, tlyric: '' };
+        }
+      }
+    } catch (error) {
+      if (log) log('lyric: kg lrc fallback failed for ' + hash + ': ' + ((error && error.message) || error));
+    }
+
+    return null;
+  }
+
   /** The platform's answer as JSON - `lookup` keeps it working where local DNS is a filter. */
   function ask(target, referer) {
+    if (typeof fetchJson === 'function') return fetchJson(target, { referer, lookup });
     return getJson(target, { referer, lookup });
   }
 }

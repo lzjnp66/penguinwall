@@ -260,11 +260,37 @@ function parseYrc(text) {
 
 // ---------------------------------------------------------------- plain KRC
 
+const KRC_LANGUAGE = /^\[language:([^\]]+)\]$/i;
+
+function extractKrcTranslations(raw) {
+  if (typeof Buffer !== 'function') return null;
+  try {
+    for (const rawLine of String(raw || '').split(/\r?\n/)) {
+      const match = KRC_LANGUAGE.exec(rawLine.trim());
+      if (!match) continue;
+      const decoded = Buffer.from(match[1].trim(), 'base64').toString('utf8');
+      const parsed = JSON.parse(decoded);
+      const list = parsed && Array.isArray(parsed.content) ? parsed.content : [];
+      for (const item of list) {
+        if (item && item.type === 1 && Array.isArray(item.lyricContent)) {
+          return item.lyricContent;
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function parseKrc(text) {
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const krcTranslations = extractKrcTranslations(clean);
   let offsetMs = 0;
+  let timedLineIdx = 0;
   const collected = [];
 
-  for (const rawLine of String(text).split(/\r?\n/)) {
+  for (const rawLine of clean.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
 
@@ -276,14 +302,17 @@ function parseKrc(text) {
 
     const head = YRC_LINE.exec(line);
     if (!head) continue;
+    const lineIdx = timedLineIdx++;
     const lineStartMs = Number(head[1]) || 0;
     const lineDurMs = Number(head[2]) || 0;
-    const body = head[3] || '';
+    const body = (head[3] || '').trimStart();
     if (!body.trim()) continue;
 
     const words = [];
     let cursor = 0;
     let bad = false;
+    let prevStartMs = lineStartMs;
+    let maxEndMs = lineDurMs > 0 ? lineStartMs + lineDurMs : lineStartMs;
     KRC_GROUP.lastIndex = 0;
     let group;
     while ((group = KRC_GROUP.exec(body))) {
@@ -291,25 +320,37 @@ function parseKrc(text) {
       cursor = group.index + group[0].length;
       const chars = Array.from(group[4] || '');
       if (!chars.length) continue;
-      const at = lineStartMs + (Number(group[1]) || 0);
+      const at = lineStartMs + Math.max(0, Number(group[1]) || 0);
       const span = Math.max(10, Number(group[2]) || 0);
       for (let i = 0; i < chars.length; i++) {
+        const rawStartMs = at + span * i / chars.length;
+        const rawEndMs = at + span * (i + 1) / chars.length;
+        const wsMs = Math.max(prevStartMs, rawStartMs);
+        const weMs = Math.max(wsMs + 1, rawEndMs);
+        prevStartMs = wsMs;
+        if (weMs > maxEndMs) maxEndMs = weMs;
         words.push({
           text: chars[i],
-          start: (at + span * i / chars.length) / 1000,
-          end: (at + span * (i + 1) / chars.length) / 1000,
+          start: wsMs / 1000,
+          end: weMs / 1000,
         });
       }
     }
     if (bad || !words.length) continue;
 
+    let translation = '';
+    if (krcTranslations && Array.isArray(krcTranslations[lineIdx])) {
+      translation = trimText(krcTranslations[lineIdx].filter((part) => typeof part === 'string' && part).join(''));
+    }
+
     const start = lineStartMs / 1000;
     collected.push({
       text: words.map((word) => word.text).join(''),
       start,
-      end: lineDurMs > 0 ? (lineStartMs + lineDurMs) / 1000 : null,
+      end: maxEndMs > lineStartMs ? maxEndMs / 1000 : null,
       timed: true,
       words,
+      translation,
     });
   }
 

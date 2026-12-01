@@ -118,26 +118,33 @@
 3. **§13.7 非逐字增强与外部逐字源**：
    - 优化 `core/qs-lyric.mjs` 行序/时间窗口匹配与整首对齐率门槛；按需调研 AMLL 等公开静态逐字库；
    - 为 `wordByWord=false` 歌曲设计专用的行级质感动效（换行缓动与真实鼓点呼吸）。
-   - **酷狗 KRC 逐字源（2026-11-29 实测记录，用户提供线索）**：
-     - **现状缺口**：`core/lyric-api.mjs` 的 `fetchLyric()` **只处理 `wy`（网易云）和 `tx`（QQ）**，
-       `kg` 直接落到 `return null` —— 酷狗歌曲的歌词全靠音源脚本，脚本没给就是"无词"。
+   - **酷狗 KRC 逐字源（2026-11-29 起调研｜2026-11-30 解密验证｜2026-12-01 已编码待交付）**：
+     - **现状缺口**：`core/lyric-api.mjs` 的 `fetchLyric()` 原只处理 `wy`（网易云）和 `tx`（QQ），
+       `kg` 直接落到 `return null` —— 酷狗歌曲的歌词全靠音源脚本，脚本没给就是"无词"或行级 LRC。
        而项目本身**已支持酷狗平台**（搜索/榜单/播放，`core/charts.mjs` 用 `mobilecdn.kugou.com`），
        `hash` 字段现成（`charts.mjs:112-113` 已大写化），接入成本低。
      - **❌ 用户给的第三方站点已失效**：`https://yy1.zddy.top/api/kugou_get_grc.php?hash=<hash>`
        实测（2026-11-29 23:10，用真实榜单 hash `FB6C0A7EC637ECFA8438A4B4475F0170`）**返回空**。
        不要依赖第三方代理，稳定性不可控。
      - **✅ 酷狗官方两段式接口可用（实测通过）**：
-       1. `http://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=&hash=<HASH>`
+       1. `http://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=<DURATION_MS>&hash=<HASH>`
           → `candidates[0]` 里有 `id`（如 `857594445`）与 `accesskey`（32 位十六进制）；
-       2. `http://krcs.kugou.com/download?ver=1&client=pc&id=<id>&accesskey=<ak>&fmt=krc&charset=utf8`
-          → JSON 的 `content` 字段是 **base64**，解码后头 5 字节为 **`krc18`**（注意：不是常见的 `krc1` 4 字节）。
-       实测两段都返回 200，数据 4001 字节，说明链路通。
-     - **⚠️ 未解决：解密**。KRC 内容是加密的。用公开的 16 字节 XOR 密钥
-       `40 47 61 77 5E 32 74 47 51 36 31 2D CE D2 6E 69`（偏移 4 / 5 都试过）
-       **解不出可读文本**，XOR 后再 `zlib.decompress` 报 `incorrect header check`。
-       判断这套密钥/流程对应的是**旧版 KRC**，`krc18` 是新的加密方案。
-       下一步：查开源实现（如 AMLL / krc-decoder 类项目）对新版 KRC 的处理，或抓酷狗客户端解密逻辑。
-       **在解开之前不要写代码**——避免又拿错误算法去套。
+       2. `http://lyrics.kugou.com/download?ver=1&client=pc&id=<id>&accesskey=<ak>&fmt=krc&charset=utf8`
+          → JSON 的 `content` 字段是 **base64**（以 `lyrics.kugou.com` 为准）。
+     - **✅ 解密已破（2026-11-30 实测通过，4 字节头 + XOR + zlib）**：
+       - **更正：头是 4 字节（`krc1`），不是 5 字节。** 第 5 字节 `'8'` 是密文首字节：
+         `0x38 ^ 0x40('@') = 0x78`，正好是 zlib 头。按 4 跳是对的，按 5 跳会报 `incorrect header check`。
+       - **完整流程（4 步）**：`base64 解码` → 丢掉前 4 字节 → 逐字节 XOR 16 字节密钥
+         `40 47 61 77 5E 32 74 47 51 36 31 2D CE D2 6E 69`（循环使用）→ `zlib.inflateSync` → UTF-8 解码去 BOM。
+       - **明文与翻译**：`[ti:]/[ar:]/[offset:]` 与可选 `[language:<base64>]` 内嵌翻译；正文为
+         `[行起点ms,行时长ms]<字起点ms,字时长ms,0>字...`，字偏移相对行起点，组内多字按码点均分并保证单调递增。
+     - **📄 GPL-3.0 洁净室约束**：仅采用上述协议事实与密钥常量，用 Node.js `node:zlib` + `Buffer` 独立重写，零第三方源码与依赖。
+     - **实现落点**：
+       - `core/lyric-api.mjs`：导出 `decryptKrc()`，并在 `fetchLyric()` 新增 `kg` 分支（KRC 解密校验失败或无逐字时自动回落 `fmt=lrc`）；
+       - `core/lyric.mjs`：强化 `parseKrc()`（去 BOM、行内前导空格兼容、单调性钳制、`[language:]` 翻译提取）；
+       - `core/api.mjs` / `core/index.mjs`：脚本仅返回行级 LRC 时升格尝试 KRC，解析失败安全回退 LRC；写 `wordSync: 'krc'`（优先级同 `yrc`，默认胜过汽水）；旧 `kg` 行级缓存单次升级并打 `kgKrcChecked: true`；
+       - `src/Core.cs` / `src/Engine.cs`：透传 `&hash=` 与开关 `lyric_kg_krc`（默认开，`0` 时传 `--no-lyric-kg-krc`）；
+       - `ui/app.js`：`lyricSourceBar()` 显示「酷狗逐字」。
      - **验收口径**：解出后必须与平台侧对照证明是真逐字（同一首歌的行数、每行字数、字时间单调递增），
        且写入 `wordSync: 'krc'` 让渲染器走逐字路径；解析失败必须退回行级 LRC 而不是整首无词。
 4. **§13.9 其他歌词体验（低优先级）**：

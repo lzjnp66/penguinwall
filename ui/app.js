@@ -1997,6 +1997,7 @@
       : (kind === "local" || src.providerId === "local-file")
         ? ((src.wordByWord !== false ? "本地逐字" : "本地行级") + localFmt)
       : kind === "yrc" ? "网易云逐字"
+      : kind === "krc" ? "酷狗逐字"
       : kind === "qs" ? ("汽水逐字" + (src.qsMatched ? " · " + src.qsMatched + " 行" : "") + (src.qsForced ? " · 指定" : ""))
       : ((lyricDoc && lyricDoc.lines && lyricDoc.lines.length) ? "平台行级" : "—");
     // 点了先自己高亮：内核换了之后还会推一次状态，但等那一下会有"点了没反应"的错觉。
@@ -2007,7 +2008,7 @@
       '<span class="ls-label">歌词源</span>' +
       '<span class="ls-cur" title="' + (src.qsTrackId ? "汽水 track " + esc(src.qsTrackId) : "") + '">' +
         esc(label) + "</span>" +
-      '<button class="chipf' + on("auto") + '" data-lsrc="" title="有网易云逐字就用（它跟这首歌绑定）；没有才试汽水，再不行就平台行级">自动</button>' +
+      '<button class="chipf' + on("auto") + '" data-lsrc="" title="有平台原版逐字（网易云/酷狗）就用；没有才试汽水，再不行就平台行级">自动</button>' +
       '<button class="chipf' + on("off") + '" data-lsrc="off" title="不用汽水，只画平台给的那份">只平台</button>' +
       '<button class="chipf' + (mode === "qs" || mode === "forced" ? " active" : "") + '" data-lsrc="auto" title="按歌名去汽水找一份逐字">汽水</button>' +
       // 占位语里直接给一个真实例子（自动匹配上的那首），比空着「ID」两个字好懂。

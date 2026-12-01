@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, playlists, audio, lyricManualIo = true }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, playlists, audio, lyricManualIo = true, lyricKgKrc = true }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -194,7 +194,9 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             // （《私奔》就是：13/27 行用汽水、其余 yrc），打上版本号再重取一次，
             // 之后不再重复问。
             const staleVersion = cached && cached.source && cached.source.qsVersion !== 3;
-            const stale = cached && (!(cached.source && cached.source.wordSync) || qsRetry || staleVersion);
+            const kgRetry = source === 'kg' && lyricKgKrc && cached && cached.source
+              && cached.source.wordSync === 'lrc-only' && !cached.source.kgKrcChecked;
+            const stale = cached && (!(cached.source && cached.source.wordSync) || qsRetry || staleVersion || kgRetry);
             if (cached && !stale) {
               if (cached.source && cached.source.wordSync === 'qs' && cached.source.wordByWord !== true) {
                 cached.source.wordByWord = true;
@@ -224,15 +226,35 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           let text = typeof raw === 'string' ? raw : (raw && (raw.lxlyric || raw.lyric)) || '';
           let tlyric = (raw && typeof raw === 'object' && raw.tlyric) || '';
           let from = 'script';
+          let fallbackLrc = '';
+          let fallbackFrom = 'script';
 
           // 星海 把歌词塞在取流响应里一起给，而它的后端不给 - 有地址、没有词，所以我们再问一次平台。
           if (!text && lyricApi) {
             const found = await lyricApi.fetchLyric(source, musicInfo);
-            // yrc 优先：有逐字就用逐字，没有才退回行级 LRC。两者同源同 id，只是精度不同。
-            if (found && (found.yrc || found.lyric)) {
-              text = found.yrc || found.lyric;
+            // yrc / krc 优先：有逐字就用逐字，没有才退回行级 LRC。两者同源同 id，只是精度不同。
+            if (found && (found.yrc || found.krc || found.lyric)) {
+              fallbackLrc = found.lyric || '';
+              fallbackFrom = 'platform';
+              text = found.yrc || found.krc || found.lyric;
               tlyric = found.tlyric || tlyric;
-              from = found.yrc ? 'platform-yrc' : 'platform';
+              from = found.yrc ? 'platform-yrc' : (found.krc ? 'platform-krc' : 'platform');
+            }
+          } else if (text && source === 'kg' && lyricKgKrc && lyricApi && detectFormat(text) === 'lrc') {
+            const scriptDoc = parseLyric(text, { format: 'lrc' });
+            if (!scriptDoc.source || !scriptDoc.source.wordByWord) {
+              fallbackLrc = text;
+              fallbackFrom = 'script';
+              try {
+                const found = await lyricApi.fetchLyric(source, musicInfo);
+                if (found && found.krc) {
+                  text = found.krc;
+                  tlyric = found.tlyric || tlyric;
+                  from = 'platform-krc';
+                }
+              } catch {
+                // 酷狗 KRC 升格失败时静默保留脚本给的 LRC
+              }
             }
           }
 
@@ -241,16 +263,36 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             send(res, 200, { ok: true, doc: null, reason: '音源没给歌词' }); return;
           }
 
-          // 文本自称 yrc 就按 yrc 解析：调用方传 format=lrc 意思是「不知道还有更精确的写法」，
+          // 文本自称 yrc/krc 就按 yrc/krc 解析：调用方传 format=lrc 意思是「不知道还有更精确的写法」，
           // 不是「请降级成行级」。没传就按文本自己判断。
           const hinted = url.searchParams.get('format') || undefined;
-          const format = hinted && hinted !== 'yrc' && detectFormat(text) === 'yrc' ? 'yrc' : hinted;
-          const doc = parseLyric(text, { providerId: 'lx:' + source, format });
+          const detected = detectFormat(text);
+          const format = hinted && hinted !== 'yrc' && hinted !== 'krc' && (detected === 'yrc' || detected === 'krc')
+            ? detected
+            : hinted;
+          let doc = null;
+          try {
+            doc = parseLyric(text, { providerId: 'lx:' + source, format });
+          } catch {
+            doc = null;
+          }
+          if ((!doc || !doc.lines.length || (from === 'platform-krc' && (!doc.source || !doc.source.wordByWord))) && fallbackLrc) {
+            doc = parseLyric(fallbackLrc, { providerId: 'lx:' + source });
+            from = fallbackFrom;
+          }
+          if (!doc) doc = parseLyric('', { providerId: 'lx:' + source });
           if (tlyric) mergeTranslation(doc, tlyric);
           // 标记「这份缓存已经是逐字优先问过的」，避免下次播放又重问一遍。
-          if (doc.source) doc.source.wordSync = doc.source.format === 'yrc' ? 'yrc' : 'lrc-only';
-          if (doc.source) doc.source.qsVersion = 3;      // 见上面 staleVersion：改规则就 +1
-          // 汽水逐字：只在「没有 yrc 且有歌词」时才试，开关关着 qsLyric 是 null，这一段整体跳过。
+          if (doc.source) {
+            doc.source.wordSync = doc.source.format === 'yrc'
+              ? 'yrc'
+              : (doc.source.format === 'krc' ? 'krc' : 'lrc-only');
+            doc.source.qsVersion = 3;      // 见上面 staleVersion：改规则就 +1
+            if (source === 'kg' && lyricKgKrc && doc.source.wordSync === 'lrc-only') {
+              doc.source.kgKrcChecked = true;
+            }
+          }
+          // 汽水逐字：只在「没有 yrc/krc 且有歌词」时才试，开关关着 qsLyric 是 null，这一段整体跳过。
           // 行的起止仍用平台那份 LRC，汽水只贡献行内分布；失败就记一笔 qsMiss，原样返回。
           // 汽水这一档的四种情况：
           //   qs=off        不用汽水（用户明确选了「只平台」）
@@ -259,13 +301,13 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           //   没传          按 ini lyric_qs 的默认（qsAuto）
           const qsMode = qsParam === null ? (qsAuto ? 'auto' : 'off') : (qsParam === 'auto' || qsParam === 'off' ? qsParam : 'forced');
           // 优先级（2026-11-26 校准过两次，最后一次是用户实测的结论）：
-          //   · 有 yrc 就用 yrc —— 它是**跟这首歌绑定的**逐字，行分割、时间轴都对得上；
-          //   · 没有 yrc 才用汽水 —— 汽水是**另一版**的逐字，行分割可能不一样
+          //   · 有 yrc / krc 就用 yrc / krc —— 它是**跟这首歌绑定的**逐字，行分割、时间轴都对得上；
+          //   · 没有 yrc / krc 才用汽水 —— 汽水是**另一版**的逐字，行分割可能不一样
           //     （《私奔》实测只对上 13/27 行，混着用反而更糟）；
-          //   · 但用户**显式**选了汽水（点芯片 / 指定 id）时压过 yrc —— 那是他明确的要求。
+          //   · 但用户**显式**选了汽水（点芯片 / 指定 id）时压过 yrc / krc —— 那是他明确的要求。
           const qsExplicit = qsParam !== null;
           const qsUse = !!qsLyric && !!doc.source && doc.lines.length && qsMode !== 'off'
-            && (doc.source.wordSync !== 'yrc' || qsExplicit);
+            && ((doc.source.wordSync !== 'yrc' && doc.source.wordSync !== 'krc') || qsExplicit);
           if (doc.source && qsMode === 'off') doc.source.wordSync = doc.source.wordSync || 'lrc-only';
           if (qsUse) {
             const added = await qsLyric.enhance(doc, {
