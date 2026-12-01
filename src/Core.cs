@@ -358,32 +358,59 @@ namespace PenguinWall
             }
             if (string.IsNullOrEmpty(quality)) quality = "320k";
 
-            string path = "/v1/lx/url?source=" + Uri.EscapeDataString(source)
-                          + "&id=" + Uri.EscapeDataString(id)
-                          + "&songmid=" + Uri.EscapeDataString(id)
-                          + "&hash=" + Uri.EscapeDataString(id)
-                          + "&quality=" + Uri.EscapeDataString(quality)
-                          + TrackQuery(track);
+            string path = BuildLxUrlPath(source, id, quality, track);
             Log.Write("core: lx ask " + source + ":" + id + " quality=" + quality);
 
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string error;
-                string url = null;
-                Dictionary<string, object> json = RequestWithPending(path, out error);
-                if (json != null)
-                {
-                    object result;
-                    if (json.TryGetValue("result", out result) && result != null)
-                        url = Convert.ToString(result, CultureInfo.InvariantCulture);
-                    if (string.IsNullOrEmpty(url)) error = "音源脚本没有给出地址";
-                }
+                string url = ResolveLxPathSync(path, out error);
                 if (done != null)
                 {
                     try { done(url, error); }
                     catch (Exception ex) { Log.Write("core: lx callback failed: " + ex.Message); }
                 }
             });
+        }
+
+        /// <summary>Synchronous variant of ResolveLx for background worker threads (P2 audio download).</summary>
+        public string ResolveLxSync(string source, string id, string quality, Dictionary<string, object> track,
+            out string error)
+        {
+            error = null;
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(id))
+            {
+                error = "缺少曲目 source 或 id";
+                return null;
+            }
+            if (string.IsNullOrEmpty(quality)) quality = "320k";
+            string path = BuildLxUrlPath(source, id, quality, track);
+            Log.Write("core: lx ask sync " + source + ":" + id + " quality=" + quality);
+            return ResolveLxPathSync(path, out error);
+        }
+
+        private static string BuildLxUrlPath(string source, string id, string quality, Dictionary<string, object> track)
+        {
+            return "/v1/lx/url?source=" + Uri.EscapeDataString(source)
+                 + "&id=" + Uri.EscapeDataString(id)
+                 + "&songmid=" + Uri.EscapeDataString(id)
+                 + "&hash=" + Uri.EscapeDataString(id)
+                 + "&quality=" + Uri.EscapeDataString(quality)
+                 + TrackQuery(track);
+        }
+
+        private string ResolveLxPathSync(string path, out string error)
+        {
+            string url = null;
+            Dictionary<string, object> json = RequestWithPending(path, out error);
+            if (json != null)
+            {
+                object result;
+                if (json.TryGetValue("result", out result) && result != null)
+                    url = Convert.ToString(result, CultureInfo.InvariantCulture);
+                if (string.IsNullOrEmpty(url)) error = "音源脚本没有给出地址";
+            }
+            return url;
         }
 
         /// <summary>`&name=..&singer=..&album=..&interval=..` for a panel row, or "".</summary>
@@ -474,6 +501,35 @@ namespace PenguinWall
                 {
                     try { done(doc, error); }
                     catch (Exception ex) { Log.Write("core: lyric callback failed: " + ex.Message); }
+                }
+            });
+        }
+
+        /// <summary>
+        /// Pure-memory parse of a local sibling lyric file (.yrc/.lrc/.krc/.vtt/.json) via POST /v1/lyric/parse.
+        /// Never touches SQLite or disk.
+        /// </summary>
+        public void ParseLocalLyric(string content, string format, string fileName,
+            Action<Dictionary<string, object>, string> done)
+        {
+            Dictionary<string, object> req = new Dictionary<string, object>();
+            req["content"] = content ?? "";
+            if (!string.IsNullOrEmpty(format)) req["format"] = format;
+            if (!string.IsNullOrEmpty(fileName)) req["fileName"] = fileName;
+
+            PostJson("/v1/lyric/parse", req, 15000, delegate(Dictionary<string, object> json, string error)
+            {
+                Dictionary<string, object> doc = null;
+                if (error == null && json != null)
+                {
+                    object raw;
+                    if (json.TryGetValue("doc", out raw)) doc = raw as Dictionary<string, object>;
+                    if (doc == null) error = Field(json, "error") ?? "边车没有返回歌词文档";
+                }
+                if (done != null)
+                {
+                    try { done(doc, error); }
+                    catch (Exception ex) { Log.Write("core: local lyric callback failed: " + ex.Message); }
                 }
             });
         }

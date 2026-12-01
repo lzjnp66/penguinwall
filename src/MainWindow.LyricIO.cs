@@ -311,11 +311,7 @@ namespace PenguinWall
 
         private static string FormatHintFromPath(string path)
         {
-            string ext = (Path.GetExtension(path) ?? "").ToLowerInvariant();
-            if (ext == ".yrc") return "yrc";
-            if (ext == ".krc") return "krc";
-            if (ext == ".vtt") return "vtt";
-            return null;
+            return LocalLyrics.FormatHintFromPath(path);
         }
 
         private static bool HasLyricLines(Dictionary<string, object> doc)
@@ -359,19 +355,7 @@ namespace PenguinWall
 
         private static string DecodeTextBytes(byte[] bytes)
         {
-            if (bytes == null || bytes.Length == 0) return "";
-            int offset = 0;
-            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
-                offset = 3;
-            try
-            {
-                UTF8Encoding strictUtf8 = new UTF8Encoding(false, true);
-                return strictUtf8.GetString(bytes, offset, bytes.Length - offset);
-            }
-            catch (DecoderFallbackException)
-            {
-                return Encoding.GetEncoding(936).GetString(bytes);
-            }
+            return LocalLyrics.DecodeTextBytes(bytes);
         }
     }
 }

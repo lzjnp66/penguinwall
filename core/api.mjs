@@ -8,7 +8,7 @@
  * lyric pipeline arrive in M5 and M6 as more routes on this same router.
  */
 
-import { parseLyric, mergeTranslation, detectFormat, exportLyric, normalizeManualDoc, normalizeTitleKey } from './lyric.mjs';
+import { parseLyric, mergeTranslation, detectFormat, exportLyric, normalizeManualDoc, normalizeTitleKey, parseLocalLyric } from './lyric.mjs';
 import { chartList, loadChart } from './charts.mjs';
 
 const IDLE = {
@@ -416,6 +416,33 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           const key = lyricKeyOf(source, id);
           const removed = removeManual(store, key);
           send(res, 200, { ok: true, key, removed });
+          return;
+        }
+
+        // ---- 本地播放同目录歌词纯内存解析：不碰 SQLite、不写盘、不受 lyric_manual_io 限制 ----
+        case '/v1/lyric/parse': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          const body = await readJson(req, 4 * 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          if (typeof body.content !== 'string' || !body.content.trim()) {
+            send(res, 400, { ok: false, error: '要提供歌词文本 content' });
+            return;
+          }
+          try {
+            const doc = parseLocalLyric(body.content, {
+              format: body.format ? String(body.format) : undefined,
+              fileName: body.fileName ? String(body.fileName) : '',
+            });
+            send(res, 200, {
+              ok: true,
+              doc,
+              lines: doc.lines.length,
+              wordByWord: !!(doc.source && doc.source.wordByWord),
+              format: (doc.source && doc.source.localFormat) || '',
+            });
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
+          }
           return;
         }
 

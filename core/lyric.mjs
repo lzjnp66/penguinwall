@@ -684,3 +684,116 @@ export function normalizeManualDoc(input, options = {}) {
     },
   };
 }
+
+/**
+ * Pure-memory parser for local sibling lyric files (.yrc / .lrc / .krc / .vtt / lyra.lyric.v1 .json).
+ * Unlike normalizeManualDoc, this preserves authentic `wordByWord` (plain LRC stays false so it
+ * lights the whole line honestly rather than faking word-level sweep) and never writes to SQLite.
+ */
+export function parseLocalLyric(content, options = {}) {
+  if (typeof content !== 'string') throw new Error('本地歌词必须是文本');
+  const trimmed = content.trim();
+  if (!trimmed) throw new Error('本地歌词文件是空的');
+
+  const fileName = String(options.fileName || '');
+  if (trimmed.startsWith('{')) {
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      throw new Error('JSON 歌词解析失败：' + ((err && err.message) || err));
+    }
+    if (!parsed || typeof parsed !== 'object' || parsed.schema !== SCHEMA
+        || !Array.isArray(parsed.lines) || parsed.lines.length === 0) {
+      throw new Error('不是有效的 lyra.lyric.v1 歌词文档');
+    }
+    const rawOffset = parsed.offsetMs === undefined ? 0 : Number(parsed.offsetMs);
+    if (!Number.isFinite(rawOffset)) throw new Error('offsetMs 必须是有效数字');
+
+    const lines = [];
+    for (let i = 0; i < parsed.lines.length; i++) {
+      const line = parsed.lines[i];
+      if (!line || typeof line !== 'object') throw new Error('第 ' + (i + 1) + ' 行格式无效');
+      const start = Number(line.start);
+      const end = Number(line.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || !(end > start)) {
+        throw new Error('第 ' + (i + 1) + ' 行起止时间无效');
+      }
+      if (i > 0 && start < lines[i - 1].start - 1e-6) {
+        throw new Error('第 ' + (i + 1) + ' 行时间不是单调递增');
+      }
+      const lineText = String(line.text || '');
+      let words;
+      if (Array.isArray(line.words) && line.words.length > 0) {
+        words = [];
+        for (let k = 0; k < line.words.length; k++) {
+          const w = line.words[k];
+          if (!w || typeof w !== 'object' || typeof w.text !== 'string') {
+            throw new Error('第 ' + (i + 1) + ' 行字词格式无效');
+          }
+          const ws = Number(w.start);
+          const we = Number(w.end);
+          if (!Number.isFinite(ws) || !Number.isFinite(we) || !(we > ws)) {
+            throw new Error('第 ' + (i + 1) + ' 行字词起止时间无效');
+          }
+          words.push({ text: w.text, start: round(ws), end: round(we) });
+        }
+      } else {
+        const synth = parseLyric('[00:00.00]' + lineText, { format: 'lrc' });
+        const rawWords = synth.lines[0] ? synth.lines[0].words : [{ text: lineText, start: 0, end: end - start }];
+        const span = Math.max(MIN_SPAN, end - start);
+        const step = span / Math.max(1, rawWords.length);
+        words = rawWords.map((w, idx) => ({
+          text: w.text,
+          start: round(start + idx * step),
+          end: round(idx === rawWords.length - 1 ? end : start + (idx + 1) * step),
+        }));
+      }
+      lines.push({
+        text: lineText,
+        start: round(start),
+        end: round(end),
+        words,
+        translation: typeof line.translation === 'string' ? line.translation : '',
+      });
+    }
+
+    const prevSource = parsed.source && typeof parsed.source === 'object' ? parsed.source : {};
+    const wordByWord = typeof prevSource.wordByWord === 'boolean' ? prevSource.wordByWord : false;
+    return {
+      schema: SCHEMA,
+      offsetMs: Math.round(rawOffset),
+      lines,
+      source: {
+        providerId: 'local-file',
+        format: prevSource.format || 'json',
+        wordByWord,
+        wordSync: 'local',
+        localFormat: 'json',
+        localFile: fileName,
+      },
+    };
+  }
+
+  const hint = options.format ? String(options.format).trim().toLowerCase() : '';
+  const detected = detectFormat(trimmed);
+  const effectiveFormat = hint && hint !== 'elrc'
+    ? (hint !== 'yrc' && detected === 'yrc' ? 'yrc'
+      : (hint !== 'krc' && detected === 'krc' ? 'krc' : hint))
+    : (hint === 'elrc' ? 'lrc' : detected);
+
+  const doc = parseLyric(trimmed, { providerId: 'local-file', format: effectiveFormat });
+  if (!doc || !Array.isArray(doc.lines) || doc.lines.length === 0) {
+    throw new Error('没有解析出有效的歌词行');
+  }
+  const wordByWord = !!(doc.source && doc.source.wordByWord);
+  doc.source = {
+    providerId: 'local-file',
+    format: (doc.source && doc.source.format) || effectiveFormat || detected,
+    wordByWord,
+    wordSync: 'local',
+    localFormat: (effectiveFormat === 'lrc' && wordByWord) ? 'elrc' : (effectiveFormat || detected),
+    localFile: fileName,
+  };
+  return doc;
+}

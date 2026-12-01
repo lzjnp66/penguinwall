@@ -328,6 +328,7 @@ namespace PenguinWall
             _engine.Changed += OnEngineChanged;
             _engine.StatusChanged += OnStatusChanged;
             _engine.ThumbReady += OnThumbReady;
+            _engine.LyricDocChanged += OnEngineLyricDocChanged;
 
             // A finished track advances the queue even when nobody is looking at the panel.
             _engine.Music.Ended += delegate { AdvanceQueue(1, true); };
@@ -412,6 +413,7 @@ namespace PenguinWall
         public void Shutdown()
         {
             _reallyClosing = true;
+            CancelAudioDownload();
             Close();
         }
 
@@ -1232,6 +1234,14 @@ namespace PenguinWall
                     ResetManualLyric();
                     break;
 
+                case "musicDownload":
+                    StartAudioDownload(message);
+                    break;
+
+                case "musicDownloadCancel":
+                    CancelAudioDownload();
+                    break;
+
                 // 动画库视图（M18）：绑定 / 解绑 / 设默认 / 改名 / 移除 / 导入 / 整理 / 打开文件夹。
                 case "libraryBind":
                     BindLibraryEntry(Str(message, "id"), Str(message, "trackKey"));
@@ -1677,6 +1687,10 @@ namespace PenguinWall
                     _engine.Config.Set("music_volume", volume);
                     _engine.Config.Save();
                     SendMusicState();
+                    return;
+
+                case "openLocal":
+                    OpenLocalAudioFile(Str(message, "path"));
                     return;
 
                 default:
@@ -2742,19 +2756,53 @@ namespace PenguinWall
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
+                    if (TrackIfCurrent(source, id) == null) return;
                     if (doc == null)
                     {
+                        if (source == "file" && _engine.Config.GetBool("local_sibling_lyrics", true))
+                        {
+                            LocalLyrics.TryLoadSibling(core, id, delegate(Dictionary<string, object> sibDoc, string sibPath, string sibErr)
+                            {
+                                Dispatcher.BeginInvoke((Action)delegate
+                                {
+                                    if (TrackIfCurrent(source, id) == null) return;
+                                    if (sibDoc != null)
+                                    {
+                                        Log.Write("lyric: local sibling loaded " + sibPath);
+                                        _panelLyric = sibDoc;
+                                        if (_engine.LyricsEnabled || _engine.LyricTopmost) _engine.ApplyLyricDoc(sibDoc);
+                                        SendLyricDoc();
+                                        SendState();
+                                        return;
+                                    }
+                                    Log.Write("lyric: no doc for " + source + ":" + id + ": " + (sibErr ?? error));
+                                    _panelLyric = Engine.EmptyLyric();
+                                    if (_engine.LyricsEnabled || _engine.LyricTopmost) _engine.ApplyLyricDoc(_panelLyric);
+                                    SendLyricDoc();
+                                });
+                            });
+                            return;
+                        }
                         Log.Write("lyric: no doc for " + source + ":" + id + ": " + error);
                         _panelLyric = Engine.EmptyLyric();
-                        if (_engine.LyricsEnabled) _engine.ApplyLyricDoc(_panelLyric);
+                        if (_engine.LyricsEnabled || _engine.LyricTopmost) _engine.ApplyLyricDoc(_panelLyric);
                         SendLyricDoc();
                         return;
                     }
                     _panelLyric = doc;
-                    if (_engine.LyricsEnabled) _engine.ApplyLyricDoc(doc);
+                    if (_engine.LyricsEnabled || _engine.LyricTopmost) _engine.ApplyLyricDoc(doc);
                     SendLyricDoc();
                 });
             });
+        }
+
+        private void OnEngineLyricDocChanged()
+        {
+            Dictionary<string, object> doc = _engine.LyricDoc;
+            if (doc == null || LineCount(doc) <= 0) return;
+            if (_panelLyric != null && LineCount(_panelLyric) > 0) return;
+            _panelLyric = doc;
+            SendLyricDoc();
         }
 
         /// <summary>The same for whatever the queue is on right now (used when lyrics are switched on).</summary>
@@ -4479,6 +4527,8 @@ namespace PenguinWall
             settings["lyricQs"] = _lyricQs ?? "";
             settings["lyricSource"] = LyricSourceMode();
             settings["lyricManualIo"] = _engine.Config.GetBool("lyric_manual_io", true);
+            settings["downloadEnabled"] = _engine.Config.GetBool("download_enabled", true);
+            settings["localSiblingLyrics"] = _engine.Config.GetBool("local_sibling_lyrics", true);
             settings["lyricShadow"] = _engine.Config.GetBool("lyric_shadow", true);
             settings["lyricShadowStrength"] = _engine.Config.GetInt("lyric_shadow_strength", 70);
             settings["taskbarMode"] = _engine.Taskbar.Mode;

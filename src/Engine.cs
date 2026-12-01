@@ -51,6 +51,8 @@ namespace PenguinWall
         private bool _hostWasVisibleAtAttach;
         private DateTime _lastHealthRebuild = DateTime.MinValue;
 
+        public event Action LyricDocChanged;
+
         public Engine(Dispatcher dispatcher, Settings config, Options options)
         {
             _dispatcher = dispatcher;
@@ -376,6 +378,34 @@ namespace PenguinWall
                 Core.Start();
             }
             Audio.Attach(Core);
+
+            if (!string.IsNullOrEmpty(Options.Music) && Core != null)
+            {
+                CoreSidecar localCore = Core;
+                string localFile = Options.Music;
+                bool siblingEnabled = Config.GetBool("local_sibling_lyrics", true);
+                localCore.ResolveLyric("file", localFile, delegate(Dictionary<string, object> doc, string error)
+                {
+                    if (doc != null)
+                    {
+                        _dispatcher.BeginInvoke((Action)delegate
+                        {
+                            ApplyLyricDoc(doc);
+                        });
+                        return;
+                    }
+                    if (!siblingEnabled) return;
+                    LocalLyrics.TryLoadSibling(localCore, localFile, delegate(Dictionary<string, object> sibDoc, string sibPath, string sibErr)
+                    {
+                        if (sibDoc == null) return;
+                        Log.Write("lyric: local sibling loaded " + sibPath);
+                        _dispatcher.BeginInvoke((Action)delegate
+                        {
+                            ApplyLyricDoc(sibDoc);
+                        });
+                    });
+                });
+            }
 
             // --music-lx: the address itself comes from an LX script, so it can only be asked once
             // the sidecar is up. The answer arrives on a sidecar thread and is played on ours.
@@ -972,6 +1002,11 @@ namespace PenguinWall
                 EnsureDesktopLyricsInjection("lyric doc");
             else
                 SyncLyricDocToSurfaces();
+            if (_lyricDoc != null)
+            {
+                Action changed = LyricDocChanged;
+                if (changed != null) changed();
+            }
         }
 
         /// <summary>The document the pages are drawing right now (null until the first song).</summary>

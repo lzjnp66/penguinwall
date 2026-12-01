@@ -1859,6 +1859,7 @@
   }
 
   function platformLabel(source) {
+    if (source === "file") return "本地";
     for (var i = 0; i < musicPlatforms.length; i++)
       if (musicPlatforms[i].source === source) return musicPlatforms[i].label;
     return source;
@@ -1910,16 +1911,27 @@
     return '<svg viewBox="0 0 24 24"><path d="M12 20.2s-7.2-4.5-7.2-9.3a4.1 4.1 0 017.2-2.6 4.1 4.1 0 017.2 2.6c0 4.8-7.2 9.3-7.2 9.3z"/></svg>';
   }
 
+  var dlQuality = "320k";
+  var downloadState = {
+    active: false, trackKey: "", name: "", quality: "320k",
+    bytes: 0, total: 0, percent: -1, status: "", lastPath: "", lastName: ""
+  };
+
   function musicRow(track, index, list) {
     var active = currentIs(track);
     var marker = active && S.music.playing ? "▶" : String(index + 1);
     var fav = isFavorite(track);
+    var dlOn = !(S.settings && S.settings.downloadEnabled === false) && track && track.source !== "file";
     return '<div class="mrow' + (active ? " on" : "") + '" data-music-play="' + index +
       '" data-music-list="' + list + '">' +
       '<span class="idx">' + marker + "</span>" +
       '<div class="txt"><div class="t">' + esc(track.name || track.id) + "</div>" +
       '<div class="s">' + esc(track.singer || "未知歌手") +
         (track.album ? " · " + esc(track.album) : "") + "</div></div>" +
+      (dlOn
+        ? '<button class="btn tiny ghost" data-dl-index="' + index + '" data-dl-list="' + list +
+          '" title="下载这首单曲（' + esc(dlQuality) + '）">↓</button>'
+        : "") +
       '<button class="fav' + (fav ? " on" : "") + '" data-fav-index="' + index +
         '" data-fav-list="' + list + '" title="' + (fav ? "从「我的喜欢」里去掉" : "加进「我的喜欢」") + '">' +
         heartIcon() + "</button>" +
@@ -1980,7 +1992,10 @@
   function lyricSourceBar() {
     var src = (lyricDoc && lyricDoc.source) || {};
     var kind = src.wordSync || "";
+    var localFmt = src.localFormat ? " · " + String(src.localFormat).toUpperCase() : "";
     var label = kind === "manual" ? ("手工逐字" + (src.manualFormat ? " · " + String(src.manualFormat).toUpperCase() : ""))
+      : (kind === "local" || src.providerId === "local-file")
+        ? ((src.wordByWord !== false ? "本地逐字" : "本地行级") + localFmt)
       : kind === "yrc" ? "网易云逐字"
       : kind === "qs" ? ("汽水逐字" + (src.qsMatched ? " · " + src.qsMatched + " 行" : "") + (src.qsForced ? " · 指定" : ""))
       : ((lyricDoc && lyricDoc.lines && lyricDoc.lines.length) ? "平台行级" : "—");
@@ -2038,6 +2053,41 @@
       "</div>";
   }
 
+  /** 单曲音频下载与本地播放入口（P2，受 ini download_enabled 控制下载部分）。 */
+  function audioDownloadBar() {
+    var dlEnabled = !(S.settings && S.settings.downloadEnabled === false);
+    var track = S.music && S.music.track;
+    var isRemote = !!(track && track.source && track.source !== "file");
+    var html = '<div class="lsrc"><span class="ls-label">音频文件</span>';
+    if (dlEnabled) {
+      var qualities = [
+        { key: "128k", label: "128k" },
+        { key: "320k", label: "320k" },
+        { key: "flac", label: "FLAC" },
+        { key: "flac24bit", label: "Hi-Res" }
+      ];
+      html += qualities.map(function (q) {
+        return '<button class="chipf' + (dlQuality === q.key ? " active" : "") + '" data-dl-quality="' +
+          q.key + '" title="单曲下载音质">' + q.label + "</button>";
+      }).join("");
+      if (downloadState.active) {
+        html += '<span class="ls-cur" id="dlStatus">' + esc(downloadState.status || "下载中…") + "</span>" +
+          '<button class="btn tiny ghost" data-audio-download-cancel="1" title="取消当前单曲下载">取消</button>';
+      } else {
+        html += '<button class="btn tiny" data-audio-download="1"' + (isRemote ? "" : " disabled") +
+          ' title="' + (isRemote ? "只下载当前这一首在线歌曲（自动探测真实格式）" : "先播一首在线歌曲再下载") +
+          '">下载音频…</button>';
+      }
+      if (!downloadState.active && downloadState.lastPath) {
+        html += '<button class="btn tiny ghost" data-local-audio-path="' + esc(downloadState.lastPath) +
+          '" title="播放刚下载的音频：' + esc(downloadState.lastName || downloadState.lastPath) + '">播放刚下载</button>';
+      }
+    }
+    html += '<button class="btn tiny ghost" data-local-audio-open="1" title="选择本机音频文件播放（自动加载同目录同名 .yrc / .lrc）">打开本地音频…</button>';
+    html += "</div>";
+    return html;
+  }
+
   function renderPlayer() {
     var music = S.music;
     var track = music.track;
@@ -2080,6 +2130,7 @@
           playSourceBar() +
           lyricSourceBar() +
           lyricIoBar() +
+          audioDownloadBar() +
           lyricOwnBar() +
         "</div>" +
       "</div>" +
@@ -2323,6 +2374,7 @@
       '<input id="mQuery" type="search" placeholder="搜歌名或歌手，回车搜索…" autocomplete="off" value="' + esc(musicQuery) + '"></label>' +
       '<button class="btn primary" id="mSearchBtn"' + (musicSearching ? " disabled" : "") + ">" +
       (musicSearching ? "搜索中…" : "搜索") + "</button>" +
+      '<button class="btn ghost" id="mOpenLocal" title="选择本机音频文件播放（自动加载同目录同名 .yrc / .lrc 歌词）">本地音频…</button>' +
       '<span class="mq-note">' + esc(musicNote || (music.core
         ? "搜" + platformLabel(musicSource) + " · 音源脚本取址"
         : "边车未运行：搜索与播放需启动 node")) + "</span>" +
@@ -2531,6 +2583,8 @@
     }
     var go = $("mSearchBtn");
     if (go) go.onclick = doSearch;
+    var openLocal = $("mOpenLocal");
+    if (openLocal) openLocal.onclick = function () { send({ cmd: "music", action: "openLocal" }); };
     var lyricsSwitch = $("setLyricsDesktop");
     if (lyricsSwitch) {
       lyricsSwitch.onchange = function () {
@@ -2912,8 +2966,59 @@
     var resetBtn = event.target.closest("[data-lyric-reset]");
     if (resetBtn && !resetBtn.disabled) {
       send({ cmd: "lyricManualReset" });
+      return;
+    }
+    var dlQ = event.target.closest("[data-dl-quality]");
+    if (dlQ) {
+      dlQuality = dlQ.getAttribute("data-dl-quality") || "320k";
+      if (view === "player") renderPlayer();
+      else if (view === "music") renderMusic();
+      return;
+    }
+    var dlBtn = event.target.closest("[data-audio-download]");
+    if (dlBtn && !dlBtn.disabled) {
+      send({ cmd: "musicDownload", quality: dlQuality });
+      return;
+    }
+    var dlCancel = event.target.closest("[data-audio-download-cancel]");
+    if (dlCancel) {
+      send({ cmd: "musicDownloadCancel" });
+      return;
+    }
+    var openLocalBtn = event.target.closest("[data-local-audio-open]");
+    if (openLocalBtn) {
+      send({ cmd: "music", action: "openLocal" });
+      return;
+    }
+    var playDlBtn = event.target.closest("[data-local-audio-path]");
+    if (playDlBtn) {
+      send({ cmd: "music", action: "openLocal", path: playDlBtn.getAttribute("data-local-audio-path") || "" });
     }
   });
+
+  function applyDownloadState(message) {
+    var wasActive = !!downloadState.active;
+    var prevLast = downloadState.lastPath || "";
+    downloadState = {
+      active: !!message.active,
+      trackKey: message.trackKey || "",
+      name: message.name || "",
+      quality: message.quality || dlQuality,
+      bytes: message.bytes || 0,
+      total: message.total || 0,
+      percent: typeof message.percent === "number" ? message.percent : -1,
+      status: message.status || "",
+      lastPath: message.lastPath || "",
+      lastName: message.lastName || ""
+    };
+    if (view !== "player") return;
+    var statusEl = $("dlStatus");
+    if (wasActive && downloadState.active && statusEl && prevLast === downloadState.lastPath) {
+      statusEl.textContent = downloadState.status || "下载中…";
+      return;
+    }
+    renderPlayer();
+  }
 
   function applyLyricDoc(message) {
     lyricSrcPick = null;
@@ -3435,7 +3540,7 @@
   // ------------------------------------------------------------------ events
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-ai-preset],[data-ai-open-lyric]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-ai-preset],[data-ai-open-lyric]");
     if (!target) return;
 
     if (target.dataset.deskMode) {
@@ -3732,6 +3837,23 @@
       return;
     }
 
+    if (target.dataset.dlIndex !== undefined) {
+      var dlTrack = listOf(target.dataset.dlList)[parseInt(target.dataset.dlIndex, 10)];
+      if (!dlTrack) return;
+      send({
+        cmd: "musicDownload",
+        source: dlTrack.source || "",
+        id: dlTrack.id || "",
+        name: dlTrack.name || "",
+        singer: dlTrack.singer || "",
+        album: dlTrack.album || "",
+        durationMs: dlTrack.durationMs || 0,
+        quality: dlQuality
+      });
+      log("ui: music download " + trackKey(dlTrack) + " (" + dlQuality + ")");
+      return;
+    }
+
     if (target.dataset.favIndex !== undefined) {
       var favTrack = listOf(target.dataset.favList)[parseInt(target.dataset.favIndex, 10)];
       if (!favTrack) return;
@@ -3942,6 +4064,7 @@
       else if (message.type === "musicCharts") applyMusicCharts(message);
       else if (message.type === "musicChart") applyMusicChart(message);
       else if (message.type === "lyricDoc") applyLyricDoc(message);
+      else if (message.type === "downloadState") applyDownloadState(message);
       else if (message.type === "probe") applyProbe(message);
       else if (message.type === "lxState") applyLxState(message);
       else if (message.type === "toast") toast(message.text, message.level);
