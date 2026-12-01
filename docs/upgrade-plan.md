@@ -317,6 +317,42 @@ if (!_ready) return;          // ← 早退，后面全部跳过
 - **不予记录方案**：按 2026-11-30 定的分工，根因与修法由反重力（哈基米）负责，
   本节只保留现象与证据。
 
+#### 5.3.4 双击切换【图片】壁纸：卡片显示已切换，但桌面画面没变（2026-12-01 李先生实测，**根因未定，待取证**）
+
+- **用户现象（2026-12-01 李先生实测）**：双击切换【图片】壁纸时，面板卡片显示已切换，但桌面画面没变。
+- **已核实的日志事实（`E:\penguin-wall2\penguin-wall.log`，2026-12-01 18:46:49–18:47:08）**：
+  - `18:46:49.466` 启动时生效壁纸为视频 `d:\steam\steamapps\workshop\content\431960\2858284176\ingame.mp4`
+    （`media-page`：`file:///E:/penguin-wall2/tmp/media-a06fb663.html`，`hwnd=407E2`，`video: page playing ... 1920x1080 t=0.00 rs=4`）。
+  - `18:46:55` 与 `18:47:02` 连续两次双击同一张 PNG（`E:\penguin-wall2\wallpapers\e60db52591969420faf05f23399a42b3.png`），
+    日志均完整记录了双击派发、引擎应用与 surface 加载：
+    ```
+    18:46:55.157  ui: ui: dblclick apply E:\penguin-wall2\wallpapers\e60db52591969420faf05f23399a42b3.png (detail=2)
+    18:46:55.158  engine: apply E:\penguin-wall2\wallpapers\e60db52591969420faf05f23399a42b3.png
+    18:46:55.191  pointer: timer stopped (no active feeds)
+    18:46:55.220  surface: load ImageWallpaper (hwnd=30796 parent=20658 vis=1 styleVis=1 hostVis=1 rect=1920x1080@0,0 susp=0)
+    18:46:55.249  ui: ui: accent source=fallback
+    18:46:55.335  ui: ui: accent source=wallpaper hex=#8c97ab neon=#4281f5
+    18:47:02.462  ui: ui: dblclick apply E:\penguin-wall2\wallpapers\e60db52591969420faf05f23399a42b3.png (detail=2)
+    18:47:02.463  engine: apply E:\penguin-wall2\wallpapers\e60db52591969420faf05f23399a42b3.png
+    18:47:02.482  surface: load ImageWallpaper (hwnd=30796 parent=20658 vis=1 styleVis=1 hostVis=1 rect=1920x1080@0,0 susp=0)
+    ```
+  - 期间无 `engine: rebuild`、`attach:`、`surface: dispose content failed` 等异常或重建日志；
+    `18:46:55.335` 面板主色从 `#2c3122` 更新为 `#8c97ab`，说明该 PNG 可读且 UI 侧已切换。
+- **日志判定结论（能否从日志证实）**：
+  - **仅凭当前日志只能部分佐证，无法直接证实「桌面画面没变」**：
+    - 可证实：UI 双击派发、面板主色切换、`engine: apply`、`surface: load ImageWallpaper` 均已正常执行，
+      且 `hwnd=30796 parent=20658 vis=1 styleVis=1 hostVis=1 rect=1920x1080@0,0 susp=0` 状态正常；
+      7 秒后再次双击同一张 PNG 符合首次未生效后重试的操作特征。
+    - 不可证实：`ImageWallpaper` 构造（`src/Sources.cs:181-221`）与 `Surface.Load` / `EnsurePresentation`
+      （`src/Surface.cs:115-142, 214-237`）均无图像解码、画面提交或窗口叠放日志，
+      无法从日志判断桌面实际呈现的是旧画面、黑屏，还是被残留窗口遮挡。
+- **根因**：**待取证**（不猜测根因）。
+- **需补充的日志 / 取证项（补齐后方可定性）**：
+  1. **`ImageWallpaper` 解码与渲染尺寸**（`src/Sources.cs`）：记录图片路径、`BitmapImage` 解码后 `PixelWidth × PixelHeight`、`_canvas`/`Image` 尺寸及异常。
+  2. **旧壁纸释放与旧 HWND 清理状态**（`src/Surface.cs` / `src/Sources.cs`）：`Surface.Load` 释放上一个 `_content`（本例为 `WebWallpaper`，其 WebView2 内容子窗 `hwnd=407E2`；Surface 宿主为 `hwnd=30796`）时，记录旧源类型、`Dispose()` 完成情况及旧句柄是否仍存在/可见。
+  3. **`EnsurePresentation("load")` 与桌面宿主 Z-order 实值**（`src/Surface.cs`）：记录 `EnsurePresentation("load")` 是否进入、`SetWindowPos`/`RedrawWindow` 返回值，以及 `_host` 下子窗口的 Z-order 与可见状态。
+  4. **复现对照证据**：复现时附桌面实际画面截图，并对照「视频壁纸 → 图片壁纸」与「图片壁纸 → 另一张图片壁纸」两条路径的上述日志差异。
+
 ### 5.4 壁纸库易用性与壁纸播放控制（2026-11-30 内测反馈）
 
 1. **视频壁纸预览（缩略图抽帧缓存）**：补齐 `src/Library.cs:229-231` 与 `src/Thumbs.cs` 仅读伴生 `preview.jpg`/`thumb.jpg`、裸视频无封面的缺口；复用本机 `ffmpeg` 异步抽帧（按路径+大小+mtime 缓存至 `data\` 缩略图目录），无 `ffmpeg` 时降级占位图且不阻塞扫库。
