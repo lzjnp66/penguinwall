@@ -133,9 +133,10 @@ namespace PenguinWall
             string dir = CoreSidecar.TempFolder;
             string file = Path.Combine(dir, "media-" + Hash(mediaPath) + ".html");
             string uri = new Uri(mediaPath).AbsoluteUri;
+            string attrUri = uri.Replace("&", "&amp;").Replace("\"", "&quot;");
             string media = video
-                ? "<video src=\"" + uri + "\" autoplay loop muted playsinline></video>"
-                : "<img src=\"" + uri + "\" alt=\"\">";
+                ? "<video src=\"" + attrUri + "\" autoplay loop muted playsinline></video>"
+                : "<img src=\"" + attrUri + "\" alt=\"\">";
             string html = "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><style>" +
                           "html,body{margin:0;height:100%;background:#000;overflow:hidden}" +
                           "video,img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}" +
@@ -161,13 +162,25 @@ namespace PenguinWall
             return file;
         }
 
-        /// <summary>Page -&gt; kernel: decode failures, stall, and playback watchdog telemetry.</summary>
+        /// <summary>Page -&gt; kernel: decode failures, stall, image load, and playback watchdog telemetry.</summary>
         private const string Report =
             "<script>(function(){" +
-            "var v=document.querySelector('video');" +
-            "if(!v)return;" +
             "function tell(kind,detail){try{window.chrome.webview.postMessage(" +
             "JSON.stringify({penguinMedia:kind,detail:detail}));}catch(e){}}" +
+            "var img=document.querySelector('img');" +
+            "if(img){" +
+            "var toldImg=false;" +
+            "function imgOk(){if(toldImg)return;toldImg=true;" +
+            "tell('penguin-image-loaded',img.naturalWidth+'x'+img.naturalHeight+' '+(img.currentSrc||img.src));}" +
+            "function imgErr(why){if(toldImg)return;toldImg=true;" +
+            "tell('penguin-image-error',why+' '+(img.currentSrc||img.src));}" +
+            "img.addEventListener('load',function(){if(img.naturalWidth>0)imgOk();else imgErr('IMG_EMPTY');});" +
+            "img.addEventListener('error',function(){imgErr('IMG_ERR');});" +
+            "if(img.complete){if(img.naturalWidth>0)imgOk();else imgErr('IMG_EMPTY');}" +
+            "return;" +
+            "}" +
+            "var v=document.querySelector('video');" +
+            "if(!v)return;" +
             "function kick(){if(v.paused){try{var p=v.play();if(p&&p.catch)p.catch(function(err){tell('penguin-media-play-error',String(err));});}catch(e){}}}" +
             "v.addEventListener('error',function(){var e=v.error||{};" +
             "tell('penguin-media-error','MEDIA_ERR '+(e.code||0)+' '+(e.message||'')+' '+v.currentSrc);});" +

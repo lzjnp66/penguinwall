@@ -191,7 +191,7 @@ namespace PenguinWall
             return true;
         }
 
-        private static string DescribeChildren(IntPtr parent)
+        internal static string DescribeChildren(IntPtr parent)
         {
             if (parent == IntPtr.Zero) return "none";
             System.Text.StringBuilder sb = new System.Text.StringBuilder();

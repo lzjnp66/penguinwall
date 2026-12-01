@@ -70,7 +70,8 @@ namespace PenguinWall
             WebViewSuspend = config.GetBool("webview_suspend", true);
             MediaFreezeWatchdog = config.GetBool("media_freeze_watchdog", true);
             LyricInjectOnDemand = config.GetBool("lyric_inject_on_demand", true);
-            VideoPreferPage = NormalizeVideoPreferPage(config.Get("video_prefer_page", "auto"));
+            VideoPreferPage = NormalizePreferPage("video_prefer_page", config.Get("video_prefer_page", "auto"));
+            ImagePreferPage = NormalizePreferPage("image_prefer_page", config.Get("image_prefer_page", "auto"));
             SurfaceHealthCheck = config.GetBool("surface_health_check", true);
             ApplyRebuildSurface = config.GetBool("apply_rebuild_surface", false);
             BatteryMode = NormalizeBatteryMode(config.Get("battery_mode", "saver"));
@@ -142,13 +143,13 @@ namespace PenguinWall
             return "saver";
         }
 
-        private static string NormalizeVideoPreferPage(string raw)
+        private static string NormalizePreferPage(string key, string raw)
         {
             string value = (raw ?? "").Trim().ToLowerInvariant();
             if (value == "" || value == "auto") return "auto";
             if (value == "1" || value == "true" || value == "always" || value == "page") return "1";
             if (value == "0" || value == "false" || value == "wpf") return "0";
-            Log.Write("engine: warn video_prefer_page=" + raw + " not in whitelist auto/1/0, falling back to auto");
+            Log.Write("engine: warn " + key + "=" + raw + " not in whitelist auto/1/0, falling back to auto");
             return "auto";
         }
 
@@ -156,6 +157,13 @@ namespace PenguinWall
         {
             if (VideoPreferPage == "1") return true;
             if (VideoPreferPage == "0") return false;
+            return !Options.NoLyrics;
+        }
+
+        private bool ShouldPreferImagePage()
+        {
+            if (ImagePreferPage == "1") return true;
+            if (ImagePreferPage == "0") return false;
             return !Options.NoLyrics;
         }
 
@@ -225,6 +233,7 @@ namespace PenguinWall
         public bool MediaFreezeWatchdog { get; private set; }
         public bool LyricInjectOnDemand { get; private set; }
         public string VideoPreferPage { get; private set; }
+        public string ImagePreferPage { get; private set; }
         public bool SurfaceHealthCheck { get; private set; }
         public bool ApplyRebuildSurface { get; private set; }
         public string BatteryMode { get; private set; }
@@ -336,6 +345,7 @@ namespace PenguinWall
             Log.Write("engine: policy media_freeze_watchdog=" + (MediaFreezeWatchdog ? "1" : "0")
                       + " lyric_inject_on_demand=" + (LyricInjectOnDemand ? "1" : "0")
                       + " video_prefer_page=" + VideoPreferPage
+                      + " image_prefer_page=" + ImagePreferPage
                       + " surface_health_check=" + (SurfaceHealthCheck ? "1" : "0")
                       + " apply_rebuild_surface=" + (ApplyRebuildSurface ? "1" : "0"));
             Log.Write("engine: started, wallpaper=" + (CurrentId ?? "<built-in gradient>")
@@ -1052,6 +1062,8 @@ namespace PenguinWall
 
             if (item != null && item.Kind == WallpaperKind.Video)
                 return BuildVideo(item, width, height, bounds, script, wantDesktopLyrics);
+            if (item != null && item.Kind == WallpaperKind.Image)
+                return BuildImage(item, width, height, bounds, script, wantDesktopLyrics);
 
             if (!wantDesktopLyrics || item == null)
                 return WallpaperSource.Create(item, width, height, Fps, bounds);
@@ -1080,6 +1092,30 @@ namespace PenguinWall
 
             Log.Write("lyric: cannot put " + Path.GetFileName(item.MediaPath)
                       + " in a page (Chromium has no decoder), keeping the WPF path without lyrics");
+            return WallpaperSource.Create(item, width, height, Fps, bounds);
+        }
+
+        private WallpaperSource BuildImage(WallpaperItem item, double width, double height,
+                                           Rectangle bounds, string script, bool wantDesktopLyrics)
+        {
+            bool pageOk = Lyrics.PageCanRender(item);
+            bool wantLyrics = wantDesktopLyrics && script != null;
+            if (wantDesktopLyrics && script == null)
+                Log.Write("lyric: no renderer, image keeps the plain path");
+            bool preferPage = pageOk && (wantLyrics || ShouldPreferImagePage());
+            if (preferPage)
+            {
+                string page = Lyrics.MediaPage(item.MediaPath, false);
+                Log.Write("lyric: mode=media-page image " + item.MediaPath
+                          + (wantLyrics ? "" : " (no lyrics, the page only renders the image)"));
+                return new WebWallpaper(page, width, height, bounds,
+                    wantLyrics ? script : null, wantLyrics, delegate { return Music.PositionMs; });
+            }
+            if (wantDesktopLyrics && !pageOk)
+            {
+                Log.Write("lyric: cannot put " + Path.GetFileName(item.MediaPath)
+                          + " in a page (Chromium has no decoder), keeping the WPF path without lyrics");
+            }
             return WallpaperSource.Create(item, width, height, Fps, bounds);
         }
 

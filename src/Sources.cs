@@ -187,6 +187,11 @@ namespace PenguinWall
             bitmap.UriSource = new Uri(path, UriKind.Absolute);
             bitmap.EndInit();
             bitmap.Freeze();
+            Log.Write("image: wpf decoded " + path + " "
+                      + bitmap.PixelWidth.ToString(CultureInfo.InvariantCulture) + "x"
+                      + bitmap.PixelHeight.ToString(CultureInfo.InvariantCulture)
+                      + " stage=" + Math.Round(width, 1).ToString(CultureInfo.InvariantCulture) + "x"
+                      + Math.Round(height, 1).ToString(CultureInfo.InvariantCulture));
 
             const double overscan = 1.12;
             Image image = new Image();
@@ -1181,6 +1186,16 @@ namespace PenguinWall
                 Log.Write("video: page watchdog " + _uri + " " + MediaReason(text));
                 return;
             }
+            if (text.IndexOf("penguin-image-loaded", StringComparison.Ordinal) >= 0)
+            {
+                Log.Write("image: page loaded " + _uri + " " + MediaReason(text));
+                return;
+            }
+            if (text.IndexOf("penguin-image-error", StringComparison.Ordinal) >= 0)
+            {
+                Log.Write("image: page failed " + _uri + " " + MediaReason(text));
+                return;
+            }
             if (text.IndexOf("penguin-ack", StringComparison.Ordinal) >= 0)
             {
                 if (_lyrics) OnAck(text);
@@ -1646,12 +1661,43 @@ namespace PenguinWall
             _suspendGen++;
             _isSuspended = false;
             StopWatchdog();
+
+            IntPtr oldHwnd = IntPtr.Zero;
             try
             {
-                if (_ready) Pointer.Detach(_view.CoreWebView2);
-                _view.Dispose();
+                if (_view != null) oldHwnd = _view.Handle;
             }
             catch (Exception) { }
+
+            try
+            {
+                if (_ready && _view != null && _view.CoreWebView2 != null)
+                    Pointer.Detach(_view.CoreWebView2);
+            }
+            catch (Exception) { }
+
+            try
+            {
+                if (_view != null) WebViewSuspendHelper.SetVisible(_view, false);
+            }
+            catch (Exception) { }
+
+            try
+            {
+                if (_view != null) _view.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("web: dispose failed for " + _uri.GetLeftPart(UriPartial.Path) + ": " + ex.Message);
+            }
+
+            bool alive = oldHwnd != IntPtr.Zero && Native.IsWindow(oldHwnd);
+            bool vis = alive && Native.IsWindowVisible(oldHwnd);
+            if (vis) Native.ShowWindow(oldHwnd, Native.SW_HIDE);
+            Log.Write("web: disposed " + _uri.GetLeftPart(UriPartial.Path)
+                      + " (oldHwnd=" + oldHwnd.ToString("X")
+                      + " alive=" + (alive ? "1" : "0")
+                      + " vis=" + (vis ? "1" : "0") + ")");
         }
 
         /// <summary>

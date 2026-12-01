@@ -110,6 +110,7 @@ namespace PenguinWall
         {
             if (_stage == null) return;
 
+            string prevType = _content == null ? "none" : _content.GetType().Name;
             if (_content != null)
             {
                 try { _content.Dispose(); }
@@ -138,7 +139,7 @@ namespace PenguinWall
             else source.Start();
 
             if (EnsureSwapPresentation && !Suspended) EnsurePresentation("load");
-            Log.Write("surface: load " + source.GetType().Name + " (" + DescribeState() + ")");
+            Log.Write("surface: load " + source.GetType().Name + " (prev=" + prevType + " " + DescribeState() + ")");
         }
 
         public bool IsHealthy(IntPtr expectedHost, out string reason)
@@ -220,19 +221,31 @@ namespace PenguinWall
                 catch (Exception) { }
             }
             IntPtr handle = _source.Handle;
+            bool didSwp = false;
+            bool swpOk = false;
             if (_host != IntPtr.Zero && !_aboveIcons && Native.IsWindow(_host))
             {
                 POINT origin = DesktopHost.Origin(_host);
-                Native.SetWindowPos(handle, Native.HWND_TOP,
+                didSwp = true;
+                swpOk = Native.SetWindowPos(handle, Native.HWND_TOP,
                     _bounds.X - origin.X, _bounds.Y - origin.Y, _bounds.Width, _bounds.Height,
                     Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
             }
-            Native.RedrawWindow(handle, IntPtr.Zero, IntPtr.Zero,
+            bool rdwOk = Native.RedrawWindow(handle, IntPtr.Zero, IntPtr.Zero,
                 Native.RDW_INVALIDATE | Native.RDW_UPDATENOW | Native.RDW_ALLCHILDREN);
             if (_host != IntPtr.Zero && Native.IsWindow(_host))
             {
                 Native.RedrawWindow(_host, IntPtr.Zero, IntPtr.Zero,
                     Native.RDW_INVALIDATE | Native.RDW_ALLCHILDREN);
+            }
+            if (reason == "load" || !rdwOk || (didSwp && !swpOk))
+            {
+                Log.Write("surface: present (" + (reason ?? "?") + ") swp="
+                          + (didSwp ? (swpOk ? "1" : "0") : "skip")
+                          + " rdw=" + (rdwOk ? "1" : "0")
+                          + " children=" + DesktopHost.DescribeChildren(handle)
+                          + (_host != IntPtr.Zero && Native.IsWindow(_host)
+                              ? " hostChildren=" + DesktopHost.DescribeChildren(_host) : ""));
             }
         }
 
