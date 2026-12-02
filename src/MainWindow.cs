@@ -58,6 +58,7 @@ namespace PenguinWall
         private List<Dictionary<string, object>> _queue = new List<Dictionary<string, object>>();
         private int _queueIndex = -1;
         private Dictionary<string, object> _now;
+        private int _playGen;
 
         /// <summary>面板「正在播放」页那份歌词（桌面歌词关掉时也照样给它，页面上总得有字）。</summary>
         private Dictionary<string, object> _panelLyric;
@@ -250,6 +251,14 @@ namespace PenguinWall
             frame.SizeChanged += delegate { ApplyWindowShape("frame-size"); };
             frame.Child = _webElement;
             Content = frame;
+
+            AllowDrop = true;
+            frame.AllowDrop = true;
+            _webElement.AllowDrop = true;
+            PreviewDragEnter += OnWindowDragEnter;
+            PreviewDragOver += OnWindowDragOver;
+            PreviewDragLeave += OnWindowDragLeave;
+            PreviewDrop += OnWindowDrop;
 
             Loaded += delegate
             {
@@ -1366,10 +1375,18 @@ namespace PenguinWall
                     break;
 
                 case "llmModels":
+                    if (message.ContainsKey("provider") || message.ContainsKey("base")
+                        || message.ContainsKey("model") || message.ContainsKey("moodModel")
+                        || message.ContainsKey("key"))
+                        SaveLlmConfig(message, false);
                     RefreshLlmModels();
                     break;
 
                 case "llmTest":
+                    if (message.ContainsKey("provider") || message.ContainsKey("base")
+                        || message.ContainsKey("model") || message.ContainsKey("moodModel")
+                        || message.ContainsKey("key"))
+                        SaveLlmConfig(message, false);
                     TestLlmConnection();
                     break;
 
@@ -2312,10 +2329,13 @@ namespace PenguinWall
         /// </summary>
         private void PlayTrack(Dictionary<string, object> track, int index, int attempt)
         {
+            int gen = ++_playGen;
             _now = track;
             _lyricQs = null;                        // 换歌 = 换源选择作废
             _panelLyric = Engine.EmptyLyric();      // 上一首的词先撤掉，面板别停在旧歌上
+            _engine.Music.StopForSwitch();          // 立刻停掉上一首并归零位置，防止异步取流期间继续推旧歌进度
             SendLyricDoc();
+            SendMusicState();
             SyncLyricLibrary(track);                // 换歌换动画（M17）：只在渲染器真的变了时重建页面
 
             string source = Str(track, "source") ?? "";
@@ -2331,7 +2351,11 @@ namespace PenguinWall
                 Log.Write("music: preferred source " + preferred + " for \"" + name + "\" (was " + source + ")");
                 Dictionary<string, object> original = track;
                 int at = index, tries = attempt;
-                ManualSwitchSource(preferred, delegate { PlayTrack(original, at, tries); });
+                ManualSwitchSource(preferred, delegate
+                {
+                    if (gen != _playGen) return;
+                    PlayTrack(original, at, tries);
+                });
                 return;
             }
 
@@ -2362,10 +2386,11 @@ namespace PenguinWall
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
+                    if (gen != _playGen) return;
                     if (error != null)
                     {
                         Log.Write("music: panel play " + source + ":" + id + " failed: " + error);
-                        if (TrySwitchSource(track, index, source, error, attempt)) return;
+                        if (TrySwitchSource(track, index, source, error, attempt, gen)) return;
                         Toast("取不到地址：" + error, "warn");
                         return;
                     }
@@ -2388,8 +2413,9 @@ namespace PenguinWall
         /// （见 PLAN.md 的 M14 一节），所以我们照做。一个平台只试一次，最多两轮。
         /// </summary>
         private bool TrySwitchSource(Dictionary<string, object> track, int index, string failedSource,
-                                     string failed, int attempt)
+                                     string failed, int attempt, int gen)
         {
+            if (gen != _playGen) return false;
             if (!_engine.Config.GetBool("auto_switch_source", true)) return false;
             if (attempt >= 2) return false;
 
@@ -2417,6 +2443,7 @@ namespace PenguinWall
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
+                    if (gen != _playGen) return;
                     Dictionary<string, object> hit = SameSong(hits, name);
                     if (hit == null && hits != null && hits.Count > 0)
                         Log.Write("music: switch source " + failedSource + " -> " + candidate
@@ -2435,6 +2462,8 @@ namespace PenguinWall
                         merged["album"] = Str(hit, "album") ?? "";
                         merged["durationMs"] = Num(hit, "durationMs");
                         merged["switchFrom"] = failedSource;
+                        merged["origSource"] = Str(track, "origSource") ?? failedSource;
+                        merged["origId"] = Str(track, "origId") ?? (Str(track, "id") ?? "");
                         Log.Write("music: switch source " + failedSource + " -> " + merged["source"] + ":"
                                   + merged["id"] + " (\"" + Str(hit, "name") + "\")");
                         Toast("换了个源：" + failedSource + " 取不到，改用 " + merged["source"], "info");
@@ -2446,7 +2475,7 @@ namespace PenguinWall
                         Toast("取不到地址：" + failed, "warn");
                         return;
                     }
-                    if (!TrySwitchSource(track, index, failedSource, failed, attempt + 1))
+                    if (!TrySwitchSource(track, index, failedSource, failed, attempt + 1, gen))
                         Toast("取不到地址：" + failed, "warn");
                 });
             });
@@ -2468,6 +2497,7 @@ namespace PenguinWall
 
         private void ManualSwitchSource(string want, Action onMissing)
         {
+            int gen = _playGen;
             Dictionary<string, object> track = _now;
             if (track == null) { Toast("还没在放歌", "warn"); return; }
             string name = Str(track, "name") ?? "";
@@ -2490,6 +2520,7 @@ namespace PenguinWall
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
+                    if (gen != _playGen) return;
                     Dictionary<string, object> hit = SameSong(hits, name);
                     if (hit == null)
                     {
@@ -2509,6 +2540,8 @@ namespace PenguinWall
                     merged["album"] = Str(hit, "album") ?? "";
                     merged["durationMs"] = Num(hit, "durationMs");
                     merged["switchFrom"] = Str(track, "source") ?? "";
+                    merged["origSource"] = Str(track, "origSource") ?? (Str(track, "source") ?? "");
+                    merged["origId"] = Str(track, "origId") ?? (Str(track, "id") ?? "");
                     Log.Write("music: switch to " + merged["source"] + ":" + merged["id"] + " by hand");
                     RememberSource(track, Str(merged, "source") ?? want);
                     PlayTrack(merged, _queueIndex, 0);
@@ -3037,6 +3070,10 @@ namespace PenguinWall
                     AddLxScript(Str(message, "path"));
                     return;
 
+                case "addUrl":
+                    AddLxScriptFromUrl(Str(message, "url"));
+                    return;
+
                 case "toggle":
                     SetLxScript(Str(message, "file"), Bool(message, "value"));
                     return;
@@ -3173,6 +3210,8 @@ namespace PenguinWall
             lx["parked"] = LxScripts.ParkedFolder;
             lx["scripts"] = LxScripts.List().ToArray();
             lx["core"] = _engine.Core != null && _engine.Core.Ready;
+            lx["urlImportEnabled"] = _engine.Config.GetBool("lx_url_import", true);
+            lx["importingUrl"] = _lxUrlBusy;
             return lx;
         }
 

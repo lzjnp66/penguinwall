@@ -145,6 +145,8 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           }
 
           const key = lyricKeyOf(source, id);
+          const origSource = url.searchParams.get('origSource') || '';
+          const origId = url.searchParams.get('origId') || '';
           // qs= 是「换源」：不管是关掉汽水、换一首汽水，还是强制重新匹配，都必须重取，
           // 否则用户点了没反应（缓存里那份还是上次的结果）。
           const qsParam = url.searchParams.get('qs');   // null | 'auto' | 'off' | 'manual' | id/链接
@@ -207,18 +209,30 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             }
           }
 
-          let raw;
+          let raw = null;
+          let askError = null;
           try {
             raw = await lx.ask(source, 'lyric', { musicInfo });
           } catch (error) {
             // 为了逐字去重问一次，问失败不该把已经有的词弄丢 —— 有旧的就用旧的。
             if (cached) { send(res, 200, { ok: true, doc: cached, cached: true, stale: true }); return; }
-            send(res, error && error.pending ? 404 : 502, {
-              ok: false,
-              pending: !!(error && error.pending),
-              error: String((error && error.message) || error),
-            });
-            return;
+            if (error && error.pending) {
+              send(res, 404, {
+                ok: false,
+                pending: true,
+                error: String(error.message || error),
+              });
+              return;
+            }
+            if (!lyricApi) {
+              send(res, 502, {
+                ok: false,
+                pending: false,
+                error: String((error && error.message) || error),
+              });
+              return;
+            }
+            askError = error;
           }
 
           // Scripts answer with { lyric, tlyric, rlyric, lxlyric } - or, rarely, a bare string.
@@ -230,15 +244,41 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           let fallbackFrom = 'script';
 
           // 星海 把歌词塞在取流响应里一起给，而它的后端不给 - 有地址、没有词，所以我们再问一次平台。
-          if (!text && lyricApi) {
-            const found = await lyricApi.fetchLyric(source, musicInfo);
-            // yrc / krc 优先：有逐字就用逐字，没有才退回行级 LRC。两者同源同 id，只是精度不同。
-            if (found && (found.yrc || found.krc || found.lyric)) {
-              fallbackLrc = found.lyric || '';
-              fallbackFrom = 'platform';
-              text = found.yrc || found.krc || found.lyric;
-              tlyric = found.tlyric || tlyric;
-              from = found.yrc ? 'platform-yrc' : (found.krc ? 'platform-krc' : 'platform');
+          if (!hasPlayableLines(text) && lyricApi) {
+            let picked = await tryPlatformLyric(lyricApi, source, musicInfo);
+            if (!picked && origSource && origId && (origSource !== source || origId !== id)) {
+              picked = await tryPlatformLyric(lyricApi, origSource, {
+                ...musicInfo,
+                id: origId,
+                songmid: origId,
+                hash: origId,
+              });
+            }
+            if (!picked && search && musicInfo.name) {
+              const triedPlatforms = new Set([source]);
+              if (origSource) triedPlatforms.add(origSource);
+              const query = (musicInfo.name + ' ' + (musicInfo.singer || '')).trim();
+              for (const plat of ['wy', 'tx', 'kg']) {
+                if (triedPlatforms.has(plat)) continue;
+                triedPlatforms.add(plat);
+                try {
+                  const foundSearch = await search.search(plat, query, 5);
+                  const hit = pickSameTitleHit(foundSearch && foundSearch.tracks, musicInfo.name, musicInfo.singer);
+                  if (hit) {
+                    picked = await tryPlatformLyric(lyricApi, plat, hit);
+                    if (picked) break;
+                  }
+                } catch {
+                  // cross-platform fallback best-effort
+                }
+              }
+            }
+            if (picked) {
+              fallbackLrc = picked.fallbackLrc;
+              fallbackFrom = picked.fallbackFrom;
+              text = picked.text;
+              tlyric = picked.tlyric || tlyric;
+              from = picked.from;
             }
           } else if (text && source === 'kg' && lyricKgKrc && lyricApi && detectFormat(text) === 'lrc') {
             const scriptDoc = parseLyric(text, { format: 'lrc' });
@@ -260,6 +300,14 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
 
           if (!text) {
             if (cached) { send(res, 200, { ok: true, doc: cached, cached: true, stale: true }); return; }
+            if (askError) {
+              send(res, 502, {
+                ok: false,
+                pending: false,
+                error: String((askError && askError.message) || askError),
+              });
+              return;
+            }
             send(res, 200, { ok: true, doc: null, reason: '音源没给歌词' }); return;
           }
 
@@ -780,4 +828,58 @@ function writeManual(store, key, doc, titleKey) {
 function removeManual(store, key) {
   if (!store || typeof store.deleteManualLyric !== 'function') return false;
   return store.deleteManualLyric(key);
+}
+
+function hasPlayableLines(text) {
+  if (typeof text !== 'string' || !text.trim()) return false;
+  try {
+    const parsed = parseLyric(text);
+    return !!(parsed && Array.isArray(parsed.lines) && parsed.lines.length > 0);
+  } catch {
+    return false;
+  }
+}
+
+function pickFoundLyric(found) {
+  if (!found || (!found.yrc && !found.krc && !found.lyric)) return null;
+  const lrcOk = found.lyric && hasPlayableLines(found.lyric);
+  const fallbackLrc = lrcOk ? found.lyric : '';
+  const fallbackFrom = 'platform';
+  if (found.yrc && hasPlayableLines(found.yrc)) {
+    return { text: found.yrc, tlyric: found.tlyric || '', from: 'platform-yrc', fallbackLrc, fallbackFrom };
+  }
+  if (found.krc && hasPlayableLines(found.krc)) {
+    return { text: found.krc, tlyric: found.tlyric || '', from: 'platform-krc', fallbackLrc, fallbackFrom };
+  }
+  if (lrcOk) {
+    return { text: found.lyric, tlyric: found.tlyric || '', from: 'platform', fallbackLrc, fallbackFrom };
+  }
+  return null;
+}
+
+async function tryPlatformLyric(lyricApi, plat, info) {
+  if (!lyricApi || !plat || !info) return null;
+  try {
+    const found = await lyricApi.fetchLyric(plat, info);
+    return pickFoundLyric(found);
+  } catch {
+    return null;
+  }
+}
+
+function pickSameTitleHit(hits, name, singer) {
+  if (!Array.isArray(hits) || !hits.length || !name) return null;
+  const wantedTitle = normalizeTitleKey(name);
+  if (!wantedTitle) return null;
+  const matched = hits.filter((hit) => hit && normalizeTitleKey(hit.name) === wantedTitle);
+  if (!matched.length) return null;
+  const wantedSinger = normalizeTitleKey(singer);
+  if (wantedSinger) {
+    const singerHit = matched.find((hit) => {
+      const s = normalizeTitleKey(hit.singer);
+      return s && (s.includes(wantedSinger) || wantedSinger.includes(s));
+    });
+    if (singerHit) return singerHit;
+  }
+  return matched[0];
 }

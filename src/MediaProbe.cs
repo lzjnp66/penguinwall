@@ -39,7 +39,7 @@ namespace PenguinWall
             get
             {
                 if (Damage != null) return "读不出来：" + Damage;
-                if (!Known) return "没有探测（找不到 ffprobe）";
+                if (!Known) return "未安装探测组件（不影响播放）";
                 StringBuilder sb = new StringBuilder();
                 sb.Append(Codec.ToUpperInvariant());
                 if (!string.IsNullOrEmpty(Profile)) sb.Append(' ').Append(Profile);

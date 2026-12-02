@@ -37,6 +37,8 @@ namespace PenguinWall
         private DateTime _pendingAt;
         private bool _fallbackTried;
         private bool _opened;
+        private bool _autoplayPending;
+        private bool _seekZeroOnOpen;
         private bool _userPaused;
         private bool _policyPaused;
         private bool _lastNotifiedPlaying;
@@ -52,15 +54,26 @@ namespace PenguinWall
             _player.MediaOpened += delegate
             {
                 _opened = true;
+                if (_seekZeroOnOpen)
+                {
+                    _seekZeroOnOpen = false;
+                    try { _player.Position = TimeSpan.Zero; } catch (Exception) { }
+                }
                 Log.Write(string.Format(CultureInfo.InvariantCulture,
                     "music: opened duration={0} hasAudio={1} target={2}",
                     _player.NaturalDuration.HasTimeSpan ? _player.NaturalDuration.TimeSpan.ToString() : "?",
                     _player.HasAudio, _target));
 
                 // A queued "user pressed pause" must survive the asynchronous open.
-                if (_userPaused)
+                if (_userPaused || _policyPaused)
                 {
+                    _autoplayPending = false;
                     try { _player.Pause(); } catch (Exception) { }
+                }
+                else if (_autoplayPending)
+                {
+                    _autoplayPending = false;
+                    try { _player.Play(); } catch (Exception ex) { Log.Write("music: play failed: " + ex.Message); }
                 }
                 NotifyPlayingChanged();
             };
@@ -126,12 +139,12 @@ namespace PenguinWall
 
         public double PositionMs
         {
-            get { return _player.Position.TotalMilliseconds; }
+            get { return _opened ? _player.Position.TotalMilliseconds : 0; }
         }
 
         public double DurationMs
         {
-            get { return _player.NaturalDuration.HasTimeSpan ? _player.NaturalDuration.TimeSpan.TotalMilliseconds : 0; }
+            get { return _opened && _player.NaturalDuration.HasTimeSpan ? _player.NaturalDuration.TimeSpan.TotalMilliseconds : 0; }
         }
 
         public int VolumePercent
@@ -230,6 +243,20 @@ namespace PenguinWall
             Log.Write("music: volume=" + percent);
         }
 
+        public void StopForSwitch()
+        {
+            Close();
+            _target = null;
+            _address = null;
+            _fallbackTried = false;
+            _userPaused = false;
+            _policyPaused = false;
+            _autoplayPending = false;
+            _seekZeroOnOpen = false;
+            _ticks = 0;
+            NotifyPlayingChanged();
+        }
+
         public void Open(string pathOrUrl, bool autoplay)
         {
             Uri uri;
@@ -299,6 +326,8 @@ namespace PenguinWall
             }
             _address = address;
             _opened = false;
+            _autoplayPending = autoplay;
+            _seekZeroOnOpen = true;
             NotifyPlayingChanged();
             try
             {
@@ -309,7 +338,6 @@ namespace PenguinWall
                 Log.Write("music: open threw for " + _target + ": " + ex.Message);
                 return;
             }
-            if (autoplay) Play();
             StartClock();
             Log.Write("music: open " + _target);
         }
@@ -324,8 +352,13 @@ namespace PenguinWall
         {
             _userPaused = false;
             _policyPaused = false;
+            _autoplayPending = true;
             if (_target == null) { NotifyPlayingChanged(); return; }
-            try { _player.Play(); } catch (Exception ex) { Log.Write("music: play failed: " + ex.Message); }
+            if (_opened)
+            {
+                _autoplayPending = false;
+                try { _player.Play(); } catch (Exception ex) { Log.Write("music: play failed: " + ex.Message); }
+            }
             StartClock();
             NotifyPlayingChanged();
         }
@@ -334,6 +367,7 @@ namespace PenguinWall
         {
             if (IsPausedByUser) return;
             _userPaused = true;
+            _autoplayPending = false;
             try { _player.Pause(); } catch (Exception) { }
             Log.Write("music: paused by user");
             NotifyPlayingChanged();
@@ -349,6 +383,7 @@ namespace PenguinWall
         public void Seek(double positionMs)
         {
             if (_target == null) return;
+            _seekZeroOnOpen = false;
             if (positionMs < 0) positionMs = 0;
             if (DurationMs > 0 && positionMs > DurationMs) positionMs = DurationMs;
             try

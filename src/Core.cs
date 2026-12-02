@@ -434,6 +434,15 @@ namespace PenguinWall
             return query.ToString();
         }
 
+        private static string OriginQuery(Dictionary<string, object> track)
+        {
+            if (track == null) return "";
+            System.Text.StringBuilder query = new System.Text.StringBuilder();
+            AddField(query, "origSource", track, "origSource");
+            AddField(query, "origId", track, "origId");
+            return query.ToString();
+        }
+
         private static void AddField(System.Text.StringBuilder query, string key,
             Dictionary<string, object> track, string field)
         {
@@ -487,6 +496,7 @@ namespace PenguinWall
                           + "&id=" + Uri.EscapeDataString(id)
                           + (source == "kg" ? "&hash=" + Uri.EscapeDataString(id) : "")
                           + TrackQuery(track)
+                          + OriginQuery(track)
                           + (string.IsNullOrEmpty(qs) ? "" : "&qs=" + Uri.EscapeDataString(qs))
                           + (fromDefault && !string.IsNullOrEmpty(qs) ? "&fromDefault=1" : "");
 

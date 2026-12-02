@@ -57,6 +57,7 @@
   var iconSnapName = "";       // M40：待保存快照名草稿
   var iconSnapSelected = "";   // M40：已选快照 id
   var desktopHotkeyDraft = null; // M40：快捷键输入框草稿（null = 跟 settings）
+  var lxUrlDraft = "";         // 在线音源链接输入框草稿
   var lastStageId = null;
   var toastTimer = null;
 
@@ -540,8 +541,9 @@
 
   function resLabel(item) {
     var probe = probeOf(item);
-    var w = (probe && probe.w) || item.w;
-    var h = (probe && probe.h) || item.h;
+    var meta = item && videoMeta[item.id];
+    var w = (probe && probe.w) || item.w || (meta && meta.w);
+    var h = (probe && probe.h) || item.h || (meta && meta.h);
     if (!w || !h) return "—";
     return w + " × " + h;
   }
@@ -906,6 +908,14 @@
         '<button class="btn tiny ghost" data-lx="openFolder">打开文件夹</button>' +
         '<button class="btn tiny ghost" data-lx="list">刷新状态</button>' +
       "</div>" +
+      (lx.urlImportEnabled !== false
+        ? '<div class="lx-url-row">' +
+            '<input type="url" id="lxUrlInput" class="lx-url-input" placeholder="粘贴在线音源 .js 链接（https://…）" value="' +
+              esc(lxUrlDraft) + '"' + (lx.importingUrl ? " disabled" : "") + ' autocomplete="off">' +
+            '<button class="btn tiny primary" data-lx="addUrl"' + (lx.importingUrl ? " disabled" : "") + ">" +
+              (lx.importingUrl ? "导入中…" : "在线导入") + "</button>" +
+          "</div>"
+        : "") +
       '<div class="lx-list">' +
         (scripts.length ? scripts.map(lxRowHtml).join("")
           : '<div class="lx-empty">还没有音源脚本。点「添加脚本…」选一个 .js。</div>') +
@@ -1192,6 +1202,24 @@
       "</div>";
   }
 
+  function readLlmPayload() {
+    var src = llmDraft || {};
+    var out = {
+      provider: src.provider || "",
+      base: src.base || "",
+      model: src.model || "",
+      moodModel: src.moodModel || "",
+      key: src.key || "",
+      hint: src.hint || ""
+    };
+    var nodes = document.querySelectorAll("[data-llm]");
+    for (var i = 0; i < nodes.length; i++) {
+      var field = nodes[i].dataset.llm;
+      if (LLM_FIELDS.indexOf(field) >= 0) out[field] = nodes[i].value || "";
+    }
+    return out;
+  }
+
   function bindLlmControls() {
     var aiNodes = document.querySelectorAll("[data-llm]");
     for (var a = 0; a < aiNodes.length; a++) {
@@ -1311,7 +1339,7 @@
   function renderDesktop() {
     var s = S.settings || {};
     var focused = document.activeElement;
-    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName")
+    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput")
       ? focused.id : null;
     var caret = 0;
     if (focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
@@ -1456,7 +1484,7 @@
     // 这一页现在有输入框了，而状态推送会重渲染整页：先记住焦点和光标，插完 HTML 再放回去。
     var focused = document.activeElement;
     var focusField = focused && focused.dataset ? focused.dataset.llm : null;
-    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName")
+    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput")
       ? focused.id : null;
     var caret = 0;
     if (focusField || focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
@@ -1589,6 +1617,16 @@
     }
     bindDesktopControls();
     lxPoll();
+    var lxUrlInput = $("lxUrlInput");
+    if (lxUrlInput) {
+      lxUrlInput.oninput = function () { lxUrlDraft = lxUrlInput.value; };
+      lxUrlInput.onkeydown = function (event) {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          submitLxUrlImport();
+        }
+      };
+    }
     bindLlmControls();
     if (focusField) {
       var again = document.querySelector('[data-llm="' + focusField + '"]');
@@ -1631,6 +1669,19 @@
       }
       log("ui: video preview failed for " + item.title + ": " + text);
     }
+    video.addEventListener("loadedmetadata", function () {
+      var vw = video.videoWidth || 0;
+      var vh = video.videoHeight || 0;
+      var dur = isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration * 1000) : 0;
+      if (vw > 0 || dur > 0) {
+        videoMeta[item.id] = { w: vw, h: vh, durationMs: dur };
+        if (!item.w && !item.h && vw > 0 && vh > 0) {
+          item.w = vw;
+          item.h = vh;
+        }
+        if (item.id === selectedId) renderSide();
+      }
+    });
     video.addEventListener("loadeddata", function () {
       if (note) note.hidden = true;
     });
@@ -1679,6 +1730,7 @@
 
   var probes = {};      // id -> 内核回来的探测结果（编码/时长/损坏原因）
   var probeAsked = {};  // id -> 已经问过，别每秒重发
+  var videoMeta = {};   // id -> 前端 <video> loadedmetadata 读出的分辨率/时长兜底
 
   function probeOf(item) {
     return item ? probes[item.id] || null : null;
@@ -1742,17 +1794,22 @@
       return "<dt>" + esc(label) + "</dt><dd" + (missing ? ' class="dim"' : "") + ">" +
         esc(missing ? (empty || "—") : value) + "</dd>";
     }
+    var probe = item.kind === "video" ? probeOf(item) : null;
+    var meta = item.kind === "video" ? (videoMeta[item.id] || null) : null;
+    var resEmpty = (item.kind === "video" && probe && !probe.known && !probe.damage)
+      ? "随预览读取（不影响播放）"
+      : "还没读到（视频要等解码器探测完）";
     var rows = [
       fact("类型", item.kindLabel),
       fact("来源", item.origin),
-      fact("分辨率", resLabel(item), "还没读到（视频要等解码器探测完）"),
+      fact("分辨率", resLabel(item), resEmpty),
       fact("大小", sizeLabel(item.size), "读不到文件大小")
     ];
     if (item.kind === "video") {
-      var probe = probeOf(item);
       if (probe) {
         rows.push(fact("编码", probe.codecLabel, "解码器没报编码"));
-        if (probe.durationMs) rows.push(fact("时长", durationLabel(probe.durationMs)));
+        var durMs = probe.durationMs || (meta && meta.durationMs) || 0;
+        if (durMs) rows.push(fact("时长", durationLabel(durMs)));
         if (probe.container) rows.push(fact("容器", probe.container));
       } else {
         rows.push(fact("编码", "读取中…"));
@@ -2355,6 +2412,8 @@
       S.music.index = index;
       S.music.positionMs = 0;
       S.music.durationMs = list[index].durationMs || 0;
+      seekHold = null;
+      setTickBase(0, false);
     }
     view = "player";
     renderAll();
@@ -3698,6 +3757,18 @@
 
   // ------------------------------------------------------------------ events
 
+  var SIMPLE_CMDS = {
+    addFolder: 1,
+    rescan: 1,
+    openLog: 1,
+    openWallpapers: 1,
+    retryAttach: 1,
+    quit: 1,
+    lyricPick: 1,
+    lyricTemplate: 1,
+    desktopIconsToggle: 1
+  };
+
   document.addEventListener("click", function (event) {
     var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-ai-preset],[data-ai-open-lyric]");
     if (!target) return;
@@ -3905,28 +3976,48 @@
       var cmd = target.dataset.cmd;
       if (cmd === "lyricAi") {
         // 一起把这几格的值发过去：按下去这一刻页面上的值就是用户想要的值。
-        var llm = llmDraft || {};
+        var llm = readLlmPayload();
         var track = S.music.track || {};
         send({
           cmd: "lyricAi",
-          provider: llm.provider || "",
-          base: llm.base || "",
-          model: llm.model || "",
-          key: llm.key || "",
-          hint: llm.hint || "",
+          provider: llm.provider,
+          base: llm.base,
+          model: llm.model,
+          moodModel: llm.moodModel,
+          key: llm.key,
+          hint: llm.hint,
           songName: track.name || "",
           songSinger: track.singer || ""
         });
         log("ui: lyricAi model=" + (llm.model || "?") + " song=" + (track.name || "-"));
         return;
       }
-      if (cmd === "llmModels" || cmd === "llmTest" || cmd === "llmKeyClear") {
-        llmDraft = null;      // 这三件事改的是内核里的配置：草稿作废，重渲染按新的来
-        send({ cmd: cmd });
+      if (cmd === "lyricMoodTemplate") {
+        var mtTrack = S.music.track || {};
+        send({
+          cmd: "lyricMoodTemplate",
+          songName: mtTrack.name || "",
+          songSinger: mtTrack.singer || ""
+        });
+        log("ui: lyricMoodTemplate song=" + (mtTrack.name || "-"));
+        return;
+      }
+      if (cmd === "llmModels" || cmd === "llmTest") {
+        var cfg = readLlmPayload();
+        if (llmDraft) llmDraft.key = "";
+        send({
+          cmd: cmd,
+          provider: cfg.provider,
+          base: cfg.base,
+          model: cfg.model,
+          moodModel: cfg.moodModel,
+          key: cfg.key
+        });
         log("ui: " + cmd);
         return;
       }
-      if (cmd === "desktopIconsToggle") {
+      if (cmd === "llmKeyClear") {
+        llmDraft = null;
         send({ cmd: cmd });
         log("ui: " + cmd);
         return;
@@ -3946,11 +4037,12 @@
         log("ui: " + cmd + " " + sid);
         return;
       }
-      if (cmd === "addFolder" || cmd === "rescan" || cmd === "openLog" || cmd === "openWallpapers"
-          || cmd === "retryAttach" || cmd === "quit"
-          || cmd === "lyricPick" || cmd === "lyricTemplate") {
+      if (SIMPLE_CMDS[cmd]) {
         send({ cmd: cmd });
+        if (cmd === "desktopIconsToggle") log("ui: " + cmd);
+        return;
       }
+      log("ui: unhandled cmd " + cmd);
       return;
     }
 
@@ -3972,6 +4064,7 @@
 
     if (target.dataset.lx) {
       if (target.dataset.lx === "add") send({ cmd: "lx", action: "add" });
+      else if (target.dataset.lx === "addUrl") submitLxUrlImport();
       else send({ cmd: "lx", action: target.dataset.lx });
       log("ui: lx " + target.dataset.lx);
       return;
@@ -4272,6 +4365,7 @@
       else if (message.type === "downloadState") applyDownloadState(message);
       else if (message.type === "probe") applyProbe(message);
       else if (message.type === "lxState") applyLxState(message);
+      else if (message.type === "dropOverlay") setDropOverlay(!!message.visible);
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });
@@ -4280,6 +4374,19 @@
     // Opened outside the app (design check in a browser): show sample data.
     applyState(mockState());
     document.title = "企鹅壁纸 · 预览";
+  }
+
+  function submitLxUrlImport() {
+    var input = $("lxUrlInput");
+    var raw = (input ? input.value : lxUrlDraft) || "";
+    var url = raw.trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) {
+      toast("请先输入以 http:// 或 https:// 开头的音源脚本链接", "warn");
+      return;
+    }
+    lxUrlDraft = "";
+    if (input) input.value = "";
+    send({ cmd: "lx", action: "addUrl", url: url });
   }
 
   function mockState() {

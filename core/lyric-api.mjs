@@ -12,7 +12,7 @@
 
 import { inflateSync } from 'node:zlib';
 import { getJson } from './http.mjs';
-import { detectFormat, parseLyric } from './lyric.mjs';
+import { detectFormat, formatLrcClock, parseLyric } from './lyric.mjs';
 
 const KRC_MAGIC = Buffer.from('krc1', 'ascii');
 const KRC_KEY = Uint8Array.from([
@@ -63,6 +63,7 @@ export function createLyricApi({ lookup, log, kgKrc = true, fetchJson } = {}) {
       if (source === 'wy') return await netease(String(id));
       if (source === 'tx') return await qq(String(info.songmid || id));
       if (source === 'kg') return await kugou(info);
+      if (source === 'kw') return await kuwo(String(id));
     } catch (error) {
       if (log) log('lyric: platform api for ' + source + ' ' + id + ' failed: ' + ((error && error.message) || error));
       return null;
@@ -95,13 +96,32 @@ export function createLyricApi({ lookup, log, kgKrc = true, fetchJson } = {}) {
     return ask('https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid='
       + encodeURIComponent(mid) + '&format=json&nobase64=1&g_tk=5381', 'https://y.qq.com/').then((body) => {
       if (!body || !body.lyric) return null;
-      const lyric = decodeEntities(body.lyric);
-      const tlyric = body.trans ? decodeEntities(body.trans) : '';
+      const lyric = decodeEntities(decodePossibleBase64(body.lyric));
+      const tlyric = body.trans ? decodeEntities(decodePossibleBase64(body.trans)) : '';
       if (log) {
         log('lyric: platform api hit for tx ' + mid + ' (' + lyric.length + ' bytes'
             + (tlyric ? ', translated' : '') + ')');
       }
       return { lyric, tlyric };
+    });
+  }
+
+  function kuwo(id) {
+    return ask('http://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=' + encodeURIComponent(id),
+      'http://m.kuwo.cn/').then((body) => {
+      const list = body && body.data && Array.isArray(body.data.lrclist) ? body.data.lrclist : null;
+      if (!list || !list.length) return null;
+      const lines = [];
+      for (const row of list) {
+        if (!row) continue;
+        const sec = Number(row.time);
+        if (!Number.isFinite(sec) || sec < 0) continue;
+        lines.push('[' + formatLrcClock(sec) + ']' + String(row.lineLyric || '').trim());
+      }
+      if (!lines.length) return null;
+      const lyric = lines.join('\n');
+      if (log) log('lyric: platform api hit for kw ' + id + ' (lrc ' + lyric.length + ' chars)');
+      return { lyric, tlyric: '' };
     });
   }
 
@@ -167,6 +187,20 @@ export function createLyricApi({ lookup, log, kgKrc = true, fetchJson } = {}) {
     if (typeof fetchJson === 'function') return fetchJson(target, { referer, lookup });
     return getJson(target, { referer, lookup });
   }
+}
+
+/** Some QQ responses still arrive base64-encoded despite nobase64=1. */
+function decodePossibleBase64(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed || trimmed.includes('[') || trimmed.length <= 16) return trimmed;
+  if (!/^[A-Za-z0-9+/=\r\n]+$/.test(trimmed)) return trimmed;
+  try {
+    const decoded = Buffer.from(trimmed.replace(/\s+/g, ''), 'base64').toString('utf8').replace(/^\uFEFF/, '');
+    if (decoded.includes('[')) return decoded;
+  } catch {
+    // keep raw string
+  }
+  return trimmed;
 }
 
 /** QQ hands its lyrics back HTML-escaped (`&apos;` shows up in every English title). */

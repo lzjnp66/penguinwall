@@ -3027,3 +3027,26 @@ select {
   line-height: 1.45;
   color: var(--muted);
 }
+
+/* ---- 音源在线导入 ---- */
+.lx-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.lx-url-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+}
+.lx-url-input:focus { border-color: var(--accent); }
+.lx-url-input::placeholder { color: var(--muted); opacity: 0.75; }

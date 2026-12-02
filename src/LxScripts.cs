@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -119,6 +120,27 @@ namespace PenguinWall
                     return null;
                 }
                 string text = File.ReadAllText(sourcePath, Encoding.UTF8);
+                return AddFromText(text, Path.GetFileNameWithoutExtension(sourcePath), sourcePath, out error);
+            }
+            catch (Exception ex)
+            {
+                error = "添加失败：" + ex.Message;
+                return null;
+            }
+        }
+
+        /// <summary>Validates and writes script text (from local file or online URL) into lx\.</summary>
+        public static string AddFromText(string text, string fallbackTitle, string originLabel, out string error)
+        {
+            error = null;
+            try
+            {
+                if (text != null && text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
+                if (string.IsNullOrEmpty(text) || text.Trim().Length == 0)
+                {
+                    error = "音源脚本内容是空的";
+                    return null;
+                }
                 if (text.TrimStart().StartsWith("gz_"))
                 {
                     error = "这是 LX 数据库里的 gz_ 格式，先解出 .js 再添加";
@@ -131,17 +153,86 @@ namespace PenguinWall
                 }
 
                 Match name = NamePattern.Match(text);
-                string title = name.Success ? name.Groups[1].Value.Trim()
-                    : Path.GetFileNameWithoutExtension(sourcePath);
+                string title = name.Success ? name.Groups[1].Value.Trim() : (fallbackTitle ?? "lx-source");
+                if (string.IsNullOrEmpty(title)) title = "lx-source";
                 string file = UniqueFile(Sanitize(title));
                 Directory.CreateDirectory(Folder);
                 File.WriteAllText(Path.Combine(Folder, file), text, new UTF8Encoding(false));
-                Log.Write("lx: added " + file + " from " + sourcePath);
+                Log.Write("lx: added " + file + " from " + (originLabel ?? "unknown"));
                 return file;
             }
             catch (Exception ex)
             {
                 error = "添加失败：" + ex.Message;
+                return null;
+            }
+        }
+
+        /// <summary>Downloads an online LX script (.js) over http(s) with a 2 MB size cap.</summary>
+        public static string FetchScriptText(string rawUrl, out string fallbackTitle, out string error)
+        {
+            fallbackTitle = "lx-source";
+            error = null;
+            string trimmed = (rawUrl ?? "").Trim();
+            Uri uri;
+            if (!Uri.TryCreate(trimmed, UriKind.Absolute, out uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                error = "请输入有效的 http:// 或 https:// 音源链接";
+                return null;
+            }
+
+            try
+            {
+                string seg = Path.GetFileNameWithoutExtension(uri.AbsolutePath);
+                if (!string.IsNullOrEmpty(seg)) fallbackTitle = Uri.UnescapeDataString(seg);
+            }
+            catch (Exception) { }
+
+            try
+            {
+                try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072 | (SecurityProtocolType)768; }
+                catch (Exception) { }
+
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(uri);
+                req.Method = "GET";
+                req.AllowAutoRedirect = true;
+                req.MaximumAutomaticRedirections = 5;
+                req.Timeout = 15000;
+                req.ReadWriteTimeout = 15000;
+                req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PenguinWall/1.4";
+
+                const int MaxBytes = 2 * 1024 * 1024;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (Stream stream = resp.GetResponseStream())
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    if (stream == null)
+                    {
+                        error = "下载失败：服务器没有返回内容";
+                        return null;
+                    }
+                    byte[] buf = new byte[8192];
+                    int total = 0;
+                    int read;
+                    while ((read = stream.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        total += read;
+                        if (total > MaxBytes)
+                        {
+                            error = "脚本文件超过 2 MB，已取消导入";
+                            return null;
+                        }
+                        ms.Write(buf, 0, read);
+                    }
+                    string text = Encoding.UTF8.GetString(ms.ToArray());
+                    if (text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
+                    return text;
+                }
+            }
+            catch (Exception ex)
+            {
+                error = "下载失败：" + ex.Message;
                 return null;
             }
         }

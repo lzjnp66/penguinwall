@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Threading;
+using System.Windows;
 
 namespace PenguinWall
 {
@@ -11,6 +13,7 @@ namespace PenguinWall
     /// </summary>
     internal sealed partial class MainWindow
     {
+        private bool _lxUrlBusy;
         private Dictionary<string, object> BuildLlmEstimate(LlmProfile profile)
         {
             bool moodPass = _engine.Config.GetBool("llm_mood_pass", true);
@@ -110,6 +113,11 @@ namespace PenguinWall
             Dictionary<string, object> track = _now;
             if (track == null)
             {
+                if (string.IsNullOrEmpty((songName ?? "").Trim()))
+                {
+                    Toast("先到「音乐」页播放一首歌，再用情绪模板生成动画", "warn");
+                    return;
+                }
                 track = new Dictionary<string, object>();
                 track["name"] = songName;
                 track["singer"] = songSinger;
@@ -154,6 +162,60 @@ namespace PenguinWall
         }
 
         // ---------------------------------------------------------------- §3.1 拖放导入
+
+        private static bool HasFileDrop(DragEventArgs e)
+        {
+            return e != null && e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop);
+        }
+
+        private void SendDropOverlay(bool visible)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "dropOverlay";
+            msg["visible"] = visible;
+            Send(msg);
+        }
+
+        private void OnWindowDragEnter(object sender, DragEventArgs e)
+        {
+            if (!HasFileDrop(e)) return;
+            if (!_engine.Config.GetBool("drag_drop_import", true))
+            {
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+                return;
+            }
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+            SendDropOverlay(true);
+        }
+
+        private void OnWindowDragOver(object sender, DragEventArgs e)
+        {
+            if (!HasFileDrop(e)) return;
+            e.Effects = _engine.Config.GetBool("drag_drop_import", true)
+                ? DragDropEffects.Copy
+                : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void OnWindowDragLeave(object sender, DragEventArgs e)
+        {
+            SendDropOverlay(false);
+        }
+
+        private void OnWindowDrop(object sender, DragEventArgs e)
+        {
+            if (!HasFileDrop(e)) return;
+            e.Handled = true;
+            SendDropOverlay(false);
+            string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files != null && files.Length > 0)
+            {
+                HandleDropImport(null, new List<string>(files));
+            }
+        }
 
         private bool AddFolderPath(string path)
         {
@@ -327,6 +389,61 @@ namespace PenguinWall
 
             _engine.SetWallpaperPlayback(id, speed, audioOn, volume);
             SendState();
+        }
+
+        // ---------------------------------------------------------------- 在线导入 LX 音源脚本
+
+        private void AddLxScriptFromUrl(string rawUrl)
+        {
+            if (!_engine.Config.GetBool("lx_url_import", true))
+            {
+                Toast("在线导入音源已关闭（ini lx_url_import=0）", "warn");
+                return;
+            }
+            if (_lxUrlBusy)
+            {
+                Toast("正在导入上一个链接，请稍候", "info");
+                return;
+            }
+            string url = (rawUrl ?? "").Trim();
+            if (url.Length == 0)
+            {
+                Toast("请先粘贴音源脚本链接（http:// 或 https://）", "warn");
+                return;
+            }
+
+            _lxUrlBusy = true;
+            SendState();
+            Toast("正在下载音源脚本…", "info");
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string fallbackTitle;
+                string fetchError;
+                string text = LxScripts.FetchScriptText(url, out fallbackTitle, out fetchError);
+                string addError = null;
+                string installed = null;
+                if (fetchError == null)
+                {
+                    installed = LxScripts.AddFromText(text, fallbackTitle, url, out addError);
+                }
+
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _lxUrlBusy = false;
+                    string err = fetchError ?? addError;
+                    if (installed == null)
+                    {
+                        Toast(err ?? "在线导入失败", "warn");
+                        SendState();
+                        return;
+                    }
+                    RestartCore();
+                    SendState();
+                    Toast("已在线导入音源脚本：" + installed + "（边车正在重载）", "info");
+                    SendLxState(3000);
+                }));
+            });
         }
     }
 }
