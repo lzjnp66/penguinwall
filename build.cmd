@@ -47,9 +47,13 @@ if exist "%ROOT%ui" (
 )
 
 if exist "%ROOT%README.md" copy /y "%ROOT%README.md" "%ROOT%bin\README.md" >nul
+if exist "%ROOT%使用说明.md" copy /y "%ROOT%使用说明.md" "%ROOT%bin\使用说明.md" >nul
 
 rem Tutorials + samples: they ship next to the program so users can open them without the repo.
 if exist "%ROOT%docs" xcopy /y /q /e "%ROOT%docs\*" "%ROOT%bin\docs\" >nul
+if exist "%ROOT%bin\docs\upgrade-plan-v3-archived.md" del /q "%ROOT%bin\docs\upgrade-plan-v3-archived.md" >nul
+if exist "%ROOT%bin\docs\plan-v3-archived.md" del /q "%ROOT%bin\docs\plan-v3-archived.md" >nul
+if exist "%ROOT%bin\docs\M25-plan.md" del /q "%ROOT%bin\docs\M25-plan.md" >nul
 
 if exist "%ROOT%wallpapers" (
   if not exist "%ROOT%bin\wallpapers" mkdir "%ROOT%bin\wallpapers"
@@ -80,10 +84,14 @@ if errorlevel 1 (
 copy /y "%ROOT%bin\*.dll" "%DEPLOY%\" >nul
 if errorlevel 1 echo NOTE: a dll is still open in the running program - quit it and run build.cmd again. The WebView2 dlls only change when lib\ changes.
 if exist "%ROOT%bin\README.md" copy /y "%ROOT%bin\README.md" "%DEPLOY%\README.md" >nul
+if exist "%ROOT%bin\使用说明.md" copy /y "%ROOT%bin\使用说明.md" "%DEPLOY%\使用说明.md" >nul
 if exist "%ROOT%bin\ui" xcopy /y /q /e "%ROOT%bin\ui\*" "%DEPLOY%\ui\" >nul
 if exist "%ROOT%bin\runtimes" xcopy /y /q /e "%ROOT%bin\runtimes\*" "%DEPLOY%\runtimes\" >nul
 if exist "%ROOT%bin\wallpapers" xcopy /y /q /e "%ROOT%bin\wallpapers\*" "%DEPLOY%\wallpapers\" >nul
 if exist "%ROOT%bin\assets" xcopy /y /q /e "%ROOT%bin\assets\*" "%DEPLOY%\assets\" >nul
 if exist "%ROOT%bin\core" xcopy /y /q /e "%ROOT%bin\core\*" "%DEPLOY%\core\" >nul
 if exist "%ROOT%bin\docs" xcopy /y /q /e "%ROOT%bin\docs\*" "%DEPLOY%\docs\" >nul
+if exist "%DEPLOY%\docs\upgrade-plan-v3-archived.md" del /q "%DEPLOY%\docs\upgrade-plan-v3-archived.md" >nul
+if exist "%DEPLOY%\docs\plan-v3-archived.md" del /q "%DEPLOY%\docs\plan-v3-archived.md" >nul
+if exist "%DEPLOY%\docs\M25-plan.md" del /q "%DEPLOY%\docs\M25-plan.md" >nul
 echo DEPLOYED -^> %DEPLOY%\penguin-wall.exe   (run this one, not the copy in bin\)
