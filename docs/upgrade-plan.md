@@ -1,12 +1,12 @@
 # 企鹅壁纸 2 · 升级计划（v4.2）
 
-> 本文档为 **v4.2 权威路线图**（2026-12-02 对齐 `f91bdd4` + 阶段 D 更新）：清理过期过程交接单与超大旧归档，明确当前基线、阶段 B–D 重构顺序与工程铁律。
+> 本文档为 **v4.3 权威路线图**（2026-12-02 对齐 `2cf9ce5`）：清理过期过程交接单与超大旧归档，明确当前基线、阶段 B–D 完成态与后续推进顺序。
 > - 历史归档已收敛至 Git 历史（需回溯原文可用 `git show d3ff486:docs/upgrade-plan-v3-archived.md` / `git show d3ff486:docs/plan-v3-archived.md` / `git show d3ff486:docs/M25-plan.md`）。
 > - 历史里程碑与验收台账：[PLAN.md](../PLAN.md) ｜ 架构决策与踩坑：[HANDOFF.md](../HANDOFF.md)
 
 ---
 
-## 0. 当前基线（2026-12-02 · 最新提交 `d3ff486`）
+## 0. 当前基线（2026-12-02 · 最新提交 `2cf9ce5`）
 
 - **主干能力**：M0–M40 主干全部落地——桌面 `WorkerW` 底层渲染、视频双解码路 + `media-page` 出画修复（`6cbcca5`）、LX 沙箱音源（本地 + 在线 URL 导入）、五平台搜索/歌单/排行榜、离线音频分析与自动风格（M22/M23）、情绪画像两段式生成（M29）、置顶歌词层（M30）、逐字歌词（网易云 `yrc` + 汽水 KRC + 酷狗官方 KRC 解密 `d63dada` + QQ/酷我平台兜底）、P1 导出/`lyric_manual`、P2 单曲下载与本地同名歌词（`70ab976`）、M39 性能专项、M40 任务栏透明与桌面图标整理、M38 4 页透明霓虹面板（`443db3c`）、**§3.1 内测体验优化**（`bb31321`）及 **阶段 A 内测 5+1 热修**（`d3ff486`）。
 - **自动化验收基线**：
@@ -19,7 +19,7 @@
 
 ## 1. 总路线与当前推进顺序
 
-> 阶段 A（5+1 内测热修）已完成 → **阶段 B（文档瘦身与打包边界清理，本轮）** → **阶段 C（§3.2 前半：面板去重 + `#btnPause` 分离 + 开机自启修复）** → **阶段 D（§3.2 后半：大文件拆分与 CSS 清洗）** → **§3.3 音游模式探索 / 阶段 4 远期收纳盒**。
+> 阶段 A（5+1 内测热修）已完成 → 阶段 B（文档瘦身与打包边界清理）已完成 → 阶段 C（§3.2 前半）已完成 → 阶段 D（§3.2 后半：源码拆分与 CSS 清洗）已完成 → **§3.3 UI 全透明底板重构与控件对齐（下一项优先）** → **§3.4 音游模式探索 / 阶段 4 远期收纳盒**。
 
 | 阶段 | 模块 | 核心内容 | 回滚开关 | 状态 |
 |---|---|---|---|---|
@@ -29,8 +29,9 @@
 | **阶段 A** | **内测 5+1 项热修（`d3ff486`）** | WPF 原生拖放接管、LX 音源在线 URL 导入、切歌 `_playGen` + `TimeSpan.Zero` 归零、AI 工作台 `lyricMoodTemplate` 路由与草稿同步、QQ/酷我跨平台歌词兜底、`ffprobe` 温和提示与 `<video>` 元数据回填 | `lx_url_import=0` / `drag_drop_import=0` | **✅ 已交付** |
 | **阶段 B** | **文档瘦身与打包边界清理（`9412ab1`）** | 清理根目录 20 份旧交接单与 3 份旧归档、精简刷新 4 份活文档、`build.cmd` 同步 `使用说明.md`、`pack.py` 排除单测与研发计划并动态扫 `ui/` | `git revert` | **✅ 已交付** |
 | **阶段 C** | **§3.2 前半：去重与开机自启（`f91bdd4`）** | 设置页/桌面页/音乐页单一入口收口（移除 `#setTaskbarMode` 与非工作台 `lyricAi`）、`#btnPause` 语义分离（`pause_stops_music` 默认 `0`）、开机自启 3 缺陷（路径校验/诚实 Toast/撞单实例静默退出） | `pause_stops_music=1` / `git revert` | **✅ 已交付** |
-| **阶段 D** | **§3.2 后半：源码拆分与 CSS 清洗** | `MainWindow.cs` 拆 8 个 C# 5 `partial class`、`ui/app.js` 拆 7 个 `ui/js/*.js` + `app.js` 并经 `Flatten()` 内联、`ui/style.css` 拍平 6 层覆盖（3052→2594 行）、增量 `statePatch` 推送 | `git revert` | **🚧 本轮执行** |
-| **§3.3 / 阶段 4** | **音游探索 & 独立收纳盒** | 逐字时间轴转音游玩法立项；独立桌面收纳抽屉（零 Explorer 注入）远期评估 | 独立开关 | **🔍 远期评估** |
+| **阶段 D** | **§3.2 后半：源码拆分与 CSS 清洗（`2cf9ce5`）** | `MainWindow.cs` 拆 8 个 C# 5 `partial class`、`ui/app.js` 拆 7 个 `ui/js/*.js` + `app.js` 并经 `Flatten()` 内联、`ui/style.css` 拍平 6 层覆盖（3052→2594 行）、增量 `statePatch` 推送 | `git revert` | **✅ 已交付** |
+| **§3.3** | **UI 全透明底板重构与控件对齐** | 方案 A 方向：去中间层、全透明底板 + 半透明质感小框；排查修复 UI 开关按钮视觉不齐（开工前 `/plan` + `/grill-me`） | 独立开关 / `git revert` | **📋 下一项优先** |
+| **§3.4 / 阶段 4** | **音游探索 & 独立收纳盒** | 逐字时间轴转音游玩法立项；独立桌面收纳抽屉（零 Explorer 注入）远期评估 | 独立开关 | **🔍 远期评估** |
 
 **架构底线**：模块化按需拉起、关闭即零开销（不开音乐不跑高频音频/歌词循环；不开任务栏美化/桌面整理不挂全局 `SetWinEventHook` 或额外窗口）。
 
@@ -63,13 +64,22 @@
    - `SetAutostart()` 返回 `bool`，`MainWindow` 按真实结果 Toast；
    - 带 `--tray` / `--silent-if-running` 撞单实例 `Mutex` 时静默 `return 0`，不再弹模态 MessageBox。
 
-### 3.2 阶段 D（§3.2 后半：结构拆分与 CSS 清洗，本轮交付）
+### 3.2 阶段 D（§3.2 后半：结构拆分与 CSS 清洗，已交付）
 
 - `src/MainWindow.cs` 借 C# 5 `partial class` 按域拆为 8 个文件（核心壳/`Commands`/`Music`/`Playback`/`Lx`/`Ai`/`LyricLibrary`/`State`，加上既有 `Usability`/`Download`/`LyricIO` 共 11 个 `MainWindow*.cs`），新增 `SendSettingsPatch`/`SendPlaylistPatch`/`SendLxPatch` 按域增量推送 `statePatch`，`Flatten()` 改为正则内联 `index.html` 声明的所有相对 `<script src="...">`；
 - `ui/app.js` 按域拆分为 `ui/js/{core,views-library,views-desktop-ai,views-settings,views-music,views-player,views-lyrics}.js` + `ui/app.js`（全局 `PW` 命名空间，零 npm 构建链，新增 `applyStatePatch`）；
 - 确定性合并清洗 `ui/style.css`（3,052 → 2,594 行，合并 `:root` tokens、`@media (max-width: 1200px)` 与 `@media (prefers-reduced-motion: no-preference)`，清除 300+ 条死覆写声明并经前后有效属性等价校验 0 差异）。
 
-### 3.3 §3.3 音游模式探索（原 P3 逐词打拍转型）
+### 3.3 UI 全透明底板重构与控件对齐（音游上位 · 先搞定 UI）
+
+> **推进约定**：开工前先用 `/plan` 与 `/grill-me` 拷问并制定方案（待定项：问题 2 预览报错待在重构后复测确认是否仍复现）。
+
+1. **全透明底板 + 半透明质感小框（方案 A）**：
+   - 评估移除多余中间层/整窗磨砂底板，只保留**全透明底板**（空白区域如左栏下方等直接透出桌面，仅保留必要框线）+ **半透明质感小框**（导航卡片等小方框保留半透明磨砂/玻璃质感与描边）。
+2. **开关与按钮视觉对齐**：
+   - 排查并统一修复 UI 各页开关、按钮的视觉对齐与基线偏移问题。
+
+### 3.4 §3.4 音游模式探索（原 P3 逐词打拍转型）
 
 > **推进约定**：立项设计前先用 `/plan` 与 `/grill-me` 拷问对齐玩法、判定方式与入口形态。
 
