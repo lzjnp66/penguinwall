@@ -792,9 +792,11 @@
 
   // ------------------------------------------------------------------ settings view
 
-  function switchHtml(id, checked, asSwitch) {
+  function switchHtml(id, checked, asSwitch, extraAttrs) {
     return '<label class="switch"><input type="checkbox" id="' + id + '"' +
-      (asSwitch ? ' role="switch"' : "") + (checked ? " checked" : "") + "><span></span></label>";
+      (asSwitch ? ' role="switch"' : "") +
+      (extraAttrs ? " " + extraAttrs : "") +
+      (checked ? " checked" : "") + "><span></span></label>";
   }
 
   // 音源脚本：文件层面的东西（装了哪些、开没开）+ 边车报的（真跑起来了吗、能取哪些平台）。
@@ -916,8 +918,8 @@
   var llmDraft = null;
   var llmEpoch = -1;      // 内核报过的 modelEpoch：变了说明它自己换过模型（重试），草稿要跟上
 
-  var LLM_FIELDS = ["provider", "base", "model", "key", "hint"];
-  var LLM_COMMANDS = { base: "llmBase", model: "llmModel", key: "llmKey", hint: "llmHint" };
+  var LLM_FIELDS = ["provider", "base", "model", "moodModel", "key", "hint"];
+  var LLM_COMMANDS = { base: "llmBase", model: "llmModel", moodModel: "llmMoodModel", key: "llmKey", hint: "llmHint" };
 
   function llmAi() {
     var ai = (S.settings.lyric && S.settings.lyric.ai) || {};
@@ -927,6 +929,7 @@
         provider: ai.active || provider.id || "",
         base: provider.base || "",
         model: provider.model || "",
+        moodModel: provider.moodModel || "",
         key: "",
         hint: ai.hint || ""
       };
@@ -995,6 +998,42 @@
     return html + "</select></label>";
   }
 
+  function llmMoodModelSelectHtml() {
+    var ai = llmAi();
+    var all = (ai.provider && ai.provider.models) || [];
+    var value = (llmDraft && llmDraft.moodModel) || "";
+    var options = all.slice();
+    if (value && options.indexOf(value) < 0) options.unshift(value);
+    var html = '<label class="llm-field llm-model-field" for="llmMoodModelSelect">' +
+      '<em>情绪模型</em><select id="llmMoodModelSelect" name="llmMoodModel" class="llm-select llm-model-select" data-llm="moodModel">';
+    if (baseSelectSupported()) html += "<button><selectedcontent></selectedcontent></button>";
+    html += '<option value=""' + (!value ? " selected" : "") + ">跟随主模型</option>";
+    for (var i = 0; i < options.length; i++) {
+      html += '<option value="' + esc(options[i]) + '"' +
+        (options[i] === value ? " selected" : "") + ">" + esc(options[i]) + "</option>";
+    }
+    return html + "</select></label>";
+  }
+
+  function llmCostEstimateHtml(ai) {
+    var est = ai && ai.estimate;
+    if (!est) return "";
+    var notes = [];
+    if (est.hasCachedMood) notes.push("Pass 1 画像已缓存");
+    else if (est.pass1Tiered) notes.push("Pass 1 轻量档：" + est.moodModel);
+    if (est.compactSavedTokens > 0) notes.push("精简参考省 ~" + est.compactSavedTokens + " tokens");
+    var last = ai.lastUsage;
+    var lastText = "";
+    if (last && (last.total_tokens || last.prompt_tokens || last.completion_tokens)) {
+      var tot = last.total_tokens || ((last.prompt_tokens || 0) + (last.completion_tokens || 0));
+      lastText = " · 上次实耗 " + tot + " tokens";
+    }
+    return '<span class="llm-cost-note" id="llmCostEstimate">' +
+      "单次 AI 预估：~" + (est.totalIn || 0) + " 输入 + ~" + (est.totalOutTypical || 0) + " 输出 tokens" +
+      (notes.length ? "（" + esc(notes.join(" · ")) + "）" : "") +
+      " · 情绪模板：0 token" + esc(lastText) + "</span>";
+  }
+
   function llmFieldHtml(field, label, placeholder, type) {
     var value = llmDraft[field] || "";
     return '<label class="llm-field"><em>' + label + "</em>" +
@@ -1013,19 +1052,23 @@
     }).join("") + "</select>";
   }
 
-  /** 这首歌现在用的那份动画是谁写的（M19）：AI 写的那份给一颗「重写这一份」。 */
+  /** 这首歌现在用的那份动画是谁写的（M19 / §13.10）：保留历史版本，再生成产出编号新版。 */
   function ownAnimationHtml(busy) {
     var own = aiEntryNow();
     if (!own) return "";
     var by = own.source === "ai" ? "AI 写的" : (own.source === "import" ? "导入的" : "自己的文件");
     var text = "这首歌现在用的是 <b>" + esc(own.file) + "</b>（" + by +
       (own.model && own.source === "ai" ? " · " + esc(own.model) : "") + "）" +
-      (own.missing ? " —— 文件不在了，重写一份就回来" : "");
+      (own.missing ? " —— 文件不在了，重新生成一份就回来" : "");
     text = '<span class="llm-own-text">' + text + "</span>";
     if (own.source !== "ai") return '<span class="llm-note llm-own" id="llmOwn">' + text + "</span>";
+    var keep = !S.settings.lyric || !S.settings.lyric.ai || S.settings.lyric.ai.keepVersions !== false;
+    var btnTitle = keep
+      ? "照这首歌的歌词再生成一版（保留旧版在动画库，自动编号并切过去）"
+      : "让模型照这首歌的歌词重写这一份（写回同一个文件，不另起一份）";
     return '<span class="llm-note llm-own" id="llmOwn">' + text +
       '<button class="btn ghost tiny" data-regenerate="' + esc(own.id) + '"' + (busy ? " disabled" : "") +
-        ' title="让模型照这首歌的歌词重写这一份（写回同一个文件，不另起一份）">重写这一份</button></span>';
+        ' title="' + esc(btnTitle) + '">' + (keep ? "生成新版" : "重写这一份") + "</button></span>";
   }
 
   /** 设置页「歌词阴影」那一行：开关 + 强度滑块（写 ini lyric_shadow / lyric_shadow_strength）。 */
@@ -1076,6 +1119,7 @@
       "</div>" +
       '<div class="llm-fields">' +
         llmModelSelectHtml() +
+        llmMoodModelSelectHtml() +
         llmFieldHtml("base", "接口", baseHint) +
         '<div class="llm-key-row">' +
           llmFieldHtml("key", "密钥", keyHint, "password") +
@@ -1084,6 +1128,7 @@
         llmFieldHtml("hint", "额外要求", "例：满屏大字 + 霓虹扫光，安静的段落静止") +
       "</div>" +
       '<span class="llm-model-note" id="llmModelNote">' + esc(llmModelNote()) + "</span>" +
+      llmCostEstimateHtml(ai) +
       ownAnimationHtml(ai.busy) +
       (ai.status ? '<span class="warn-line">' + esc(ai.status) + "</span>" : "") +
       (ai.note ? '<span class="llm-note">' + esc(ai.note) + "</span>" : "") +
@@ -1092,7 +1137,11 @@
       (ai.migrationError ? '<span class="warn-line">' + esc(ai.migrationError) + "</span>" : "") +
       "</div>" +
       '<div class="ctl col">' +
-        '<button class="btn primary" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
+        (ai.moodTemplateEnabled !== false
+          ? '<button class="btn primary" data-cmd="lyricMoodTemplate"' + (ai.busy ? " disabled" : "") +
+              ' title="用本地情绪画像与参数化模板直接生成，不消耗大模型 token">情绪模板生成（0 Token）</button>'
+          : "") +
+        '<button class="btn ' + (ai.moodTemplateEnabled !== false ? "ghost" : "primary") + '" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
           (ai.busy ? "正在生成…" : "生成并应用") + "</button>" +
       "</div></div>";
   }
@@ -1346,8 +1395,12 @@
           : "先到「音乐」页播放一首歌，就能针对它的歌词和情绪生成专属动画") + "</span>" +
       "</div>" +
       '<div class="ai-hero-ops">' +
-        '<button class="btn primary" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
-          (ai.busy ? "正在生成…" : "生成并应用") + "</button>" +
+        (ai.moodTemplateEnabled !== false
+          ? '<button class="btn primary" data-cmd="lyricMoodTemplate"' + (ai.busy ? " disabled" : "") +
+              ' title="用本地情绪画像与参数化模板直接生成，0 token">情绪模板生成（0 Token）</button>'
+          : "") +
+        '<button class="btn ' + (ai.moodTemplateEnabled !== false ? "ghost" : "primary") + '" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
+          (ai.busy ? "正在生成…" : "AI 定制生成") + "</button>" +
         '<button class="btn ghost" data-view="lyrics">打开动画库 ›</button>' +
         '<button class="btn ghost" data-cmd="lyricTemplate"' + (lyric.template ? "" : " disabled") + ">用模板做一份</button>" +
         '<button class="btn ghost" data-cmd="lyricPick">导入本地脚本…</button>' +
@@ -1710,13 +1763,115 @@
       '<button class="btn tiny ghost" data-open="' + esc(item.folder) + '" title="在文件夹中显示">在文件夹中显示</button></dd>');
     $("pvFacts").innerHTML = rows.join("");
 
+    renderMediaControls(item);
     renderProperties(item);
+
+    var stageVid = $("stage") ? $("stage").querySelector("video") : null;
+    if (stageVid) {
+      var targetRate = Number(item.speed) || 1;
+      try { stageVid.playbackRate = targetRate; } catch (e) { }
+    }
 
     $("pvHint").textContent = item.kind === "web"
       ? "网页壁纸会整页渲染在图标下面，CSS 动画、Canvas、WebGL 都能跑；系统会转发鼠标位置与三键（键盘、滚轮和触控暂不送入页面）。"
       : item.kind === "video"
-        ? "视频静音循环播放。先交给网页引擎（VP9/AV1 也能解），再交给系统解码器（Media Foundation），两条都不行就显示原因卡而不是黑屏。"
+        ? "默认静音循环播放，可在上方调节倍速与受控音量（仅主屏出声，播音乐或锁屏/全屏挂起时自动静音）。"
         : "图片会加一层很慢的推拉，桌面不会像死图一样钉住。";
+  }
+
+  // ------------------------------------------------------------------ §3.1 倍速与受控音量
+
+  var SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+  function wallpaperAudioNoteText(item) {
+    if (!S.settings || S.settings.wallpaperAudioEnabled === false)
+      return "壁纸声音已在配置中关闭（wallpaper_audio_enabled=0）";
+    if (!item || !item.audioOn)
+      return "保护规则：默认静音 · 仅主屏出声 · 播音乐/锁屏/全屏自动静音";
+    var reason = (S.settings && S.settings.wallpaperAudioMuteReason) || "off";
+    if (item.id !== S.current)
+      return "已为该壁纸开启声音，应用到桌面后仅主屏出声";
+    if (reason === "music") return "正在播音乐：壁纸已自动静音（音乐暂停或停止后恢复）";
+    if (reason === "suspended") return "桌面已挂起（暂停/锁屏/全屏/遮挡）：壁纸已同步静音";
+    if (reason === "active") return "主屏正在出声（仅主屏，播音乐或挂起时自动静音）";
+    return "仅主屏出声 · 播音乐或挂起时自动静音";
+  }
+
+  function renderMediaControls(item) {
+    var box = $("pvMediaCtrl");
+    if (!box) return;
+    if (!item || (item.kind !== "video" && item.kind !== "web")) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    var audioPolicyOn = !S.settings || S.settings.wallpaperAudioEnabled !== false;
+    if (item.kind === "web" && !audioPolicyOn) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    var speed = Number(item.speed) || 1;
+    var audioOn = !!item.audioOn;
+    var vol = typeof item.volume === "number" ? item.volume : 50;
+
+    var html = '<h3 class="props-title">播放控制</h3>';
+    if (item.kind === "video") {
+      html += '<div class="media-speed-row"><span class="props-label" id="pvSpeedLabel">倍速</span><div class="speed-pills" role="group" aria-labelledby="pvSpeedLabel">' +
+        SPEED_PRESETS.map(function (r) {
+          var active = Math.abs(speed - r) < 0.01;
+          return '<button type="button" class="speed-pill' + (active ? " active" : "") + '" data-wp-speed="' + r + '" aria-pressed="' + (active ? "true" : "false") + '">' + r + "x</button>";
+        }).join("") +
+      "</div></div>";
+    }
+    if (audioPolicyOn) {
+      html += '<div class="media-audio-row">' +
+        '<span class="props-label" id="pvAudioLabel">壁纸声音</span>' +
+        '<div class="ctl">' +
+          '<input type="range" id="pvAudioVol" min="0" max="100" step="5" value="' + vol + '"' + (audioOn ? "" : " disabled") +
+            ' aria-label="壁纸音量" aria-valuetext="' + vol + '%" aria-describedby="pvAudioNote">' +
+          '<span class="shd-v" id="pvAudioVolVal">' + vol + '%</span>' +
+          switchHtml("pvAudioOn", audioOn, true, 'aria-labelledby="pvAudioLabel" aria-describedby="pvAudioNote"') +
+        "</div>" +
+      "</div>" +
+      '<p class="media-audio-note" id="pvAudioNote" aria-live="polite">' + esc(wallpaperAudioNoteText(item)) + "</p>";
+    }
+    box.innerHTML = html;
+
+    box.querySelectorAll("[data-wp-speed]").forEach(function (btn) {
+      btn.onclick = function () {
+        var nextSpeed = parseFloat(btn.dataset.wpSpeed);
+        item.speed = nextSpeed;
+        send({ cmd: "setWallpaperPlayback", id: item.id, speed: nextSpeed });
+        renderMediaControls(item);
+        var stVid = $("stage") ? $("stage").querySelector("video") : null;
+        if (stVid) { try { stVid.playbackRate = nextSpeed; } catch (e) { } }
+      };
+    });
+
+    var sw = $("pvAudioOn");
+    if (sw) {
+      sw.onchange = function () {
+        item.audioOn = sw.checked;
+        send({ cmd: "setWallpaperPlayback", id: item.id, audioOn: sw.checked });
+        renderMediaControls(item);
+      };
+    }
+    var slider = $("pvAudioVol");
+    var valEl = $("pvAudioVolVal");
+    if (slider) {
+      slider.oninput = function () {
+        var v = parseInt(slider.value, 10);
+        if (valEl) valEl.textContent = v + "%";
+        slider.setAttribute("aria-valuetext", v + "%");
+      };
+      slider.onchange = function () {
+        var v = parseInt(slider.value, 10);
+        item.volume = v;
+        send({ cmd: "setWallpaperPlayback", id: item.id, volume: v });
+      };
+    }
   }
 
   // ------------------------------------------------------------------ properties
@@ -3473,6 +3628,9 @@
     S.status = status || S.status;
     S.paused = !!S.status.paused;
     if (typeof status.current !== "undefined") S.current = status.current;
+    if (S.settings && typeof status.wallpaperAudioMuteReason === "string") {
+      S.settings.wallpaperAudioMuteReason = status.wallpaperAudioMuteReason;
+    }
     renderRail();
     renderHeader();
     renderWindowState(!!S.status.maximized);
@@ -4029,6 +4187,52 @@
   if (motionMql && motionMql.addEventListener) {
     motionMql.addEventListener("change", applyMotion);
   }
+
+  // §3.1 面板拖放导入：经 WebView2 postMessageWithAdditionalObjects 传递 FileList 真实本机路径。
+  var dragDepth = 0;
+  function hasDraggedFiles(event) {
+    var dt = event && event.dataTransfer;
+    if (!dt || !dt.types) return false;
+    for (var i = 0; i < dt.types.length; i++) {
+      if (dt.types[i] === "Files") return true;
+    }
+    return false;
+  }
+  function setDropOverlay(visible) {
+    var el = $("dropOverlay");
+    if (!el) return;
+    el.hidden = !visible;
+  }
+  window.addEventListener("dragenter", function (event) {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    dragDepth++;
+    if (S.settings && S.settings.dragDropImport !== false) setDropOverlay(true);
+  });
+  window.addEventListener("dragover", function (event) {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  });
+  window.addEventListener("dragleave", function (event) {
+    if (dragDepth > 0) dragDepth--;
+    if (dragDepth === 0) setDropOverlay(false);
+  });
+  window.addEventListener("drop", function (event) {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    dragDepth = 0;
+    setDropOverlay(false);
+    var files = event.dataTransfer && event.dataTransfer.files
+      ? Array.prototype.slice.call(event.dataTransfer.files) : [];
+    if (!files.length) return;
+    if (host && host.postMessageWithAdditionalObjects) {
+      host.postMessageWithAdditionalObjects(JSON.stringify({ cmd: "dropImport", count: files.length }), files);
+      log("ui: dropImport files=" + files.length);
+    } else {
+      toast("当前预览环境不支持原生文件拖放导入", "warn");
+    }
+  });
 
   // ------------------------------------------------------------------ boot
 

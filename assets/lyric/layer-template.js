@@ -356,21 +356,95 @@
     return Math.min(1, Math.max(audio.energy, env));
   }
 
-  // bands → 8 个粒子柱：高度 = 频段值 × 上限，色相按段序从青到紫。
-  // 这一版左对齐（与歌词同侧），画在屏幕底部一条窄带里，不碰文字区。
-  function drawAudioBars(w, h) {
+  // bands → 8 个粒子柱 + 波浪连接线：高度 = 频段值 × 上限，色相按段序从青到紫。
+  // 配暗色对比描边/外晕以确保在亮/暗壁纸下都清晰可辨；左对齐底部窄带，不碰文字区。
+  function drawAudioBars(w, h, pulse) {
     if (!motionOn()) return;   // M34：粒子柱是持续动画，动效暂停/系统减弱时不画
     if (audio.mode !== 'bands') return;
+    var p = clamp01(typeof pulse === 'number' ? pulse : 0);
     var bw = Math.round(w * 0.045), gap = Math.round(w * 0.012);
     var x0 = Math.round(w * 0.08);
-    var baseY = Math.round(h * 0.985), maxH = h * 0.05 * audio.intensity;   // M23 强度
+    var baseY = Math.round(h * 0.985), maxH = h * 0.072 * audio.intensity;   // M23 强度
+    var pts = [];
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(8,12,22,0.55)';
     for (var i = 0; i < 8; i++) {
       var v = audio.bands[i];
-      var bh = Math.max(2, Math.round(maxH * v));
-      ctx.fillStyle = 'hsla(' + (AUDIO_BAR_HUE0 + i * AUDIO_BAR_HUE_STEP) + ',85%,'
-        + Math.round(45 + 25 * v) + '%,' + (0.25 + 0.55 * v).toFixed(3) + ')';
-      ctx.fillRect(x0 + i * (bw + gap), baseY - bh, bw, bh);
+      var bh = Math.max(4, Math.round(maxH * v));
+      var bx = x0 + i * (bw + gap);
+      var by = baseY - bh;
+      ctx.fillStyle = 'hsla(' + (AUDIO_BAR_HUE0 + i * AUDIO_BAR_HUE_STEP) + ',90%,'
+        + Math.round(54 + 24 * v) + '%,' + (0.48 + 0.48 * v).toFixed(3) + ')';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeRect(bx + 0.5, by + 0.5, Math.max(1, bw - 1), Math.max(1, bh - 1));
+      pts.push(bx + bw * 0.5, by - 3);
     }
+    // 顶部平滑连接音频波浪线（双层：暗对比衬底 + 高亮前景，兼顾亮/暗壁纸）
+    if (pts.length >= 4) {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0], pts[1]);
+      for (var k = 2; k < pts.length - 2; k += 2) {
+        var mx = (pts[k] + pts[k + 2]) * 0.5;
+        var my = (pts[k + 1] + pts[k + 3]) * 0.5;
+        ctx.quadraticCurveTo(pts[k], pts[k + 1], mx, my);
+      }
+      ctx.lineTo(pts[pts.length - 2], pts[pts.length - 1]);
+      ctx.strokeStyle = 'rgba(8,12,22,0.48)';
+      ctx.lineWidth = 4.4 + 1.4 * p;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(166,247,255,' + (0.78 + 0.20 * p).toFixed(3) + ')';
+      ctx.lineWidth = 2.2 + 1.2 * p;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ---- 轻量背景星尘粒子池（16 枚预分配复用，零每帧对象分配，M39 空闲停表） ----
+  var SPARK_COUNT = 16;
+  var sparks = [];
+  for (var si = 0; si < SPARK_COUNT; si++) {
+    sparks.push({
+      rx: (si + 0.5) / SPARK_COUNT,
+      ry: 0.70 + ((si * 37) % 27) / 100,
+      r: 2.4 + (si % 4) * 0.65,
+      vx: ((si % 2 === 0 ? 1 : -1) * (0.012 + (si % 5) * 0.004)),
+      vy: -(0.022 + (si % 3) * 0.012),
+      hue: 185 + ((si * 19) % 100)
+    });
+  }
+
+  function stepAndDrawSparks(w, h, dt, pulse) {
+    if (!motionOn()) return;
+    var p = clamp01(typeof pulse === 'number' ? pulse : 0);
+    var gain = (0.65 + 1.15 * p) * audio.intensity;
+    var advance = clock.playing ? Math.min(0.05, Math.max(0, dt)) * gain : 0;
+    ctx.save();
+    for (var i = 0; i < SPARK_COUNT; i++) {
+      var sp = sparks[i];
+      if (advance > 0) {
+        sp.rx += sp.vx * advance;
+        sp.ry += sp.vy * advance;
+        if (sp.ry < 0.62) { sp.ry = 0.98; sp.rx = ((i + 0.5) / SPARK_COUNT + (sp.rx * 0.31)) % 1; }
+        if (sp.rx < 0.04) sp.rx = 0.92;
+        else if (sp.rx > 0.94) sp.rx = 0.06;
+      }
+      var x = sp.rx * w;
+      var y = sp.ry * h;
+      var rad = sp.r * (0.85 + 0.45 * p);
+      var alpha = Math.min(0.92, 0.58 + 0.34 * p);
+      ctx.beginPath();
+      ctx.arc(x, y, rad + 1.3, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(8,12,22,0.52)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = 'hsla(' + sp.hue + ',90%,78%,' + alpha.toFixed(3) + ')';
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   function fitFont(text, maxWidth, size) {
@@ -400,14 +474,17 @@
     var idx = currentIndex(t);
 
     var at = now();
-    smoothAudio((at - (lastDrawAt || at)) / 1000);
+    var dt = (at - (lastDrawAt || at)) / 1000;
+    smoothAudio(dt);
     lastDrawAt = at;
     var settled = audioSettled();
     if (!clock.playing && settled) snapAudio();
 
     ctx.clearRect(0, 0, w, h);
     if (idx < 0) {
-      drawAudioBars(w, h);
+      var idlePulse = motionOn() ? ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : 0) : 0;
+      stepAndDrawSparks(w, h, dt, idlePulse);
+      drawAudioBars(w, h, idlePulse);
     } else {
       if (idx !== shownIndex) { shownIndex = idx; shownAt = at; }
 
@@ -419,6 +496,7 @@
         ? ((audio.mode === 'bands' || audio.mode === 'beat') ? audioPulse(t) : lineBeat(line, t)) * audio.intensity   // M23 强度
         : 0;
       lastRenderPulse = pulse;   // M34：门控后真正画出去的脉冲（audio() 快照可验动效是否真停）
+      stepAndDrawSparks(w, h, dt, pulse);
       var size = Math.max(18, Math.round(h * 0.052));
       var left = Math.round(w * 0.08);
       var y = Math.round(h * 0.74);
@@ -494,23 +572,36 @@
         ctx.restore();
       }
 
-      // 行下方一条细进度条（这一版新增的视觉效果）：每唱一个字长高一点点
+      // 行下方一条进度条（亮/暗壁纸通用对比度）：暗底槽 + 亮描边 + 紫青渐变进度
       if (fullWidth > 0) {
         var barY = y + size * 0.85;
-        var barH = Math.max(2, Math.round(size * (0.055 + 0.03 * pulse)));
+        var barH = Math.max(3, Math.round(size * (0.068 + 0.036 * pulse)));
         var ratio = Math.min(1, sung / fullWidth);
+        var filledW = fullWidth * ratio;
         ctx.shadowBlur = 0;
-        ctx.fillStyle = 'rgba(255,255,255,0.10)';
+        ctx.fillStyle = 'rgba(8,12,22,0.46)';
         ctx.fillRect(left, barY, fullWidth, barH);
-        ctx.fillStyle = 'rgba(140,230,255,' + (0.7 + 0.3 * pulse).toFixed(3) + ')';
-        ctx.fillRect(left, barY, fullWidth * ratio, barH);
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(left + 0.5, barY + 0.5, Math.max(1, fullWidth - 1), Math.max(1, barH - 1));
+        if (filledW > 0.5) {
+          var barGrad = ctx.createLinearGradient(left, barY, left + Math.max(1, fullWidth), barY);
+          var barAlpha = Math.min(1, 0.86 + 0.14 * pulse).toFixed(3);
+          barGrad.addColorStop(0, 'rgba(196,161,255,' + barAlpha + ')');
+          barGrad.addColorStop(1, 'rgba(111,240,255,' + barAlpha + ')');
+          ctx.fillStyle = barGrad;
+          ctx.fillRect(left, barY, filledW, barH);
+          ctx.strokeStyle = 'rgba(8,12,22,0.48)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(left + 0.5, barY + 0.5, Math.max(1, filledW - 1), Math.max(1, barH - 1));
+        }
       }
 
       ctx.restore();
       ctx.globalAlpha = 1;
 
-      // 真频段档：屏幕底部左对齐那条 8 粒子柱（bands → 高度/色相）。words/beat/static 档不画。
-      drawAudioBars(w, h);
+      // 真频段档：屏幕底部左对齐那条 8 粒子柱 + 波浪线（bands → 高度/色相）。words/beat/static 档不画。
+      drawAudioBars(w, h, pulse);
     }
 
     var rising = idx >= 0 && motionOn() && (at - shownAt) < 180;

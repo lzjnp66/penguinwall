@@ -67,6 +67,16 @@ namespace PenguinWall
 
         public virtual bool WantsParallax { get { return false; } }
 
+        /// <summary>§3.1: video playback speed (0.25..4.0).</summary>
+        public virtual void SetPlaybackRate(double rate)
+        {
+        }
+
+        /// <summary>§3.1: controlled audio gate (default muted, primary-only, muted on music/suspend).</summary>
+        public virtual void SetAudioState(bool muted, double volume01)
+        {
+        }
+
         /// <summary>Position of the audio, in milliseconds. Only lyric-aware sources care.</summary>
         public virtual void SetClock(double positionMs, bool playing, double durationMs)
         {
@@ -294,6 +304,9 @@ namespace PenguinWall
         private bool _playing;
         private bool _opened;
         private bool _disposed;
+        private double _speed = 1.0;
+        private bool _muted = true;
+        private double _volume = 0.5;
         private System.Windows.Threading.DispatcherTimer _stallTimer;
 
         public VideoWallpaper(string path, double width, double height)
@@ -306,12 +319,15 @@ namespace PenguinWall
             _media.Width = width;
             _media.Height = height;
             _media.IsMuted = true;
+            _media.Volume = _volume;
+            _media.SpeedRatio = _speed;
             _media.Source = new Uri(path, UriKind.Absolute);
             _media.MediaEnded += delegate
             {
                 try
                 {
                     _media.Position = TimeSpan.Zero;
+                    _media.SpeedRatio = _speed;
                     _media.Play();
                 }
                 catch (Exception ex) { Log.Write("video: loop failed " + ex.Message); }
@@ -319,6 +335,13 @@ namespace PenguinWall
             _media.MediaOpened += delegate
             {
                 _opened = true;
+                try
+                {
+                    _media.SpeedRatio = _speed;
+                    _media.IsMuted = _muted;
+                    _media.Volume = _volume;
+                }
+                catch (Exception) { }
                 Log.Write("video: opened " + Path.GetFileName(path)
                           + " " + _media.NaturalVideoWidth + "x" + _media.NaturalVideoHeight
                           + " duration=" + _media.NaturalDuration);
@@ -404,10 +427,43 @@ namespace PenguinWall
             catch (Exception) { return "?"; }
         }
 
+        public override void SetPlaybackRate(double rate)
+        {
+            if (double.IsNaN(rate) || double.IsInfinity(rate)) rate = 1.0;
+            if (rate < 0.25) rate = 0.25;
+            if (rate > 4.0) rate = 4.0;
+            _speed = rate;
+            if (_disposed) return;
+            try { _media.SpeedRatio = _speed; }
+            catch (Exception) { }
+        }
+
+        public override void SetAudioState(bool muted, double volume01)
+        {
+            if (double.IsNaN(volume01) || double.IsInfinity(volume01)) volume01 = 0.5;
+            if (volume01 < 0.0) volume01 = 0.0;
+            if (volume01 > 1.0) volume01 = 1.0;
+            _muted = muted;
+            _volume = volume01;
+            if (_disposed) return;
+            try
+            {
+                _media.IsMuted = _muted || !_playing;
+                _media.Volume = _volume;
+            }
+            catch (Exception) { }
+        }
+
         public override void Start()
         {
             _playing = true;
-            try { _media.Play(); }
+            try
+            {
+                _media.IsMuted = _muted;
+                _media.Volume = _volume;
+                _media.SpeedRatio = _speed;
+                _media.Play();
+            }
             catch (Exception ex) { Log.Write("video: play failed " + ex.Message); }
             if (_opened) StartStallCheck();
         }
@@ -416,14 +472,24 @@ namespace PenguinWall
         {
             _playing = false;
             StopStallCheck();
-            try { _media.Pause(); }
+            try
+            {
+                _media.IsMuted = true;
+                _media.Pause();
+            }
             catch (Exception) { }
         }
 
         public override void Resume()
         {
             _playing = true;
-            try { _media.Play(); }
+            try
+            {
+                _media.IsMuted = _muted;
+                _media.Volume = _volume;
+                _media.SpeedRatio = _speed;
+                _media.Play();
+            }
             catch (Exception) { }
             if (_opened) StartStallCheck();
         }
@@ -719,6 +785,8 @@ namespace PenguinWall
     internal sealed class WebWallpaper : WallpaperSource
     {
         private static Task<CoreWebView2Environment> _environment;
+        /// <summary>§3.1: set by Engine from ini wallpaper_audio_enabled (default true); false restores --mute-audio.</summary>
+        internal static bool AllowWallpaperAudio = true;
 
         private readonly Canvas _canvas;
         private readonly WebView2 _view;
@@ -736,6 +804,9 @@ namespace PenguinWall
         private bool _isSuspended;
         private int _suspendGen;
         private bool _propsDirty;
+        private double _speed = 1.0;
+        private bool _muted = true;
+        private double _volume = 0.5;
 
         public bool WebViewSuspend = true;
         public bool FreezeWatchdog = true;
@@ -821,6 +892,10 @@ namespace PenguinWall
                 await _view.EnsureCoreWebView2Async(environment);
                 if (_disposed) return;
 
+                // §3.1 保护规则 ①：默认静音，在首帧导航前即锁死 IsMuted = true。
+                try { _view.CoreWebView2.IsMuted = true; }
+                catch (Exception) { }
+
                 CoreWebView2Settings settings = _view.CoreWebView2.Settings;
                 settings.AreDefaultContextMenusEnabled = false;
                 settings.AreDevToolsEnabled = false;
@@ -892,6 +967,7 @@ namespace PenguinWall
                 return;
             }
             _pageReady = true;
+            ApplyMediaAudioAndSpeed();
             SendProps();
             if (_visible && SyncLayoutOnReady)
             {
@@ -924,6 +1000,48 @@ namespace PenguinWall
         {
             _props = values;
             SendProps();
+        }
+
+        public override void SetPlaybackRate(double rate)
+        {
+            if (double.IsNaN(rate) || double.IsInfinity(rate)) rate = 1.0;
+            if (rate < 0.25) rate = 0.25;
+            if (rate > 4.0) rate = 4.0;
+            _speed = rate;
+            ApplyMediaAudioAndSpeed();
+        }
+
+        public override void SetAudioState(bool muted, double volume01)
+        {
+            if (double.IsNaN(volume01) || double.IsInfinity(volume01)) volume01 = 0.5;
+            if (volume01 < 0.0) volume01 = 0.0;
+            if (volume01 > 1.0) volume01 = 1.0;
+            _muted = muted;
+            _volume = volume01;
+            ApplyMediaAudioAndSpeed();
+        }
+
+        private void ApplyMediaAudioAndSpeed()
+        {
+            if (_disposed || !_ready) return;
+            bool effectiveMuted = !AllowWallpaperAudio || _muted || _isSuspended || !_visible;
+            try
+            {
+                if (_view != null && _view.CoreWebView2 != null)
+                    _view.CoreWebView2.IsMuted = effectiveMuted;
+            }
+            catch (Exception) { }
+            if (MediaPage && _pageReady && !_isSuspended) PostMediaCtrl(effectiveMuted);
+        }
+
+        private void PostMediaCtrl(bool effectiveMuted)
+        {
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "penguin-media-ctrl";
+            msg["playbackRate"] = Math.Round(_speed, 3);
+            msg["muted"] = effectiveMuted;
+            msg["volume"] = Math.Round(_volume, 3);
+            Post(msg);
         }
 
         public override void SetProperty(string key, object value)
@@ -1265,7 +1383,7 @@ namespace PenguinWall
                     " --disable-renderer-backgrounding" +
                     " --disable-background-timer-throttling" +
                     " --disable-features=CalculateNativeWinOcclusion,BackgroundVideoTrackOptimization" +
-                    " --mute-audio");
+                    (AllowWallpaperAudio ? "" : " --mute-audio"));
                 _environment = CoreWebView2Environment.CreateAsync(null, data, options);
             }
             return _environment;
@@ -1375,6 +1493,9 @@ namespace PenguinWall
             WebViewSuspendHelper.SetVisible(_view, false);
             if (_ready)
             {
+                try { if (_view.CoreWebView2 != null) _view.CoreWebView2.IsMuted = true; }
+                catch (Exception) { }
+                if (MediaPage && _pageReady) PostMediaCtrl(true);
                 Pointer.Detach(_view.CoreWebView2);
                 if (WebViewSuspend && _pageReady) SuspendCoreAsync(gen);
             }
@@ -1449,6 +1570,7 @@ namespace PenguinWall
                 if (FreezeWatchdog && _pageReady) StartWatchdog();
             }
             if (core != null) Pointer.Attach(core, _view.Width, _view.Height, _bounds);
+            ApplyMediaAudioAndSpeed();
             if (_propsDirty) SendProps();
             bool lyricLive = _lyrics && _lyricReady;
             bool audioLive = _audioSubscribed && _pageReady && Audio != null && Audio.WantsClock;

@@ -184,8 +184,8 @@ WPF 画这种卡片墙太费事；WebView2 与 WE 用 CEF 是同一个思路。�
 **D3. 画面在图标**下面**：SetParent 进 WorkerW**
 这是"真桌面壁纸"的唯一稳妥做法。`Surface` 用 `HwndSource` 建窗口再 SetParent。**目录必须在普通位置**（低完整性会 SetParent 失败，见 H1）。低完整性进程也没法让外壳帮忙拉起正常副本（`ShellExecute`/`explorer.exe <path>` 都被 UIPI 拦且不报错，都实测过），所以 `bin\` 里那份只做一件事：弹窗告诉你该运行哪个文件。
 
-**D4. 网页壁纸永远静音，声音只能从 `Music.cs` 出**
-网页里一旦允许出声，多屏会叠、暂停策略对不上、和 `MediaPlayer` 抢设备。所以：**页面静音，`MediaPlayer` 单实例出声并当时钟真值**，页面通过 `penguin-clock` 对齐时间（`t = 位置 + offset`）。
+**D4. 网页壁纸受控静音（§3.1 修订：可控但默认静音），声音中心仍是 `Music.cs`**
+原方案为"网页里一旦允许出声，多屏会叠、暂停策略对不上、和 `MediaPlayer` 抢设备，故全进程 `--mute-audio`"。§3.1 放开为单壁纸**受控音量开关**（配 `wallpaper_audio_enabled=0` 一键回滚至 `--mute-audio`），并强制执行四条硬件/逻辑门控（`Engine.SyncWallpaperAudio` + `WebWallpaper` + `VideoWallpaper`）：① **默认静音**（`CoreWebView2.IsMuted=true` 在 `Navigate` 前即锁死，每张壁纸默认 `audio=false`）；② **仅主屏出声**（副屏始终静音防叠音）；③ **播音乐时自动静音壁纸**（订阅 `MusicEngine.PlayingChanged`，音乐开播瞬时静音、暂停/停播自动恢复）；④ **锁屏/全屏/遮挡挂起同步静音**。`MediaPlayer` 仍是音乐唯一时钟真值，页面通过 `penguin-clock` 对齐时间（`t = 位置 + offset`）。
 
 **D5. 音源脚本只在程序自己的 `lx\` 里，不读 LX 的 `user_api.json`**
 LX 的 `user_api.json` 是"脚本管理器"的产物，读它要兼容两种格式、还要处理用户改过的状态，且与 LX 同时运行时两边都占平台。M11 起**只认 `lx\*.js`**：一个脚本一个文件，停用 = 改名 `.js.off`，移除 = 挪进 `removed\`（**永不删文件**——脚本里常带卡密）。

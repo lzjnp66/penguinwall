@@ -67,12 +67,19 @@ function fakeServer(reply) {
       res.end(answer.raw !== undefined ? answer.raw : JSON.stringify(answer.json));
     });
   });
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({
-      url: 'http://127.0.0.1:' + server.address().port,
-      seen,
-      close: () => new Promise((done) => server.close(done)),
-    }));
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve({
+        url: 'http://127.0.0.1:' + server.address().port,
+        seen,
+        close: () => new Promise((done) => {
+          if (server.closeAllConnections) server.closeAllConnections();
+          server.close(done);
+        }),
+      });
+    });
   });
 }
 const chatAnswer = (content) => ({

@@ -87,6 +87,7 @@ namespace PenguinWall
         // 「AI 写动画」：一次只跑一单，状态就一行字，推回页面。
         private bool _llmBusy;
         private string _llmStatus = "";
+        private Dictionary<string, object> _llmLastUsage;
 
         // 用哪个接口、哪个模型、哪个密钥（M16）。密钥在 DPAPI 库里，页面只拿得到「有没有」
         // 和末四位；_llmNote 是「刷新模型列表 / 测试连接」那一行的结果。
@@ -1018,9 +1019,14 @@ namespace PenguinWall
 
         private void OnWebMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
-            string text;
+            string text = null;
             try { text = e.TryGetWebMessageAsString(); }
-            catch (Exception) { return; }
+            catch (Exception) { }
+            if (string.IsNullOrEmpty(text))
+            {
+                try { text = e.WebMessageAsJson; }
+                catch (Exception) { return; }
+            }
             if (string.IsNullOrEmpty(text)) return;
 
             Dictionary<string, object> message;
@@ -1035,6 +1041,28 @@ namespace PenguinWall
             string cmd = Str(message, "cmd");
             try
             {
+                if (cmd == "dropImport")
+                {
+                    List<string> droppedPaths = new List<string>();
+                    try
+                    {
+                        if (e.AdditionalObjects != null)
+                        {
+                            foreach (object obj in e.AdditionalObjects)
+                            {
+                                CoreWebView2File file = obj as CoreWebView2File;
+                                if (file != null && !string.IsNullOrEmpty(file.Path))
+                                    droppedPaths.Add(file.Path);
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("library: drop AdditionalObjects read failed: " + ex.Message);
+                    }
+                    HandleDropImport(message, droppedPaths);
+                    return;
+                }
                 HandleCommand(cmd, message);
             }
             catch (Exception ex)
@@ -1107,6 +1135,10 @@ namespace PenguinWall
                     else Toast("这个参数不收这个值：" + key, "warn");
                     break;
                 }
+
+                case "setWallpaperPlayback":
+                    SetWallpaperPlaybackCommand(message);
+                    break;
 
                 case "next":
                     _engine.Next();
@@ -1302,9 +1334,14 @@ namespace PenguinWall
                     SaveLlmConfig(message, true);
                     break;
 
+                case "lyricMoodTemplate":
+                    GenerateMoodTemplateAnimation(Str(message, "songName"), Str(message, "songSinger"));
+                    break;
+
                 // 面板上每一格各自落盘（M16）：服务商 / 模型 / 接口 / 密钥 / 额外要求。
                 case "llmProvider":
                 case "llmModel":
+                case "llmMoodModel":
                 case "llmBase":
                 case "llmKey":
                 case "llmHint":
@@ -1567,6 +1604,16 @@ namespace PenguinWall
                         UseDefaultRenderer("", "builtin");
                         Toast("歌词渲染器：内置（默认动画已清掉）", "info");
                     }
+                    break;
+
+                case "llmCompactRef":
+                    _engine.Config.Set("llm_compact_ref", Bool(message, "value"));
+                    _engine.Config.Save();
+                    break;
+
+                case "lyricKeepVersions":
+                    _engine.Config.Set("lyric_keep_versions", Bool(message, "value"));
+                    _engine.Config.Save();
                     break;
             }
             SendState();
@@ -2967,17 +3014,8 @@ namespace PenguinWall
                 if (dialog.ShowDialog() != WF.DialogResult.OK) return;
 
                 string path = dialog.SelectedPath;
-                string existing = _engine.Config.Get("folders", "");
-                List<string> parts = new List<string>();
-                foreach (string part in existing.Split(';'))
-                    if (part.Trim().Length > 0) parts.Add(part.Trim());
-                if (!parts.Exists(delegate(string p) { return string.Equals(p, path, StringComparison.OrdinalIgnoreCase); }))
-                    parts.Add(path);
-
-                _engine.Config.Set("folders", string.Join(";", parts.ToArray()));
-                _engine.Config.Save();
+                AddFolderPath(path);
                 _engine.RefreshFolders();
-                _engine.Rescan(true);
                 _engine.EnsureThumbnails();
                 SendState();
                 Toast("已加入文件夹：" + path, "info");
@@ -3204,12 +3242,17 @@ namespace PenguinWall
             ai["lastFile"] = _engine.Config.Get("llm_last", "");
             ai["modelEpoch"] = _llmModelEpoch;
             ai["folder"] = LyricFolder();
+            ai["compactRef"] = _engine.Config.GetBool("llm_compact_ref", true);
+            ai["keepVersions"] = _engine.Config.GetBool("lyric_keep_versions", true);
+            ai["moodTemplateEnabled"] = _engine.Config.GetBool("llm_mood_template_enabled", true);
+            ai["lastUsage"] = _llmLastUsage;
+            ai["estimate"] = BuildLlmEstimate(_llm.Current);
             return ai;
         }
 
         /// <summary>
         /// 那几格先落盘（空值表示"不改"）。命令可以只带一格（llmModel / llmBase / llmKey /
-        /// llmHint / llmProvider），也可以像老版本那样一次带全（llmConfig / lyricAi）。
+        /// llmHint / llmProvider / llmMoodModel），也可以像老版本那样一次带全（llmConfig / lyricAi）。
         /// </summary>
         private void SaveLlmConfig(Dictionary<string, object> message, bool generate)
         {
@@ -3224,6 +3267,7 @@ namespace PenguinWall
 
             if (baseUrl.Length > 0) _llm.SetBase(id, baseUrl);
             if (model.Length > 0) _llm.SetModel(id, model);
+            if (message.ContainsKey("moodModel")) _llm.SetMoodModel(id, (Str(message, "moodModel") ?? "").Trim());
             // m33：密钥库写失败要当面说清（此前 Save 吞失败，面板照样显示「已保存」）。
             if (key.Length > 0 && !_llm.SetKey(id, key))
             {
@@ -3343,6 +3387,8 @@ namespace PenguinWall
             request["lyrics"] = doc;
             request["reference"] = reference;
             request["referenceName"] = Path.GetFileName(referencePath);
+            request["compactRef"] = _engine.Config.GetBool("llm_compact_ref", true);
+            request["referenceIsBuiltin"] = IsBuiltinReferencePath(referencePath);
             // M29 收尾第三步（HANDOFF §4.5 第 13 条）：默认 8000→16000，与 core/llm.mjs
             // 同步——带画像 Pass 2 的完整脚本 ~22k chars 撞 8000 正文 token 上限被截断
             // （定性证据 pass2 diag）。内核每次都显式发 maxTokens，只改边车默认不生效。
@@ -3383,18 +3429,21 @@ namespace PenguinWall
                     BeginAnimation(request, track, model, profile.Id, lines, referencePath);
                     return;
                 }
+                string moodModel = ResolveMoodModel(profile, model);
+                int moodMaxTokens = _engine.Config.GetInt("llm_mood_tokens", 0);
                 Dictionary<string, object> moodRequest = new Dictionary<string, object>();
                 moodRequest["base"] = baseUrl;
                 if (key.Length > 0) moodRequest["key"] = key;   // 本地接口没有密钥：不发 Authorization
                 moodRequest["keyRequired"] = keyRequired;
-                moodRequest["model"] = model;
+                moodRequest["model"] = moodModel;
+                if (moodMaxTokens > 0) moodRequest["maxTokens"] = moodMaxTokens;
                 moodRequest["song"] = song;
                 moodRequest["lyrics"] = doc;
                 moodRequest["trackKey"] = SongKey.TrackKey(track);
                 moodRequest["timeoutMs"] = request["timeoutMs"];
                 _llmBusy = true;
-                _llmStatus = "正在分析情绪…（Pass 1，" + model + "）";
-                Log.Write("mood: pass1 asking " + model + " (no cached profile for this song)");
+                _llmStatus = "正在分析情绪…（Pass 1，" + moodModel + "）";
+                Log.Write("mood: pass1 asking " + moodModel + " (no cached profile for this song)");
                 SendState();
                 _engine.Core.GenerateMood(moodRequest, delegate(Dictionary<string, object> result, string error)
                 {
@@ -3871,18 +3920,21 @@ namespace PenguinWall
             Dictionary<string, object> song = new Dictionary<string, object>();
             song["name"] = Str(track, "name");
             song["singer"] = Str(track, "singer");
+            string moodModel = ResolveMoodModel(profile, profile.Model);
+            int moodMaxTokens = _engine.Config.GetInt("llm_mood_tokens", 0);
             Dictionary<string, object> request = new Dictionary<string, object>();
             request["base"] = profile.Base ?? "";
             if (key.Length > 0) request["key"] = key;
             request["keyRequired"] = _llm.KeyRequired(profile.Id);
-            request["model"] = profile.Model ?? "";
+            request["model"] = moodModel;
+            if (moodMaxTokens > 0) request["maxTokens"] = moodMaxTokens;
             request["song"] = song;
             request["lyrics"] = doc;
             request["trackKey"] = SongKey.TrackKey(track);
             request["timeoutMs"] = _engine.Config.GetInt("llm_timeout", 300) * 1000;
             _llmBusy = true;
-            _llmStatus = "正在重新分析情绪…（Pass 1，" + profile.Model + "）";
-            Log.Write("mood: reanalyse asking " + profile.Model + " for \"" + entry.SongTitle + "\"");
+            _llmStatus = "正在重新分析情绪…（Pass 1，" + moodModel + "）";
+            Log.Write("mood: reanalyse asking " + moodModel + " for \"" + entry.SongTitle + "\"");
             SendState();
             _engine.Core.GenerateMood(request, delegate(Dictionary<string, object> result, string error)
             {
@@ -3996,6 +4048,11 @@ namespace PenguinWall
 
             List<string> warnings = BuildWarnings(result);
             int ms = Int(result, "ms");
+            object usageRaw;
+            if (result != null && result.TryGetValue("usage", out usageRaw) && usageRaw is Dictionary<string, object>)
+                _llmLastUsage = usageRaw as Dictionary<string, object>;
+            else
+                _llmLastUsage = null;
 
             // 这首歌是谁（M19）：文件名、绑定、要不要立刻换上，全看它。
             string songTitle = track == null ? "" : (Str(track, "name") ?? "");
@@ -4025,12 +4082,13 @@ namespace PenguinWall
             {
                 if (libraryOn)
                 {
-                    // 文件名就是歌名（`lyric\海阔天空.js`，同名 (2)(3)）；同一首歌重新生成写回它自己那份。
-                    // M24: 提示词版本跟着边车实际用的走（外置 animation-v3 / 归档 animation-v2 / 内置 animation-v1），
+                    // 文件名就是歌名（`lyric\海阔天空.js`，同名 (2)(3)）；§13.10 默认保留历史版本（lyric_keep_versions=1）。
+                    // M24: 提示词版本跟着边车实际用的走（外置 animation-v3 / 归档 animation-v2 / 内置 animation-v1 / mood-template-v1），
                     // 库条目 prompt= 字段存它，方便以后比较同一首歌不同提示词的产出。
+                    bool keepVersions = _engine.Config.GetBool("lyric_keep_versions", true);
                     entry = _library.GenerateFile(songTitle, track, script,
                         _engine.Config.Get("llm_hint", ""), _llm.Current.Base ?? "", model,
-                        Str(result, "promptVersion") ?? "animation-v1");
+                        Str(result, "promptVersion") ?? "animation-v1", keepVersions);
                     if (entry == null)
                     {
                         _llmStatus = "没成功：写不进 " + folder;
@@ -4465,6 +4523,7 @@ namespace PenguinWall
             status["title"] = current == null ? null : current.Title;
             status["fps"] = _engine.Fps;
             status["maximized"] = WindowState == WindowState.Maximized;
+            status["wallpaperAudioMuteReason"] = _engine.WallpaperAudioMuteReason;
             return status;
         }
 
@@ -4473,6 +4532,7 @@ namespace PenguinWall
             List<object> items = new List<object>();
             foreach (WallpaperItem item in _engine.Items)
             {
+                WallpaperPlayback pb = _engine.GetWallpaperPlayback(item.Id);
                 Dictionary<string, object> o = new Dictionary<string, object>();
                 o["id"] = item.Id;
                 o["title"] = item.Title;
@@ -4486,6 +4546,9 @@ namespace PenguinWall
                 o["thumb"] = item.Thumb;
                 o["src"] = PathToUri(item.MediaPath);
                 o["folder"] = item.Folder;
+                o["speed"] = pb.Speed;
+                o["audioOn"] = pb.AudioOn;
+                o["volume"] = pb.Volume;
                 items.Add(o);
             }
 
@@ -4543,6 +4606,11 @@ namespace PenguinWall
             settings["desktopIconsAvailable"] = _engine.DesktopIcons.Available;
             settings["iconLayoutAutoRestore"] = _engine.DesktopIcons.AutoRestoreOnTopologyChange;
             settings["iconSnapshots"] = _engine.DesktopIcons.PanelSnapshotsPayload();
+            settings["wallpaperAudioEnabled"] = _engine.WallpaperAudioEnabled;
+            settings["wallpaperAudioMuteReason"] = _engine.WallpaperAudioMuteReason;
+            settings["videoThumbs"] = _engine.VideoThumbsEnabled;
+            settings["libraryWatch"] = _engine.LibraryWatchEnabled;
+            settings["dragDropImport"] = _engine.Config.GetBool("drag_drop_import", true);
 
             Dictionary<string, object> state = new Dictionary<string, object>();
             state["type"] = "state";

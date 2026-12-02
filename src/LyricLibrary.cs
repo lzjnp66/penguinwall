@@ -504,21 +504,40 @@ namespace PenguinWall
         }
 
         /// <summary>
-        /// 模型写回来的一份脚本落盘（M19）：文件名就是歌名（`lyric\海阔天空.js`，同名自动 (2)(3)），
-        /// 同一首歌「重新生成」写回它自己那份（名字不动、旧内容被替换）。写进去时带 @penguin-layer 头，
-        /// 索引丢了也能靠它把绑定重建回来。返回 null 表示写不进去。
+        /// 模型写回来的一份脚本落盘（M19 / §13.10）：文件名就是歌名（`lyric\海阔天空.js`，同名自动 (2)(3)）。
+        /// §13.10 默认 keepVersions=true：重新生成新建编号版本（如 `海阔天空 (2).js`）并切换绑定，
+        /// 旧版完整保留在动画库供随时切回或手动移除；`lyric_keep_versions=0` 时回退原地覆写。
         /// </summary>
         public LyricEntry GenerateFile(string title, Dictionary<string, object> track, string script,
                                        string hint, string provider, string model, string prompt)
+        {
+            return GenerateFile(title, track, script, hint, provider, model, prompt, true);
+        }
+
+        public LyricEntry GenerateFile(string title, Dictionary<string, object> track, string script,
+                                       string hint, string provider, string model, string prompt, bool keepVersions)
         {
             if (string.IsNullOrEmpty(script)) return null;
             EnsureFolder();
 
             string trackKey = SongKey.TrackKey(track);
-            // 只有"模型生成的、文件还在的那一份"才会被原地替换；用户自己的/导入的绝不覆盖。
-            LyricEntry entry = FindRegenerable(trackKey);
+            LyricEntry entry = keepVersions ? null : FindRegenerable(trackKey);
             bool fresh = entry == null;
             if (fresh) entry = new LyricEntry();
+
+            if (keepVersions && trackKey.Length > 0)
+            {
+                foreach (LyricEntry other in _entries)
+                {
+                    if (!SongKey.SameKey(other.TrackKeys, trackKey)) continue;
+                    other.TrackKeys.RemoveAll(delegate(string key)
+                    {
+                        return string.Equals(key, trackKey, StringComparison.OrdinalIgnoreCase);
+                    });
+                    other.UpdatedAt = NowMs();
+                    RewriteTrackHeader(other);
+                }
+            }
 
             string clean = (title ?? "").Trim();
             if (clean.Length > 0) entry.SongTitle = clean;
@@ -567,7 +586,22 @@ namespace PenguinWall
         {
             LyricEntry entry = FindById(entryId);
             if (entry == null || string.IsNullOrEmpty(trackKey)) return false;
-            if (!SongKey.SameKey(entry.TrackKeys, trackKey)) entry.TrackKeys.Add(trackKey);
+            foreach (LyricEntry other in _entries)
+            {
+                if (other == entry) continue;
+                if (!SongKey.SameKey(other.TrackKeys, trackKey)) continue;
+                other.TrackKeys.RemoveAll(delegate(string key)
+                {
+                    return string.Equals(key, trackKey, StringComparison.OrdinalIgnoreCase);
+                });
+                other.UpdatedAt = NowMs();
+                RewriteTrackHeader(other);
+            }
+            if (!SongKey.SameKey(entry.TrackKeys, trackKey))
+            {
+                entry.TrackKeys.Add(trackKey);
+                RewriteTrackHeader(entry);
+            }
             entry.UpdatedAt = NowMs();
             Save();
             return true;
@@ -871,6 +905,24 @@ namespace PenguinWall
             catch (Exception ex)
             {
                 Log.Write("library: cannot rewrite the header of " + entry.File + ": " + ex.Message);
+            }
+        }
+
+        /// <summary>绑定变更后把头部 `// @penguin-layer track=` 同步重写，确保重建索引时一致。</summary>
+        private void RewriteTrackHeader(LyricEntry entry)
+        {
+            string path = PathOf(entry);
+            try
+            {
+                if (!File.Exists(path)) return;
+                string text = File.ReadAllText(path);
+                string body = StripHeader(text);
+                File.WriteAllText(path, HeaderBlock(entry) + body, new UTF8Encoding(false));
+                FillFileFacts(entry);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("library: cannot rewrite track header of " + entry.File + ": " + ex.Message);
             }
         }
 

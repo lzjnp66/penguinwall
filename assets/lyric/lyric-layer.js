@@ -304,14 +304,21 @@
     if (audio.mode !== 'bands') return;
     var bw = Math.round(w * 0.045), gap = Math.round(w * 0.012);
     var x0 = Math.round((w - (8 * bw + 7 * gap)) / 2);
-    var baseY = Math.round(h * 0.985), maxH = h * 0.05 * audio.intensity;   // M23 强度
+    var baseY = Math.round(h * 0.985), maxH = h * 0.068 * audio.intensity;   // M23 强度
+    ctx.save();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(8,12,22,0.48)';
     for (var i = 0; i < 8; i++) {
       var v = audio.bands[i];
-      var bh = Math.max(2, Math.round(maxH * v));
-      ctx.fillStyle = 'hsla(' + (AUDIO_BAR_HUE0 + i * AUDIO_BAR_HUE_STEP) + ',85%,'
-        + Math.round(45 + 25 * v) + '%,' + (0.25 + 0.55 * v).toFixed(3) + ')';
-      ctx.fillRect(x0 + i * (bw + gap), baseY - bh, bw, bh);
+      var bh = Math.max(3, Math.round(maxH * v));
+      var bx = x0 + i * (bw + gap);
+      var by = baseY - bh;
+      ctx.fillStyle = 'hsla(' + (AUDIO_BAR_HUE0 + i * AUDIO_BAR_HUE_STEP) + ',88%,'
+        + Math.round(54 + 24 * v) + '%,' + (0.45 + 0.50 * v).toFixed(3) + ')';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeRect(bx + 0.5, by + 0.5, Math.max(1, bw - 1), Math.max(1, bh - 1));
     }
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------- canvas

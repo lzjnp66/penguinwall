@@ -538,6 +538,7 @@ export function createMood({ log, audio = null }) {
       durationMs: request && request.durationMs,
     });
     const timeoutMs = clampInt(request && request.timeoutMs, 5000, 600000, 300000);
+    const maxTokens = clampInt(request && request.maxTokens, 512, MOOD_MAX_TOKENS, MOOD_MAX_TOKENS);
     const started = Date.now();
 
     const fallback = (reason) => {
@@ -564,7 +565,7 @@ export function createMood({ log, audio = null }) {
           messages,
           stream: false,
           temperature: clampNumber(request && request.temperature, 0, 2, 0.4),
-          max_tokens: MOOD_MAX_TOKENS,
+          max_tokens: maxTokens,
         }),
         timeoutMs,
       });

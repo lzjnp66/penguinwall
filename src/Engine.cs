@@ -21,7 +21,13 @@ namespace PenguinWall
         private readonly DispatcherTimer _cursor;
         private readonly DispatcherTimer _thumbs;
         private readonly Playlist _playlist;
+        private readonly LibraryWatcher _watcher;
         private readonly List<string> _pendingThumbs = new List<string>();
+        private readonly object _videoThumbGate = new object();
+        private readonly Queue<string[]> _videoThumbQueue = new Queue<string[]>();
+        private readonly HashSet<string> _videoThumbQueued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _videoThumbWorkerRunning;
+        private volatile bool _disposed;
 
         private POINT _lastCursor;
         private IntPtr _progman;
@@ -76,6 +82,11 @@ namespace PenguinWall
             ImagePreferPage = NormalizePreferPage("image_prefer_page", config.Get("image_prefer_page", "auto"));
             SurfaceHealthCheck = config.GetBool("surface_health_check", true);
             ApplyRebuildSurface = config.GetBool("apply_rebuild_surface", false);
+            VideoThumbsEnabled = config.GetBool("video_thumbs", true);
+            LibraryWatchEnabled = config.GetBool("library_watch", true);
+            WallpaperAudioEnabled = config.GetBool("wallpaper_audio_enabled", true);
+            WallpaperAudioMuteReason = WallpaperAudioEnabled ? "off" : "policy_disabled";
+            WebWallpaper.AllowWallpaperAudio = WallpaperAudioEnabled;
             BatteryMode = NormalizeBatteryMode(config.Get("battery_mode", "saver"));
             // M34: the user's "pause animations" switch (ini ui_motion, default on). Separate
             // from audio_reactive - that one kills the whole audio reaction, this one only
@@ -104,11 +115,13 @@ namespace PenguinWall
             _thumbs = new DispatcherTimer(DispatcherPriority.Background, dispatcher);
             _thumbs.Interval = TimeSpan.FromMilliseconds(25);
             _thumbs.Tick += delegate { PumpThumbnails(); };
+            _watcher = new LibraryWatcher(dispatcher, OnLibraryFilesChanged);
 
             // One audio player for the whole app: it is the clock every wallpaper layer follows.
             Music = new MusicEngine(dispatcher, config);
             Music.Tick += OnMusicTick;
             Music.TargetOpened += OnMusicTargetOpened;
+            Music.PlayingChanged += delegate { SyncWallpaperAudio("music"); };
             Music.SetClockHz(ClockHz);
             Log.Write("music: clock_hz=" + ClockHz);
 
@@ -238,6 +251,10 @@ namespace PenguinWall
         public string ImagePreferPage { get; private set; }
         public bool SurfaceHealthCheck { get; private set; }
         public bool ApplyRebuildSurface { get; private set; }
+        public bool VideoThumbsEnabled { get; private set; }
+        public bool LibraryWatchEnabled { get; private set; }
+        public bool WallpaperAudioEnabled { get; private set; }
+        public string WallpaperAudioMuteReason { get; private set; }
         public string BatteryMode { get; private set; }
         public TaskbarStyle Taskbar { get; private set; }
         public DesktopIcons DesktopIcons { get; private set; }
@@ -261,7 +278,71 @@ namespace PenguinWall
         public void RefreshFolders()
         {
             BuildFolders();
+            if (_watcher != null) _watcher.Configure(Folders, LibraryWatchEnabled);
             Rescan(true);
+        }
+
+        private void OnLibraryFilesChanged(HashSet<string> changedPaths)
+        {
+            if (_disposed || changedPaths == null || changedPaths.Count == 0) return;
+
+            WallpaperItem current = Current;
+            bool currentModified = false;
+            if (current != null)
+            {
+                if (!string.IsNullOrEmpty(current.MediaPath) && changedPaths.Contains(current.MediaPath))
+                    currentModified = true;
+                else if (!string.IsNullOrEmpty(current.PreviewPath) && changedPaths.Contains(current.PreviewPath))
+                    currentModified = true;
+                else if (current.Kind == WallpaperKind.Web && !string.IsNullOrEmpty(current.Folder))
+                {
+                    string prefix = current.Folder.TrimEnd('\\') + "\\";
+                    foreach (string p in changedPaths)
+                    {
+                        if (p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            currentModified = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            foreach (WallpaperItem item in Items)
+            {
+                if (!string.IsNullOrEmpty(item.MediaPath) && changedPaths.Contains(item.MediaPath))
+                {
+                    _wallpaperHexCache.Remove(item.Id);
+                    item.Thumb = null;
+                    if (!string.IsNullOrEmpty(item.PreviewPath)
+                        && item.PreviewPath.StartsWith(Thumbs.VideoThumbCacheFolder, StringComparison.OrdinalIgnoreCase))
+                        item.PreviewPath = null;
+                }
+                else if (!string.IsNullOrEmpty(item.PreviewPath) && changedPaths.Contains(item.PreviewPath))
+                {
+                    _wallpaperHexCache.Remove(item.Id);
+                    item.Thumb = null;
+                }
+            }
+
+            string prevId = CurrentId;
+            Log.Write("library: hot-reload rescan (" + changedPaths.Count + " path(s))");
+            Rescan(true);
+            EnsureThumbnails();
+
+            if (CurrentId != prevId || (currentModified && Current != null && File.Exists(Current.MediaPath)))
+            {
+                if (!string.IsNullOrEmpty(CurrentId))
+                {
+                    _pageFallback.Remove(CurrentId);
+                    _gaveUp.Remove(CurrentId);
+                    _decoderReason.Remove(CurrentId);
+                    _pageReason.Remove(CurrentId);
+                }
+                Log.Write("library: hot-reload current wallpaper " + (CurrentId ?? "none"));
+                ApplyAll();
+                RaiseStatus();
+            }
         }
 
         private void BuildFolders()
@@ -323,6 +404,7 @@ namespace PenguinWall
             SyncCursorTimer();
             if (!_cursor.IsEnabled) Log.Write("cursor: timer idle (no parallax consumer)");
             _thumbs.Start();
+            if (_watcher != null) _watcher.Configure(Folders, LibraryWatchEnabled);
             _lastSwitch = DateTime.UtcNow;
 
             string tbMode = Options.NoTaskbar ? "off" : TaskbarStyle.NormalizeMode(Config.Get("taskbar_mode", "off"));
@@ -594,11 +676,74 @@ namespace PenguinWall
                 if (item == null || item.Thumb != null) continue;
 
                 string source = item.PreviewPath;
+                if (string.IsNullOrEmpty(source) && item.Kind == WallpaperKind.Video && VideoThumbsEnabled)
+                {
+                    string cached = Thumbs.TryGetCachedVideoThumb(item.MediaPath);
+                    if (cached != null)
+                    {
+                        item.PreviewPath = cached;
+                        source = cached;
+                    }
+                    else
+                    {
+                        EnqueueVideoThumb(item.Id, item.MediaPath);
+                        continue;
+                    }
+                }
                 item.Thumb = Thumbs.DataUri(source, 448);
                 if (ThumbReady != null) ThumbReady(item);
                 return; // one per tick keeps the UI honest
             }
             _thumbs.Stop();
+        }
+
+        private void EnqueueVideoThumb(string id, string mediaPath)
+        {
+            if (_disposed || string.IsNullOrEmpty(id) || string.IsNullOrEmpty(mediaPath)) return;
+            bool startWorker = false;
+            lock (_videoThumbGate)
+            {
+                if (_disposed || _videoThumbQueued.Contains(id)) return;
+                _videoThumbQueued.Add(id);
+                _videoThumbQueue.Enqueue(new string[] { id, mediaPath });
+                if (!_videoThumbWorkerRunning)
+                {
+                    _videoThumbWorkerRunning = true;
+                    startWorker = true;
+                }
+            }
+            if (startWorker) System.Threading.ThreadPool.QueueUserWorkItem(VideoThumbWorker);
+        }
+
+        private void VideoThumbWorker(object state)
+        {
+            for (;;)
+            {
+                string[] next = null;
+                lock (_videoThumbGate)
+                {
+                    if (_disposed || _videoThumbQueue.Count == 0)
+                    {
+                        _videoThumbWorkerRunning = false;
+                        return;
+                    }
+                    next = _videoThumbQueue.Dequeue();
+                }
+                string id = next[0];
+                string mediaPath = next[1];
+                string jpg = Thumbs.ExtractVideoFrame(mediaPath, Config, 448);
+                lock (_videoThumbGate) { _videoThumbQueued.Remove(id); }
+                if (_disposed || string.IsNullOrEmpty(jpg)) continue;
+                _dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (_disposed) return;
+                    WallpaperItem item = Find(id);
+                    if (item == null) return;
+                    item.PreviewPath = jpg;
+                    item.Thumb = Thumbs.DataUri(jpg, 448);
+                    if (ThumbReady != null) ThumbReady(item);
+                });
+            }
         }
 
         public void EnsureThumbnails()
@@ -781,6 +926,156 @@ namespace PenguinWall
             // (SelectLyricLayer -> ApplyAll) swaps it here too.
             RefreshOverlay();
             SyncCursorTimer();
+            WallpaperPlayback playback = GetWallpaperPlayback(CurrentId);
+            foreach (Surface surface in _surfaces) surface.SetPlaybackRate(playback.Speed);
+            SyncWallpaperAudio("apply");
+        }
+
+        // ---------------------------------------------------------------- §3.1 倍速与受控音量
+
+        private readonly Dictionary<string, WallpaperPlayback> _playbackPrefs =
+            new Dictionary<string, WallpaperPlayback>(StringComparer.OrdinalIgnoreCase);
+
+        public WallpaperPlayback GetWallpaperPlayback(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return new WallpaperPlayback();
+            WallpaperPlayback pref;
+            if (_playbackPrefs.TryGetValue(id, out pref)) return pref;
+
+            pref = new WallpaperPlayback();
+            string stored = Config.Get(PlaybackKey(id), null);
+            if (!string.IsNullOrEmpty(stored))
+            {
+                try
+                {
+                    JavaScriptSerializer json = new JavaScriptSerializer();
+                    Dictionary<string, object> map = json.Deserialize<Dictionary<string, object>>(stored);
+                    if (map != null)
+                    {
+                        object v;
+                        if (map.TryGetValue("speed", out v) && v != null)
+                        {
+                            double spd;
+                            if (double.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture),
+                                NumberStyles.Float, CultureInfo.InvariantCulture, out spd))
+                                pref.Speed = ClampSpeed(spd);
+                        }
+                        if (map.TryGetValue("audio", out v) && v != null)
+                        {
+                            if (v is bool) pref.AudioOn = (bool)v;
+                            else pref.AudioOn = Convert.ToString(v, CultureInfo.InvariantCulture) == "1";
+                        }
+                        if (map.TryGetValue("volume", out v) && v != null)
+                        {
+                            int vol;
+                            if (int.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture),
+                                NumberStyles.Integer, CultureInfo.InvariantCulture, out vol))
+                                pref.Volume = ClampVolume(vol);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("video: bad playback pref for " + id + ": " + ex.Message);
+                }
+            }
+            _playbackPrefs[id] = pref;
+            return pref;
+        }
+
+        public void SetWallpaperPlayback(string id, double? speed, bool? audioOn, int? volume)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            WallpaperPlayback pref = GetWallpaperPlayback(id);
+            if (speed.HasValue) pref.Speed = ClampSpeed(speed.Value);
+            if (audioOn.HasValue) pref.AudioOn = audioOn.Value;
+            if (volume.HasValue) pref.Volume = ClampVolume(volume.Value);
+
+            JavaScriptSerializer json = new JavaScriptSerializer();
+            Dictionary<string, object> map = new Dictionary<string, object>();
+            map["speed"] = pref.Speed;
+            map["audio"] = pref.AudioOn;
+            map["volume"] = pref.Volume;
+            Config.Set(PlaybackKey(id), json.Serialize(map));
+            Config.Save();
+
+            if (string.Equals(id, CurrentId, StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (Surface surface in _surfaces) surface.SetPlaybackRate(pref.Speed);
+                SyncWallpaperAudio("panel");
+            }
+            Log.Write(string.Format(CultureInfo.InvariantCulture,
+                "video: playback {0} speed={1:0.##} audio={2} vol={3}",
+                Path.GetFileName(id), pref.Speed, pref.AudioOn ? "1" : "0", pref.Volume));
+            Changed();
+            RaiseStatus();
+        }
+
+        /// <summary>
+        /// 强制执行四条受控音量保护规则：
+        /// ① 默认静音；② 仅主屏出声；③ 播音乐时自动静音壁纸（停播后恢复）；④ 锁屏/全屏/遮挡挂起同步静音。
+        /// </summary>
+        public void SyncWallpaperAudio(string reason)
+        {
+            WallpaperPlayback pref = GetWallpaperPlayback(CurrentId);
+            bool musicActive = Music != null && Music.Playing;
+            bool lockedOrSuspended = UserPaused || _suspended || Native.NotificationState() == Native.QUNS_NOT_PRESENT;
+
+            Surface primary = null;
+            foreach (Surface s in _surfaces)
+            {
+                if (s.IsPrimary) { primary = s; break; }
+            }
+            if (primary == null && _surfaces.Count > 0) primary = _surfaces[0];
+
+            foreach (Surface surface in _surfaces)
+            {
+                bool allowSound = WallpaperAudioEnabled
+                    && pref.AudioOn
+                    && (surface == primary)
+                    && !musicActive
+                    && !lockedOrSuspended
+                    && !surface.Suspended;
+                surface.SetAudioState(!allowSound, pref.Volume / 100.0);
+            }
+
+            string nextReason = !WallpaperAudioEnabled ? "policy_disabled"
+                : (!pref.AudioOn ? "off"
+                : (musicActive ? "music"
+                : (lockedOrSuspended ? "suspended" : "active")));
+
+            if (!string.Equals(WallpaperAudioMuteReason, nextReason, StringComparison.Ordinal))
+            {
+                WallpaperAudioMuteReason = nextReason;
+                Log.Write("video: audio " + nextReason + " (" + (reason ?? "sync") + ")");
+                RaiseStatus();
+            }
+        }
+
+        private static double ClampSpeed(double speed)
+        {
+            if (double.IsNaN(speed) || double.IsInfinity(speed)) return 1.0;
+            if (speed < 0.25) return 0.25;
+            if (speed > 4.0) return 4.0;
+            return Math.Round(speed, 2);
+        }
+
+        private static int ClampVolume(int volume)
+        {
+            if (volume < 0) return 0;
+            if (volume > 100) return 100;
+            return volume;
+        }
+
+        private static string PlaybackKey(string id)
+        {
+            uint hash = 2166136261;
+            foreach (char c in id)
+            {
+                hash ^= c;
+                hash *= 16777619;
+            }
+            return "vpref_" + hash.ToString("x8", CultureInfo.InvariantCulture);
         }
 
         // ---------------------------------------------------------------- topmost lyric layer (M30)
@@ -1310,6 +1605,7 @@ namespace PenguinWall
             if (paused) Music.Pause();
             else Music.Play();
             Evaluate();
+            SyncWallpaperAudio("pause");
             RaiseStatus();
         }
 
@@ -1818,6 +2114,7 @@ namespace PenguinWall
             }
 
             if (anySurfaceChanged || nextSuspended != oldSuspended) SyncCursorTimer();
+            SyncWallpaperAudio("evaluate");
         }
 
         /// <summary>
@@ -1917,9 +2214,16 @@ namespace PenguinWall
 
         public void Dispose()
         {
+            _disposed = true;
+            lock (_videoThumbGate)
+            {
+                _videoThumbQueue.Clear();
+                _videoThumbQueued.Clear();
+            }
             _housekeeping.Stop();
             _cursor.Stop();
             _thumbs.Stop();
+            if (_watcher != null) _watcher.Dispose();
             if (Taskbar != null) Taskbar.Dispose();
             if (DesktopIcons != null) DesktopIcons.Dispose();
             if (Audio != null) Audio.Dispose();
@@ -1948,5 +2252,12 @@ namespace PenguinWall
                     Native.RDW_INVALIDATE | Native.RDW_ALLCHILDREN | Native.RDW_UPDATENOW);
             }
         }
+    }
+
+    internal sealed class WallpaperPlayback
+    {
+        public double Speed = 1.0;
+        public bool AudioOn = false;
+        public int Volume = 50;
     }
 }

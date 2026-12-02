@@ -35,6 +35,11 @@ namespace PenguinWall
             get { return _source == null ? IntPtr.Zero : _source.Handle; }
         }
 
+        public bool IsPrimary
+        {
+            get { return Monitor == null || Monitor.Primary; }
+        }
+
         public double StageWidth
         {
             get { return _stage == null ? 0 : _stage.Width; }
@@ -312,6 +317,16 @@ namespace PenguinWall
         public void SetMotion(bool on)
         {
             if (_content != null) _content.Motion = on;
+        }
+
+        public void SetPlaybackRate(double rate)
+        {
+            if (_content != null) _content.SetPlaybackRate(rate);
+        }
+
+        public void SetAudioState(bool muted, double volume01)
+        {
+            if (_content != null) _content.SetAudioState(muted, volume01);
         }
 
         /// <summary>Hands the parsed lyric document to whatever this screen is showing.</summary>

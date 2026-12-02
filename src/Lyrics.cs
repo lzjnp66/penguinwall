@@ -181,14 +181,26 @@ namespace PenguinWall
             "}" +
             "var v=document.querySelector('video');" +
             "if(!v)return;" +
-            "function kick(){if(v.paused){try{var p=v.play();if(p&&p.catch)p.catch(function(err){tell('penguin-media-play-error',String(err));});}catch(e){}}}" +
+            "var targetRate=1,targetMuted=true,targetVol=0.5;" +
+            "function applyCtrl(){" +
+            "try{v.muted=!!targetMuted;v.volume=Math.min(1,Math.max(0,Number(targetVol)||0));" +
+            "var r=Number(targetRate)||1;if(r>=0.25&&r<=4&&Math.abs(v.playbackRate-r)>0.001){v.playbackRate=r;v.defaultPlaybackRate=r;}}catch(e){}}" +
+            "if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener){" +
+            "window.chrome.webview.addEventListener('message',function(ev){" +
+            "var m=ev&&ev.data;if(!m||m.type!=='penguin-media-ctrl')return;" +
+            "if(typeof m.playbackRate==='number')targetRate=m.playbackRate;" +
+            "if(typeof m.muted==='boolean')targetMuted=m.muted;" +
+            "if(typeof m.volume==='number')targetVol=m.volume;" +
+            "applyCtrl();});}" +
+            "function kick(){applyCtrl();if(v.paused){try{var p=v.play();if(p&&p.catch)p.catch(function(err){tell('penguin-media-play-error',String(err));});}catch(e){}}}" +
             "v.addEventListener('error',function(){var e=v.error||{};" +
             "tell('penguin-media-error','MEDIA_ERR '+(e.code||0)+' '+(e.message||'')+' '+v.currentSrc);});" +
             "v.addEventListener('stalled',function(){tell('penguin-media-stalled',v.currentSrc);});" +
             "v.addEventListener('loadedmetadata',kick);" +
             "v.addEventListener('canplay',kick);" +
+            "v.addEventListener('play',applyCtrl);" +
             "var toldPlay=false;" +
-            "v.addEventListener('playing',function(){if(toldPlay)return;toldPlay=true;" +
+            "v.addEventListener('playing',function(){applyCtrl();if(toldPlay)return;toldPlay=true;" +
             "tell('penguin-media-playing',v.videoWidth+'x'+v.videoHeight+' t='+v.currentTime.toFixed(2)+' rs='+v.readyState);});" +
             "kick();" +
             "setTimeout(function(){if(v.paused||v.currentTime===0){" +

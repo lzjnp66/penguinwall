@@ -23,12 +23,13 @@ namespace PenguinWall
         public bool Custom;
     }
 
-    /// <summary>What the user picked for one provider: base, model, and the last model list.</summary>
+    /// <summary>What the user picked for one provider: base, model, moodModel, and the last model list.</summary>
     internal sealed class LlmProfile
     {
         public string Id;
         public string Base;
         public string Model;
+        public string MoodModel;
         public string Label;
         public readonly List<string> Models = new List<string>();
     }
@@ -191,6 +192,7 @@ namespace PenguinWall
                         profile.Id = pair.Key;
                         profile.Base = Str(map, "base");
                         profile.Model = Str(map, "model");
+                        profile.MoodModel = Str(map, "moodModel");
                         profile.Label = Str(map, "label");
                         object models;
                         if (map.TryGetValue("models", out models) && models is System.Collections.IEnumerable)
@@ -416,6 +418,13 @@ namespace PenguinWall
             Save();
         }
 
+        public void SetMoodModel(string id, string model)
+        {
+            LlmProfile profile = Profile(id);
+            profile.MoodModel = string.IsNullOrEmpty(model) ? null : model.Trim();
+            Save();
+        }
+
         public void SetModels(string id, IEnumerable<string> models)
         {
             LlmProfile profile = Profile(id);
@@ -452,6 +461,7 @@ namespace PenguinWall
                     Dictionary<string, object> one = new Dictionary<string, object>();
                     one["base"] = pair.Value.Base;
                     one["model"] = pair.Value.Model;
+                    if (!string.IsNullOrEmpty(pair.Value.MoodModel)) one["moodModel"] = pair.Value.MoodModel;
                     one["label"] = pair.Value.Label;
                     one["models"] = pair.Value.Models.ToArray();
                     profiles[pair.Key] = one;
@@ -487,6 +497,7 @@ namespace PenguinWall
             current["note"] = provider != null ? provider.Note : null;
             current["base"] = profile.Base ?? "";
             current["model"] = profile.Model ?? "";
+            current["moodModel"] = profile.MoodModel ?? "";
             current["keyRequired"] = KeyRequired(profile.Id);
             current["keySet"] = _vault.Has(profile.Id);
             current["keyMasked"] = _vault.Mask(profile.Id);

@@ -637,6 +637,12 @@ namespace PenguinWall
             LlmPost("/v1/llm/mood", request, done);
         }
 
+        /// <summary>§13.10 零 token 情绪参数化模板生成，走 /v1/llm/mood-template。</summary>
+        public void GenerateMoodTemplate(Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
+        {
+            LlmPost("/v1/llm/mood-template", request, done);
+        }
+
         private void LlmPost(string route, Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
         {
             string payload = _json.Serialize(request);

@@ -122,6 +122,7 @@
           </button>
         </div>
         <dl class="facts" id="pvFacts"></dl>
+        <div class="media-ctrl" id="pvMediaCtrl" hidden></div>
         <div class="props" id="pvProps" hidden></div>
         <p class="hint" id="pvHint"></p>
       </div>
@@ -131,6 +132,12 @@
 </div><!-- /.shell -->
 
 <footer class="mini-player" id="miniPlayer" aria-label="迷你播放栏"></footer>
+<div class="drop-overlay" id="dropOverlay" hidden aria-hidden="true">
+  <div class="drop-card">
+    <b>松开即可导入壁纸</b>
+    <span>支持拖入图片、视频、HTML 文件或壁纸文件夹</span>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script src="app.js"></script>

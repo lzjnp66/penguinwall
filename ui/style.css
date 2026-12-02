@@ -549,6 +549,7 @@ select {
 .llm-note { display: block; margin-top: 8px; font-size: 11px; color: var(--muted); }
 /* 模型那一格下面的一行计数（M34 起永远是「共 N 个模型」，没有「匹配 N / M」） */
 .llm-model-note { display: block; margin-top: 8px; font-size: 11px; color: var(--muted); }
+.llm-cost-note { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.45; }
 /* 这首歌自己的动画（M19）：一句说明 + 一颗「重写这一份」。要压在 `.row .info span/b{display:block}`
    之上（那边把 .info 里所有 span、b 都当段落画），否则句子会被拆成三行。 */
 .row .info .llm-own { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
@@ -2926,4 +2927,103 @@ select {
   .desk-mode-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .desk-hero,
   .ai-hero { flex-direction: column; align-items: flex-start; }
+}
+
+/* ---- §3.1 面板拖放导入浮层 ---- */
+.drop-overlay {
+  position: fixed;
+  inset: 34px 0 0 0;
+  z-index: 900;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 12, 20, 0.72);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  opacity: 1;
+}
+.drop-overlay[hidden] { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.motion-off) .drop-overlay {
+    opacity: 1;
+    transition: opacity 0.16s ease-out, display 0.16s;
+    transition-behavior: allow-discrete;
+  }
+  :root:not(.motion-off) .drop-overlay[hidden] {
+    opacity: 0;
+  }
+  @starting-style {
+    :root:not(.motion-off) .drop-overlay:not([hidden]) {
+      opacity: 0;
+    }
+  }
+}
+.drop-card {
+  padding: 28px 40px;
+  border-radius: 10px;
+  border: 2px dashed color-mix(in oklab, var(--accent) 70%, transparent);
+  background: color-mix(in oklab, var(--ink-1) 92%, transparent);
+  text-align: center;
+  box-shadow: none;
+}
+.drop-card b {
+  display: block;
+  font-size: 16px;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+.drop-card span {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* ---- §3.1 倍速与受控音量 ---- */
+.media-ctrl {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color-scheme: dark;
+}
+.media-ctrl[hidden] { display: none; }
+.media-speed-row,
+.media-audio-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+.speed-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.speed-pill {
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.speed-pill:hover { color: var(--text); border-color: var(--line-strong); }
+.speed-pill.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+}
+.media-audio-row .ctl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.media-audio-row input[type="range"] { width: 88px; accent-color: var(--accent); }
+.media-audio-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
 }

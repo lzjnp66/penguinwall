@@ -40,6 +40,122 @@ const MAX_SCRIPT_CHARS = 400000;
 const MAX_LYRIC_LINES = 120;
 /** 参考脚本最多这么多字符；超了就只发前一半并说明，别把上下文撑爆。 */
 const MAX_REFERENCE_CHARS = 40000;
+/** §13.10 精简参考上下文模式下的长度上限。 */
+export const COMPACT_REFERENCE_CHARS = 12000;
+
+/**
+ * §13.10 精简骨架：当参考渲染器是内置模板（layer-template.js / lyric-layer.js）且启用
+ * compactRef 时，只传一份 ~1.8KB 的 penguin.lyric/1 契约骨架，省去 ~24KB 冗余注释与实现，
+ * 显著降低 Pass 2 输入 token 与成本（可用 ini llm_compact_ref=0 回退全文）。
+ */
+export const COMPACT_SKELETON = `// penguin.lyric/1 精简骨架（实际风格与画法请按歌词、音频与情绪画像独立创作）
+(function () {
+  var VERSION = 'penguin.lyric/1';
+  var clock = { pos: 0, at: 0, playing: false, duration: 0, seen: false };
+  var motionIni = true, doc = null, rafId = 0, dirty = true;
+  var motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function motionOn() { return motionIni && !(motionQuery && motionQuery.matches); }
+  function now() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+  function position() { return (!clock.seen || !clock.playing) ? clock.pos : clock.pos + (now() - clock.at); }
+  function setClock(m) {
+    clock.pos = Number(m.positionMs) || 0; clock.at = now(); clock.playing = !!m.playing;
+    clock.duration = Number(m.durationMs) || 0; clock.seen = true;
+    if (typeof m.motion === 'number' || typeof m.motion === 'boolean') motionIni = m.motion !== 0 && m.motion !== false;
+    // 可选：读 m.audioPending（为 true 时清空音频缓存退回词时间）、m.bands[8]、m.energy、m.beat、m.styleIntensity
+    if (doc && clock.playing) { dirty = true; if (!rafId) rafId = requestAnimationFrame(draw); }
+  }
+  function setDoc(next) { doc = (next && next.lines && next.lines.length) ? next : null; dirty = true; if (!rafId) rafId = requestAnimationFrame(draw); }
+  function draw() { rafId = 0; if (!doc) return; dirty = false; /* 按 position()/1000 绘制当前句与视觉特效；doc.source.wordByWord===false 时禁止字级扫光 */ if (clock.playing) rafId = requestAnimationFrame(draw); }
+  window.addEventListener('message', function (e) {
+    var m = e.data; if (!m || !m.type) return;
+    if (m.type === 'penguin-clock') setClock(m); else if (m.type === 'penguin-lyric') setDoc(m.doc);
+  });
+  setInterval(function () {
+    if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage)
+      window.chrome.webview.postMessage(JSON.stringify({ type: 'penguin-ack', version: VERSION, positionMs: position(), seen: clock.seen }));
+  }, 1000);
+  window.penguinLyric = { version: VERSION, setDoc: setDoc, setClock: setClock, position: position, hasDoc: function () { return !!doc; } };
+})();`;
+
+/**
+ * §13.10 精简参考上下文：
+ * - 内置模板（layer-template.js / lyric-layer.js）直接换成 COMPACT_SKELETON；
+ * - 用户自定义脚本剥除 /* ... *\/ 块注释与纯 // 注释行（保留 // STYLE: / // MOOD: / // @penguin-layer），
+ *   压掉空行并限长 COMPACT_REFERENCE_CHARS。
+ */
+export function compactReference(text, referenceName, isBuiltin) {
+  if (isBuiltin) return COMPACT_SKELETON;
+  const name = String(referenceName || '').toLowerCase();
+  if (name === 'layer-template.js' || name === 'lyric-layer.js') return COMPACT_SKELETON;
+  let code = String(text || '');
+  code = code.replace(/\/\*[\s\S]*?\*\//g, '');
+  const lines = code.split(/\r?\n/).filter((line) => {
+    const t = line.trim();
+    if (!t) return false;
+    if (t.startsWith('//')) {
+      return /^\/\/\s*(STYLE:|MOOD:|@penguin-layer\b)/i.test(t);
+    }
+    return true;
+  });
+  code = lines.join('\n').trim();
+  if (code.length > COMPACT_REFERENCE_CHARS) {
+    code = code.slice(0, COMPACT_REFERENCE_CHARS) + '\n// ...（已截断，保持核心结构）';
+  }
+  return code;
+}
+
+/** 粗估文本 token 数（中英文混排保守口径：~2.2 字符/token）。 */
+export function estimateTokens(text) {
+  const s = String(text || '');
+  if (!s) return 0;
+  return Math.max(1, Math.ceil(s.length / 2.2));
+}
+
+/**
+ * §13.10 单次生成 token 消耗预估（纯函数，供面板实时展示对比）：
+ * 对比「AI 定制（完整/精简参考 + Pass 1 复用/轻量档）」与「情绪模板生成（0 token）」。
+ */
+export function estimateCost({
+  lyrics = null,
+  referenceChars = 25000,
+  compactRef = true,
+  referenceIsBuiltin = true,
+  moodPass = true,
+  hasCachedMood = false,
+  maxTokens = 32000,
+  moodMaxTokens = 8000,
+  model = '',
+  moodModel = '',
+} = {}) {
+  const lyricChars = lyrics ? lyricText(lyrics).length : 2600;
+  const fullRefChars = Math.min(MAX_REFERENCE_CHARS, Math.max(0, Number(referenceChars) || 0));
+  const usedRefChars = compactRef
+    ? (referenceIsBuiltin ? COMPACT_SKELETON.length : Math.min(COMPACT_REFERENCE_CHARS, Math.round(fullRefChars * 0.55)))
+    : fullRefChars;
+  const compactSavedTokens = Math.max(0, Math.round((fullRefChars - usedRefChars) / 2.2));
+
+  const pass1In = (moodPass && !hasCachedMood) ? Math.round((1400 + lyricChars + 400) / 2.2) : 0;
+  const pass1Out = (moodPass && !hasCachedMood) ? Math.min(Number(moodMaxTokens) || 8000, 1200) : 0;
+
+  const systemChars = 5600;
+  const pass2In = Math.round((systemChars + lyricChars + usedRefChars + (moodPass ? 900 : 0) + 300) / 2.2);
+  const outCap = Math.max(256, Math.min(32000, Number(maxTokens) || 32000));
+  const pass2OutTypical = Math.min(outCap, 5500);
+
+  return {
+    pass1In,
+    pass1Out,
+    pass2In,
+    pass2OutTypical,
+    totalIn: pass1In + pass2In,
+    totalOutTypical: pass1Out + pass2OutTypical,
+    totalTypical: pass1In + pass1Out + pass2In + pass2OutTypical,
+    compactSavedTokens,
+    pass1Tiered: !!(moodModel && model && moodModel !== model),
+    hasCachedMood: !!hasCachedMood,
+    templateTokens: 0,
+  };
+}
 
 const ENDPOINT = '/chat/completions';
 
@@ -269,18 +385,24 @@ export function moodPromptBlock(mood) {
  * system 可传入渲染好的外置模板（M24）；不传就是内置 v1，老行为不变。
  * mood（M29 C2）：合格画像进 user message 的「已确认的情绪设定」段；没有/不合格不注入。
  */
-export function buildMessages({ song, lyrics, reference, referenceName, hint, system, mood }) {
+export function buildMessages({ song, lyrics, reference, referenceName, hint, system, mood, compactRef = false, referenceIsBuiltin = false }) {
   const header = [];
   if (song && (song.name || song.singer)) {
     header.push('歌：' + [song.name, song.singer].filter(Boolean).join(' - '));
   }
-  header.push('现在生效的渲染器文件：' + (referenceName || '内置模板') + '（下面是全文）');
 
   let referenceText = String(reference || '').trim();
   let referenceNote = '';
-  if (referenceText.length > MAX_REFERENCE_CHARS) {
-    referenceText = referenceText.slice(0, MAX_REFERENCE_CHARS);
-    referenceNote = '\n（参考脚本太长，只给了前 ' + MAX_REFERENCE_CHARS + ' 个字符）';
+  if (compactRef) {
+    referenceText = compactReference(referenceText, referenceName, referenceIsBuiltin);
+    header.push('现在生效的渲染器：' + (referenceName || '内置模板')
+      + (referenceIsBuiltin ? '（已精简为契约骨架）' : '（已精简去注释）'));
+  } else {
+    header.push('现在生效的渲染器文件：' + (referenceName || '内置模板') + '（下面是全文）');
+    if (referenceText.length > MAX_REFERENCE_CHARS) {
+      referenceText = referenceText.slice(0, MAX_REFERENCE_CHARS);
+      referenceNote = '\n（参考脚本太长，只给了前 ' + MAX_REFERENCE_CHARS + ' 个字符）';
+    }
   }
 
   const user = [

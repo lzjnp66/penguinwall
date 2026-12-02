@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, playlists, audio, lyricManualIo = true, lyricKgKrc = true }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, lyricManualIo = true, lyricKgKrc = true }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -523,6 +523,22 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             send(res, 200, result);
           } catch (error) {
             console.error('mood: failed: ' + ((error && error.message) || error));
+            send(res, 502, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
+        // ---- §13.10 零 token 情绪参数化模板生成 -------------------------------
+        case '/v1/llm/mood-template': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!moodTemplate) { send(res, 503, { ok: false, error: '情绪参数化模板未启用' }); return; }
+          const request = await readJson(req, 16 * 1024 * 1024);
+          if (!request) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          try {
+            const result = await moodTemplate.generate(request);
+            send(res, 200, { ok: true, ...result });
+          } catch (error) {
+            console.error('mood-template: failed: ' + ((error && error.message) || error));
             send(res, 502, { ok: false, error: String((error && error.message) || error) });
           }
           return;

@@ -47,19 +47,21 @@
 
 ## 3. 当前未完待办（按建议优先级）
 
-### 3.1 内测体验优化（歌词动画与壁纸库易用性）
+### 3.1 内测体验优化（歌词动画与壁纸库易用性）— ✅ 代码已实现（待打包实测交付）
 
-1. **§13.9 粒子线条可见度调优**：
-   - 针对 `assets/lyric/layer-template.js` 与 AI 生成渲染器提示词，调优粒子与线条的线宽、透明度、对比度及音频驱动增益，确保在常见亮/暗壁纸下清晰可辨且不喧宾夺主。
-2. **§13.10 AI 歌词动画成本治理与多版本保留**：
-   - **成本治理**：Pass 1/Pass 2 模型分档或轻量档、精简参考提示词上下文、优先「情绪画像驱动参数化模板（零 token）」按需再调 AI 定制，并在面板显示单次消耗预估；
-   - **多版本保留**：修改 `src/LyricLibrary.cs` `GenerateFile()`（L506–550）原地覆写策略，改为自动编号新建版本（如 `歌名 (2).js`）并切换绑定，旧版完整保留在动画库供切回或手动删除。
-3. **视频壁纸缩略图预览**：补齐 `src/Library.cs` / `src/Thumbs.cs` 裸视频无封面缺口，复用本机 `ffmpeg` 异步抽帧缓存至 `data\`（无 `ffmpeg` 时静默占位不阻塞扫库）。
-4. **面板拖放导入**：`src/MainWindow.cs` 与 `ui/` 接入文件/文件夹拖放导入（经 WebView2 `AdditionalObjects`/`CoreWebView2File` 拿真实路径）。
-5. **壁纸目录热加载**：`src/Library.cs` / `Engine.cs` 接入 `FileSystemWatcher`（防抖合并、忽略临时文件），退出或移除目录时完整释放 watcher。
-6. **倍速播放与受控音量开关**：
-   - 倍速同步支持 `<video>`（`playbackRate`）与 WPF `MediaElement`（`SpeedRatio`），按壁纸持久化；
-   - **受控音量（修订 `HANDOFF.md` D4）**：强制遵守四条保护规则——① **默认静音**；② **仅主屏出声**；③ **播音乐时自动静音壁纸**（音乐停/暂停后按开关恢复）；④ **锁屏/全屏/遮挡挂起同步静音**，配 ini 回滚开关。
+1. **§13.9 粒子线条可见度调优（✅ 已实现）**：
+   - `assets/lyric/layer-template.js`：预分配 16 枚背景星尘粒子池（M39 空闲停表）、底部 8 段频谱柱加高增亮并配 `1.5px` 暗对比外框 + 双层平滑音频波浪线、歌词下进度条加粗配暗底槽与渐变，兼顾亮/暗壁纸；
+   - `assets/lyric/lyric-layer.js`：底部频谱柱同步提亮增高并配暗对比边框；
+   - `assets/prompts/lyric-animation.md`：在保持 `version: animation-v3` 下新增亮/暗壁纸通用粒子线条可见度约束（线宽 ≥ `2–3.5px`、不透明度 `0.55–0.90`、暗对比描边/外晕、粒子 `2.5–5px`）。
+2. **§13.10 AI 歌词动画成本治理与多版本保留（✅ 已实现）**：
+   - **成本治理**：Pass 1/Pass 2 模型分档（`LlmProfile.MoodModel` / `llm_mood_model`）、`core/llm.mjs` 精简参考骨架 `compactReference`（默认开，`llm_compact_ref=0` 回退全文）、新增 `core/mood-template.mjs` + `/v1/llm/mood-template` 零 token 情绪参数化模板生成（`llm_mood_template_enabled=0` 回滚），并在面板实时显示单次消耗预估与上次实耗；
+   - **多版本保留**：`src/LyricLibrary.cs` `GenerateFile()` 默认 `keepVersions=true`（`lyric_keep_versions=0` 回滚原地覆写），重新生成新建编号版本（如 `歌名 (2).js`）并切换绑定、`Bind()` 自动互斥解绑旧版，旧版完整保留在动画库供随时切回或手动移除。
+3. **视频壁纸缩略图预览（✅ 已实现）**：`src/Thumbs.cs` 与 `src/Engine.cs` 复用本机 `ffmpeg` 后台异步抽帧缓存至 `data\thumbs\`（`video_thumbs=0` 回滚仅读伴生封面），无 `ffmpeg` 时静默占位不阻塞扫库。
+4. **面板拖放导入（✅ 已实现）**：`src/MainWindow.cs`、`src/MainWindow.Usability.cs` 与 `ui/` 接入文件/文件夹拖放导入（经 WebView2 `postMessageWithAdditionalObjects` / `CoreWebView2File` 拿真实路径，`drag_drop_import=0` 回滚）。
+5. **壁纸目录热加载（✅ 已实现）**：新增 `src/LibraryWatcher.cs` 接入 `FileSystemWatcher`（450ms 防抖合并、过滤临时文件、`library_watch=0` 回滚），当前壁纸修改/删除自动重载，退出或刷新目录完整释放 watcher。
+6. **倍速播放与受控音量开关（✅ 已实现）**：
+   - 倍速同步支持 Chromium `<video>`（`playbackRate`）与 WPF `MediaElement`（`SpeedRatio`），按壁纸持久化（`vpref_<hash>`）；
+   - **受控音量（修订 `HANDOFF.md` D4）**：强制遵守四条保护规则——① **默认静音**；② **仅主屏出声**；③ **播音乐时自动静音壁纸**（音乐停/暂停后按开关恢复）；④ **锁屏/全屏/遮挡挂起同步静音**，配 `wallpaper_audio_enabled=0` 回滚开关（恢复全局 `--mute-audio`）。
 
 ### 3.2 面板按键去重与系统缺陷收尾 + 代码结构拆分（M38 遗留）
 

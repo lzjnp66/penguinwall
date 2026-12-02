@@ -39,6 +39,7 @@ namespace PenguinWall
         private bool _opened;
         private bool _userPaused;
         private bool _policyPaused;
+        private bool _lastNotifiedPlaying;
         private int _ticks;
         private int _hz = 25;            // nominal clock rate; Engine hands the ini value over (M25)
         private double _volume = 0.8;
@@ -61,10 +62,12 @@ namespace PenguinWall
                 {
                     try { _player.Pause(); } catch (Exception) { }
                 }
+                NotifyPlayingChanged();
             };
             _player.MediaFailed += delegate(object sender, ExceptionEventArgs e)
             {
                 _opened = false;
+                NotifyPlayingChanged();
                 Log.Write("music: failed target=" + _target + ": "
                           + (e.ErrorException == null ? "?" : e.ErrorException.Message));
 
@@ -81,6 +84,8 @@ namespace PenguinWall
             };
             _player.MediaEnded += delegate
             {
+                _opened = false;
+                NotifyPlayingChanged();
                 Log.Write("music: ended " + _target);
                 StopClock();
                 if (Ended != null) Ended();
@@ -93,6 +98,15 @@ namespace PenguinWall
         public event Action<double, bool, double> Tick;
         public event Action Ended;
         public event Action TargetOpened;
+        public event Action PlayingChanged;
+
+        private void NotifyPlayingChanged()
+        {
+            bool now = Playing;
+            if (now == _lastNotifiedPlaying) return;
+            _lastNotifiedPlaying = now;
+            if (PlayingChanged != null) PlayingChanged();
+        }
 
         /// <summary>
         /// Remote address -> loopback address that supplies Range/206 and a Referer. Null from the
@@ -285,6 +299,7 @@ namespace PenguinWall
             }
             _address = address;
             _opened = false;
+            NotifyPlayingChanged();
             try
             {
                 _player.Open(uri);
@@ -309,9 +324,10 @@ namespace PenguinWall
         {
             _userPaused = false;
             _policyPaused = false;
-            if (_target == null) return;
+            if (_target == null) { NotifyPlayingChanged(); return; }
             try { _player.Play(); } catch (Exception ex) { Log.Write("music: play failed: " + ex.Message); }
             StartClock();
+            NotifyPlayingChanged();
         }
 
         public void Pause()
@@ -320,6 +336,7 @@ namespace PenguinWall
             _userPaused = true;
             try { _player.Pause(); } catch (Exception) { }
             Log.Write("music: paused by user");
+            NotifyPlayingChanged();
         }
 
         public bool IsPausedByUser { get { return _userPaused; } }
@@ -349,15 +366,17 @@ namespace PenguinWall
             _policyPaused = true;
             try { _player.Pause(); } catch (Exception) { }
             Log.Write("music: paused by policy");
+            NotifyPlayingChanged();
         }
 
         public void Unsuspend()
         {
             if (!_policyPaused) return;
             _policyPaused = false;
-            if (_userPaused) return;
+            if (_userPaused) { NotifyPlayingChanged(); return; }
             try { _player.Play(); } catch (Exception) { }
             Log.Write("music: resumed from policy");
+            NotifyPlayingChanged();
         }
 
         public bool PausesOnLock { get { return _pauseOnLock; } }
@@ -395,6 +414,7 @@ namespace PenguinWall
             }
             catch (Exception) { }
             _opened = false;
+            NotifyPlayingChanged();
         }
 
         public void Dispose()
