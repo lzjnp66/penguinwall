@@ -52,7 +52,7 @@ namespace PenguinWall
                 if (!first)
                 {
                     Log.Write("another instance is already running");
-                    if (!options.NoDialog)
+                    if (!options.NoDialog && !options.StartHidden && !options.SilentIfRunning)
                     {
                         MessageBox.Show("企鹅壁纸已经在运行了。\r\n\r\n" +
                                         "控制面板在任务栏右下角的托盘里，双击那个企鹅图标就能打开。",

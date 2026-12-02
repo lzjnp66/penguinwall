@@ -100,41 +100,131 @@ namespace PenguinWall
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunValue = "PenguinWall";
 
-        public static bool AutostartEnabled()
+        private static string CurrentEntryExePath()
         {
+            System.Reflection.Assembly entry = System.Reflection.Assembly.GetEntryAssembly();
+            return entry != null ? (entry.Location ?? "") : "";
+        }
+
+        public static string ParseAutostartExePath(string rawCommand)
+        {
+            string trimmed = (rawCommand ?? "").Trim();
+            if (trimmed.Length == 0) return "";
+            if (trimmed[0] == '"')
+            {
+                int close = trimmed.IndexOf('"', 1);
+                if (close > 1) return trimmed.Substring(1, close - 1).Trim();
+                return trimmed.Trim('"').Trim();
+            }
+            int space = trimmed.IndexOf(' ');
+            return space > 0 ? trimmed.Substring(0, space).Trim() : trimmed;
+        }
+
+        public static string EvaluateAutostartStatus(string rawCommand, string currentExePath, Func<string, bool> fileExists)
+        {
+            string regExe = ParseAutostartExePath(rawCommand);
+            if (string.IsNullOrEmpty(regExe)) return "off";
+            if (fileExists == null || !fileExists(regExe)) return "invalid";
+            if (string.IsNullOrEmpty(currentExePath)) return "invalid";
+            try
+            {
+                string left = System.IO.Path.GetFullPath(regExe);
+                string right = System.IO.Path.GetFullPath(currentExePath);
+                return string.Equals(left, right, StringComparison.OrdinalIgnoreCase) ? "ok" : "invalid";
+            }
+            catch (Exception)
+            {
+                return string.Equals(regExe, currentExePath, StringComparison.OrdinalIgnoreCase) ? "ok" : "invalid";
+            }
+        }
+
+        public static string AutostartStatus(out string registeredPath)
+        {
+            registeredPath = "";
             try
             {
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
                 {
-                    if (k == null) return false;
+                    if (k == null) return "off";
                     string v = k.GetValue(RunValue) as string;
-                    return !string.IsNullOrEmpty(v);
+                    registeredPath = ParseAutostartExePath(v);
+                    return EvaluateAutostartStatus(v, CurrentEntryExePath(), File.Exists);
                 }
             }
-            catch (Exception) { return false; }
+            catch (Exception) { return "off"; }
         }
 
-        public static void SetAutostart(bool on)
+        public static bool AutostartEnabled()
         {
+            string ignored;
+            return AutostartStatus(out ignored) == "ok";
+        }
+
+        public static bool SetAutostart(bool on)
+        {
+            string ignored;
+            return SetAutostart(on, out ignored);
+        }
+
+        public static bool SetAutostart(bool on, out string error)
+        {
+            error = null;
             try
             {
-                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                if (on)
                 {
-                    if (k == null) return;
-                    if (on)
+                    string exe = CurrentEntryExePath();
+                    if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
                     {
-                        string exe = System.Reflection.Assembly.GetEntryAssembly().Location;
-                        k.SetValue(RunValue, "\"" + exe + "\" --tray", RegistryValueKind.String);
+                        error = "找不到当前程序路径";
+                        Log.Write("autostart: failed " + error);
+                        return false;
                     }
-                    else
+                    using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
                     {
-                        k.DeleteValue(RunValue, false);
+                        if (k == null)
+                        {
+                            error = "无法打开开机启动注册表键";
+                            Log.Write("autostart: failed " + error);
+                            return false;
+                        }
+                        string cmd = "\"" + exe + "\" --tray --silent-if-running";
+                        k.SetValue(RunValue, cmd, RegistryValueKind.String);
+                        string check = k.GetValue(RunValue) as string;
+                        if (!string.Equals(check, cmd, StringComparison.Ordinal))
+                        {
+                            error = "注册表写入校验未通过";
+                            Log.Write("autostart: failed " + error);
+                            return false;
+                        }
+                        Log.Write("autostart: enabled -> " + cmd);
+                        return true;
                     }
+                }
+                else
+                {
+                    using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                    {
+                        if (k != null)
+                        {
+                            k.DeleteValue(RunValue, false);
+                            if (k.GetValue(RunValue) != null)
+                            {
+                                error = "注册表项未能删除";
+                                Log.Write("autostart: failed " + error);
+                                return false;
+                            }
+                        }
+                    }
+                    Log.Write("autostart: disabled");
+                    return true;
                 }
             }
             catch (Exception ex)
             {
+                error = ex.Message;
                 Log.Write("autostart: failed " + ex.Message);
+                return false;
             }
         }
     }

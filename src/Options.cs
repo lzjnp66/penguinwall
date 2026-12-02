@@ -13,6 +13,7 @@ namespace PenguinWall
         public bool NoDialog;
         public bool NoTray;
         public bool StartHidden;
+        public bool SilentIfRunning;
         public bool StartPaused;
         public bool NoWallpaperEngineLibrary;
         /// <summary>Do not start the Node sidecar (music sources, proxy, lyrics).</summary>
@@ -95,6 +96,7 @@ namespace PenguinWall
                 else if (a == "--paused") o.StartPaused = true;
                 else if (a == "--no-tray") o.NoTray = true;
                 else if (a == "--tray") o.StartHidden = true;
+                else if (a == "--silent-if-running") o.SilentIfRunning = true;
                 else if (a == "--no-dialog") o.NoDialog = true;
                 else if (a == "--window") o.Preview = true;
                 else if (a == "--test-surface") o.TestSurface = true;

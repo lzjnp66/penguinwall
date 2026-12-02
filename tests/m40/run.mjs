@@ -167,7 +167,8 @@ function staticChecks() {
     || appJs.includes('<h3>桌面挂载</h3>');
   check(hasDeskSectionTitle
     && !hasStaleDeskTitle
-    && appJs.includes('<label for="setTaskbarMode">')
+    && appJs.includes('role="radiogroup" aria-label="任务栏样式"')
+    && appJs.includes('data-desk-mode="')
     && appJs.includes('<label for="setTaskbarDynamic">')
     && appJs.includes('<label for="setTaskbarMaxMode">')
     && appJs.includes('<label for="setTaskbarTint">')
@@ -297,13 +298,18 @@ async function uiSandboxChecks() {
       lx: { folder: '', parked: '', scripts: [], core: false },
     };
 
-    await evalJs('window.__onMsg({ data: ' + JSON.stringify(fakeState) + ' }); document.querySelector("[data-view=settings]").click();');
+    await evalJs('window.__onMsg({ data: ' + JSON.stringify(fakeState) + ' }); document.querySelector("[data-view=desktop]").click();');
     await wait(250);
 
     const probe1360 = await evalJs(`(function(){
       var doc = document.documentElement;
-      var ids = ['setTaskbarMode','setTaskbarDynamic','setTaskbarMaxMode','setTaskbarTint','setDesktopDblClick','setDesktopIconsHotkey','setIconAutoRestore','iconSnapshotName','iconSnapshotSelect'];
+      var ids = ['setTaskbarDynamic','setTaskbarMaxMode','setTaskbarTint','setDesktopDblClick','setDesktopIconsHotkey','setIconAutoRestore','iconSnapshotName','iconSnapshotSelect'];
       var labelsOk = ids.every(function(id){ return !!document.querySelector('label[for="'+id+'"]') && !!document.getElementById(id); });
+      var cards = Array.from(document.querySelectorAll('.desk-mode-card[data-desk-mode]'));
+      var cardsOk = cards.length === 4 && cards.every(function(c){
+        var r = c.getBoundingClientRect();
+        return c.getAttribute('role') === 'radio' && c.hasAttribute('aria-checked') && r.height >= 24 && r.width >= 24;
+      });
       var switchesOk = ['setTaskbarDynamic','setDesktopDblClick','setIconAutoRestore'].every(function(id){
         var el = document.getElementById(id); return el && el.getAttribute('role') === 'switch';
       });
@@ -321,21 +327,21 @@ async function uiSandboxChecks() {
         h3s: document.querySelectorAll('.section-head h3').length,
         overflowX: doc.scrollWidth > doc.clientWidth,
         scrollW: doc.scrollWidth, clientW: doc.clientWidth,
-        labelsOk: labelsOk, switchesOk: switchesOk, minH: minH, secShadows: secShadows, btns: btns
+        labelsOk: labelsOk && cardsOk, switchesOk: switchesOk, minH: minH, secShadows: secShadows, btns: btns
       };
     })()`);
 
-    check(probe1360.sections === 7 && probe1360.heads === 7 && probe1360.h3s === 7,
-      'D1 设置页维持 7 个分区结构（不破 M26 sections=7 契约）', JSON.stringify({ sections: probe1360.sections, heads: probe1360.heads }));
+    check(probe1360.sections === 1 && probe1360.heads === 1 && probe1360.h3s === 1,
+      'D1 独立桌面页维持单分区结构（已从设置页移除重复桌面分区）', JSON.stringify({ sections: probe1360.sections, heads: probe1360.heads }));
     check(probe1360.labelsOk && probe1360.switchesOk && probe1360.minH && probe1360.secShadows === 0,
-      'D2 无障碍与 M35 纪律：9 个新表单控件全具显式 label[for]、3 开关 role=switch、目标高 ≥24px、卡片零阴影',
+      'D2 无障碍与 M35 纪律：4 张任务栏模式卡 role=radio + 8 个表单控件全具显式 label[for]、3 开关 role=switch、目标高 ≥24px、卡片零阴影',
       JSON.stringify({ labelsOk: probe1360.labelsOk, switchesOk: probe1360.switchesOk, minH: probe1360.minH, secShadows: probe1360.secShadows }));
     check(!probe1360.overflowX, 'D3 1360×860 零横向滚动', probe1360.scrollW + '/' + probe1360.clientW);
 
     // Interactive commands in sandbox
     await evalJs(`(function(){
       window.__sent.length = 0;
-      var m = document.getElementById('setTaskbarMode'); m.value = 'blur'; m.dispatchEvent(new Event('change'));
+      document.querySelector('.desk-mode-card[data-desk-mode="blur"]').click();
       document.getElementById('iconSnapshotName').value = '我的测试快照';
       document.getElementById('btnIconSnapSave').click();
       document.getElementById('btnIconSnapRestore').click();
@@ -484,18 +490,18 @@ async function realExeChecks() {
       '  var nav = function (v) { var el = document.querySelector("[data-view=\\"" + v + "\\"]"); if (el) el.click(); };',
       '  function step() {',
       '    var title = document.getElementById("viewTitle");',
-      '    if (!title || title.textContent !== "设置") { nav("settings"); setTimeout(step, 700); return; }',
-      '    var mode = document.getElementById("setTaskbarMode");',
+      '    if (!title || title.textContent !== "桌面美化与整理") { nav("desktop"); setTimeout(step, 700); return; }',
+      '    var modeCard = document.querySelector(".desk-mode-card[data-desk-mode=\\"clear\\"]");',
       '    var tint = document.getElementById("setTaskbarTint");',
       '    var dbl = document.getElementById("setDesktopDblClick");',
       '    var btn = document.getElementById("btnDesktopIconsToggle");',
-      '    if (!mode || !tint || !dbl || !btn) { setTimeout(step, 500); return; }',
-      '    mode.value = "clear"; mode.dispatchEvent(new Event("change"));',
+      '    if (!modeCard || !tint || !dbl || !btn) { setTimeout(step, 500); return; }',
+      '    modeCard.click();',
       '    tint.value = "mood"; tint.dispatchEvent(new Event("change"));',
       '    dbl.checked = true; dbl.dispatchEvent(new Event("change"));',
       '    btn.scrollIntoView({ block: "center" });',
       '    btn.click();',
-      '    post("done sections=" + document.querySelectorAll(".section").length + " mode=" + mode.value + " dbl=" + dbl.checked);',
+      '    post("done sections=" + document.querySelectorAll(".section").length + " mode=clear dbl=" + dbl.checked);',
       '  }',
       '  setTimeout(step, 600);',
       '})();',
@@ -504,7 +510,7 @@ async function realExeChecks() {
     fs.rmSync(shot, { force: true });
     const r4 = await runExe('r4-panel-gui', ['--file', wallWin, '--eval-file', drive, '--ui-shot', shot, '--ui-shot-at', '6', '--seconds', '9'], 9);
     const iniAfterGui = read(iniPath);
-    check(r4.includes('m40probe: done sections=7 mode=clear dbl=true')
+    check(r4.includes('m40probe: done sections=1 mode=clear dbl=true')
       && iniAfterGui.includes('taskbar_mode=clear')
       && iniAfterGui.includes('taskbar_tint=mood')
       && iniAfterGui.includes('desktop_dblclick_hide=1')

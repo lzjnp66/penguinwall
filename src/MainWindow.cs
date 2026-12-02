@@ -1210,6 +1210,17 @@ namespace PenguinWall
                     Setting(Str(message, "key"), message);
                     break;
 
+                case "autostartRepair":
+                {
+                    string autoErr;
+                    if (Settings.SetAutostart(true, out autoErr))
+                        Toast("开机自启路径已修复并指向当前程序", "info");
+                    else
+                        Toast("修复开机自启失败：" + (autoErr ?? "注册表写入被拒绝"), "warn");
+                    SendState();
+                    break;
+                }
+
                 case "playlist":
                     Playlist(message);
                     break;
@@ -1516,6 +1527,14 @@ namespace PenguinWall
                     _engine.SetPauseRules(_engine.PauseOnFullscreen, Bool(message, "value"));
                     break;
 
+                case "pauseStopsMusic":
+                {
+                    bool stop = Bool(message, "value");
+                    _engine.SetPauseStopsMusic(stop);
+                    Toast(stop ? "暂停壁纸时会同步暂停音乐" : "暂停壁纸时不再影响音乐播放", "info");
+                    break;
+                }
+
                 case "taskbarMode":
                     _engine.SetTaskbarMode(Str(message, "value"));
                     break;
@@ -1563,9 +1582,16 @@ namespace PenguinWall
                     break;
 
                 case "autostart":
-                    Settings.SetAutostart(Bool(message, "value"));
-                    Toast(Bool(message, "value") ? "已设为开机自启" : "已取消开机自启", "info");
+                {
+                    bool want = Bool(message, "value");
+                    string autoErr;
+                    bool ok = Settings.SetAutostart(want, out autoErr);
+                    if (ok)
+                        Toast(want ? "已设为开机自启" : "已取消开机自启", "info");
+                    else
+                        Toast((want ? "设置开机自启失败：" : "取消开机自启失败：") + (autoErr ?? "注册表写入失败"), "warn");
                     break;
+                }
 
                 case "mediaKeys":
                     bool keys = Bool(message, "value");
@@ -4612,7 +4638,12 @@ namespace PenguinWall
             settings["musicTickMs"] = PanelTickMs();
             settings["pauseFullscreen"] = _engine.PauseOnFullscreen;
             settings["pauseMaximized"] = _engine.PauseOnMaximized;
-            settings["autostart"] = Settings.AutostartEnabled();
+            settings["pauseStopsMusic"] = _engine.PauseStopsMusic;
+            string autoPath;
+            string autoStatus = Settings.AutostartStatus(out autoPath);
+            settings["autostart"] = (autoStatus == "ok");
+            settings["autostartStatus"] = autoStatus;
+            settings["autostartPath"] = autoPath ?? "";
             settings["mediaKeys"] = _hotkeys != null
                 ? _hotkeys.Enabled
                 : (!_options.NoMediaKeys && _engine.Config.GetBool("media_keys", true));

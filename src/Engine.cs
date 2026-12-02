@@ -75,6 +75,7 @@ namespace PenguinWall
 
             PauseOnFullscreen = config.GetBool("pause_fullscreen", true);
             PauseOnMaximized = config.GetBool("pause_maximized", false);
+            PauseStopsMusic = config.GetBool("pause_stops_music", false);
             WebViewSuspend = config.GetBool("webview_suspend", true);
             MediaFreezeWatchdog = config.GetBool("media_freeze_watchdog", true);
             LyricInjectOnDemand = config.GetBool("lyric_inject_on_demand", true);
@@ -244,6 +245,7 @@ namespace PenguinWall
         public bool LyricsEnabled;
         public bool PauseOnFullscreen;
         public bool PauseOnMaximized;
+        public bool PauseStopsMusic { get; private set; }
         public bool WebViewSuspend { get; private set; }
         public bool MediaFreezeWatchdog { get; private set; }
         public bool LyricInjectOnDemand { get; private set; }
@@ -1601,12 +1603,25 @@ namespace PenguinWall
             if (UserPaused == paused) return;
             UserPaused = paused;
             Log.Write(paused ? "engine: paused by user" : "engine: resumed by user");
-            // A deliberate pause stops the music too; a fullscreen game never does.
-            if (paused) Music.Pause();
-            else Music.Play();
+            // pause_stops_music defaults to 0 (wallpaper pause does not stop music); set to 1 to link them.
+            if (PauseStopsMusic)
+            {
+                if (paused) Music.Pause();
+                else Music.Play();
+            }
             Evaluate();
             SyncWallpaperAudio("pause");
             RaiseStatus();
+        }
+
+        public void SetPauseStopsMusic(bool on)
+        {
+            if (PauseStopsMusic == on) return;
+            PauseStopsMusic = on;
+            Config.Set("pause_stops_music", on);
+            Config.Save();
+            Log.Write("engine: pause_stops_music=" + (on ? "1" : "0"));
+            Changed();
         }
 
         public void SetFps(int fps)

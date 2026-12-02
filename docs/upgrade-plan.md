@@ -27,8 +27,8 @@
 | **阶段 2** | **M40 · 任务栏透明与桌面图标** | 非注入 WCA + WinRT TAP 任务栏透明/磨砂、双击/热键显隐图标、坐标快照与恢复 | `taskbar_mode=off` / `--no-taskbar` / `desktop_dblclick_hide=0` | **✅ 已交付** |
 | **阶段 3 前半** | **M38 + P0–P2 + 酷狗 KRC + §3.1** | 4 页透明霓虹面板、导出/`lyric_manual`、单曲下载、酷狗 KRC、粒子可见度、0 Token 模板、多版本、缩略图、拖放、热加载、倍速与受控音量 | `lyric_manual_io=0` / `download_enabled=0` / `lyric_kg_krc=0` / `llm_mood_template_enabled=0` / `drag_drop_import=0` / `wallpaper_audio_enabled=0` | **✅ 已交付** |
 | **阶段 A** | **内测 5+1 项热修（`d3ff486`）** | WPF 原生拖放接管、LX 音源在线 URL 导入、切歌 `_playGen` + `TimeSpan.Zero` 归零、AI 工作台 `lyricMoodTemplate` 路由与草稿同步、QQ/酷我跨平台歌词兜底、`ffprobe` 温和提示与 `<video>` 元数据回填 | `lx_url_import=0` / `drag_drop_import=0` | **✅ 已交付** |
-| **阶段 B** | **文档瘦身与打包边界清理** | 清理根目录 20 份旧交接单与 3 份旧归档、精简刷新 4 份活文档、`build.cmd` 同步 `使用说明.md`、`pack.py` 排除单测与研发计划并动态扫 `ui/` | `git revert` | **🚧 本轮执行** |
-| **阶段 C** | **§3.2 前半：去重与开机自启** | 设置页与前台 4 页重复入口清理、`#btnPause` 语义分离（`pause_stops_music`）、开机自启 3 缺陷（路径校验/诚实 Toast/撞单实例静默退出） | 模块开关 / `git revert` | **📋 待排期** |
+| **阶段 B** | **文档瘦身与打包边界清理（`9412ab1`）** | 清理根目录 20 份旧交接单与 3 份旧归档、精简刷新 4 份活文档、`build.cmd` 同步 `使用说明.md`、`pack.py` 排除单测与研发计划并动态扫 `ui/` | `git revert` | **✅ 已交付** |
+| **阶段 C** | **§3.2 前半：去重与开机自启** | 设置页/桌面页/音乐页单一入口收口（移除 `#setTaskbarMode` 与非工作台 `lyricAi`）、`#btnPause` 语义分离（`pause_stops_music` 默认 `0`）、开机自启 3 缺陷（路径校验/诚实 Toast/撞单实例静默退出） | `pause_stops_music=1` / `git revert` | **🚧 本轮执行** |
 | **阶段 D** | **§3.2 后半：源码拆分与 CSS 清洗** | `MainWindow.cs` 拆 `partial class`、`ui/app.js` 按域拆分并经 `Flatten()` 内联、`ui/style.css` 拍平 6 层覆盖、增量 `SendState()`、目检后清 `ui_theme=v1` | `git revert` | **📋 待排期** |
 | **§3.3 / 阶段 4** | **音游探索 & 独立收纳盒** | 逐字时间轴转音游玩法立项；独立桌面收纳抽屉（零 Explorer 注入）远期评估 | 独立开关 | **🔍 远期评估** |
 
@@ -50,18 +50,18 @@
 
 ## 3. 阶段 C / D 与 §3.3 推进细则
 
-### 3.1 阶段 C（§3.2 前半：面板去重与开机自启，待开工）
-
-> **推进约定**：开工前先用 `/plan` 规划并配合 `/grill-me` 拷问对齐每个设置项归属，再动手改代码。
+### 3.1 阶段 C（§3.2 前半：面板去重与开机自启，经 `/grill-me` Q1–Q6 对齐）
 
 1. **面板重复功能按键清理（单一入口原则）**：
-   - 梳理「设置页」与「壁纸 / 音乐 / 桌面 / AI 工作台」的入口归属，移除设置页中与前台工作区重复的大块控件，只留跳转捷径；
+   - 设置页撤除「桌面与任务栏」「AI 写动画」重复大块，仅保留低频配置（渲染/暂停规则/壁纸目录/音源脚本/歌词底层/开机自启）及跳转捷径；
+   - 桌面页移除与顶部 4 张可视化卡片重复的 `#setTaskbarMode` 下拉框；
+   - `lyricAi` 生成入口收口至「AI 工作台」，音乐库/正在播放/歌词动画库仅留跳转捷径。
 2. **`#btnPause` 语义分离**：
-   - `#btnPause` 仅在「壁纸」页可见，音乐页仅保留 `#mToggle` + `#btnMotion`；增加 ini `pause_stops_music`（默认 `1`，`0` 时只停壁纸渲染）。
+   - `#btnPause` 仅在「壁纸库」页可见，音乐页仅保留 `#mToggle` + `#btnMotion`；新增 ini `pause_stops_music`（默认 `0` 仅停壁纸渲染，`1` 时同步暂停音乐）。
 3. **开机自启开关三处缺陷（`Settings.AutostartEnabled` / `SetAutostart` / `Program.cs`）**：
    - 读状态校验注册表路径存在且与当前 exe 一致（不符时 UI 标为「配置失效」并提供一键修复）；
    - `SetAutostart()` 返回 `bool`，`MainWindow` 按真实结果 Toast；
-   - 带 `--tray` 撞单实例 `Mutex` 时静默 `return 0`，不再弹模态 MessageBox。
+   - 带 `--tray` / `--silent-if-running` 撞单实例 `Mutex` 时静默 `return 0`，不再弹模态 MessageBox。
 
 ### 3.2 阶段 D（§3.2 后半：结构拆分与 CSS 清洗，待开工）
 

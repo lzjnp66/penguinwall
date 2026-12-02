@@ -617,17 +617,19 @@
     var app = $("app");
     if (app) app.classList.toggle("no-side", view !== "library" && view !== "playlist");
 
-    // 壁纸暂停与下一张仅留在「壁纸」组，避免在音乐/桌面/AI/设置误关桌面渲染。
-    var wallCtl = (view === "library" || view === "playlist");
+    // #btnPause 仅在壁纸「库」页可见，避免在音乐/播放列表/桌面/AI/设置误关桌面渲染或混淆播放键。
     var btnPause = $("btnPause");
     var btnNext = $("btnNext");
-    if (btnPause) btnPause.hidden = !wallCtl;
-    if (btnNext) btnNext.hidden = !wallCtl;
+    if (btnPause) btnPause.hidden = (view !== "library");
+    if (btnNext) btnNext.hidden = (view !== "library" && view !== "playlist");
 
     var icon = $("pauseIcon");
     if (icon) icon.innerHTML = S.paused ? '<path d="M8 5l11 7-11 7z"/>' : '<path d="M9 5v14M15 5v14"/>';
     if (btnPause) {
-      btnPause.title = S.paused ? "继续渲染" : "暂停渲染";
+      var stopMusic = !!(S.settings && S.settings.pauseStopsMusic);
+      btnPause.title = S.paused
+        ? (stopMusic ? "继续壁纸渲染（并恢复音乐）" : "继续壁纸渲染")
+        : (stopMusic ? "暂停壁纸渲染（同时暂停音乐）" : "暂停壁纸渲染（不影响音乐）");
       btnPause.classList.toggle("primary", S.paused);
     }
   }
@@ -1107,7 +1109,8 @@
       "</select></div></div>";
   }
 
-  function lyricAiBlock() {
+  function lyricAiBlock(opts) {
+    var hideActions = !!(opts && opts.hideActions);
     var ai = llmAi();
     var provider = ai.provider || {};
     var keySet = !!provider.keySet;
@@ -1146,14 +1149,16 @@
       // m33：ini→密钥库迁移因写失败而暂停时，内核把原因推过来——ini 里的密钥还在，别静默。
       (ai.migrationError ? '<span class="warn-line">' + esc(ai.migrationError) + "</span>" : "") +
       "</div>" +
-      '<div class="ctl col">' +
-        (ai.moodTemplateEnabled !== false
-          ? '<button class="btn primary" data-cmd="lyricMoodTemplate"' + (ai.busy ? " disabled" : "") +
-              ' title="用本地情绪画像与参数化模板直接生成，不消耗大模型 token">情绪模板生成（0 Token）</button>'
-          : "") +
-        '<button class="btn ' + (ai.moodTemplateEnabled !== false ? "ghost" : "primary") + '" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
-          (ai.busy ? "正在生成…" : "生成并应用") + "</button>" +
-      "</div></div>";
+      (hideActions ? "" :
+        '<div class="ctl col">' +
+          (ai.moodTemplateEnabled !== false
+            ? '<button class="btn primary" data-cmd="lyricMoodTemplate"' + (ai.busy ? " disabled" : "") +
+                ' title="用本地情绪画像与参数化模板直接生成，不消耗大模型 token">情绪模板生成（0 Token）</button>'
+            : "") +
+          '<button class="btn ' + (ai.moodTemplateEnabled !== false ? "ghost" : "primary") + '" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
+            (ai.busy ? "正在生成…" : "生成并应用") + "</button>" +
+        "</div>") +
+      "</div>";
   }
 
   /** 输入时只动草稿：状态推送会把整页重渲染，靠草稿把用户刚打的值还原回去。
@@ -1232,7 +1237,7 @@
     }
   }
 
-  function desktopSectionHtml(opts) {
+  function desktopSectionHtml() {
     var s = S.settings;
     var snaps = Array.isArray(s.iconSnapshots) ? s.iconSnapshots : [];
     if (snaps.length && (!iconSnapSelected || !snaps.some(function (one) { return one.id === iconSnapSelected; }))) {
@@ -1243,25 +1248,9 @@
     var optSel = function (cur, val, label) {
       return '<option value="' + val + '"' + (cur === val ? " selected" : "") + ">" + label + "</option>";
     };
-    var extraHead = opts && opts.fromSettings
-      ? '<button class="btn ghost tiny" data-view="desktop">独立桌面页 ›</button>' : "";
 
     return '<div class="section">' +
-      '<div class="section-head"><h3>桌面与任务栏</h3>' + extraHead + "</div>" +
-      '<div class="row"><div class="info"><b>' +
-        (S.status.attached ? "已经贴在图标下面" : "还没有挂上桌面") + "</b><span>" +
-        (S.status.attached
-          ? (S.status.surfaces + " 块屏幕正在渲染 · 当前：" + esc(S.status.title || "内置渐变"))
-          : esc(S.status.error || "正在重试…")) +
-      "</span></div>" +
-      '<div class="ctl"><button class="btn" data-cmd="retryAttach">重试挂载</button></div></div>' +
-      '<div class="row"><div class="info"><label for="setTaskbarMode"><b>任务栏样式</b><span>非注入方式调整任务栏透明、模糊或亚克力效果；退出即自动还原</span></label></div>' +
-      '<div class="ctl"><select id="setTaskbarMode">' +
-        optSel(s.taskbarMode || "off", "off", "系统默认") +
-        optSel(s.taskbarMode || "off", "clear", "全透明") +
-        optSel(s.taskbarMode || "off", "blur", "毛玻璃") +
-        optSel(s.taskbarMode || "off", "acrylic", "亚克力") +
-      "</select></div></div>" +
+      '<div class="section-head"><h3>桌面与任务栏</h3></div>' +
       '<div class="row"><div class="info"><label for="setTaskbarDynamic"><b>最大化/开始菜单自动回退</b><span>前台最大化窗口或打开开始菜单时切换回退样式</span></label></div>' +
       '<div class="ctl">' + switchHtml("setTaskbarDynamic", s.taskbarDynamic !== false, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setTaskbarMaxMode"><b>遮挡回退样式</b><span>窗口最大化或开始菜单打开时使用的样式</span></label></div>' +
@@ -1310,8 +1299,6 @@
   }
 
   function bindDesktopControls() {
-    var tbMode = $("setTaskbarMode");
-    if (tbMode) tbMode.onchange = function () { send({ cmd: "setting", key: "taskbarMode", value: tbMode.value }); };
     var tbDyn = $("setTaskbarDynamic");
     if (tbDyn) tbDyn.onchange = function () { send({ cmd: "setting", key: "taskbarDynamic", value: tbDyn.checked }); };
     var tbMax = $("setTaskbarMaxMode");
@@ -1365,14 +1352,15 @@
       "</div>" +
     "</div>";
 
-    html += '<div class="desk-mode-grid">' +
+    html += '<div class="desk-mode-grid" role="radiogroup" aria-label="任务栏样式">' +
       modes.map(function (m) {
-        return '<button class="desk-mode-card' + (curMode === m[0] ? " active" : "") + '" data-desk-mode="' + m[0] + '">' +
+        var active = curMode === m[0];
+        return '<button class="desk-mode-card' + (active ? " active" : "") + '" role="radio" aria-checked="' + (active ? "true" : "false") + '" data-desk-mode="' + m[0] + '">' +
           "<b>" + m[1] + "</b><span>" + m[2] + "</span></button>";
       }).join("") +
     "</div>";
 
-    html += desktopSectionHtml({ fromSettings: false });
+    html += desktopSectionHtml();
     $("content").innerHTML = html;
     bindDesktopControls();
 
@@ -1444,7 +1432,7 @@
 
     html += '<div class="section">' +
       sectionHead("模型与提示词配置", "支持网关聚合与自定义提示词，密钥走 Windows DPAPI 本机加密") +
-      lyricAiBlock() +
+      lyricAiBlock({ hideActions: true }) +
     "</div>";
 
     var entries = lyricEntries().filter(function (e) { return e.source === "ai"; });
@@ -1481,13 +1469,11 @@
   function renderSettings() {
     var s = S.settings;
     var lyric = s.lyric || { custom: false, template: false, commandLine: null, builtIn: "", folder: "" };
-    // 这一页现在有输入框了，而状态推送会重渲染整页：先记住焦点和光标，插完 HTML 再放回去。
+    // 状态推送会重渲染整页：先记住输入框焦点和光标，插完 HTML 再放回去。
     var focused = document.activeElement;
-    var focusField = focused && focused.dataset ? focused.dataset.llm : null;
-    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput")
-      ? focused.id : null;
+    var focusId = focused && focused.id === "lxUrlInput" ? focused.id : null;
     var caret = 0;
-    if (focusField || focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
+    if (focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
     var html = "";
 
     html += '<div class="section">' + sectionHead("渲染") +
@@ -1503,6 +1489,8 @@
       '<div class="ctl">' + switchHtml("setFullscreen", s.pauseFullscreen) + "</div></div>" +
       '<div class="row"><div class="info"><b>窗口最大化时暂停</b></div>' +
       '<div class="ctl">' + switchHtml("setMaximized", s.pauseMaximized) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setPauseStopsMusic"><b>暂停壁纸时同时暂停音乐</b><span>默认仅暂停壁纸渲染；开启后暂停壁纸会同步暂停音乐</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setPauseStopsMusic", !!s.pauseStopsMusic, true) + "</div></div>" +
       "</div>";
 
     html += '<div class="section">' + sectionHead("壁纸库") +
@@ -1551,32 +1539,36 @@
         '<option value="builtin"' + (lyric.custom ? "" : " selected") + ">内置</option>" +
         '<option value="custom"' + (lyric.custom ? " selected" : "") + ">自定义文件</option>" +
         "</select></div></div>" +
-      '<div class="row"><div class="info"><b>自己的动画</b>' +
-        moreHtml("「用模板做一份」把带注释的模板复制到程序自己的 lyric 文件夹并设为当前，改完存盘页面会自己重读。" +
-          "不想写代码就按「AI 写一版」——下面那份配置会让模型照这首歌现写一份，写完自动换上。") +
-        "</div>" +
+      '<div class="row"><div class="info"><b>AI 与歌词动画制作</b><span>在专属工作台使用 0 Token 情绪模板、AI 定制或管理动画库</span></div>' +
       '<div class="ctl">' +
-        '<button class="btn" data-cmd="lyricPick">选择文件…</button>' +
-        '<button class="btn ghost"' + (lyric.template ? ' data-cmd="lyricTemplate"' : " disabled") + ">用模板做一份</button>" +
-        '<button class="btn ghost" data-cmd="lyricAi"' + (llmAi().busy ? " disabled" : "") +
-          ' title="用下面那份配置，让大模型照这首歌写一版动画并换上">AI 写一版</button>' +
-        '<button class="btn ghost tiny" data-view="ai">AI 工作台 ›</button>' +
+        '<button class="btn" data-view="ai">去 AI 工作台 ›</button>' +
+        '<button class="btn ghost" data-view="lyrics">打开动画库 ›</button>' +
         (lyric.folder ? '<button class="btn ghost icon" data-open="' + esc(lyric.folder) + '" title="打开放渲染器的文件夹">' +
           '<svg viewBox="0 0 24 24"><path d="M3 7.5h6l2 2.5h10v9.5H3z"/></svg></button>' : "") +
       "</div></div>" +
-      lyricAiBlock() +
       "</div>";
 
     html += '<div class="section">' + sectionHead("系统") +
-      '<div class="row"><div class="info"><b>开机自动启动</b></div>' +
-      '<div class="ctl">' + switchHtml("setAutostart", s.autostart) + "</div></div>" +
+      '<div class="row"><div class="info"><b>任务栏透明与桌面图标</b><span>任务栏透明/磨砂、双击或热键显隐桌面图标与坐标快照</span></div>' +
+      '<div class="ctl"><button class="btn" data-view="desktop">去桌面页 ›</button></div></div>' +
+      '<div class="row"><div class="info"><b>开机自动启动</b>' +
+        (s.autostartStatus === "invalid"
+          ? '<span class="warn-line">配置失效：注册表指向旧位置或不存在' +
+              (s.autostartPath ? "（" + esc(midEllipsis(s.autostartPath, 42)) + "）" : "") +
+            "</span>"
+          : "") +
+      "</div>" +
+      '<div class="ctl">' +
+        (s.autostartStatus === "invalid"
+          ? '<button class="btn tiny primary" data-cmd="autostartRepair">一键修复</button>'
+          : "") +
+        switchHtml("setAutostart", s.autostart) +
+      "</div></div>" +
       '<div class="row"><div class="info"><b>日志</b></div>' +
       '<div class="ctl"><button class="btn" data-cmd="openLog">打开日志</button></div></div>' +
       '<div class="row"><div class="info"><b>退出企鹅壁纸</b></div>' +
       '<div class="ctl"><button class="btn danger" data-cmd="quit">退出</button></div></div>' +
       "</div>";
-
-    html += desktopSectionHtml({ fromSettings: true });
 
     $("content").innerHTML = html;
 
@@ -1586,6 +1578,8 @@
     if (fullscreen) fullscreen.onchange = function () { send({ cmd: "setting", key: "pauseFullscreen", value: fullscreen.checked }); };
     var maximized = $("setMaximized");
     if (maximized) maximized.onchange = function () { send({ cmd: "setting", key: "pauseMaximized", value: maximized.checked }); };
+    var pauseMusic = $("setPauseStopsMusic");
+    if (pauseMusic) pauseMusic.onchange = function () { send({ cmd: "setting", key: "pauseStopsMusic", value: pauseMusic.checked }); };
     var shadowRange = $("setShadowStrength");
     var shadowValue = $("setShadowValue");
     if (shadowRange) {
@@ -1615,7 +1609,6 @@
         else send({ cmd: "lyricPick" });     // 自定义必须挑一个文件
       };
     }
-    bindDesktopControls();
     lxPoll();
     var lxUrlInput = $("lxUrlInput");
     if (lxUrlInput) {
@@ -1627,14 +1620,7 @@
         }
       };
     }
-    bindLlmControls();
-    if (focusField) {
-      var again = document.querySelector('[data-llm="' + focusField + '"]');
-      if (again && document.activeElement !== again) {
-        again.focus();
-        try { again.setSelectionRange(caret, caret); } catch (error) { }
-      }
-    } else if (focusId) {
+    if (focusId) {
       var againById = $(focusId);
       if (againById && document.activeElement !== againById) {
         againById.focus();
@@ -2332,9 +2318,7 @@
               '<input type="range" id="mVol" min="0" max="100" value="' + (music.volume || 0) + '"></label>' +
               '<button class="fav big' + (track && isFavorite(track) ? " on" : "") + '" data-fav-now="1" title="' +
                 (track && isFavorite(track) ? "从「我的喜欢」里去掉" : "加进「我的喜欢」") + '">' + heartIcon() + "</button>" +
-              '<button class="btn ghost tiny" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") +
-                ' title="' + esc(ai.status || "用设置里那份配置，给这首歌现写一版动画") + '">' +
-                (ai.busy ? "生成中…" : "AI 写动画") + "</button>" +
+              '<button class="btn ghost tiny" data-view="ai" title="前往 AI 工作台使用 0 Token 情绪模板或 AI 定制动画">AI 动画 ›</button>' +
               '<button class="btn ghost tiny" data-view="music">‹ 歌单与队列</button>' +
             "</div>" +
           "</div>" +
@@ -2734,13 +2718,6 @@
           '<div class="lb-group" title="歌词悬浮在所有窗口之上；面板在前台时不显示，切到别的窗口才看得到">' +
             '<span class="lb-title">歌词置顶</span>' +
             switchHtml("setLyricTopmost", S.settings.lyricTopmost) +
-          "</div>" +
-          '<span class="lb-sep"></span>' +
-          '<div class="lb-group" title="用设置里那份配置，给这首歌现写一版动画，写完自动换上">' +
-            '<span class="lb-title">AI 歌词动画</span>' +
-            (aiState ? '<span class="lb-state">' + esc(aiState) + "</span>" : "") +
-            '<button class="btn tiny" data-cmd="lyricAi"' + (ai.busy ? " disabled" : "") + ">" +
-              (ai.busy ? "生成中…" : "AI 写动画") + "</button>" +
           "</div>" +
         "</div>" +
         lyricOwnBar() +
@@ -3617,7 +3594,7 @@
     return '<div class="own-anim">' +
       '<span class="oa-title">这首歌的动画</span>' +
       '<span class="oa-text">' + text + "</span>" +
-      '<button class="btn ghost tiny" data-cmd="lyricAi">为这首歌写一版</button>' +
+      '<button class="btn ghost tiny" data-view="ai">去 AI 工作台 ›</button>' +
       '<button class="btn ghost tiny" data-view="lyrics">换个默认</button>' +
       "</div>";
   }
@@ -3696,7 +3673,7 @@
     updateAmbientBackdrop();
     applyMoodAccent();
     applyPanelTextShadow();
-    if (view === "settings" || view === "desktop") renderContent();
+    if (view === "desktop") renderContent();
     if (view === "library") {
       document.querySelectorAll(".card").forEach(function (card) {
         var isCurrent = card.dataset.card === S.current;
@@ -3766,7 +3743,8 @@
     quit: 1,
     lyricPick: 1,
     lyricTemplate: 1,
-    desktopIconsToggle: 1
+    desktopIconsToggle: 1,
+    autostartRepair: 1
   };
 
   document.addEventListener("click", function (event) {
