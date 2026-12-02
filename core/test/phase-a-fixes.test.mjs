@@ -11,6 +11,23 @@ import { parseLyric } from '../lyric.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TOKEN = 'phase-a-test-token';
 
+function readAllMainCs() {
+  return fs.readdirSync(path.join(ROOT, 'src'))
+    .filter((f) => /^MainWindow.*\.cs$/i.test(f))
+    .sort()
+    .map((f) => fs.readFileSync(path.join(ROOT, 'src', f), 'utf8'))
+    .join('\n');
+}
+
+function readAllUiJs() {
+  const jsDir = path.join(ROOT, 'ui', 'js');
+  const parts = fs.existsSync(jsDir)
+    ? fs.readdirSync(jsDir).filter((f) => f.endsWith('.js')).sort().map((f) => fs.readFileSync(path.join(jsDir, f), 'utf8'))
+    : [];
+  parts.push(fs.readFileSync(path.join(ROOT, 'ui', 'app.js'), 'utf8'));
+  return parts.join('\n');
+}
+
 const SAMPLE_LRC = [
   '[00:12.00]我不难过 这不算什么',
   '[00:16.50]只是为什么眼泪会流',
@@ -188,7 +205,7 @@ test('A5: lyric-api 支持 QQ base64 解码与酷我 lrclist 转标准 LRC', asy
 });
 
 test('A1-A4 静态契约：UI data-cmd 全接通、切歌归零、拖放与在线导入接线完整', () => {
-  const appJs = fs.readFileSync(path.join(ROOT, 'ui/app.js'), 'utf8');
+  const appJs = readAllUiJs();
   const indexHtml = fs.readFileSync(path.join(ROOT, 'ui/index.html'), 'utf8');
 
   const usedCmds = new Set();
@@ -216,6 +233,7 @@ test('A1-A4 静态契约：UI data-cmd 全接通、切歌归零、拖放与在�
 
 test('A1-A5 C# 源码契约与 C# 5 语法红线校验', () => {
   const mainCs = fs.readFileSync(path.join(ROOT, 'src/MainWindow.cs'), 'utf8');
+  const allMainCs = readAllMainCs();
   const usabilityCs = fs.readFileSync(path.join(ROOT, 'src/MainWindow.Usability.cs'), 'utf8');
   const musicCs = fs.readFileSync(path.join(ROOT, 'src/Music.cs'), 'utf8');
   const lxCs = fs.readFileSync(path.join(ROOT, 'src/LxScripts.cs'), 'utf8');
@@ -223,8 +241,8 @@ test('A1-A5 C# 源码契约与 C# 5 语法红线校验', () => {
   const probeCs = fs.readFileSync(path.join(ROOT, 'src/MediaProbe.cs'), 'utf8');
 
   assert.ok(mainCs.includes('AllowDrop = true;') && mainCs.includes('PreviewDrop += OnWindowDrop;'));
-  assert.ok(mainCs.includes('private int _playGen;') && mainCs.includes('StopForSwitch()'));
-  assert.ok(mainCs.includes('case "addUrl":'));
+  assert.ok(allMainCs.includes('private int _playGen;') && allMainCs.includes('StopForSwitch()'));
+  assert.ok(allMainCs.includes('case "addUrl":'));
   assert.ok(usabilityCs.includes('lx_url_import') && usabilityCs.includes('HandleDropImport'));
   assert.ok(musicCs.includes('StopForSwitch()') && musicCs.includes('TimeSpan.Zero'));
   assert.ok(musicCs.includes('return _opened ? _player.Position.TotalMilliseconds : 0;'));

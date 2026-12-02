@@ -143,7 +143,7 @@ namespace PenguinWall
             _generatingTrack = track;
             _llmBusy = true;
             _llmStatus = "正在按情绪模板生成（0 token）…";
-            SendState();
+            SendSettingsPatch();
 
             _engine.Core.GenerateMoodTemplate(request, delegate(Dictionary<string, object> result, string error)
             {
@@ -413,7 +413,7 @@ namespace PenguinWall
             }
 
             _lxUrlBusy = true;
-            SendState();
+            SendLxPatch();
             Toast("正在下载音源脚本…", "info");
 
             ThreadPool.QueueUserWorkItem(delegate
@@ -435,11 +435,11 @@ namespace PenguinWall
                     if (installed == null)
                     {
                         Toast(err ?? "在线导入失败", "warn");
-                        SendState();
+                        SendLxPatch();
                         return;
                     }
                     RestartCore();
-                    SendState();
+                    SendLxPatch();
                     Toast("已在线导入音源脚本：" + installed + "（边车正在重载）", "info");
                     SendLxState(3000);
                 }));

@@ -22,6 +22,19 @@ const repoRoot = path.resolve(root, '..', '..');
 const out = outDir(import.meta.url);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
+const readAllMainCs = () => fs.readdirSync(path.join(repoRoot, 'src'))
+  .filter((f) => /^MainWindow.*\.cs$/i.test(f))
+  .sort()
+  .map((f) => read(path.join(repoRoot, 'src', f)))
+  .join('\n');
+const readAllUiJs = () => {
+  const jsDir = path.join(repoRoot, 'ui', 'js');
+  const mods = fs.existsSync(jsDir)
+    ? fs.readdirSync(jsDir).filter((f) => f.endsWith('.js')).sort().map((f) => read(path.join(jsDir, f)))
+    : [];
+  mods.push(read(path.join(repoRoot, 'ui', 'app.js')));
+  return mods.join('\n');
+};
 const win = (p) => String(p).replace(/\//g, '\\');
 const sha = (file) => (fs.existsSync(file)
   ? crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') : '(absent)');
@@ -147,7 +160,7 @@ function staticChecks() {
     && engine.includes('Taskbar.Dispose()') && engine.includes('DesktopIcons.Dispose()'),
     'S8 Engine：M40 组件生命周期管理、壁纸采色、锁屏停表与退出销毁');
 
-  const main = read(path.join(repoRoot, 'src/MainWindow.cs'));
+  const main = readAllMainCs();
   const tray = read(path.join(repoRoot, 'src/TrayIcon.cs'));
   check(main.includes('desktopIconsToggle') && main.includes('iconSnapshotSave')
     && main.includes('iconSnapshotRestore') && main.includes('iconSnapshotDelete')
@@ -155,7 +168,7 @@ function staticChecks() {
     && tray.includes('ToggleDesktopIcons'),
     'S9 MainWindow/TrayIcon：完整设置/快照命令、情绪色联动与托盘菜单项');
 
-  const appJs = read(path.join(repoRoot, 'ui/app.js'));
+  const appJs = readAllUiJs();
   // 判据变更（2026-12-01，登记见 tests/README.md §M40 判据变更）：原断言写死
   // appJs.includes('sectionHead("桌面与任务栏")')，M38 把该分区从 sectionHead() 调用改成
   // 手写 '<div class="section-head"><h3>桌面与任务栏</h3>' + extraHead（因为要动态插 extraHead），
@@ -180,16 +193,30 @@ function staticChecks() {
     && appJs.includes("switchHtml(\"setTaskbarDynamic\", s.taskbarDynamic !== false, true)")
     && appJs.includes("switchHtml(\"setDesktopDblClick\", !!s.desktopDblClick, true)")
     && appJs.includes("switchHtml(\"setIconAutoRestore\", !!s.iconLayoutAutoRestore, true)"),
-    'S10 ui/app.js：第 7 张设置卡整合桌面与任务栏，全部新控件含显式 label[for] 与 role=switch');
+    'S10 ui/app.js + ui/js/*.js：整合桌面与任务栏控件，全部新控件含显式 label[for] 与 role=switch');
 
-  const dirtyCssHtml = execFileSync('git', ['diff', '--name-only', '--', 'ui/style.css', 'ui/index.html'],
-    { cwd: repoRoot, encoding: 'utf8' }).trim();
-  check(dirtyCssHtml === '', 'S11 零 CSS/HTML 改动：ui/style.css 与 ui/index.html 未动（M35 v1 冻结完好）', dirtyCssHtml || 'clean');
+  // 判据变更（阶段 D · 2026-12-02）：阶段 D 对 ui/style.css 执行 6 层覆盖拍平与去重，并拆分 ui/js/*.js 后在 index.html 引入；
+  // 由「冻结零改动」升级为 CSS/HTML 语义不变量校验（保留 M35 tokens / in oklab / reduced-motion / transparent / inset，零 in oklch，壳锚点完好）。
+  const styleCss = read(path.join(repoRoot, 'ui/style.css'));
+  const styleCodeOnly = styleCss.replace(/\/\*[\s\S]*?\*\//g, '');
+  const indexHtml = read(path.join(repoRoot, 'ui/index.html'));
+  const cssHtmlOk = styleCss.includes('--ink-0:') && styleCss.includes('--accent:')
+    && styleCss.includes('color-mix(in oklab') && styleCss.includes('prefers-reduced-motion: no-preference')
+    && styleCss.includes(':root.win-transparent') && styleCss.includes(':root.win-inset')
+    && !styleCodeOnly.includes('in oklch')
+    && indexHtml.includes('id="app"') && indexHtml.includes('id="content"')
+    && indexHtml.includes('id="side"') && indexHtml.includes('id="miniPlayer"')
+    && indexHtml.includes('id="dropOverlay"') && indexHtml.includes('id="toast"')
+    && indexHtml.includes('<script src="app.js"></script>');
+  check(cssHtmlOk, 'S11 CSS/HTML 语义不变量：M35 tokens/in oklab/透明/无障碍动效与壳锚点完好');
 
   check(!/\bvar\s*\(|(?:^|[\s(=,+?:])\$"[^"\r\n]*\{|\?\.[A-Za-z_]/.test(allCs),
     'S12 C# 5 语法红线：全 src/*.cs 无 $"..." / ?. / tuple 解构');
 
-  for (const f of ['penguin-wall.exe', 'ui/app.js', 'ui/style.css', 'ui/index.html']) {
+  const uiJsFiles = fs.existsSync(path.join(repoRoot, 'ui/js'))
+    ? fs.readdirSync(path.join(repoRoot, 'ui/js')).filter((f) => f.endsWith('.js')).sort().map((f) => 'ui/js/' + f)
+    : [];
+  for (const f of ['penguin-wall.exe', 'ui/app.js', 'ui/style.css', 'ui/index.html', ...uiJsFiles]) {
     const repoPath = f === 'penguin-wall.exe' ? path.join(repoRoot, 'bin', f) : path.join(repoRoot, f);
     const depPath = path.join(deploy, f);
     check(sha(repoPath) === sha(depPath), 'S13 部署副本与仓库构建一致：' + f);
@@ -230,12 +257,20 @@ async function uiSandboxChecks() {
   for (const name of ['index.html', 'style.css', 'app.js']) {
     fs.copyFileSync(path.join(repoRoot, 'ui', name), path.join(dir, name));
   }
+  const srcJsDir = path.join(repoRoot, 'ui', 'js');
+  if (fs.existsSync(srcJsDir)) {
+    const dstJsDir = path.join(dir, 'js');
+    fs.mkdirSync(dstJsDir, { recursive: true });
+    for (const f of fs.readdirSync(srcJsDir)) {
+      if (f.endsWith('.js')) fs.copyFileSync(path.join(srcJsDir, f), path.join(dstJsDir, f));
+    }
+  }
   const html = read(path.join(dir, 'index.html'));
   const stub = '<script>'
     + 'window.__sent=[];'
     + 'window.chrome={webview:{postMessage:function(m){window.__sent.push(JSON.parse(m));},addEventListener:function(ev,fn){window.__onMsg=fn;}}};'
     + '</script>';
-  fs.writeFileSync(path.join(dir, 'index.html'), html.replace('<script src="app.js">', stub + '<script src="app.js">'), 'utf8');
+  fs.writeFileSync(path.join(dir, 'index.html'), html.replace(/<script\s+src="/, stub + '<script src="'), 'utf8');
 
   const profile = path.join(out, 'edge-profile-m40-' + Date.now());
   const url = 'file:///' + path.join(dir, 'index.html').replace(/\\/g, '/');

@@ -6,11 +6,28 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
+function readAllMainCs() {
+  return fs.readdirSync(path.join(ROOT, 'src'))
+    .filter((f) => /^MainWindow.*\.cs$/i.test(f))
+    .sort()
+    .map((f) => fs.readFileSync(path.join(ROOT, 'src', f), 'utf8'))
+    .join('\n');
+}
+
+function readAllUiJs() {
+  const jsDir = path.join(ROOT, 'ui', 'js');
+  const parts = fs.existsSync(jsDir)
+    ? fs.readdirSync(jsDir).filter((f) => f.endsWith('.js')).sort().map((f) => fs.readFileSync(path.join(jsDir, f), 'utf8'))
+    : [];
+  parts.push(fs.readFileSync(path.join(ROOT, 'ui', 'app.js'), 'utf8'));
+  return parts.join('\n');
+}
+
 test('阶段 C：开机自启三处缺陷契约（路径校验 / 诚实写结果 / 撞单实例静默退出）', () => {
   const settingsCs = fs.readFileSync(path.join(ROOT, 'src/Settings.cs'), 'utf8');
   const optionsCs = fs.readFileSync(path.join(ROOT, 'src/Options.cs'), 'utf8');
   const programCs = fs.readFileSync(path.join(ROOT, 'src/Program.cs'), 'utf8');
-  const mainCs = fs.readFileSync(path.join(ROOT, 'src/MainWindow.cs'), 'utf8');
+  const mainCs = readAllMainCs();
 
   assert.ok(settingsCs.includes('ParseAutostartExePath('));
   assert.ok(settingsCs.includes('EvaluateAutostartStatus('));
@@ -33,8 +50,8 @@ test('阶段 C：开机自启三处缺陷契约（路径校验 / 诚实写结果
 
 test('阶段 C：#btnPause 语义分离与 pause_stops_music 开关契约', () => {
   const engineCs = fs.readFileSync(path.join(ROOT, 'src/Engine.cs'), 'utf8');
-  const mainCs = fs.readFileSync(path.join(ROOT, 'src/MainWindow.cs'), 'utf8');
-  const appJs = fs.readFileSync(path.join(ROOT, 'ui/app.js'), 'utf8');
+  const mainCs = readAllMainCs();
+  const appJs = readAllUiJs();
 
   assert.ok(engineCs.includes('public bool PauseStopsMusic { get; private set; }'));
   assert.ok(engineCs.includes('pause_stops_music'));
@@ -55,7 +72,7 @@ test('阶段 C：#btnPause 语义分离与 pause_stops_music 开关契约', () =
 });
 
 test('阶段 C：面板去重与单一入口契约（设置页不重复渲染桌面区与 AI 表单）', () => {
-  const appJs = fs.readFileSync(path.join(ROOT, 'ui/app.js'), 'utf8');
+  const appJs = readAllUiJs();
   const indexHtml = fs.readFileSync(path.join(ROOT, 'ui/index.html'), 'utf8');
 
   const settingsMatch = appJs.match(/function renderSettings\(\) \{[\s\S]*?\n  \}/);

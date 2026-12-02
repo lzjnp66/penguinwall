@@ -319,7 +319,12 @@ test('§3.1: Modern Web Guidance 规范契约（base-select / aria / motion / co
   assert.match(tmpl, /prefers-reduced-motion: reduce/);
   assert.match(tmpl, /onMotionPrefChange/);
 
-  const appJs = read('ui/app.js');
+  const jsDir = path.join(ROOT, 'ui', 'js');
+  const uiParts = fs.existsSync(jsDir)
+    ? fs.readdirSync(jsDir).filter((f) => f.endsWith('.js')).sort().map((f) => fs.readFileSync(path.join(jsDir, f), 'utf8'))
+    : [];
+  uiParts.push(read('ui/app.js'));
+  const appJs = uiParts.join('\n');
   assert.match(appJs, /id="llmMoodModelSelect"[^>]*class="llm-select llm-model-select"/);
   assert.match(appJs, /function llmMoodModelSelectHtml[\s\S]*?<selectedcontent><\/selectedcontent>/);
   assert.match(appJs, /id="pvAudioVol"[^>]*aria-valuetext=/);

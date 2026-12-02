@@ -1,6 +1,6 @@
 # 企鹅壁纸 2 · 升级计划（v4.2）
 
-> 本文档为 **v4.2 权威路线图**（2026-12-02 对齐 `d3ff486` 整理）：清理过期过程交接单与超大旧归档，明确当前基线、阶段 B–D 重构顺序与工程铁律。
+> 本文档为 **v4.2 权威路线图**（2026-12-02 对齐 `f91bdd4` + 阶段 D 更新）：清理过期过程交接单与超大旧归档，明确当前基线、阶段 B–D 重构顺序与工程铁律。
 > - 历史归档已收敛至 Git 历史（需回溯原文可用 `git show d3ff486:docs/upgrade-plan-v3-archived.md` / `git show d3ff486:docs/plan-v3-archived.md` / `git show d3ff486:docs/M25-plan.md`）。
 > - 历史里程碑与验收台账：[PLAN.md](../PLAN.md) ｜ 架构决策与踩坑：[HANDOFF.md](../HANDOFF.md)
 
@@ -28,8 +28,8 @@
 | **阶段 3 前半** | **M38 + P0–P2 + 酷狗 KRC + §3.1** | 4 页透明霓虹面板、导出/`lyric_manual`、单曲下载、酷狗 KRC、粒子可见度、0 Token 模板、多版本、缩略图、拖放、热加载、倍速与受控音量 | `lyric_manual_io=0` / `download_enabled=0` / `lyric_kg_krc=0` / `llm_mood_template_enabled=0` / `drag_drop_import=0` / `wallpaper_audio_enabled=0` | **✅ 已交付** |
 | **阶段 A** | **内测 5+1 项热修（`d3ff486`）** | WPF 原生拖放接管、LX 音源在线 URL 导入、切歌 `_playGen` + `TimeSpan.Zero` 归零、AI 工作台 `lyricMoodTemplate` 路由与草稿同步、QQ/酷我跨平台歌词兜底、`ffprobe` 温和提示与 `<video>` 元数据回填 | `lx_url_import=0` / `drag_drop_import=0` | **✅ 已交付** |
 | **阶段 B** | **文档瘦身与打包边界清理（`9412ab1`）** | 清理根目录 20 份旧交接单与 3 份旧归档、精简刷新 4 份活文档、`build.cmd` 同步 `使用说明.md`、`pack.py` 排除单测与研发计划并动态扫 `ui/` | `git revert` | **✅ 已交付** |
-| **阶段 C** | **§3.2 前半：去重与开机自启** | 设置页/桌面页/音乐页单一入口收口（移除 `#setTaskbarMode` 与非工作台 `lyricAi`）、`#btnPause` 语义分离（`pause_stops_music` 默认 `0`）、开机自启 3 缺陷（路径校验/诚实 Toast/撞单实例静默退出） | `pause_stops_music=1` / `git revert` | **🚧 本轮执行** |
-| **阶段 D** | **§3.2 后半：源码拆分与 CSS 清洗** | `MainWindow.cs` 拆 `partial class`、`ui/app.js` 按域拆分并经 `Flatten()` 内联、`ui/style.css` 拍平 6 层覆盖、增量 `SendState()`、目检后清 `ui_theme=v1` | `git revert` | **📋 待排期** |
+| **阶段 C** | **§3.2 前半：去重与开机自启（`f91bdd4`）** | 设置页/桌面页/音乐页单一入口收口（移除 `#setTaskbarMode` 与非工作台 `lyricAi`）、`#btnPause` 语义分离（`pause_stops_music` 默认 `0`）、开机自启 3 缺陷（路径校验/诚实 Toast/撞单实例静默退出） | `pause_stops_music=1` / `git revert` | **✅ 已交付** |
+| **阶段 D** | **§3.2 后半：源码拆分与 CSS 清洗** | `MainWindow.cs` 拆 8 个 C# 5 `partial class`、`ui/app.js` 拆 7 个 `ui/js/*.js` + `app.js` 并经 `Flatten()` 内联、`ui/style.css` 拍平 6 层覆盖（3052→2594 行）、增量 `statePatch` 推送 | `git revert` | **🚧 本轮执行** |
 | **§3.3 / 阶段 4** | **音游探索 & 独立收纳盒** | 逐字时间轴转音游玩法立项；独立桌面收纳抽屉（零 Explorer 注入）远期评估 | 独立开关 | **🔍 远期评估** |
 
 **架构底线**：模块化按需拉起、关闭即零开销（不开音乐不跑高频音频/歌词循环；不开任务栏美化/桌面整理不挂全局 `SetWinEventHook` 或额外窗口）。
@@ -63,11 +63,11 @@
    - `SetAutostart()` 返回 `bool`，`MainWindow` 按真实结果 Toast；
    - 带 `--tray` / `--silent-if-running` 撞单实例 `Mutex` 时静默 `return 0`，不再弹模态 MessageBox。
 
-### 3.2 阶段 D（§3.2 后半：结构拆分与 CSS 清洗，待开工）
+### 3.2 阶段 D（§3.2 后半：结构拆分与 CSS 清洗，本轮交付）
 
-- `src/MainWindow.cs` 借 C# 5 `partial class` 按域拆分（窗口壳、命令路由、音乐、LX 音源、AI、动画库、状态推送），并实现 `SendState()` 按域增量拆包；
-- `ui/app.js` 按域拆分为 `ui/js/*.js`，由 `MainWindow.Flatten()` 按声明顺序内联拼接，保持既有 DOM 选择器契约（`m18`/`m26`/`m34`/`m35`）与零 npm 构建链；
-- 合并清洗 `ui/style.css` 的 6 层历史覆盖；用户目检确认后单独 commit 清理 `ui_theme=v1` 残留。
+- `src/MainWindow.cs` 借 C# 5 `partial class` 按域拆为 8 个文件（核心壳/`Commands`/`Music`/`Playback`/`Lx`/`Ai`/`LyricLibrary`/`State`，加上既有 `Usability`/`Download`/`LyricIO` 共 11 个 `MainWindow*.cs`），新增 `SendSettingsPatch`/`SendPlaylistPatch`/`SendLxPatch` 按域增量推送 `statePatch`，`Flatten()` 改为正则内联 `index.html` 声明的所有相对 `<script src="...">`；
+- `ui/app.js` 按域拆分为 `ui/js/{core,views-library,views-desktop-ai,views-settings,views-music,views-player,views-lyrics}.js` + `ui/app.js`（全局 `PW` 命名空间，零 npm 构建链，新增 `applyStatePatch`）；
+- 确定性合并清洗 `ui/style.css`（3,052 → 2,594 行，合并 `:root` tokens、`@media (max-width: 1200px)` 与 `@media (prefers-reduced-motion: no-preference)`，清除 300+ 条死覆写声明并经前后有效属性等价校验 0 差异）。
 
 ### 3.3 §3.3 音游模式探索（原 P3 逐词打拍转型）
 
