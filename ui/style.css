@@ -76,7 +76,7 @@ svg {
 }
 .tb-left { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .tb-left svg { width: 17px; height: 17px; stroke: none; }
-.tb-buttons { display: flex; height: 34px; }
+.tb-buttons { display: flex; height: 100%; align-items: stretch; }
 .winbtn {
   width: 46px;
   height: 100%;
@@ -1655,9 +1655,10 @@ select {
 :root .discover-body .pl-bar { margin: 0; }
 :root .discover-empty { font-size: 12px; color: var(--text-dim); padding: 2px 0; }
 :root .music-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(300px, 5fr); gap: 16px; align-items: start; }
-:root .music-main-pane { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-:root .mlist-tabs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-:root .mlist { max-height: calc(100vh - 380px); min-height: 240px; }
+:root .music-main-pane { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 10px; overflow: hidden; }
+:root .mlist-tabs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 30px; padding: 2px 2px 0; }
+:root .mlist-tabs .mq-note { line-height: 1.4; padding-right: 2px; }
+:root .mlist { max-height: calc(100vh - 396px); min-height: 240px; border-radius: 10px; overflow: hidden auto; }
 :root .music-side-card {
   min-width: 0;
   border: 1px solid var(--line);
@@ -2469,53 +2470,42 @@ select {
 /* ================================================================== §3.3 透明相框底板重构 */
 .frame-bg { display: none; position: absolute; inset: 0; border-radius: inherit; overflow: hidden; z-index: 0; pointer-events: none; opacity: var(--frame-bg-opacity, 0.65); }
 .frame-bg-img, .frame-bg-video { width: 100%; height: 100%; object-fit: cover; display: block; }
-:root.win-frame.win-frame-has-bg .frame-bg { display: block; }
+:root.win-frame.win-frame-has-bg .frame-bg, :root.win-frame.win-frame-neon .frame-bg { display: block; }
+.frame-bg-neon { position: absolute; inset: 0; overflow: hidden; pointer-events: none; isolation: isolate; }
+.frame-bg-neon[hidden] { display: none; }
+.frame-neon-orb { position: absolute; border-radius: 50%; pointer-events: none; mix-blend-mode: screen; }
+.frame-neon-orb.orb-a { width: 72%; height: 72%; left: -16%; top: -20%; opacity: 0.86; background: radial-gradient(closest-side, color-mix(in oklab, var(--neon-a) 62%, transparent), color-mix(in oklab, var(--neon-a) 22%, transparent) 46%, transparent 74%); }
+.frame-neon-orb.orb-b { width: 66%; height: 66%; right: -14%; top: -10%; opacity: 0.80; background: radial-gradient(closest-side, color-mix(in oklab, var(--neon-b) 56%, transparent), color-mix(in oklab, var(--neon-b) 18%, transparent) 48%, transparent 74%); }
+.frame-neon-orb.orb-c { width: 78%; height: 58%; left: 14%; bottom: -22%; opacity: 0.78; background: radial-gradient(closest-side, color-mix(in oklab, var(--neon-c) 54%, transparent), color-mix(in oklab, var(--neon-c) 16%, transparent) 50%, transparent 74%); }
+@keyframes frame-neon-drift-a { 0% { transform: translate3d(0%, 0%, 0) scale(1); opacity: 0.82; } 50% { transform: translate3d(14%, 10%, 0) scale(1.08); opacity: 0.94; } 100% { transform: translate3d(6%, 18%, 0) scale(0.96); opacity: 0.78; } }
+@keyframes frame-neon-drift-b { 0% { transform: translate3d(0%, 0%, 0) scale(1); opacity: 0.76; } 50% { transform: translate3d(-16%, 14%, 0) scale(1.10); opacity: 0.90; } 100% { transform: translate3d(-8%, 22%, 0) scale(0.95); opacity: 0.72; } }
+@keyframes frame-neon-drift-c { 0% { transform: translate3d(0%, 0%, 0) scale(1); opacity: 0.74; } 50% { transform: translate3d(-12%, -10%, 0) scale(1.07); opacity: 0.88; } 100% { transform: translate3d(10%, -14%, 0) scale(0.97); opacity: 0.70; } }
 
-:root.win-transparent.win-frame {
-  --frame-bg-opacity: 0.65;
-  --frame-border: color-mix(in oklab, var(--neon-a) 44%, rgba(255, 255, 255, 0.16));
-  --glass-bg: color-mix(in oklab, var(--ink-1) 64%, transparent);
-  --glass-bg-hi: color-mix(in oklab, var(--ink-1) 68%, transparent);
-  --glass-border: color-mix(in oklab, var(--neon-a) 34%, rgba(255, 255, 255, 0.14));
-  --glass-border-top: color-mix(in oklab, var(--neon-a) 54%, rgba(255, 255, 255, 0.22));
-  --glass-blur: none;
-}
-:root.win-transparent.win-frame.win-bg-bright:not(.win-frame-has-bg) { --glass-bg: color-mix(in oklab, var(--ink-1) 74%, transparent); --glass-bg-hi: color-mix(in oklab, var(--ink-1) 78%, transparent); }
+:root.win-transparent.win-frame { --frame-bg-opacity: 0.65; --frame-border: color-mix(in oklab, var(--neon-a) 44%, rgba(255, 255, 255, 0.16)); --glass-bg: color-mix(in oklab, var(--ink-1) 64%, transparent); --glass-bg-hi: color-mix(in oklab, var(--ink-1) 68%, transparent); --glass-border: color-mix(in oklab, var(--neon-a) 34%, rgba(255, 255, 255, 0.14)); --glass-border-top: color-mix(in oklab, var(--neon-a) 54%, rgba(255, 255, 255, 0.22)); --glass-blur: none; }
+:root.win-transparent.win-frame.win-bg-bright:not(.win-frame-has-bg):not(.win-frame-neon) { --glass-bg: color-mix(in oklab, var(--ink-1) 74%, transparent); --glass-bg-hi: color-mix(in oklab, var(--ink-1) 78%, transparent); }
+:root.win-transparent.win-frame.win-frame-neon { --frame-border: color-mix(in oklab, var(--neon-a) 56%, rgba(255, 255, 255, 0.20)); --glass-bg: color-mix(in oklab, var(--ink-1) 56%, transparent); --glass-bg-hi: color-mix(in oklab, var(--ink-1) 62%, transparent); --glass-border: color-mix(in oklab, var(--neon-a) 42%, rgba(255, 255, 255, 0.18)); --glass-blur: blur(14px) saturate(1.45); }
+:root.win-transparent.win-frame.win-frame-neon.win-bg-bright { --glass-bg: color-mix(in oklab, var(--ink-1) 68%, transparent); --glass-bg-hi: color-mix(in oklab, var(--ink-1) 74%, transparent); }
 :root.win-transparent.win-frame.win-frame-has-bg { --glass-bg: color-mix(in oklab, var(--ink-1) 46%, transparent); --glass-bg-hi: color-mix(in oklab, var(--ink-1) 52%, transparent); --glass-border: color-mix(in oklab, var(--neon-a) 38%, rgba(255, 255, 255, 0.16)); --glass-blur: blur(18px) saturate(1.55); }
 :root.win-transparent.win-frame.win-frame-has-bg.win-bg-bright { --glass-bg: color-mix(in oklab, var(--ink-1) 58%, transparent); --glass-bg-hi: color-mix(in oklab, var(--ink-1) 64%, transparent); }
 
 :root.win-transparent.win-frame .ambient-bg { display: none; }
+:root.win-transparent.win-frame:not(.win-maximized) body { padding: 1px; }
 :root.win-transparent.win-frame:not(.win-maximized) .shell { padding: 10px; gap: 10px; border-radius: 10px; border: 1px solid var(--frame-border); overflow: hidden; }
 :root.win-transparent.win-frame.win-maximized .shell { padding: 10px; gap: 10px; border-radius: 0px; border: 0; }
 :root.win-transparent.win-frame:not(.win-maximized) body.with-mini-player .shell { padding-bottom: 92px; }
 :root.win-transparent.win-frame.win-maximized body.with-mini-player .shell { padding-bottom: 82px; }
 
 :root.win-transparent.win-frame .app { gap: 10px; }
-:root.win-transparent.win-frame .rail,
-:root.win-transparent.win-frame .main,
-:root.win-transparent.win-frame .side { background: transparent; border: 0; border-radius: 0px; backdrop-filter: none; }
+:root.win-transparent.win-frame .rail, :root.win-transparent.win-frame .main, :root.win-transparent.win-frame .side { background: transparent; border: 0; border-radius: 0px; backdrop-filter: none; }
 :root.win-transparent.win-frame .rail { padding: 0; gap: 10px; }
 :root.win-transparent.win-frame .main { gap: 10px; overflow: visible; }
-:root.win-transparent.win-frame .content,
-:root.win-transparent.win-frame .content.settings { padding: 2px 0 12px; }
+:root.win-transparent.win-frame .content, :root.win-transparent.win-frame .content.settings { padding: 2px 0 12px; }
 
-:root.win-transparent.win-frame .titlebar,
-:root.win-transparent.win-frame .header,
-:root.win-transparent.win-frame .side-empty,
-:root.win-transparent.win-frame .side-body {
-  border-radius: 10px; background: var(--glass-bg-hi); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-border); overflow: hidden;
-}
+:root.win-transparent.win-frame .titlebar, :root.win-transparent.win-frame .header, :root.win-transparent.win-frame .side-empty, :root.win-transparent.win-frame .side-body { border-radius: 10px; background: var(--glass-bg-hi); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-border); overflow: hidden; }
 :root.win-transparent.win-frame .header { padding: 0 18px; border-top-color: var(--glass-border-top); }
-:root.win-transparent.win-frame .side-empty,
-:root.win-transparent.win-frame .side-body { border-color: color-mix(in oklab, var(--neon-b) 34%, rgba(255, 255, 255, 0.14)); }
+:root.win-transparent.win-frame .side-empty, :root.win-transparent.win-frame .side-body { border-color: color-mix(in oklab, var(--neon-b) 34%, rgba(255, 255, 255, 0.14)); }
 
-:root.win-transparent.win-frame .brand,
-:root.win-transparent.win-frame .filters,
-:root.win-transparent.win-frame .mq-top,
-:root.win-transparent.win-frame .mcol h3,
-:root.win-transparent.win-frame .pl-add-head {
-  background: var(--glass-bg); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-border); border-radius: 10px;
-}
+:root.win-transparent.win-frame .brand, :root.win-transparent.win-frame .filters, :root.win-transparent.win-frame .mq-top, :root.win-transparent.win-frame .mcol h3, :root.win-transparent.win-frame .pl-add-head { background: var(--glass-bg); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-border); border-radius: 10px; }
 :root.win-transparent.win-frame .brand { margin-bottom: 0; padding: 10px 12px; }
 :root.win-transparent.win-frame .filters { padding: 8px 12px; margin-bottom: 12px; }
 :root.win-transparent.win-frame .mq-top { padding: 10px 12px; }
@@ -2523,47 +2513,14 @@ select {
 :root.win-transparent.win-frame .pl-add-head { display: inline-flex; margin: 14px 0 8px; padding: 4px 10px; border-radius: 6px; }
 
 :root.win-transparent.win-frame .sub-tabs { margin-bottom: 12px; background: var(--glass-bg); backdrop-filter: var(--glass-blur); border-color: var(--glass-border); }
-:root.win-transparent.win-frame .nav:not(.active):not(:hover),
-:root.win-transparent.win-frame .rail-foot .rail-status,
-:root.win-transparent.win-frame .rail-settings:not(.active):not(:hover),
-:root.win-transparent.win-frame .mlist { background: var(--glass-bg); border-color: var(--glass-border); }
-:root.win-transparent.win-frame .nav,
-:root.win-transparent.win-frame .rail-foot .rail-status,
-:root.win-transparent.win-frame .rail-settings,
-:root.win-transparent.win-frame .mlist,
-:root.win-transparent.win-frame .card,
-:root.win-transparent.win-frame .desk-mode-card,
-:root.win-transparent.win-frame .ai-work-card { backdrop-filter: var(--glass-blur); }
+:root.win-transparent.win-frame .nav:not(.active):not(:hover), :root.win-transparent.win-frame .rail-foot .rail-status, :root.win-transparent.win-frame .rail-settings:not(.active):not(:hover), :root.win-transparent.win-frame .mlist { background: var(--glass-bg); border-color: var(--glass-border); }
+:root.win-transparent.win-frame .nav, :root.win-transparent.win-frame .rail-foot .rail-status, :root.win-transparent.win-frame .rail-settings, :root.win-transparent.win-frame .mlist, :root.win-transparent.win-frame .card, :root.win-transparent.win-frame .desk-mode-card, :root.win-transparent.win-frame .ai-work-card { backdrop-filter: var(--glass-blur); }
 
-:root.win-transparent.win-frame .card:not(:hover):not(.selected),
-:root.win-transparent.win-frame .section,
-:root.win-transparent.win-frame .discover-strip,
-:root.win-transparent.win-frame .music-main-pane,
-:root.win-transparent.win-frame .music-side-card,
-:root.win-transparent.win-frame .player-left .hero,
-:root.win-transparent.win-frame .player-tools,
-:root.win-transparent.win-frame .lyrics,
-:root.win-transparent.win-frame .pl-lead,
-:root.win-transparent.win-frame .pl-row,
-:root.win-transparent.win-frame .add-item,
-:root.win-transparent.win-frame .lyb-list,
-:root.win-transparent.win-frame .lyb-detail,
-:root.win-transparent.win-frame .lyb-head,
-:root.win-transparent.win-frame .desk-hero,
-:root.win-transparent.win-frame .ai-hero,
-:root.win-transparent.win-frame .desk-mode-card:not(.active):not(:hover),
-:root.win-transparent.win-frame .ai-work-card:not(:hover),
-:root.win-transparent.win-frame .empty-state {
-  background: var(--glass-bg); backdrop-filter: var(--glass-blur); border-color: var(--glass-border); border-top-color: var(--glass-border-top);
-}
-:root.win-transparent.win-frame:not(.win-maximized) .mini-player {
-  left: 10px; right: 10px; bottom: 10px; border-radius: 10px;
-  background: var(--glass-bg-hi); backdrop-filter: var(--glass-blur);
-  border: 1px solid color-mix(in oklab, var(--neon-a) 44%, rgba(255, 255, 255, 0.16));
-}
-:root.win-transparent.win-frame.win-maximized .mini-player {
-  left: 0; right: 0; bottom: 0; border-radius: 0px; background: var(--glass-bg-hi); backdrop-filter: var(--glass-blur);
-}
+:root.win-transparent.win-frame .card:not(:hover):not(.selected), :root.win-transparent.win-frame .section, :root.win-transparent.win-frame .discover-strip, :root.win-transparent.win-frame .music-main-pane, :root.win-transparent.win-frame .music-side-card, :root.win-transparent.win-frame .player-left .hero, :root.win-transparent.win-frame .player-tools, :root.win-transparent.win-frame .lyrics, :root.win-transparent.win-frame .pl-lead, :root.win-transparent.win-frame .pl-row, :root.win-transparent.win-frame .add-item, :root.win-transparent.win-frame .lyb-list, :root.win-transparent.win-frame .lyb-detail, :root.win-transparent.win-frame .lyb-head, :root.win-transparent.win-frame .desk-hero, :root.win-transparent.win-frame .ai-hero, :root.win-transparent.win-frame .desk-mode-card:not(.active):not(:hover), :root.win-transparent.win-frame .ai-work-card:not(:hover), :root.win-transparent.win-frame .empty-state { background: var(--glass-bg); backdrop-filter: var(--glass-blur); border-color: var(--glass-border); border-top-color: var(--glass-border-top); }
+:root.win-transparent.win-frame .music-main-pane .mlist { background: color-mix(in oklab, var(--ink-0) 42%, transparent); border: 1px solid var(--glass-border); border-radius: 10px; backdrop-filter: none; }
+:root.win-transparent.win-frame:not(.win-maximized) .mini-player { left: 12px; right: 12px; bottom: 12px; border-radius: 10px; overflow: hidden; background: var(--glass-bg-hi); backdrop-filter: var(--glass-blur); border: 1px solid color-mix(in oklab, var(--neon-a) 44%, rgba(255, 255, 255, 0.16)); }
+:root.win-transparent.win-frame:not(.win-maximized) .mini-player::before { left: 10px; right: 10px; height: 1px; opacity: 0.78; background: linear-gradient(90deg, transparent, var(--neon-c) 18%, var(--neon-a) 50%, var(--neon-b) 82%, transparent); }
+:root.win-transparent.win-frame.win-maximized .mini-player { left: 0; right: 0; bottom: 0; border-radius: 0px; background: var(--glass-bg-hi); backdrop-filter: var(--glass-blur); }
 
 /* ---- 窄窗响应式收口 ---- */
 
@@ -2669,6 +2626,10 @@ select {
   :root:not(.motion-off) .toast { transform: translate(-50%, 20px); transition: opacity 0.2s, transform 0.2s; }
   :root:not(.motion-off) .toast.show { transform: translate(-50%, 0); }
   :root:not(.motion-off) .dot.on { animation: pulse-v2 3s infinite; }
+  :root:not(.motion-off):not(.panel-blurred).win-frame-neon .frame-neon-orb { will-change: transform, opacity; }
+  :root:not(.motion-off):not(.panel-blurred).win-frame-neon .frame-neon-orb.orb-a { animation: frame-neon-drift-a 18s ease-in-out infinite alternate; }
+  :root:not(.motion-off):not(.panel-blurred).win-frame-neon .frame-neon-orb.orb-b { animation: frame-neon-drift-b 23s ease-in-out infinite alternate; }
+  :root:not(.motion-off):not(.panel-blurred).win-frame-neon .frame-neon-orb.orb-c { animation: frame-neon-drift-c 29s ease-in-out infinite alternate; }
   :root:not(.motion-off) .drop-overlay { opacity: 1; transition: opacity 0.16s ease-out, display 0.16s; transition-behavior: allow-discrete; }
   :root:not(.motion-off) .drop-overlay[hidden] { opacity: 0; }
   @starting-style {

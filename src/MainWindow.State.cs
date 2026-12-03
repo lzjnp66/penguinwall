@@ -308,7 +308,7 @@ namespace PenguinWall
         private static string NormalizePanelBgMode(string raw)
         {
             string s = (raw ?? "none").Trim().ToLowerInvariant();
-            if (s == "image" || s == "wallpaper") return s;
+            if (s == "image" || s == "wallpaper" || s == "neon") return s;
             return "none";
         }
 

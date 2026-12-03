@@ -1851,11 +1851,56 @@ namespace PenguinWall
                    "  window.addEventListener('error', function (e) {\n" +
                    "    __pwReportLyricError(e && e.message ? e.message : 'script error');\n" +
                    "  });\n" +
+                   "  function __pwInstallClearGuard() {\n" +
+                   "    try {\n" +
+                   "      if (typeof CanvasRenderingContext2D === 'undefined') return;\n" +
+                   "      var p = CanvasRenderingContext2D.prototype;\n" +
+                   "      if (!p || p.__pwClearGuard) return;\n" +
+                   "      var origFill = p.fillText;\n" +
+                   "      p.fillText = function () {\n" +
+                   "        if (this.shadowBlur > 0) {\n" +
+                   "          var sc = 1;\n" +
+                   "          try {\n" +
+                   "            if (typeof this.getTransform === 'function') {\n" +
+                   "              var m = this.getTransform();\n" +
+                   "              var d = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;\n" +
+                   "              sc = Math.max(1, (Math.hypot(m.a, m.b) / d) || 1, (Math.hypot(m.c, m.d) / d) || 1);\n" +
+                   "            }\n" +
+                   "          } catch (e) { }\n" +
+                   "          var off = Math.max(Math.abs(this.shadowOffsetX || 0), Math.abs(this.shadowOffsetY || 0));\n" +
+                   "          var bl = Math.min(96, Math.max(24, Math.ceil((this.shadowBlur * 2.5 + off) * sc) + 8));\n" +
+                   "          this.__pwShadowBleed = Math.max(this.__pwShadowBleed || 0, bl);\n" +
+                   "        }\n" +
+                   "        return origFill.apply(this, arguments);\n" +
+                   "      };\n" +
+                   "      var origClear = p.clearRect;\n" +
+                   "      p.clearRect = function (x, y, w, h) {\n" +
+                   "        var cv = this.canvas;\n" +
+                   "        var isLyric = cv && (cv.id === 'penguin-lyric-layer' || cv.__pwLyricCanvas === true || window.__pwIsLyricOnlyPage === true);\n" +
+                   "        if (isLyric && w > 0 && h > 0) {\n" +
+                   "          var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;\n" +
+                   "          var cw = cv.width / dpr;\n" +
+                   "          var ch = cv.height / dpr;\n" +
+                   "          if (cw > 0 && ch > 0 && (x > 1 || y > 1 || w < cw - 2 || h < ch - 2)) {\n" +
+                   "            var pad = Math.max(24, this.__pwShadowBleed || 0);\n" +
+                   "            var nx = Math.floor(x - pad);\n" +
+                   "            var ny = Math.floor(y - pad);\n" +
+                   "            var nw = Math.ceil(x + w + pad) - nx;\n" +
+                   "            var nh = Math.ceil(y + h + pad) - ny;\n" +
+                   "            return origClear.call(this, nx, ny, nw, nh);\n" +
+                   "          }\n" +
+                   "        }\n" +
+                   "        return origClear.apply(this, arguments);\n" +
+                   "      };\n" +
+                   "      p.__pwClearGuard = true;\n" +
+                   "    } catch (e) { }\n" +
+                   "  }\n" +
                    "  function __pwRunLyricLayer() {\n" +
                    "    if (window.__pwLyricLayerRan) return;\n" +
                    "    if (!document.body && document.readyState === 'loading') return;\n" +
                    "    if (!document.body && !document.documentElement) return;\n" +
                    "    window.__pwLyricLayerRan = true;\n" +
+                   "    __pwInstallClearGuard();\n" +
                    "    var __pwBefore = 0;\n" +
                    "    try { __pwBefore = document.getElementsByTagName('canvas').length; } catch (e) { }\n" +
                    "    function __pwPromoteCanvases() {\n" +
@@ -1863,6 +1908,7 @@ namespace PenguinWall
                    "        var __pwCs = document.getElementsByTagName('canvas');\n" +
                    "        for (var __pwI = __pwBefore; __pwI < __pwCs.length; __pwI++) {\n" +
                    "          var __pwC = __pwCs[__pwI];\n" +
+                   "          if (__pwC) __pwC.__pwLyricCanvas = true;\n" +
                    "          if (__pwC && __pwC.style && __pwC.style.position === 'fixed' && !__pwC.style.zIndex) {\n" +
                    "            __pwC.style.zIndex = '2147483647';\n" +
                    "          }\n" +

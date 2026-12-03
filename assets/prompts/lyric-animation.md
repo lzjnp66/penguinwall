@@ -36,7 +36,7 @@ version: animation-v3
 - 常驻运行：不允许内存随时间增长——粒子/拖尾数组要有上限并复用，别每帧 new 大对象、别攒历史。
 - 多屏：同一份脚本会同时跑在多块屏幕上，每块都在花这份预算；别按「只有一块屏」设计。
 - 125% 缩放：Windows 常见显示缩放 125%（devicePixelRatio=1.25），画布按 devicePixelRatio 缩放，文字宽度要实测，别假设整数 dpr。
-- 局部清屏：只清脏区域或用半透明拖尾，别每帧整屏重绘大渐变。
+- 每帧整屏清屏：每帧开头用 `ctx.clearRect(0, 0, W, H)` 保持背景真透明无残影，禁止手写脏矩形局部清屏或用半透明 `fillRect` 拖尾（会与全局字影/125% 缩放冲突导致横向残影或桌面底色发灰）；避免每帧整屏重绘大渐变。
 - 文字宽度缓存：measureText 的结果按 (文本, 字号) 缓存，别每帧对每个字重新量。
 - 别整屏开 shadowBlur / filter：这两个开关一开就是全屏合成开销，只允许小面积、少量元素用。
 - 别假设 60 Hz 数据：时钟与音频帧都是 {{clockHz}} Hz，插值自己按经过的时间算。
@@ -130,7 +130,7 @@ user 消息里给了「已确认的情绪设定」（情绪画像 JSON：label/v
 - [ ] 四个标记齐全：penguinLyric / penguin-clock / penguin-ack / penguin-lyric。
 - [ ] window.penguinLyric 四个方法齐全，ack 每秒至少一次且 version='penguin.lyric/1'。
 - [ ] 没有音频字段时也有画面；audioPending 时先清零不沿用旧值。
-- [ ] rAF 回调内每帧 JS ≤ 2 ms：局部清屏、文字宽度缓存、无整屏 shadowBlur/filter。
+- [ ] rAF 回调内每帧 JS ≤ 2 ms：每帧整屏 `ctx.clearRect(0, 0, W, H)` 无残影、文字宽度缓存、无整屏 shadowBlur/filter。
 - [ ] 背景透明、铺满视口、按 devicePixelRatio（含 1.25）缩放。
 - [ ] 首行 // STYLE: 一句话（有画像时 // MOOD: 头）；无围栏、无 import/require/fetch。
 - [ ] 有画像时：色彩只用了 palette、sections 的 intensity 真分段（主歌/副歌强度肉眼可辨）、motifs 有 2–3 个视觉母题、avoid 没犯。

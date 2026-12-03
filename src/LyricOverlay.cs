@@ -150,7 +150,21 @@ namespace PenguinWall
         private bool _motion = true;    // M34: the user's pause switch (ini ui_motion)
 
         private const string MessageBridge =
-            "(function(){if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener){" +
+            "(function(){window.__pwIsLyricOnlyPage=true;" +
+            "try{if(typeof CanvasRenderingContext2D!=='undefined'){var p=CanvasRenderingContext2D.prototype;" +
+            "if(p&&!p.__pwClearGuard){var oF=p.fillText,oC=p.clearRect;" +
+            "p.fillText=function(){if(this.shadowBlur>0){var sc=1;try{if(typeof this.getTransform==='function'){" +
+            "var m=this.getTransform(),d=window.devicePixelRatio||1;" +
+            "sc=Math.max(1,(Math.hypot(m.a,m.b)/d)||1,(Math.hypot(m.c,m.d)/d)||1);}}catch(e){}" +
+            "var off=Math.max(Math.abs(this.shadowOffsetX||0),Math.abs(this.shadowOffsetY||0));" +
+            "this.__pwShadowBleed=Math.max(this.__pwShadowBleed||0,Math.min(96,Math.max(24,Math.ceil((this.shadowBlur*2.5+off)*sc)+8)));}" +
+            "return oF.apply(this,arguments);};" +
+            "p.clearRect=function(x,y,w,h){var cv=this.canvas;" +
+            "if(cv&&w>0&&h>0){var d=window.devicePixelRatio||1,cw=cv.width/d,ch=cv.height/d;" +
+            "if(cw>0&&ch>0&&(x>1||y>1||w<cw-2||h<ch-2)){var pad=Math.max(24,this.__pwShadowBleed||0)," +
+            "nx=Math.floor(x-pad),ny=Math.floor(y-pad),nw=Math.ceil(x+w+pad)-nx,nh=Math.ceil(y+h+pad)-ny;" +
+            "return oC.call(this,nx,ny,nw,nh);}}return oC.apply(this,arguments);};p.__pwClearGuard=true;}}}catch(e){}" +
+            "if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener){" +
             "window.chrome.webview.addEventListener('message',function(e){" +
             "var d=e&&e.data;if(d&&(d.type==='penguin-clock'||d.type==='penguin-lyric')){" +
             "try{window.dispatchEvent(new MessageEvent('message',{data:d}));}catch(err){}" +

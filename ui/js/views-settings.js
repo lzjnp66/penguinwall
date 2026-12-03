@@ -138,9 +138,10 @@
 
     var html = '<div class="section">' + sectionHead("面板外观") +
       '<div class="row"><div class="info"><label for="setPanelBgMode"><b>相框背景</b>' +
-        "<span>纯透明时直接透出桌面；贴图后小框产生真实毛玻璃层次（零重启实时切换）</span></label></div>" +
+        "<span>纯透明时直接透出桌面；霓虹光雾保留透明透底并随情绪色缓慢流动；贴图后小框产生真实毛玻璃层次（零重启实时切换）</span></label></div>" +
       '<div class="ctl"><select id="setPanelBgMode">' +
         opt("none", "纯透明（默认）") +
+        opt("neon", "透明 · 霓虹光雾流动") +
         opt("image", "本地图片（含 GIF）") +
         opt("wallpaper", "跟随当前桌面壁纸") +
       "</select></div></div>";
@@ -159,8 +160,12 @@
     }
 
     if (bgMode !== "none") {
-      html += '<div class="row"><div class="info"><label for="setPanelBgOpacity"><b>底图不透明度</b>' +
-        "<span>调节相框贴图显影强度，小框会自动启用毛玻璃透出层次</span></label></div>" +
+      var opTitle = bgMode === "neon" ? "光雾显影强度" : "底图不透明度";
+      var opDesc = bgMode === "neon"
+        ? "调节透明底上霓虹光雾的浓淡；窗口失焦、暂停动画或系统减弱动效时自动静止"
+        : "调节相框贴图显影强度，小框会自动启用毛玻璃透出层次";
+      html += '<div class="row"><div class="info"><label for="setPanelBgOpacity"><b>' + opTitle + "</b>" +
+        "<span>" + opDesc + "</span></label></div>" +
         '<div class="ctl shd">' +
           '<input type="range" id="setPanelBgOpacity" min="20" max="100" step="5" value="' + bgOpacity + '">' +
           '<span class="shd-v" id="setPanelBgOpacityVal">' + bgOpacity + "%</span>" +
@@ -413,8 +418,13 @@
     }
   }
 
+  function syncPanelFocusClass() {
+    document.documentElement.classList.toggle("panel-blurred", ui.panelFocused === false || !!document.hidden);
+  }
+
   function setPanelFocused(active) {
     ui.panelFocused = !!active;
+    syncPanelFocusClass();
     syncFrameBgVideo();
   }
 
@@ -446,14 +456,30 @@
     var root = document.documentElement;
     var img = $("frameBgImg");
     var vid = $("frameBgVideo");
+    var neon = $("frameBgNeon");
     var isFrame = root.classList.contains("win-frame");
     var rawOp = S.settings && typeof S.settings.panelBgOpacity === "number" ? S.settings.panelBgOpacity : 65;
     var opacity = Math.max(20, Math.min(100, Number(rawOp) || 65));
     root.style.setProperty("--frame-bg-opacity", (opacity / 100).toFixed(2));
+    syncPanelFocusClass();
 
     var mode = (S.settings && S.settings.panelBgMode) || "none";
     var allowVideo = !!(S.settings && S.settings.panelBgVideo);
     var kind = "none", src = "", fallbackImg = "", sampleUrl = "";
+
+    if (isFrame && mode === "neon") {
+      clearFrameBgMedia(img, vid);
+      root.classList.remove("win-frame-has-bg");
+      root.classList.add("win-frame-neon");
+      if (neon) neon.hidden = false;
+      ui.frameBgKind = "neon";
+      ui.frameBgSrc = "";
+      ui.frameBgSampleUrl = "";
+      return;
+    }
+
+    root.classList.remove("win-frame-neon");
+    if (neon) neon.hidden = true;
 
     if (isFrame && mode === "image") {
       var bgUrl = (S.settings && S.settings.panelBgUrl) ? String(S.settings.panelBgUrl) : "";
@@ -549,5 +575,6 @@
   PW.setPanelFocused = setPanelFocused;
   PW.submitLxUrlImport = submitLxUrlImport;
   PW.syncFrameBgVideo = syncFrameBgVideo;
+  PW.syncPanelFocusClass = syncPanelFocusClass;
   PW.updateFrameBackdrop = updateFrameBackdrop;
 })();

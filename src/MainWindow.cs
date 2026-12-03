@@ -235,7 +235,7 @@ namespace PenguinWall
             {
                 frame.Background = System.Windows.Media.Brushes.Transparent;
             }
-            if (_windowTransparent && _useLayered)
+            if (_windowTransparent && _useLayered && _windowAcrylicMode != "off")
             {
                 frame.BorderThickness = new Thickness(0);
                 frame.CornerRadius = _windowRound ? new CornerRadius(WindowCornerDip) : new CornerRadius(0);
@@ -669,10 +669,11 @@ namespace PenguinWall
             bool wantInset = _windowInset && !max;
             int pad = _windowTransparent ? 0 : (max ? 0 : Grip);
             // On Win11, SetWindowRgn on a non-layered DwmExtendFrameIntoClientArea(-1) window forces DWM
-            // out of Acrylic blur into a solid Accent-Color frame. Default to native DWMWCP_ROUND when
-            // non-layered, and keep SetWindowRgn for layered mode (or explicit window_rgn=1).
-            bool useRgn = wantRound && (_windowRgnMode == "on" || (_windowRgnMode == "auto" && _useLayered));
-            double cornerDip = !wantRound ? 0.0 : (useRgn ? WindowCornerDip : 8.0);
+            // out of Acrylic blur into a solid Accent-Color frame. For pure transparent frame mode
+            // (layered && acrylic=off), WebView2 alpha already clips anti-aliased corners cleanly without
+            // GDI SetWindowRgn jagged clipping or WPF RectangleGeometry eating 1px CSS outer borders.
+            bool useRgn = wantRound && (_windowRgnMode == "on" || (_windowRgnMode == "auto" && _useLayered && _windowAcrylicMode != "off"));
+            double cornerDip = !wantRound ? 0.0 : (useRgn ? WindowCornerDip : (_useLayered ? 0.0 : 8.0));
 
             if (_frame != null)
             {
@@ -691,8 +692,8 @@ namespace PenguinWall
                 }
                 else
                 {
-                    // Non-layered Win11 DWMWCP_ROUND (or unrounded/maximized): let DWM clip the outer
-                    // edge cleanly without drawing an extra inner white WPF corner curve or RectangleGeometry.
+                    // Non-layered Win11 DWMWCP_ROUND, layered transparent frame, or unrounded/maximized:
+                    // let DWM or WebView2 alpha clip the outer edge cleanly without WPF RectangleGeometry.
                     _frame.CornerRadius = new CornerRadius(0);
                     _frame.BorderThickness = new Thickness(0);
                     _frame.Clip = null;
@@ -715,6 +716,12 @@ namespace PenguinWall
                 dwmOk = Native.TrySetWindowCornerPreference(hwnd, Native.DWMWCP_DONOTROUND);
                 radPx = Math.Max(8, (int)Math.Round(WindowCornerDip * dpi));
                 rgnOk = Native.TrySetRoundedRegion(hwnd, radPx);
+            }
+            else if (wantRound && _useLayered)
+            {
+                radPx = 0;
+                rgnOk = Native.TrySetRoundedRegion(hwnd, 0);
+                dwmOk = Native.TrySetWindowCornerPreference(hwnd, Native.DWMWCP_DONOTROUND);
             }
             else if (wantRound)
             {

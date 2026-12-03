@@ -689,6 +689,7 @@
   // 页面藏起来时 rAF 自停；露出来再唤起（tick 到达也会唤起，双保险）。
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) PW.ensureProgressLoop();
+    if (PW.syncPanelFocusClass) PW.syncPanelFocusClass();
     PW.syncFrameBgVideo();
   });
 
