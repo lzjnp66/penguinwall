@@ -171,7 +171,7 @@ const SYSTEM = `你是「企鹅壁纸」的歌词动画渲染器作者。用户�
 4. 歌词文档：doc 里 lines 是数组，每项 { text, start, end, translation, words:[{text,start,end}] }。start/end/words 的时间单位是秒；words 恒非空（逐行源会按字数合成）。播放位置 t 秒 = positionMs / 1000。当前行是 start <= t < end 的那一行；lines 为空表示清屏。
 5. 每秒至少回一次 window.chrome.webview.postMessage({type:'penguin-ack', positionMs, seen: 已经画到第几行, version:'penguin.lyric/1'})，否则内核认为渲染器死了。
 6. 必须暴露 window.penguinLyric = { setDoc(doc), setClock(positionMs, playing), position(), hasDoc() }；内核会直接调用它们（第一份歌词常常不经过 message），不能只靠 message。
-7. 背景保持透明，让壁纸透出来；只画歌词。用 canvas 时 canvas.style.cssText = 'position:fixed;inset:0;pointer-events:none'。不要给 body 设不透明背景。
+7. 背景保持透明，让壁纸透出来；只画歌词。用 canvas 时 canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147483647'。不要给 body 设不透明背景。
 8. 用 requestAnimationFrame 画。两次 clock 之间自己按时间插值（把上次的 positionMs 加上经过的时间），不要用 performance.now() 当播放时间。
 9. 不要假设只初始化一次：doc 会换歌、会给空文档、页面可能重载。所有状态都从 doc 和 clock 推出来。
 10. 需要 CSS 就自己在脚本里插 <style>，不要依赖外部文件。

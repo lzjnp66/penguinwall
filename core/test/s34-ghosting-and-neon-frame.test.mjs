@@ -254,3 +254,55 @@ test('§3.4 UI polish fixes outer frame clipping, mini-player alignment, and mus
   assert.ok(shadowMatches.length - allowedNoneOrToast.length <= 4,
     'no new non-none box-shadow rules introduced beyond existing 4 v1 rules');
 });
+
+test('AI lyric prompt enforces font caps, W*0.80 margin, credit downsizing, and runtime 100% canvas sizing', () => {
+  const prompt = read('assets/prompts/lyric-animation.md');
+  assert.ok(prompt.includes('position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147483647'),
+    'prompt requires width:100%;height:100% on fixed lyric canvas');
+  assert.ok(prompt.includes('56px') && prompt.includes('62px') && prompt.includes('W * 0.80'),
+    'prompt caps main lyric font size and enforces W * 0.80 safe width');
+  assert.ok(prompt.includes('演职员/元信息行降档'), 'prompt requires downsizing credit lines');
+  assert.ok(!prompt.includes('粗黑、超大'), 'prompt removes oversized mood table hint');
+
+  const llmMjs = read('core/llm.mjs');
+  assert.ok(llmMjs.includes('position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147483647'),
+    'builtin SYSTEM prompt also enforces width:100%;height:100%');
+
+  const overlayCs = read('src/LyricOverlay.cs');
+  assert.ok(overlayCs.includes('canvas#penguin-lyric-layer{width:100%;height:100%}'),
+    'LyricOverlay.cs provides 100% fallback sizing for #penguin-lyric-layer');
+
+  const sandboxHtml = read('docs/samples/lyric-sandbox.html');
+  assert.ok(sandboxHtml.includes('#penguin-lyric-layer { width: 100%; height: 100%; }'),
+    'lyric-sandbox.html provides 100% fallback sizing for #penguin-lyric-layer');
+
+  // 验证 WrapLyricExtraScript 自动补全缺省 width/height，但不覆盖脚本显式设置的尺寸
+  const wrap = extractWrappedScriptHelper();
+  const cMissingSize = { id: 'penguin-lyric-layer', style: { position: 'fixed', zIndex: '' } };
+  const cExplicitSize = { id: 'custom-sized', style: { position: 'fixed', width: '80vw', height: '50vh', zIndex: '10' } };
+  const existing = [];
+  const sandbox = {
+    window: { addEventListener() {}, chrome: { webview: { postMessage() {} } } },
+    document: {
+      readyState: 'complete',
+      body: {},
+      documentElement: {},
+      getElementsByTagName: (tag) => (tag === 'canvas' ? existing : []),
+      addEventListener() {},
+    },
+    setTimeout() {},
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.existing = existing;
+  sandbox.cMissingSize = cMissingSize;
+  sandbox.cExplicitSize = cExplicitSize;
+
+  vm.runInNewContext(wrap('existing.push(cMissingSize, cExplicitSize);'), sandbox);
+
+  assert.equal(cMissingSize.style.width, '100%');
+  assert.equal(cMissingSize.style.height, '100%');
+  assert.equal(cMissingSize.style.zIndex, '2147483647');
+  assert.equal(cExplicitSize.style.width, '80vw');
+  assert.equal(cExplicitSize.style.height, '50vh');
+  assert.equal(cExplicitSize.style.zIndex, '10');
+});

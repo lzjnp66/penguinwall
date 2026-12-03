@@ -428,6 +428,7 @@ namespace PenguinWall
             string html = "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>"
                 + _hostTag + "</title><style>"
                 + "html,body{margin:0;height:100%;background:transparent;overflow:hidden}"
+                + "canvas#penguin-lyric-layer{width:100%;height:100%}"
                 + "</style></head><body><script>" + MessageBridge + "</script><script>" + renderer + "</script></body></html>";
             try
             {

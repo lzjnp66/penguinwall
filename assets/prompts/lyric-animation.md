@@ -23,7 +23,7 @@ version: animation-v3
 4. 每秒至少回一次 window.chrome.webview.postMessage(JSON.stringify({type:'penguin-ack', positionMs, seen: 已经画到第几行, version:'penguin.lyric/1'}))，否则内核认为渲染器死了。
 5. 必须暴露 window.penguinLyric = { setDoc(doc), setClock(msgOrPos, playing), position(), hasDoc() }（setClock 兼容传对象 {positionMs, playing, ...} 或 (positionMs, playing)）；内核/沙盒可直接调用它们，不能只靠 message。
 6. 四个标记一个都不能少：penguinLyric、penguin-clock、penguin-ack、penguin-lyric。缺了内核会判契约不合格。
-7. 背景保持透明，让壁纸透出来；只画歌词。用 canvas 时 canvas.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647'。不要给 body 设不透明背景。挂载 canvas 须等 `DOMContentLoaded`（或确认 `document.body` 存在后再执行），禁止在顶层同步执行 `document.body.appendChild(...)` 或在 `document.body` 未就绪前用 `setTimeout(mount, 0)`。
+7. 背景保持透明，让壁纸透出来；只画歌词。用 canvas 时必须写全 `canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147483647'`（`<canvas>` 是替换元素，漏写 `width:100%;height:100%` 会在 125% 缩放下按物理像素撑出屏外 25% 导致整幅右偏裁切）。不要给 body 设不透明背景。挂载 canvas 须等 `DOMContentLoaded`（或确认 `document.body` 存在后再执行），禁止在顶层同步执行 `document.body.appendChild(...)` 或在 `document.body` 未就绪前用 `setTimeout(mount, 0)`。
 8. 用 requestAnimationFrame 画。两次 clock 之间自己按时间插值（把上次的 positionMs 加上经过的时间），不要用 performance.now() 当播放时间。
 9. 不要假设只初始化一次：doc 会换歌、会给空文档、页面可能重载。所有状态都从 doc 和 clock 推出来。
 10. 需要 CSS 就自己在脚本里插 <style>，不要依赖外部文件。
@@ -93,7 +93,7 @@ user 消息里给了「已确认的情绪设定」（情绪画像 JSON：label/v
 | 静 | 单色 + 一点点暖 | 呼吸级 | 正弦呼吸 | 居中、字小 | 几乎没有 |
 | 甜 | 暖粉/奶油 | 中、弹性 | 轻回弹 | 圆润、手写感 | 中、向上飘 |
 | 怅 | 灰蓝 + 一点琥珀 | 中、飘移 | 飘忽不齐 | 斜排、逐字淡入 | 细尘 |
-| 燃 | 高对比冷底 + 亮橙 | 大、爆发 | 快打 + 顿帧 | 粗黑、超大 | 爆发式、横向速度线 |
+| 燃 | 高对比冷底 + 亮橙 | 大、爆发 | 快打 + 顿帧 | 粗黑、略放大（遵守字号上限） | 爆发式、横向速度线 |
 | 躁 | 高饱和对撞色 | 大、抖动 | 硬切、抖动 | 错位排版 | 密集噪点 |
 
 表只是「下限提示」，最终以 palette/sections/motifs 为准；照契约写代码，不要复述情绪分析。没有画像时这张表也可以用来按歌名/歌词定基调。
@@ -106,6 +106,15 @@ user 消息里给了「已确认的情绪设定」（情绪画像 JSON：label/v
 - **透明度**：前景色透明度保持 `0.55–0.90`（严禁 `0.08–0.20` 幽灵线）；轨道/底槽不低于 `0.35`。
 - **亮暗双背景对比**：画亮色粒子或线条时，先画一层暗对比描边/外晕（`rgba(0,0,0,0.40–0.55)`，线宽比前景大 `2px`），或给矩形/条柱加 `1.5px` 暗色外框，确保白底亮壁纸上依然轮廓分明，且不使用全屏 `shadowBlur`。
 - **粒子半径与数量**：粒子半径 `2.5–5px`（不要 `<1.5px` 像素点），预分配固定复用池（上限 `24–48` 枚），速度与缩放按 `(0.6 + 1.4 * energy/pulse)` 随音频呼吸起伏，并避开主歌词正下方核心阅读区。
+
+# 字号与安全边距（防巨字/防超屏）
+
+上述粒子与线条可见度只提高装饰清晰度，**绝不因此放大歌词字号**：
+
+- **基准字号与硬上限**：主歌词基准字号按 `Math.min(W * 0.036, H * 0.056)` 计算（1080p/125% 缩放下约 `36–52px`），硬上限 **≤ `56px`**；副歌加强或脉冲缩放后的视觉字号仍必须 **≤ `62px`**，严禁 `70–100px` 巨字压屏。
+- **安全宽度自适应**：绘制前必须实测整行 `measureText` 总宽，若超过 `W * 0.80`（计入最大脉冲缩放系数后左右各留 ≥ `10%` 边距）必须等比缩小字号，严禁任何字符贴边或裁出视口。
+- **描边克制**：文字描边/外晕线宽 ≤ `size * 0.12`（常规 `2–4px`），严禁用 `size * 0.3–0.5` 超厚描边把字糊成色块。
+- **演职员/元信息行降档**：匹配 `/^(作词|作曲|编曲|制作人|演唱|人声|吉他|贝斯|鼓|弦乐|和声|录音|混音|母带|音频编辑|音频剪辑|监制|出品|策划|统筹|OP|SP)\b.*[:：]/` 等非歌词元信息行时，字号降为常规的 `0.55–0.65×` 且克制显示，禁止按主/副歌大字展示。
 
 # 编排方法
 
@@ -131,7 +140,7 @@ user 消息里给了「已确认的情绪设定」（情绪画像 JSON：label/v
 - [ ] window.penguinLyric 四个方法齐全，ack 每秒至少一次且 version='penguin.lyric/1'。
 - [ ] 没有音频字段时也有画面；audioPending 时先清零不沿用旧值。
 - [ ] rAF 回调内每帧 JS ≤ 2 ms：每帧整屏 `ctx.clearRect(0, 0, W, H)` 无残影、文字宽度缓存、无整屏 shadowBlur/filter。
-- [ ] 背景透明、铺满视口、按 devicePixelRatio（含 1.25）缩放。
+- [ ] 背景透明、canvas 样式含 `width:100%;height:100%` 铺满视口、按 devicePixelRatio（含 1.25）缩放；主歌词字号 ≤ `56px`（副歌 ≤ `62px`）、超 `W * 0.80` 自动缩字、演职员行降档。
 - [ ] 首行 // STYLE: 一句话（有画像时 // MOOD: 头）；无围栏、无 import/require/fetch。
 - [ ] 有画像时：色彩只用了 palette、sections 的 intensity 真分段（主歌/副歌强度肉眼可辨）、motifs 有 2–3 个视觉母题、avoid 没犯。
 - [ ] 整份脚本 ≤ 12000 字符（硬上限 16000），语法完整、没有中途截断。

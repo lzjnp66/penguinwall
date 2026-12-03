@@ -1909,8 +1909,10 @@ namespace PenguinWall
                    "        for (var __pwI = __pwBefore; __pwI < __pwCs.length; __pwI++) {\n" +
                    "          var __pwC = __pwCs[__pwI];\n" +
                    "          if (__pwC) __pwC.__pwLyricCanvas = true;\n" +
-                   "          if (__pwC && __pwC.style && __pwC.style.position === 'fixed' && !__pwC.style.zIndex) {\n" +
-                   "            __pwC.style.zIndex = '2147483647';\n" +
+                   "          if (__pwC && __pwC.style && __pwC.style.position === 'fixed') {\n" +
+                   "            if (!__pwC.style.zIndex) __pwC.style.zIndex = '2147483647';\n" +
+                   "            if (!__pwC.style.width) __pwC.style.width = '100%';\n" +
+                   "            if (!__pwC.style.height) __pwC.style.height = '100%';\n" +
                    "          }\n" +
                    "        }\n" +
                    "      } catch (e) { }\n" +
