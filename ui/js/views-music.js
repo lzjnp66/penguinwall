@@ -592,9 +592,11 @@
       return;
     }
     ui.seekHold = null;
+    var wasPlaying = !!S.music.playing;
     S.music.positionMs = pos;
     if (tick.durationMs) S.music.durationMs = tick.durationMs;
     S.music.playing = !!tick.playing;
+    if (S.music.playing !== wasPlaying) applyMoodAccent();
     PW.setTickBase(pos, S.music.playing);   // tick 只给基准，位置交给 rAF 插值（§5.1）
     if (!motionAllowed()) {
       // M34 动效暂停：不跑连续插值，tick 到就画一次（位置是必要信息，4Hz 离散更新）。

@@ -389,6 +389,21 @@ namespace PenguinWall
             SendSettingsPatch();                            // 面板显示"这首歌匹配到了哪份"
         }
 
+        private static string StyleMoodHexFallback(string style)
+        {
+            if (string.IsNullOrEmpty(style)) return "";
+            string trimmed = style.Trim();
+            int cut = trimmed.IndexOfAny(new char[] { '·', '/', ' ', '\t', '(', '（' });
+            string lead = cut > 0 ? trimmed.Substring(0, cut) : trimmed;
+            if (lead.IndexOf("燃", StringComparison.Ordinal) >= 0) return "#ff7a1a";
+            if (lead.IndexOf("躁", StringComparison.Ordinal) >= 0) return "#ff3a6a";
+            if (lead.IndexOf("甜", StringComparison.Ordinal) >= 0) return "#f5a8c0";
+            if (lead.IndexOf("怅", StringComparison.Ordinal) >= 0) return "#8a9ab0";
+            if (lead.IndexOf("悲", StringComparison.Ordinal) >= 0) return "#6fa8b8";
+            if (lead.IndexOf("静", StringComparison.Ordinal) >= 0) return "#a8b0b8";
+            return "";
+        }
+
         private void SyncTaskbarMoodColor()
         {
             string hex = "";
@@ -400,6 +415,10 @@ namespace PenguinWall
                     List<string> palette = StringList(entry.Mood, "palette");
                     if (palette.Count >= 2 && !string.IsNullOrEmpty(palette[1])) hex = palette[1];
                     else if (palette.Count >= 1 && !string.IsNullOrEmpty(palette[0])) hex = palette[0];
+                }
+                if (hex.Length == 0 && entry != null && !string.IsNullOrEmpty(entry.Style))
+                {
+                    hex = StyleMoodHexFallback(entry.Style);
                 }
             }
             _engine.SetTaskbarMoodColor(hex);

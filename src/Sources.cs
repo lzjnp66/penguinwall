@@ -913,11 +913,12 @@ namespace PenguinWall
                 await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(Bridge);
                 if (_disposed) return;
 
-                // The lyric renderer, for pages that do not carry it themselves. Injected at the
-                // same moment, so it exists before the page starts drawing anything.
+                // The lyric renderer, for pages that do not carry it themselves. Deferred via
+                // WrapLyricExtraScript until DOMContentLoaded/document.body exists so scripts that
+                // mount synchronously onto document.body do not throw before the DOM is created.
                 if (!string.IsNullOrEmpty(_extraScript))
                 {
-                    await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(_extraScript);
+                    await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(WrapLyricExtraScript(_extraScript));
                     if (_disposed) return;
                 }
 
@@ -1321,6 +1322,11 @@ namespace PenguinWall
             if (text.IndexOf("penguin-ack", StringComparison.Ordinal) >= 0)
             {
                 if (_lyrics) OnAck(text);
+                return;
+            }
+            if (text.IndexOf("penguin-lyric-error", StringComparison.Ordinal) >= 0)
+            {
+                Log.Write("lyric: page error " + Shorten(text) + " for " + _uri);
                 return;
             }
             if (text.IndexOf("penguin-props-ack", StringComparison.Ordinal) >= 0)
@@ -1826,6 +1832,62 @@ namespace PenguinWall
                       + " vis=" + (vis ? "1" : "0") + ")");
         }
 
+        internal static string WrapLyricExtraScript(string script)
+        {
+            if (string.IsNullOrEmpty(script)) return script;
+            return "(function () {\n" +
+                   "  if (window.__pwLyricLayerWrapped) return;\n" +
+                   "  window.__pwLyricLayerWrapped = true;\n" +
+                   "  var __pwErrCount = 0;\n" +
+                   "  function __pwReportLyricError(msg) {\n" +
+                   "    if (__pwErrCount >= 3) return;\n" +
+                   "    __pwErrCount++;\n" +
+                   "    try {\n" +
+                   "      if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {\n" +
+                   "        window.chrome.webview.postMessage(JSON.stringify({ type: 'penguin-lyric-error', message: String(msg || 'unknown') }));\n" +
+                   "      }\n" +
+                   "    } catch (e) { }\n" +
+                   "  }\n" +
+                   "  window.addEventListener('error', function (e) {\n" +
+                   "    __pwReportLyricError(e && e.message ? e.message : 'script error');\n" +
+                   "  });\n" +
+                   "  function __pwRunLyricLayer() {\n" +
+                   "    if (window.__pwLyricLayerRan) return;\n" +
+                   "    if (!document.body && document.readyState === 'loading') return;\n" +
+                   "    if (!document.body && !document.documentElement) return;\n" +
+                   "    window.__pwLyricLayerRan = true;\n" +
+                   "    var __pwBefore = 0;\n" +
+                   "    try { __pwBefore = document.getElementsByTagName('canvas').length; } catch (e) { }\n" +
+                   "    function __pwPromoteCanvases() {\n" +
+                   "      try {\n" +
+                   "        var __pwCs = document.getElementsByTagName('canvas');\n" +
+                   "        for (var __pwI = __pwBefore; __pwI < __pwCs.length; __pwI++) {\n" +
+                   "          var __pwC = __pwCs[__pwI];\n" +
+                   "          if (__pwC && __pwC.style && __pwC.style.position === 'fixed' && !__pwC.style.zIndex) {\n" +
+                   "            __pwC.style.zIndex = '2147483647';\n" +
+                   "          }\n" +
+                   "        }\n" +
+                   "      } catch (e) { }\n" +
+                   "    }\n" +
+                   "    try {\n" +
+                   "(function () {\n" +
+                   script +
+                   "\n})();\n" +
+                   "    } catch (err) {\n" +
+                   "      __pwReportLyricError(err && err.message ? err.message : String(err));\n" +
+                   "    }\n" +
+                   "    __pwPromoteCanvases();\n" +
+                   "    try { setTimeout(__pwPromoteCanvases, 50); } catch (e) { }\n" +
+                   "  }\n" +
+                   "  if (document.readyState !== 'loading' && document.body) {\n" +
+                   "    __pwRunLyricLayer();\n" +
+                   "  } else {\n" +
+                   "    document.addEventListener('DOMContentLoaded', __pwRunLyricLayer, false);\n" +
+                   "    window.addEventListener('load', __pwRunLyricLayer, false);\n" +
+                   "  }\n" +
+                   "})();\n";
+        }
+
         /// <summary>
         /// Re-dispatches the forwarded cursor as the event sequence a real mouse produces: the
         /// Pointer Event first and the mouse event it stands for. Contemporary workshop
@@ -2012,7 +2074,17 @@ namespace PenguinWall
     if (m.type === 'penguin-props') { propsIn(m); propsAck(); return; }
     if (m.type === 'penguin-prop') { setProp(m.key, m.value); propsAck(); return; }
     if (m.type === 'penguin-clock') { audioIn(m); forwardLyric(m); return; }
-    if (m.type === 'penguin-lyric') { forwardLyric(m); return; }
+    if (m.type === 'penguin-lyric') { forwardLyric(m);
+      try {
+        if (m.doc && m.doc.lines && m.doc.lines.length) {
+          var api = window.penguinLyric;
+          if (api && typeof api.hasDoc === 'function' && !api.hasDoc() && typeof api.setDoc === 'function') {
+            api.setDoc(m.doc);
+          }
+        }
+      } catch (e) { }
+      return;
+    }
     if (m.type !== 'penguin-mouse') return;
     var x = m.x, y = m.y, b = m.buttons || 0;
     if (x !== lastX || y !== lastY) step('move', x, y, b, 0);

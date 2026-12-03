@@ -720,9 +720,19 @@ namespace PenguinWall
             return entry;
         }
 
-        /// <summary>索引丢了/条目对不上时，按 `lyric\*.js` 重来一遍。不动任何文件。</summary>
+        /// <summary>索引丢了/条目对不上时，按 `lyric\*.js` 重来一遍。不动任何文件，并尽量保留既有情绪画像与元数据。</summary>
         public void Rebuild()
         {
+            Dictionary<string, LyricEntry> prevByFile = new Dictionary<string, LyricEntry>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, LyricEntry> prevByScript = new Dictionary<string, LyricEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (LyricEntry old in _entries)
+            {
+                if (!string.IsNullOrEmpty(old.File) && !prevByFile.ContainsKey(old.File))
+                    prevByFile[old.File] = old;
+                if (!string.IsNullOrEmpty(old.ScriptSha256) && !prevByScript.ContainsKey(old.ScriptSha256))
+                    prevByScript[old.ScriptSha256] = old;
+            }
+
             _entries.Clear();
             _defaultId = "";
             string[] files;
@@ -741,9 +751,30 @@ namespace PenguinWall
                 entry.File = name;
                 entry.CreatedAt = FileStamp(file);
                 entry.UpdatedAt = entry.CreatedAt;
-                entry.Source = GuessSource(name);
                 FillFileFacts(entry);
                 ApplyHeader(entry, file);
+
+                LyricEntry prev = null;
+                if (!prevByFile.TryGetValue(name, out prev) && !string.IsNullOrEmpty(entry.ScriptSha256))
+                    prevByScript.TryGetValue(entry.ScriptSha256, out prev);
+                if (prev != null)
+                {
+                    if (prev.Mood != null)
+                    {
+                        entry.Mood = prev.Mood;
+                        entry.MoodAt = prev.MoodAt;
+                    }
+                    if (string.IsNullOrEmpty(entry.Hint) && !string.IsNullOrEmpty(prev.Hint))
+                        entry.Hint = prev.Hint;
+                    if (string.IsNullOrEmpty(entry.Prompt) && !string.IsNullOrEmpty(prev.Prompt))
+                        entry.Prompt = prev.Prompt;
+                    if (entry.AudioReactive <= 0 && prev.AudioReactive > 0)
+                        entry.AudioReactive = prev.AudioReactive;
+                    if (string.IsNullOrEmpty(entry.Source) && !string.IsNullOrEmpty(prev.Source))
+                        entry.Source = prev.Source;
+                }
+                if (string.IsNullOrEmpty(entry.Source)) entry.Source = GuessSource(name);
+
                 if (string.IsNullOrEmpty(entry.SongTitle) || entry.Source == "legacy")
                 {
                     string title = LegacyTitle(name);

@@ -153,8 +153,12 @@ namespace PenguinWall
             "(function(){if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener){" +
             "window.chrome.webview.addEventListener('message',function(e){" +
             "var d=e&&e.data;if(d&&(d.type==='penguin-clock'||d.type==='penguin-lyric')){" +
-            "try{window.dispatchEvent(new MessageEvent('message',{data:d}));}catch(err){}}" +
-            "});}})();";
+            "try{window.dispatchEvent(new MessageEvent('message',{data:d}));}catch(err){}" +
+            "if(d.type==='penguin-lyric'&&d.doc&&d.doc.lines&&d.doc.lines.length){" +
+            "try{var api=window.penguinLyric;" +
+            "if(api&&typeof api.hasDoc==='function'&&!api.hasDoc()&&typeof api.setDoc==='function')api.setDoc(d.doc);" +
+            "}catch(err){}}" +
+            "}});}})();";
 
         public LyricOverlayWindow(WF.Screen screen)
         {

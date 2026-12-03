@@ -263,6 +263,28 @@
     return hslToHex(h, s, l);
   }
 
+  var STYLE_MOOD_PALETTES = {
+    "燃": { hex: "#ff7a1a", arousal: 0.80 },
+    "躁": { hex: "#ff3a6a", arousal: 0.86 },
+    "甜": { hex: "#f5a8c0", arousal: 0.58 },
+    "怅": { hex: "#8a9ab0", arousal: 0.42 },
+    "悲": { hex: "#6fa8b8", arousal: 0.30 },
+    "静": { hex: "#a8b0b8", arousal: 0.28 }
+  };
+
+  function styleMoodFallback(entry) {
+    var style = entry && entry.style ? String(entry.style).trim() : "";
+    if (!style) return null;
+    var lead = style.split(/[·\/\s(（]/)[0];
+    if (!lead) return null;
+    for (var k in STYLE_MOOD_PALETTES) {
+      if (Object.prototype.hasOwnProperty.call(STYLE_MOOD_PALETTES, k) && lead.indexOf(k) >= 0) {
+        return STYLE_MOOD_PALETTES[k];
+      }
+    }
+    return null;
+  }
+
   function accentEntry() {
     var library = PW.lyricLibrary();
     return PW.lyricEntry(library.currentId) || PW.aiEntryNow();
@@ -331,6 +353,20 @@
     var songRaw = (entry && entry.mood && entry.mood.palette && entry.mood.palette[1])
       ? String(entry.mood.palette[1]).trim().toLowerCase() : "";
     var songRgb = parseHexColor(songRaw);
+    var songSource = songRgb ? "mood" : "";
+    var songArousal = (entry && entry.mood && isFinite(Number(entry.mood.arousal)))
+      ? clamp01(Number(entry.mood.arousal)) : 0.55;
+    if (!songRgb) {
+      var styleFb = styleMoodFallback(entry);
+      if (styleFb) {
+        songRaw = styleFb.hex;
+        songRgb = parseHexColor(songRaw);
+        if (songRgb) {
+          songSource = "mood-style";
+          songArousal = styleFb.arousal;
+        }
+      }
+    }
     var musicPlaying = !!(S.music && S.music.playing);
     var preferSongMood = musicPlaying || ui.view === "lyrics" || ui.view === "player";
     var wallAccentOn = !S.settings || S.settings.uiWallAccent !== false;
@@ -341,11 +377,10 @@
     var arousal = 0.45;
 
     if (preferSongMood && songRgb) {
-      source = "mood";
+      source = songSource;
       raw = songRaw;
       rgb = songRgb;
-      arousal = (entry.mood && isFinite(Number(entry.mood.arousal)))
-        ? clamp01(Number(entry.mood.arousal)) : 0.55;
+      arousal = songArousal;
     } else if (wallAccentOn) {
       var cur = itemById(S.current);
       var url = cur && cur.thumb ? String(cur.thumb) : "";
@@ -365,11 +400,10 @@
         }
       }
     } else if (songRgb) {
-      source = "mood";
+      source = songSource;
       raw = songRaw;
       rgb = songRgb;
-      arousal = (entry.mood && isFinite(Number(entry.mood.arousal)))
-        ? clamp01(Number(entry.mood.arousal)) : 0.55;
+      arousal = songArousal;
     }
 
     if (!rgb) {

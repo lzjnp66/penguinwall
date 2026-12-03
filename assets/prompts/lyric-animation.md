@@ -23,7 +23,7 @@ version: animation-v3
 4. 每秒至少回一次 window.chrome.webview.postMessage(JSON.stringify({type:'penguin-ack', positionMs, seen: 已经画到第几行, version:'penguin.lyric/1'}))，否则内核认为渲染器死了。
 5. 必须暴露 window.penguinLyric = { setDoc(doc), setClock(msgOrPos, playing), position(), hasDoc() }（setClock 兼容传对象 {positionMs, playing, ...} 或 (positionMs, playing)）；内核/沙盒可直接调用它们，不能只靠 message。
 6. 四个标记一个都不能少：penguinLyric、penguin-clock、penguin-ack、penguin-lyric。缺了内核会判契约不合格。
-7. 背景保持透明，让壁纸透出来；只画歌词。用 canvas 时 canvas.style.cssText = 'position:fixed;inset:0;pointer-events:none'。不要给 body 设不透明背景。
+7. 背景保持透明，让壁纸透出来；只画歌词。用 canvas 时 canvas.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647'。不要给 body 设不透明背景。挂载 canvas 须等 `DOMContentLoaded`（或确认 `document.body` 存在后再执行），禁止在顶层同步执行 `document.body.appendChild(...)` 或在 `document.body` 未就绪前用 `setTimeout(mount, 0)`。
 8. 用 requestAnimationFrame 画。两次 clock 之间自己按时间插值（把上次的 positionMs 加上经过的时间），不要用 performance.now() 当播放时间。
 9. 不要假设只初始化一次：doc 会换歌、会给空文档、页面可能重载。所有状态都从 doc 和 clock 推出来。
 10. 需要 CSS 就自己在脚本里插 <style>，不要依赖外部文件。
