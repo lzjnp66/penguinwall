@@ -53,8 +53,10 @@
   window.chrome.webview = {
     addEventListener: function (type, fn) { if (type === 'message') listeners.push(fn); },
     postMessage: function (text) {
-      var message;
-      try { message = JSON.parse(text); } catch (e) { return; }
+      var message = text;
+      if (typeof text === 'string') {
+        try { message = JSON.parse(text); } catch (e) { return; }
+      }
       if (message && message.type === 'penguin-ack') {
         acks.push(message);
         if (acks.length > 200) acks.shift();
@@ -65,6 +67,17 @@
   function deliver(message) {
     for (var i = 0; i < listeners.length; i++) {
       try { listeners[i]({ data: message }); } catch (e) { }
+    }
+    try { window.dispatchEvent(new MessageEvent('message', { data: message })); } catch (e) { }
+  }
+
+  function ensureDoc(force) {
+    var api = window.penguinLyric;
+    if (!force && api && typeof api.hasDoc === 'function' && api.hasDoc()) return;
+    deliver({ type: 'penguin-lyric', doc: doc });
+    api = window.penguinLyric;
+    if (api && typeof api.hasDoc === 'function' && !api.hasDoc() && typeof api.setDoc === 'function') {
+      try { api.setDoc(doc); } catch (e) { }
     }
   }
 
@@ -94,20 +107,30 @@
   setInterval(function () {
     positionMs += 33 * speed;
     if (positionMs > 16000) positionMs = 0;        // 循环，方便一遍遍看
-    deliver({ type: 'penguin-clock', positionMs: positionMs, playing: true, durationMs: 16000, clockHz: 30 });
+    var clockPayload = { type: 'penguin-clock', positionMs: positionMs, playing: true, durationMs: 16000, clockHz: 30 };
+    deliver(clockPayload);
+    if (positionMs >= 300) {
+      var api = window.penguinLyric;
+      if (api && typeof api.position === 'function' && api.position() <= 0 && typeof api.setClock === 'function') {
+        try { api.setClock(clockPayload); } catch (e) { }
+      }
+    }
   }, 33);
 
   // ---- 装上渲染器 -----------------------------------------------------------
   window.addEventListener('load', function () {
-    setTimeout(function () { deliver({ type: 'penguin-lyric', doc: doc }); }, 120);
-
     var script = document.createElement('script');
     script.src = layer;
     script.onerror = function () {
       hud.innerHTML = '<b class="warn">载不到渲染器</b><br><code>' + layer + '</code><br>' +
         '检查 ?layer= 的路径（相对本文件），或者直接用默认的 ../../assets/lyric/lyric-layer.js';
     };
-    script.onload = function () { hud.dataset.layer = layer; };
+    script.onload = function () {
+      hud.dataset.layer = layer;
+      ensureDoc(true);
+      setTimeout(function () { ensureDoc(false); }, 120);
+      setTimeout(function () { ensureDoc(false); }, 600);
+    };
     document.body.appendChild(script);
 
     setInterval(function () {

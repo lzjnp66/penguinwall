@@ -19,9 +19,9 @@ version: animation-v3
 
 1. 只输出 JavaScript 代码本身：不要 markdown 围栏、不要解释、不要 import/require、不要外部依赖、不要任何网络请求或 fetch。
 2. 脚本被直接注入壁纸页面执行（document / canvas / WebGL / CSS 都能用，没有模块包装）。画面铺满整个视口：window.innerWidth × window.innerHeight，devicePixelRatio 常见 1、1.25 或 2，自己按它缩放。
-3. 内核每 {{clockHz}} Hz 通过 window.postMessage({type:'penguin-clock', positionMs, playing}) 报时间；换歌或换歌词时 postMessage({type:'penguin-lyric', doc})。用 window.addEventListener('message', …) 收，判断 e.data.type。时钟频率就是 {{clockHz}} Hz，由内核注入，不要假设别的频率，也不要假设数据是 60 Hz 的。
-4. 每秒至少回一次 window.chrome.webview.postMessage({type:'penguin-ack', positionMs, seen: 已经画到第几行, version:'penguin.lyric/1'})，否则内核认为渲染器死了。
-5. 必须暴露 window.penguinLyric = { setDoc(doc), setClock(positionMs, playing), position(), hasDoc() }；内核会直接调用它们（第一份歌词常常不经过 message），不能只靠 message。
+3. 内核每 {{clockHz}} Hz 通过 WebView2 消息通道（window.chrome.webview）发送 {type:'penguin-clock', positionMs, playing} 报时间；换歌或换歌词时发送 {type:'penguin-lyric', doc}。必须用 window.chrome.webview.addEventListener('message', …) 收（可同时兼容 window.addEventListener('message', …)），判断 e.data.type。时钟频率就是 {{clockHz}} Hz，由内核注入，不要假设别的频率，也不要假设数据是 60 Hz 的。
+4. 每秒至少回一次 window.chrome.webview.postMessage(JSON.stringify({type:'penguin-ack', positionMs, seen: 已经画到第几行, version:'penguin.lyric/1'}))，否则内核认为渲染器死了。
+5. 必须暴露 window.penguinLyric = { setDoc(doc), setClock(msgOrPos, playing), position(), hasDoc() }（setClock 兼容传对象 {positionMs, playing, ...} 或 (positionMs, playing)）；内核/沙盒可直接调用它们，不能只靠 message。
 6. 四个标记一个都不能少：penguinLyric、penguin-clock、penguin-ack、penguin-lyric。缺了内核会判契约不合格。
 7. 背景保持透明，让壁纸透出来；只画歌词。用 canvas 时 canvas.style.cssText = 'position:fixed;inset:0;pointer-events:none'。不要给 body 设不透明背景。
 8. 用 requestAnimationFrame 画。两次 clock 之间自己按时间插值（把上次的 positionMs 加上经过的时间），不要用 performance.now() 当播放时间。

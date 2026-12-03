@@ -149,6 +149,13 @@ namespace PenguinWall
         private Audio _audio;           // M22: the engine's analysis cache (null until SetAudio)
         private bool _motion = true;    // M34: the user's pause switch (ini ui_motion)
 
+        private const string MessageBridge =
+            "(function(){if(window.chrome&&window.chrome.webview&&window.chrome.webview.addEventListener){" +
+            "window.chrome.webview.addEventListener('message',function(e){" +
+            "var d=e&&e.data;if(d&&(d.type==='penguin-clock'||d.type==='penguin-lyric')){" +
+            "try{window.dispatchEvent(new MessageEvent('message',{data:d}));}catch(err){}}" +
+            "});}})();";
+
         public LyricOverlayWindow(WF.Screen screen)
         {
             _screen = screen;
@@ -403,7 +410,7 @@ namespace PenguinWall
             string html = "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>"
                 + _hostTag + "</title><style>"
                 + "html,body{margin:0;height:100%;background:transparent;overflow:hidden}"
-                + "</style></head><body><script>" + renderer + "</script></body></html>";
+                + "</style></head><body><script>" + MessageBridge + "</script><script>" + renderer + "</script></body></html>";
             try
             {
                 _view.CoreWebView2.NavigateToString(html);

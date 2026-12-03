@@ -47,6 +47,7 @@ namespace PenguinWall
         private const int ShotHeight = 270;
         private const int ReadyTimeoutMs = 12000;   // 渲染器就位的最长等待
         private const double ReadyPositionMs = 1500; // 沙盒时钟走到第一行中段再拍（毫秒，词是秒×1000）
+        private const int IndexCompatVersion = 2;   // 2: 兼容 window message + 对象 ack 后的缓存代际
 
         private readonly LyricLibrary _library;
         private readonly string _folder;
@@ -54,6 +55,7 @@ namespace PenguinWall
         private readonly Dictionary<string, ThumbRecord> _records = new Dictionary<string, ThumbRecord>();
         private readonly Dictionary<string, string> _shaCache = new Dictionary<string, string>();
         private readonly List<string> _queue = new List<string>();
+        private int _indexCompat;
         private bool _busy;
         private bool _disposed;
         private Window _window;
@@ -284,18 +286,24 @@ namespace PenguinWall
             DateTime deadline = DateTime.UtcNow.AddMilliseconds(ReadyTimeoutMs);
             bool ready = false;
             string firstError = null;
+            bool lastApi = false;
+            bool lastDoc = false;
+            double lastPos = -1;
             while (DateTime.UtcNow < deadline && !_disposed)
             {
                 await Task.Delay(150);
                 if (_disposed) return shot;
                 Dictionary<string, object> probe = await Probe();
                 if (probe == null) continue;
+                lastApi = Flag(probe, "api");
+                lastDoc = Flag(probe, "doc");
+                lastPos = Num(probe, "pos");
                 if (Num(probe, "errs") > 0)
                 {
                     firstError = Str(probe, "first");
                     break;
                 }
-                if (Flag(probe, "api") && Flag(probe, "doc") && Num(probe, "pos") >= ReadyPositionMs)
+                if (lastApi && lastDoc && lastPos >= ReadyPositionMs)
                 {
                     ready = true;
                     break;
@@ -309,7 +317,9 @@ namespace PenguinWall
             }
             if (!ready)
             {
-                shot.Error = "渲染器没就绪（" + (ReadyTimeoutMs / 1000) + " 秒内没有 penguinLyric + 文档 + 时钟）";
+                shot.Error = "渲染器没就绪（" + (ReadyTimeoutMs / 1000) + " 秒内没有 penguinLyric + 文档 + 时钟；api="
+                    + (lastApi ? "1" : "0") + " doc=" + (lastDoc ? "1" : "0")
+                    + " pos=" + ((int)Math.Round(lastPos)).ToString(CultureInfo.InvariantCulture) + "）";
                 return shot;
             }
 
@@ -501,8 +511,15 @@ namespace PenguinWall
                     _json.Deserialize<Dictionary<string, object>>(File.ReadAllText(IndexPath));
                 object items;
                 if (root == null || !root.TryGetValue("items", out items)) return;
+                object compatObj;
+                int compat = 0;
+                if (root.TryGetValue("compat", out compatObj) && compatObj != null)
+                    int.TryParse(Convert.ToString(compatObj, CultureInfo.InvariantCulture), NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out compat);
+                _indexCompat = compat;
                 Dictionary<string, object> map = items as Dictionary<string, object>;
                 if (map == null) return;
+                int clearedStale = 0;
                 foreach (KeyValuePair<string, object> pair in map)
                 {
                     Dictionary<string, object> one = pair.Value as Dictionary<string, object>;
@@ -514,7 +531,19 @@ namespace PenguinWall
                     long.TryParse(Str(one, "capturedAt"), NumberStyles.Integer,
                         CultureInfo.InvariantCulture, out at);
                     record.CapturedAt = at;
+                    if (_indexCompat < IndexCompatVersion
+                        && record.Error.StartsWith("渲染器没就绪", StringComparison.Ordinal))
+                    {
+                        clearedStale++;
+                        continue;
+                    }
                     _records[pair.Key] = record;
+                }
+                if (clearedStale > 0)
+                {
+                    Log.Write("thumb: cleared " + clearedStale
+                              + " stale not-ready failure(s) after channel compat upgrade");
+                    SaveIndex();
                 }
             }
             catch (Exception ex)
@@ -540,6 +569,7 @@ namespace PenguinWall
                 }
                 Dictionary<string, object> root = new Dictionary<string, object>();
                 root["version"] = 1;
+                root["compat"] = IndexCompatVersion;
                 root["items"] = items;
                 string tmp = IndexPath + ".tmp";
                 File.WriteAllText(tmp, _json.Serialize(root), new UTF8Encoding(false));

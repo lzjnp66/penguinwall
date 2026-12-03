@@ -1271,9 +1271,13 @@ namespace PenguinWall
         /// </summary>
         private void OnPageMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
-            string text;
+            string text = null;
             try { text = e.TryGetWebMessageAsString(); }
-            catch (Exception) { return; }
+            catch (Exception)
+            {
+                try { text = e.WebMessageAsJson; }
+                catch (Exception) { return; }
+            }
             if (string.IsNullOrEmpty(text)) return;
             if (text.IndexOf("penguin-media-error", StringComparison.Ordinal) >= 0)
             {
@@ -1999,11 +2003,16 @@ namespace PenguinWall
 
   var BUTTONS = [{ mask: 1, button: 0 }, { mask: 2, button: 2 }, { mask: 4, button: 1 }];
 
+  function forwardLyric(m) {
+    try { window.dispatchEvent(new MessageEvent('message', { data: m })); } catch (e) { }
+  }
+
   function handle(m) {
     if (!m) return;
     if (m.type === 'penguin-props') { propsIn(m); propsAck(); return; }
     if (m.type === 'penguin-prop') { setProp(m.key, m.value); propsAck(); return; }
-    if (m.type === 'penguin-clock') { audioIn(m); return; }
+    if (m.type === 'penguin-clock') { audioIn(m); forwardLyric(m); return; }
+    if (m.type === 'penguin-lyric') { forwardLyric(m); return; }
     if (m.type !== 'penguin-mouse') return;
     var x = m.x, y = m.y, b = m.buttons || 0;
     if (x !== lastX || y !== lastY) step('move', x, y, b, 0);

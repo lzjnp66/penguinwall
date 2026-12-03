@@ -66,10 +66,13 @@ export const COMPACT_SKELETON = `// penguin.lyric/1 精简骨架（实际风格�
   }
   function setDoc(next) { doc = (next && next.lines && next.lines.length) ? next : null; dirty = true; if (!rafId) rafId = requestAnimationFrame(draw); }
   function draw() { rafId = 0; if (!doc) return; dirty = false; /* 按 position()/1000 绘制当前句与视觉特效；doc.source.wordByWord===false 时禁止字级扫光 */ if (clock.playing) rafId = requestAnimationFrame(draw); }
-  window.addEventListener('message', function (e) {
-    var m = e.data; if (!m || !m.type) return;
+  function onMsg(e) {
+    var m = e && e.data; if (!m || !m.type) return;
     if (m.type === 'penguin-clock') setClock(m); else if (m.type === 'penguin-lyric') setDoc(m.doc);
-  });
+  }
+  if (window.chrome && window.chrome.webview && window.chrome.webview.addEventListener)
+    window.chrome.webview.addEventListener('message', onMsg);
+  window.addEventListener('message', onMsg);
   setInterval(function () {
     if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage)
       window.chrome.webview.postMessage(JSON.stringify({ type: 'penguin-ack', version: VERSION, positionMs: position(), seen: clock.seen }));
