@@ -3,7 +3,7 @@
   "use strict";
 
   var PW = window.PW = window.PW || {};
-  var host = PW.host, mock = PW.mock, S = PW.S, ui = PW.ui, motionMql = PW.motionMql, send = PW.send, log = PW.log, $ = PW.$, esc = PW.esc, midEllipsis = PW.midEllipsis, placeholder = PW.placeholder, toast = PW.toast, switchHtml = PW.switchHtml, moreHtml = PW.moreHtml, sectionHead = PW.sectionHead;
+  var host = PW.host, mock = PW.mock, S = PW.S, ui = PW.ui, motionMql = PW.motionMql, send = PW.send, log = PW.log, $ = PW.$, esc = PW.esc, midEllipsis = PW.midEllipsis, placeholder = PW.placeholder, toast = PW.toast, switchHtml = PW.switchHtml, moreHtml = PW.moreHtml, sectionHead = PW.sectionHead, itemById = PW.itemById, motionAllowed = PW.motionAllowed, applyPanelTextShadow = PW.applyPanelTextShadow;
 
   // ------------------------------------------------------------------ settings view
 
@@ -125,6 +125,57 @@
       "</div></div>";
   }
 
+  function panelAppearanceSection(s) {
+    var bgMode = s.panelBgMode || "none";
+    var bgPath = s.panelBgPath || "";
+    var bgMissing = !!s.panelBgMissing;
+    var bgOpacity = typeof s.panelBgOpacity === "number" ? s.panelBgOpacity : 65;
+    var bgVideo = !!s.panelBgVideo;
+    var bgName = bgPath ? bgPath.split(/[\\/]/).pop() : "";
+    var opt = function (val, label) {
+      return '<option value="' + val + '"' + (bgMode === val ? " selected" : "") + ">" + label + "</option>";
+    };
+
+    var html = '<div class="section">' + sectionHead("面板外观") +
+      '<div class="row"><div class="info"><label for="setPanelBgMode"><b>相框背景</b>' +
+        "<span>纯透明时直接透出桌面；贴图后小框产生真实毛玻璃层次（零重启实时切换）</span></label></div>" +
+      '<div class="ctl"><select id="setPanelBgMode">' +
+        opt("none", "纯透明（默认）") +
+        opt("image", "本地图片（含 GIF）") +
+        opt("wallpaper", "跟随当前桌面壁纸") +
+      "</select></div></div>";
+
+    if (bgMode === "image" || bgPath) {
+      html += '<div class="row"><div class="info"><b>本地图片</b>' +
+        (bgName
+          ? '<span title="' + esc(bgPath) + '">当前：' + esc(bgName) + "</span>"
+          : "<span>尚未选择图片，当前按纯透明显示</span>") +
+        (bgMissing ? '<span class="warn-line">图片文件不存在，已自动回退为纯透明</span>' : "") +
+        "</div>" +
+        '<div class="ctl">' +
+          '<button class="btn" data-cmd="panelBgPick">选择图片…</button>' +
+          (bgPath ? '<button class="btn ghost" data-cmd="panelBgClear">清除</button>' : "") +
+        "</div></div>";
+    }
+
+    if (bgMode !== "none") {
+      html += '<div class="row"><div class="info"><label for="setPanelBgOpacity"><b>底图不透明度</b>' +
+        "<span>调节相框贴图显影强度，小框会自动启用毛玻璃透出层次</span></label></div>" +
+        '<div class="ctl shd">' +
+          '<input type="range" id="setPanelBgOpacity" min="20" max="100" step="5" value="' + bgOpacity + '">' +
+          '<span class="shd-v" id="setPanelBgOpacityVal">' + bgOpacity + "%</span>" +
+        "</div></div>";
+    }
+
+    if (bgMode === "wallpaper") {
+      html += '<div class="row"><div class="info"><label for="setPanelBgVideo"><b>视频壁纸动态底图</b>' +
+        "<span>默认取静态封面（零开销）；开启后播静音动态帧，窗口失焦或暂停动画时自动冻结</span></label></div>" +
+        '<div class="ctl">' + switchHtml("setPanelBgVideo", bgVideo, true) + "</div></div>";
+    }
+
+    return html + "</div>";
+  }
+
   function renderSettings() {
     var s = S.settings;
     var lyric = s.lyric || { custom: false, template: false, commandLine: null, builtIn: "", folder: "" };
@@ -142,6 +193,8 @@
           return '<option value="' + fps + '"' + (s.fps === fps ? " selected" : "") + ">" + fps + " 帧</option>";
         }).join("") + "</select></div></div>" +
       "</div>";
+
+    html += panelAppearanceSection(s);
 
     html += '<div class="section">' + sectionHead("什么时候不画") +
       '<div class="row"><div class="info"><b>全屏程序在跑时暂停</b></div>' +
@@ -233,6 +286,38 @@
 
     var fps = $("setFps");
     if (fps) fps.onchange = function () { send({ cmd: "setting", key: "fps", value: parseInt(fps.value, 10) }); };
+    var bgModeEl = $("setPanelBgMode");
+    if (bgModeEl) {
+      bgModeEl.onchange = function () {
+        S.settings.panelBgMode = bgModeEl.value;
+        PW.updateFrameBackdrop();
+        if (PW.applyPanelTextShadow) PW.applyPanelTextShadow();
+        PW.renderContent();
+        send({ cmd: "setting", key: "panelBgMode", value: bgModeEl.value });
+      };
+    }
+    var bgOpEl = $("setPanelBgOpacity");
+    var bgOpValEl = $("setPanelBgOpacityVal");
+    if (bgOpEl) {
+      bgOpEl.oninput = function () {
+        var v = Math.max(20, Math.min(100, parseInt(bgOpEl.value, 10) || 65));
+        if (bgOpValEl) bgOpValEl.textContent = v + "%";
+        S.settings.panelBgOpacity = v;
+        document.documentElement.style.setProperty("--frame-bg-opacity", (v / 100).toFixed(2));
+      };
+      bgOpEl.onchange = function () {
+        var v = Math.max(20, Math.min(100, parseInt(bgOpEl.value, 10) || 65));
+        send({ cmd: "setting", key: "panelBgOpacity", value: v });
+      };
+    }
+    var bgVidEl = $("setPanelBgVideo");
+    if (bgVidEl) {
+      bgVidEl.onchange = function () {
+        S.settings.panelBgVideo = bgVidEl.checked;
+        PW.updateFrameBackdrop();
+        send({ cmd: "setting", key: "panelBgVideo", value: bgVidEl.checked });
+      };
+    }
     var fullscreen = $("setFullscreen");
     if (fullscreen) fullscreen.onchange = function () { send({ cmd: "setting", key: "pauseFullscreen", value: fullscreen.checked }); };
     var maximized = $("setMaximized");
@@ -308,11 +393,161 @@
     send({ cmd: "lx", action: "addUrl", url: url });
   }
 
+  function syncFrameBgVideo() {
+    var vid = $("frameBgVideo");
+    if (!vid) return;
+    var root = document.documentElement;
+    var canPlay = root.classList.contains("win-frame-has-bg") &&
+      !vid.hidden &&
+      !!vid.getAttribute("src") &&
+      ui.panelFocused !== false &&
+      !document.hidden &&
+      motionAllowed();
+    if (canPlay) {
+      try {
+        var p = vid.play();
+        if (p && typeof p.catch === "function") p.catch(function () { });
+      } catch (e) { }
+    } else {
+      try { vid.pause(); } catch (e) { }
+    }
+  }
+
+  function setPanelFocused(active) {
+    ui.panelFocused = !!active;
+    syncFrameBgVideo();
+  }
+
+  function clearSrcAttr(el) {
+    if (!el) return;
+    if (el.getAttribute && el.getAttribute("src")) {
+      if (el.removeAttribute) el.removeAttribute("src");
+      else el.src = "";
+    }
+  }
+
+  function clearFrameBgMedia(img, vid) {
+    if (img) {
+      img.onerror = null;
+      img.hidden = true;
+      clearSrcAttr(img);
+    }
+    if (vid) {
+      vid.onerror = null;
+      vid.onloadeddata = null;
+      try { vid.pause(); } catch (e) { }
+      vid.hidden = true;
+      clearSrcAttr(vid);
+      try { if (vid.load) vid.load(); } catch (e) { }
+    }
+  }
+
+  function updateFrameBackdrop() {
+    var root = document.documentElement;
+    var img = $("frameBgImg");
+    var vid = $("frameBgVideo");
+    var isFrame = root.classList.contains("win-frame");
+    var rawOp = S.settings && typeof S.settings.panelBgOpacity === "number" ? S.settings.panelBgOpacity : 65;
+    var opacity = Math.max(20, Math.min(100, Number(rawOp) || 65));
+    root.style.setProperty("--frame-bg-opacity", (opacity / 100).toFixed(2));
+
+    var mode = (S.settings && S.settings.panelBgMode) || "none";
+    var allowVideo = !!(S.settings && S.settings.panelBgVideo);
+    var kind = "none", src = "", fallbackImg = "", sampleUrl = "";
+
+    if (isFrame && mode === "image") {
+      var bgUrl = (S.settings && S.settings.panelBgUrl) ? String(S.settings.panelBgUrl) : "";
+      if (bgUrl) { kind = "image"; src = bgUrl; sampleUrl = bgUrl; }
+    } else if (isFrame && mode === "wallpaper") {
+      var cur = itemById(S.current);
+      if (cur && cur.kind === "video" && allowVideo && cur.src) {
+        kind = "video";
+        src = String(cur.src);
+        fallbackImg = cur.thumb ? String(cur.thumb) : "";
+        sampleUrl = fallbackImg;
+      } else if (cur && cur.kind === "image" && cur.src) {
+        kind = "image";
+        src = String(cur.src);
+        sampleUrl = cur.thumb ? String(cur.thumb) : src;
+      } else if (cur && cur.thumb) {
+        kind = "image";
+        src = String(cur.thumb);
+        sampleUrl = src;
+      }
+    }
+
+    if (kind === "none" || !src || (!img && !vid)) {
+      root.classList.remove("win-frame-has-bg");
+      clearFrameBgMedia(img, vid);
+      ui.frameBgKind = "none";
+      ui.frameBgSrc = "";
+      ui.frameBgSampleUrl = "";
+      return;
+    }
+
+    if (kind === "image" && img) {
+      clearFrameBgMedia(null, vid);
+      if (ui.frameBgKind !== "image" || ui.frameBgSrc !== src) {
+        img.onerror = function () {
+          root.classList.remove("win-frame-has-bg");
+          img.hidden = true;
+          ui.frameBgKind = "none";
+          ui.frameBgSrc = "";
+          ui.frameBgSampleUrl = "";
+          applyPanelTextShadow();
+        };
+        img.src = src;
+      }
+      img.hidden = false;
+      root.classList.add("win-frame-has-bg");
+      ui.frameBgKind = "image";
+      ui.frameBgSrc = src;
+      ui.frameBgSampleUrl = sampleUrl;
+      return;
+    }
+
+    if (kind === "video" && vid) {
+      if (ui.frameBgKind !== "video" || ui.frameBgSrc !== src) {
+        clearFrameBgMedia(img, null);
+        vid.onerror = function () {
+          try { vid.pause(); } catch (e) { }
+          vid.hidden = true;
+          if (fallbackImg && img) {
+            img.src = fallbackImg;
+            img.hidden = false;
+            root.classList.add("win-frame-has-bg");
+            ui.frameBgKind = "image";
+            ui.frameBgSrc = fallbackImg;
+            ui.frameBgSampleUrl = fallbackImg;
+          } else {
+            root.classList.remove("win-frame-has-bg");
+            ui.frameBgKind = "none";
+            ui.frameBgSrc = "";
+            ui.frameBgSampleUrl = "";
+          }
+          applyPanelTextShadow();
+        };
+        vid.onloadeddata = function () { syncFrameBgVideo(); };
+        vid.src = src;
+      }
+      if (img && ui.frameBgKind === "video") img.hidden = true;
+      vid.hidden = false;
+      root.classList.add("win-frame-has-bg");
+      ui.frameBgKind = "video";
+      ui.frameBgSrc = src;
+      ui.frameBgSampleUrl = sampleUrl;
+      syncFrameBgVideo();
+    }
+  }
+
   PW.applyLxState = applyLxState;
   PW.lxPoll = lxPoll;
   PW.lxRowHtml = lxRowHtml;
   PW.lxRuntime = lxRuntime;
   PW.lyricSourceBlock = lyricSourceBlock;
   PW.renderSettings = renderSettings;
+  PW.setPanelFocused = setPanelFocused;
   PW.submitLxUrlImport = submitLxUrlImport;
+  PW.syncFrameBgVideo = syncFrameBgVideo;
+  PW.updateFrameBackdrop = updateFrameBackdrop;
 })();

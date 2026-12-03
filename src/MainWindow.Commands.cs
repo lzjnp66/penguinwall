@@ -27,6 +27,7 @@ namespace PenguinWall
                     LogPanelGeometry();
                     PushLyricThumbs();   // M20：已拍好的缩略图补推给刚就绪的面板
                     SyncPanelActivity();
+                    SendPanelFocus(IsVisible && WindowState != WindowState.Minimized && IsActive);
                     break;
 
                 case "log":
@@ -138,6 +139,19 @@ namespace PenguinWall
 
                 case "setting":
                     Setting(Str(message, "key"), message);
+                    break;
+
+                case "panelBgPick":
+                    PickPanelBg(Str(message, "path"));
+                    break;
+
+                case "panelBgClear":
+                    _engine.Config.Set("panel_bg_path", "");
+                    _engine.Config.Set("panel_bg_mode", "none");
+                    _engine.Config.Save();
+                    Log.Write("ui: panel_bg cleared");
+                    Toast("已清除相框背景，恢复纯透明模式", "info");
+                    SendSettingsPatch();
                     break;
 
                 case "autostartRepair":
@@ -533,6 +547,32 @@ namespace PenguinWall
                     _engine.Config.Set("lyric_keep_versions", Bool(message, "value"));
                     _engine.Config.Save();
                     break;
+
+                case "panelBgMode":
+                {
+                    string mode = NormalizePanelBgMode(Str(message, "value"));
+                    _engine.Config.Set("panel_bg_mode", mode);
+                    _engine.Config.Save();
+                    Log.Write("ui: panel_bg_mode -> " + mode);
+                    break;
+                }
+
+                case "panelBgOpacity":
+                {
+                    int op = ClampPanelBgOpacity(Int(message, "value"));
+                    _engine.Config.Set("panel_bg_opacity", op);
+                    _engine.Config.Save();
+                    break;
+                }
+
+                case "panelBgVideo":
+                {
+                    bool on = Bool(message, "value");
+                    _engine.Config.Set("panel_bg_video", on);
+                    _engine.Config.Save();
+                    Log.Write("ui: panel_bg_video -> " + (on ? "1" : "0"));
+                    break;
+                }
             }
             SendSettingsPatch();
         }
@@ -576,6 +616,45 @@ namespace PenguinWall
                 SendState();
                 Toast("已加入文件夹：" + path, "info");
             }
+        }
+
+        private void PickPanelBg(string explicitPath)
+        {
+            string picked = (explicitPath ?? "").Trim();
+            if (string.IsNullOrEmpty(picked))
+            {
+                using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
+                {
+                    dialog.Title = "选择透明相框背景图片";
+                    dialog.Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp|所有文件 (*.*)|*.*";
+                    try
+                    {
+                        string current = (_engine.Config.Get("panel_bg_path", "") ?? "").Trim();
+                        string dir = string.IsNullOrEmpty(current) ? null : Path.GetDirectoryName(current);
+                        if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                            dialog.InitialDirectory = dir;
+                        else
+                        {
+                            string pics = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+                            if (!string.IsNullOrEmpty(pics) && Directory.Exists(pics)) dialog.InitialDirectory = pics;
+                        }
+                    }
+                    catch (Exception) { }
+                    if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                    picked = dialog.FileName;
+                }
+            }
+            if (string.IsNullOrEmpty(picked) || !File.Exists(picked))
+            {
+                Toast("找不到所选图片文件", "warn");
+                return;
+            }
+            _engine.Config.Set("panel_bg_path", picked);
+            _engine.Config.Set("panel_bg_mode", "image");
+            _engine.Config.Save();
+            Log.Write("ui: panel_bg_path -> " + picked);
+            Toast("已应用透明相框背景：" + Path.GetFileName(picked), "info");
+            SendSettingsPatch();
         }
     }
 }

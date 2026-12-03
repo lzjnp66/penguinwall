@@ -28,6 +28,7 @@
     applyMoodAccent();
     applyWindowTransparency();
     updateAmbientBackdrop();
+    PW.updateFrameBackdrop();
     renderHeader();
     renderRail();
     renderWindowState(!!S.status.maximized);
@@ -106,6 +107,7 @@
     renderHeader();
     renderWindowState(!!S.status.maximized);
     updateAmbientBackdrop();
+    PW.updateFrameBackdrop();
     applyMoodAccent();
     applyPanelTextShadow();
     if (ui.view === "desktop") renderContent();
@@ -155,6 +157,7 @@
     }
     if (item.id === S.current) {
       updateAmbientBackdrop();
+      PW.updateFrameBackdrop();
       applyMoodAccent();
       applyPanelTextShadow();
     }
@@ -172,7 +175,9 @@
     lyricPick: 1,
     lyricTemplate: 1,
     desktopIconsToggle: 1,
-    autostartRepair: 1
+    autostartRepair: 1,
+    panelBgPick: 1,
+    panelBgClear: 1
   };
 
   document.addEventListener("click", function (event) {
@@ -183,7 +188,11 @@
       var mode = target.dataset.deskMode;
       S.settings.taskbarMode = mode;
       send({ cmd: "setting", key: "taskbarMode", value: mode });
-      if (ui.view === "desktop") PW.renderDesktop();
+      document.querySelectorAll(".desk-mode-card[data-desk-mode]").forEach(function (card) {
+        var on = card.dataset.deskMode === mode;
+        card.classList.toggle("active", on);
+        card.setAttribute("aria-checked", on ? "true" : "false");
+      });
       return;
     }
 
@@ -661,7 +670,8 @@
   });
   window.addEventListener("pointerup", function () { ui.tbDragStart = null; });
   window.addEventListener("pointercancel", function () { ui.tbDragStart = null; });
-  window.addEventListener("blur", function () { ui.tbDragStart = null; });
+  window.addEventListener("blur", function () { ui.tbDragStart = null; PW.setPanelFocused(false); });
+  window.addEventListener("focus", function () { PW.setPanelFocused(true); });
   titlebar.addEventListener("dblclick", function (event) {
     ui.tbDragStart = null;
     if (event.target.closest("[data-win]")) return;
@@ -679,6 +689,7 @@
   // 页面藏起来时 rAF 自停；露出来再唤起（tick 到达也会唤起，双保险）。
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) PW.ensureProgressLoop();
+    PW.syncFrameBgVideo();
   });
 
   // M34：系统「减弱动态效果」开关变化时实时跟进（另一条轴 ui_motion 随 state 推）。
@@ -770,6 +781,7 @@
       else if (message.type === "downloadState") PW.applyDownloadState(message);
       else if (message.type === "probe") applyProbe(message);
       else if (message.type === "lxState") PW.applyLxState(message);
+      else if (message.type === "panelFocus") PW.setPanelFocused(!!message.active);
       else if (message.type === "dropOverlay") setDropOverlay(!!message.visible);
       else if (message.type === "toast") toast(message.text, message.level);
     });

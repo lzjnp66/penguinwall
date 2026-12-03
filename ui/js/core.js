@@ -33,6 +33,7 @@
     playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
     settings: { fps: 30, clockHz: 30, musicTickMs: 250, pauseFullscreen: true, pauseMaximized: false, autostart: false, mediaKeys: true, lyrics: true, lyricTopmost: false, uiMotion: true,
                 uiWallAccent: true,
+                panelBgMode: "none", panelBgPath: "", panelBgUrl: "", panelBgMissing: false, panelBgOpacity: 65, panelBgVideo: false,
                 taskbarMode: "off", taskbarDynamic: true, taskbarMaxMode: "acrylic", taskbarTint: "off",
                 desktopDblClick: false, desktopIconsHotkey: "off", desktopIconsVisible: true, desktopIconsAvailable: false,
                 iconLayoutAutoRestore: false, iconSnapshots: [],
@@ -65,6 +66,10 @@
     wallSamplingUrl: "",
     lastAccentLog: "",
     miniGeomLogged: false,
+    panelFocused: true,
+    frameBgKind: "none",
+    frameBgSrc: "",
+    frameBgSampleUrl: "",
     lxLoaded: [],
     lxNote: "",
     lxPollTimer: null,
@@ -154,6 +159,7 @@
     } else if (motionAllowed()) {
       if (PW.ensureProgressLoop) PW.ensureProgressLoop();
     }
+    if (PW.syncFrameBgVideo) PW.syncFrameBgVideo();
   }
 
   // ------------------------------------------------------------------ mood accent (M35/M38)
@@ -506,8 +512,13 @@
       root.style.removeProperty("--txt-shadow-ink");
       return;
     }
-    var cur = itemById(S.current);
-    var url = cur && cur.thumb ? String(cur.thumb) : "";
+    var url = "";
+    if (root.classList.contains("win-frame-has-bg") && ui.frameBgSampleUrl) {
+      url = ui.frameBgSampleUrl;
+    } else {
+      var cur = itemById(S.current);
+      url = cur && cur.thumb ? String(cur.thumb) : "";
+    }
     if (!url) {
       paintShadowLum(fallbackBgLum());
       return;
@@ -524,15 +535,18 @@
   function applyWindowTransparency() {
     var root = document.documentElement;
     var trans = !!(S.settings && S.settings.windowTransparent);
-    var acrylic = trans ? String((S.settings && S.settings.windowAcrylic) || "acrylic") : "off";
+    var acrylic = trans ? String((S.settings && S.settings.windowAcrylic) || "off") : "off";
     var round = !!(S.settings && S.settings.windowRound);
     var inset = !!(S.settings && S.settings.windowInset);
     var layered = !!(S.settings && S.settings.windowLayered);
+    var isFrame = trans && acrylic === "off";
     root.classList.toggle("win-transparent", trans);
     root.classList.toggle("win-acrylic", trans && acrylic !== "off");
+    root.classList.toggle("win-frame", isFrame);
     root.classList.toggle("win-round", round);
     root.classList.toggle("win-inset", inset);
     root.classList.toggle("win-layered", layered);
+    if (PW.updateFrameBackdrop) PW.updateFrameBackdrop();
     applyPanelTextShadow();
   }
 
@@ -769,10 +783,6 @@
       "</div>";
   }
 
-  PW.host = host;
-  PW.mock = mock;
-  PW.S = S;
-  PW.motionMql = motionMql;
   PW.$ = $;
   PW.ACCENT_DARK = ACCENT_DARK;
   PW.ACCENT_INK1 = ACCENT_INK1;
@@ -824,7 +834,6 @@
   PW.sizeLabel = sizeLabel;
   PW.switchHtml = switchHtml;
   PW.toast = toast;
-  PW.VIEW_META = VIEW_META;
   PW.uiMotionOn = uiMotionOn;
   PW.updateAmbientBackdrop = updateAmbientBackdrop;
   PW.visibleItems = visibleItems;

@@ -143,42 +143,31 @@ svg {
 }
 .search input::-webkit-search-cancel-button { filter: invert(0.6); }
 .btn {
-  height: 36px;
-  padding: 0 15px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
+  height: 36px; padding: 0 15px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  font-family: inherit; font-size: 13px; line-height: 1.2; white-space: nowrap; flex-shrink: 0; vertical-align: middle;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   transition: background 0.15s, border-color 0.15s;
 }
+.btn svg { flex: 0 0 auto; display: block; }
 .btn:hover { background: var(--panel-2); border-color: var(--line-strong); }
-.btn.icon { width: 36px; padding: 0; }
+.btn.icon { width: 36px; height: 36px; padding: 0; }
 .btn.icon svg { width: 17px; height: 17px; }
 .btn.primary { font-weight: 600; }
 .btn.primary[disabled] { background: var(--panel); color: var(--muted); cursor: default; border-color: var(--line); }
 .btn.ghost { background: transparent; }
 .btn.ghost:hover { background: rgba(255, 255, 255, 0.05); }
 .btn.tiny { height: 28px; padding: 0 10px; font-size: 12px; }
+.btn.tiny.icon { width: 28px; height: 28px; padding: 0; }
+.btn.tiny.icon svg { width: 15px; height: 15px; }
 .btn.danger { color: var(--danger); }
 .content { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 
 /* ------------------------------------------------------------------ chips + cards */
 .filters { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
 .chipf {
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-family: inherit;
-  cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 28px; padding: 0 12px;
+  border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px;
+  font-family: inherit; line-height: 1.2; white-space: nowrap; cursor: pointer;
 }
 .chipf:hover { color: var(--text); border-color: var(--line-strong); }
 .chipf.active { background: var(--accent); border-color: transparent; font-weight: 600; }
@@ -414,7 +403,7 @@ select {
   font-size: 13px;
   outline: none;
 }
-.switch { position: relative; display: inline-block; width: 42px; height: 24px; flex: 0 0 auto; }
+.switch { position: relative; display: inline-block; width: 42px; height: 24px; flex: 0 0 auto; vertical-align: middle; }
 
 /* inset 上下各多 8px：滑块看着还是 24px 高，点得到的地方有 40px 以上 */
 .switch input { position: absolute; inset: -8px 0; width: 100%; height: auto; opacity: 0; margin: 0; cursor: pointer; }
@@ -422,8 +411,8 @@ select {
 .switch span::after {
   content: "";
   position: absolute;
-  top: 3px;
-  left: 3px;
+  top: 2px;
+  left: 2px;
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -502,7 +491,7 @@ select {
 .ctl.col .btn { width: 100%; }
 .switch.small { width: 36px; height: 20px; }
 .switch.small input { inset: -10px 0; }
-.switch.small span::after { width: 14px; height: 14px; }
+.switch.small span::after { top: 2px; left: 2px; width: 14px; height: 14px; }
 .switch.small input:checked + span::after { transform: translateX(16px); }
 
 /* AI 写动画：四格配置，窄一点的行里会自己折行 */
@@ -1218,6 +1207,7 @@ select {
 
 /* 一行里的控件同高：按钮和下拉框都是 34px（tiny 的自带尺寸不动） */
 .content.settings .row .ctl .btn:not(.tiny) { height: 34px; }
+.content.settings .row .ctl .btn.icon:not(.tiny) { width: 34px; height: 34px; padding: 0; }
 .content.settings .row .ctl select { height: 34px; }
 
 /* 窄窗（1080 宽）：右边预览收窄，设置内容自己占满剩下的宽度 */
@@ -1239,6 +1229,9 @@ select {
   flex: 0 0 auto;
   white-space: nowrap;
 }
+:root .tools .search { height: 34px; }
+:root .tools .btn.icon { width: 34px; height: 34px; }
+:root .tools #btnMotion { height: 34px; min-block-size: 34px; padding: 0 12px; }
 
 /* ================================================================== M35 · v2 tokens & M38/M38c/M38d/M38e 设计基线
    外壳中性墨阶 (--ink-0..3) + 情绪霓虹 (--neon-a/b/c) + 1px 描边 + 仅 color-mix(in oklab, ...)。
@@ -1319,7 +1312,7 @@ select {
    选中轨直接上情绪色、滑钮用 accent-ink（≥4.5 由运行时门保证），不用 inset 阴影环。 */
 :root .switch span { background: var(--ink-3); border: 1px solid var(--text-faint); }
 :root .switch span::after { background: var(--text-dim); }
-:root .switch input:checked + span { background: var(--accent); border-color: transparent; box-shadow: none; }
+:root .switch input:checked + span { background: var(--neon-grad); border-color: transparent; box-shadow: none; }
 :root .switch input:checked + span::after { background: var(--accent-ink); }
 
 /* ---- 库卡片：层级靠 ink 分层 + 1px 线，hover/选中只动边框与底色 ---- */
@@ -1635,6 +1628,7 @@ select {
 
 /* ---- 播放列表内联样式收口 ---- */
 :root .pl-ctl-label { font-size: 12px; color: var(--text-dim); }
+:root .pl-lead .ctl { display: inline-flex; align-items: center; gap: 8px; line-height: 1.2; }
 :root .pl-add-head { margin: 20px 0 4px; font-size: 12px; color: var(--text-dim); font-weight: 600; }
 :root .add-kind { font-size: 12px; color: var(--text-dim); flex: 0 0 auto; }
 :root .pl-chip .pl-del { min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; }
@@ -1952,6 +1946,7 @@ select {
   align-items: center;
   gap: 6px;
   font-size: 12px;
+  line-height: 1.2;
   color: var(--text-dim);
   white-space: nowrap;
 }
@@ -2135,18 +2130,9 @@ select {
   border: 1px solid color-mix(in oklab, var(--neon-a) 32%, rgba(255, 255, 255, 0.12));
 }
 .sub-tab {
-  min-height: 30px;
-  padding: 5px 14px;
-  border-radius: 6px;
-  font-size: 13px;
-  line-height: 1.2;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  min-height: 28px; padding: 0 12px; border-radius: 6px; font-size: 13px; line-height: 1.2;
+  border: 1px solid transparent; background: transparent; color: var(--text); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
   transition: color 0.16s, background-color 0.16s, border-color 0.16s;
 }
 .sub-tab:hover { color: var(--text-hi); background: color-mix(in oklab, var(--ink-2) 60%, transparent); }
@@ -2479,6 +2465,105 @@ select {
   overflow: hidden;
 }
 :root.win-inset:not(.win-maximized) body.with-mini-player .toast { bottom: 98px; }
+
+/* ================================================================== §3.3 透明相框底板重构 */
+.frame-bg { display: none; position: absolute; inset: 0; border-radius: inherit; overflow: hidden; z-index: 0; pointer-events: none; opacity: var(--frame-bg-opacity, 0.65); }
+.frame-bg-img, .frame-bg-video { width: 100%; height: 100%; object-fit: cover; display: block; }
+:root.win-frame.win-frame-has-bg .frame-bg { display: block; }
+
+:root.win-transparent.win-frame {
+  --frame-bg-opacity: 0.65;
+  --frame-border: color-mix(in oklab, var(--neon-a) 44%, rgba(255, 255, 255, 0.16));
+  --glass-bg: color-mix(in oklab, var(--ink-1) 64%, transparent);
+  --glass-bg-hi: color-mix(in oklab, var(--ink-1) 68%, transparent);
+  --glass-border: color-mix(in oklab, var(--neon-a) 34%, rgba(255, 255, 255, 0.14));
+  --glass-border-top: color-mix(in oklab, var(--neon-a) 54%, rgba(255, 255, 255, 0.22));
+  --glass-blur: none;
+}
+:root.win-transparent.win-frame.win-bg-bright:not(.win-frame-has-bg) { --glass-bg: color-mix(in oklab, var(--ink-1) 74%, transparent); --glass-bg-hi: color-mix(in oklab, var(--ink-1) 78%, transparent); }
+:root.win-transparent.win-frame.win-frame-has-bg { --glass-bg: color-mix(in oklab, var(--ink-1) 46%, transparent); --glass-bg-hi: color-mix(in oklab, var(--ink-1) 52%, transparent); --glass-border: color-mix(in oklab, var(--neon-a) 38%, rgba(255, 255, 255, 0.16)); --glass-blur: blur(18px) saturate(1.55); }
+:root.win-transparent.win-frame.win-frame-has-bg.win-bg-bright { --glass-bg: color-mix(in oklab, var(--ink-1) 58%, transparent); --glass-bg-hi: color-mix(in oklab, var(--ink-1) 64%, transparent); }
+
+:root.win-transparent.win-frame .ambient-bg { display: none; }
+:root.win-transparent.win-frame:not(.win-maximized) .shell { padding: 10px; gap: 10px; border-radius: 10px; border: 1px solid var(--frame-border); overflow: hidden; }
+:root.win-transparent.win-frame.win-maximized .shell { padding: 10px; gap: 10px; border-radius: 0px; border: 0; }
+:root.win-transparent.win-frame:not(.win-maximized) body.with-mini-player .shell { padding-bottom: 92px; }
+:root.win-transparent.win-frame.win-maximized body.with-mini-player .shell { padding-bottom: 82px; }
+
+:root.win-transparent.win-frame .app { gap: 10px; }
+:root.win-transparent.win-frame .rail,
+:root.win-transparent.win-frame .main,
+:root.win-transparent.win-frame .side { background: transparent; border: 0; border-radius: 0px; backdrop-filter: none; }
+:root.win-transparent.win-frame .rail { padding: 0; gap: 10px; }
+:root.win-transparent.win-frame .main { gap: 10px; overflow: visible; }
+:root.win-transparent.win-frame .content,
+:root.win-transparent.win-frame .content.settings { padding: 2px 0 12px; }
+
+:root.win-transparent.win-frame .titlebar,
+:root.win-transparent.win-frame .header,
+:root.win-transparent.win-frame .side-empty,
+:root.win-transparent.win-frame .side-body {
+  border-radius: 10px; background: var(--glass-bg-hi); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-border); overflow: hidden;
+}
+:root.win-transparent.win-frame .header { padding: 0 18px; border-top-color: var(--glass-border-top); }
+:root.win-transparent.win-frame .side-empty,
+:root.win-transparent.win-frame .side-body { border-color: color-mix(in oklab, var(--neon-b) 34%, rgba(255, 255, 255, 0.14)); }
+
+:root.win-transparent.win-frame .brand,
+:root.win-transparent.win-frame .filters,
+:root.win-transparent.win-frame .mq-top,
+:root.win-transparent.win-frame .mcol h3,
+:root.win-transparent.win-frame .pl-add-head {
+  background: var(--glass-bg); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-border); border-radius: 10px;
+}
+:root.win-transparent.win-frame .brand { margin-bottom: 0; padding: 10px 12px; }
+:root.win-transparent.win-frame .filters { padding: 8px 12px; margin-bottom: 12px; }
+:root.win-transparent.win-frame .mq-top { padding: 10px 12px; }
+:root.win-transparent.win-frame .mcol h3 { padding: 6px 10px; border-radius: 6px; }
+:root.win-transparent.win-frame .pl-add-head { display: inline-flex; margin: 14px 0 8px; padding: 4px 10px; border-radius: 6px; }
+
+:root.win-transparent.win-frame .sub-tabs { margin-bottom: 12px; background: var(--glass-bg); backdrop-filter: var(--glass-blur); border-color: var(--glass-border); }
+:root.win-transparent.win-frame .nav:not(.active):not(:hover),
+:root.win-transparent.win-frame .rail-foot .rail-status,
+:root.win-transparent.win-frame .rail-settings:not(.active):not(:hover),
+:root.win-transparent.win-frame .mlist { background: var(--glass-bg); border-color: var(--glass-border); }
+:root.win-transparent.win-frame .nav,
+:root.win-transparent.win-frame .rail-foot .rail-status,
+:root.win-transparent.win-frame .rail-settings,
+:root.win-transparent.win-frame .mlist,
+:root.win-transparent.win-frame .card,
+:root.win-transparent.win-frame .desk-mode-card,
+:root.win-transparent.win-frame .ai-work-card { backdrop-filter: var(--glass-blur); }
+
+:root.win-transparent.win-frame .card:not(:hover):not(.selected),
+:root.win-transparent.win-frame .section,
+:root.win-transparent.win-frame .discover-strip,
+:root.win-transparent.win-frame .music-main-pane,
+:root.win-transparent.win-frame .music-side-card,
+:root.win-transparent.win-frame .player-left .hero,
+:root.win-transparent.win-frame .player-tools,
+:root.win-transparent.win-frame .lyrics,
+:root.win-transparent.win-frame .pl-lead,
+:root.win-transparent.win-frame .pl-row,
+:root.win-transparent.win-frame .add-item,
+:root.win-transparent.win-frame .lyb-list,
+:root.win-transparent.win-frame .lyb-detail,
+:root.win-transparent.win-frame .lyb-head,
+:root.win-transparent.win-frame .desk-hero,
+:root.win-transparent.win-frame .ai-hero,
+:root.win-transparent.win-frame .desk-mode-card:not(.active):not(:hover),
+:root.win-transparent.win-frame .ai-work-card:not(:hover),
+:root.win-transparent.win-frame .empty-state {
+  background: var(--glass-bg); backdrop-filter: var(--glass-blur); border-color: var(--glass-border); border-top-color: var(--glass-border-top);
+}
+:root.win-transparent.win-frame:not(.win-maximized) .mini-player {
+  left: 10px; right: 10px; bottom: 10px; border-radius: 10px;
+  background: var(--glass-bg-hi); backdrop-filter: var(--glass-blur);
+  border: 1px solid color-mix(in oklab, var(--neon-a) 44%, rgba(255, 255, 255, 0.16));
+}
+:root.win-transparent.win-frame.win-maximized .mini-player {
+  left: 0; right: 0; bottom: 0; border-radius: 0px; background: var(--glass-bg-hi); backdrop-filter: var(--glass-blur);
+}
 
 /* ---- 窄窗响应式收口 ---- */
 

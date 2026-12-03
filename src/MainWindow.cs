@@ -40,12 +40,13 @@ namespace PenguinWall
         private Microsoft.Win32.SessionSwitchEventHandler _sessionSwitchHandler;
         private IntPtr _ciceroHook;
         private Native.WinEventDelegate _ciceroHookProc;
-        private const double WindowCornerDip = 20.0;
+        private const double WindowCornerDip = 10.0;
         private bool _uiReady;
         private bool _reallyClosing;
         private bool _panelDormant;
         private bool _panelWebSuspended;
         private int _panelSuspendGen;
+        private bool _lastPanelFocused = true;
         private bool _dirtyState;
         private bool _dirtyStatus;
         private bool _dirtyMusic;
@@ -148,7 +149,7 @@ namespace PenguinWall
             Top = area.Top + (area.Height - Height) / 2;
             _windowTransparent = _engine.Config.GetBool("window_transparent", true);
             _windowAcrylicMode = _windowTransparent
-                ? ParseWindowAcrylicMode(_engine.Config.Get("window_acrylic", "1"))
+                ? ParseWindowAcrylicMode(_engine.Config.Get("window_acrylic", "off"))
                 : "off";
             _useLayered = ResolveWindowLayered(
                 _engine.Config.Get("window_layered", "auto"), _windowTransparent, _windowAcrylicMode);
@@ -236,8 +237,7 @@ namespace PenguinWall
             }
             if (_windowTransparent && _useLayered)
             {
-                frame.BorderThickness = new Thickness(1);
-                frame.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(56, 255, 255, 255));
+                frame.BorderThickness = new Thickness(0);
                 frame.CornerRadius = _windowRound ? new CornerRadius(WindowCornerDip) : new CornerRadius(0);
             }
             else
@@ -289,8 +289,17 @@ namespace PenguinWall
                 }
             };
             // M30: the topmost lyric layer hides while the panel is in the foreground.
-            Activated += delegate { _engine.SetPanelActive(true); HideGhostCiceroFrames("activated"); };
-            Deactivated += delegate { _engine.SetPanelActive(false); };
+            Activated += delegate
+            {
+                _engine.SetPanelActive(true);
+                HideGhostCiceroFrames("activated");
+                SendPanelFocus(true);
+            };
+            Deactivated += delegate
+            {
+                _engine.SetPanelActive(false);
+                SendPanelFocus(false);
+            };
             IsVisibleChanged += delegate
             {
                 SyncPanelActivity();
@@ -299,6 +308,7 @@ namespace PenguinWall
                     ApplyWindowBackdrop("visible");
                     HideGhostCiceroFrames("visible");
                 }
+                SendPanelFocus(IsVisible && WindowState != WindowState.Minimized && IsActive);
             };
             LocationChanged += delegate { HideGhostCiceroFrames("moved"); };
             if (_windowTransparent)
@@ -326,6 +336,7 @@ namespace PenguinWall
                     ApplyWindowBackdrop("state");
                     HideGhostCiceroFrames("state");
                 }
+                SendPanelFocus(IsVisible && WindowState != WindowState.Minimized && IsActive);
                 ApplyWindowShape("state");
                 if (WindowState != WindowState.Minimized)
                 {
@@ -537,17 +548,31 @@ namespace PenguinWall
                         SendLyricDoc();
                     }
                     SendMusicTick();
+                    bool focused = IsVisible && WindowState != WindowState.Minimized && IsActive;
+                    _lastPanelFocused = !focused;
+                    SendPanelFocus(focused);
                 }
             }
         }
 
+        private void SendPanelFocus(bool active)
+        {
+            if (_lastPanelFocused == active) return;
+            _lastPanelFocused = active;
+            if (!_uiReady || _panelDormant) return;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "panelFocus";
+            msg["active"] = active;
+            Send(msg);
+        }
+
         private static string ParseWindowAcrylicMode(string raw)
         {
-            string s = (raw ?? "1").Trim().ToLowerInvariant();
-            if (s == "0" || s == "false" || s == "no" || s == "off") return "off";
+            string s = (raw ?? "off").Trim().ToLowerInvariant();
+            if (s == "1" || s == "true" || s == "yes" || s == "acrylic") return "acrylic";
             if (s == "blur") return "blur";
             if (s == "dwm") return "dwm";
-            return "acrylic";
+            return "off";
         }
 
         private static bool ResolveWindowLayered(string raw, bool transparent, string acrylicMode)
@@ -655,7 +680,7 @@ namespace PenguinWall
                 if (wantRound && useRgn)
                 {
                     _frame.CornerRadius = new CornerRadius(WindowCornerDip);
-                    _frame.BorderThickness = _windowTransparent ? new Thickness(1) : new Thickness(0);
+                    _frame.BorderThickness = new Thickness(0);
                     double w = _frame.ActualWidth > 0 ? _frame.ActualWidth : ActualWidth;
                     double h = _frame.ActualHeight > 0 ? _frame.ActualHeight : ActualHeight;
                     if (w > 0 && h > 0)

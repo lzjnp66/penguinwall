@@ -168,6 +168,17 @@ namespace PenguinWall
             settings["windowLayered"] = _useLayered;
             settings["windowRound"] = _windowRound;
             settings["windowInset"] = _windowInset;
+            string bgMode = NormalizePanelBgMode(_engine.Config.Get("panel_bg_mode", "none"));
+            string bgPath = (_engine.Config.Get("panel_bg_path", "") ?? "").Trim();
+            bool bgExists = !string.IsNullOrEmpty(bgPath) && System.IO.File.Exists(bgPath);
+            int bgOpacity = ClampPanelBgOpacity(_engine.Config.GetInt("panel_bg_opacity", 65));
+            bool bgVideo = _engine.Config.GetBool("panel_bg_video", false);
+            settings["panelBgMode"] = bgMode;
+            settings["panelBgPath"] = bgPath;
+            settings["panelBgUrl"] = bgExists ? PathToUri(bgPath) : "";
+            settings["panelBgMissing"] = (bgMode == "image" && !string.IsNullOrEmpty(bgPath) && !bgExists);
+            settings["panelBgOpacity"] = bgOpacity;
+            settings["panelBgVideo"] = bgVideo;
             settings["uiWallAccent"] = _engine.Config.GetBool("ui_wall_accent", true);
             settings["lyric"] = LyricPayload();
             settings["lyricQs"] = _lyricQs ?? "";
@@ -292,6 +303,18 @@ namespace PenguinWall
             if (value is int) return (int)value;
             return int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture),
                 NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) ? parsed : 0;
+        }
+
+        private static string NormalizePanelBgMode(string raw)
+        {
+            string s = (raw ?? "none").Trim().ToLowerInvariant();
+            if (s == "image" || s == "wallpaper") return s;
+            return "none";
+        }
+
+        private static int ClampPanelBgOpacity(int value)
+        {
+            return Math.Max(20, Math.Min(100, value));
         }
     }
 }
