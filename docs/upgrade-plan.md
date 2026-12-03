@@ -1,16 +1,16 @@
 # 企鹅壁纸 2 · 升级计划（v4.2）
 
-> 本文档为 **v4.3 权威路线图**（2026-12-02 对齐 `2cf9ce5`）：清理过期过程交接单与超大旧归档，明确当前基线、阶段 B–D 完成态与后续推进顺序。
+> 本文档为 **v4.4 权威路线图**（2026-12-03 对齐 `1f287dc`）：清理过期过程交接单与超大旧归档，明确当前基线、阶段 B–D 完成态与后续推进顺序。
 > - 历史归档已收敛至 Git 历史（需回溯原文可用 `git show d3ff486:docs/upgrade-plan-v3-archived.md` / `git show d3ff486:docs/plan-v3-archived.md` / `git show d3ff486:docs/M25-plan.md`）。
 > - 历史里程碑与验收台账：[PLAN.md](../PLAN.md) ｜ 架构决策与踩坑：[HANDOFF.md](../HANDOFF.md)
 
 ---
 
-## 0. 当前基线（2026-12-02 · 最新提交 `2cf9ce5`）
+## 0. 当前基线（2026-12-03 · 最新提交 `1f287dc`）
 
-- **主干能力**：M0–M40 主干全部落地——桌面 `WorkerW` 底层渲染、视频双解码路 + `media-page` 出画修复（`6cbcca5`）、LX 沙箱音源（本地 + 在线 URL 导入）、五平台搜索/歌单/排行榜、离线音频分析与自动风格（M22/M23）、情绪画像两段式生成（M29）、置顶歌词层（M30）、逐字歌词（网易云 `yrc` + 汽水 KRC + 酷狗官方 KRC 解密 `d63dada` + QQ/酷我平台兜底）、P1 导出/`lyric_manual`、P2 单曲下载与本地同名歌词（`70ab976`）、M39 性能专项、M40 任务栏透明与桌面图标整理、M38 4 页透明霓虹面板（`443db3c`）、**§3.1 内测体验优化**（`bb31321`）及 **阶段 A 内测 5+1 热修**（`d3ff486`）。
+- **主干能力**：M0–M40 主干全部落地——桌面 `WorkerW` 底层渲染、视频双解码路 + `media-page` 出画修复（`6cbcca5`）、LX 沙箱音源（本地 + 在线 URL 导入）、五平台搜索/歌单/排行榜、离线音频分析与自动风格（M22/M23）、情绪画像两段式生成（M29）、置顶歌词层（M30）、逐字歌词（网易云 `yrc` + 汽水 KRC + 酷狗官方 KRC 解密 `d63dada` + QQ/酷我平台兜底）、P1 导出/`lyric_manual`、P2 单曲下载与本地同名歌词（`70ab976`）、M39 性能专项、M40 任务栏透明与桌面图标整理、M38 4 页透明霓虹面板（`443db3c`）、**§3.1 内测体验优化**（`bb31321`）、**§3.2 阶段 A–D**（`d3ff486`～`2cf9ce5`）及 **AI 歌词通道与沙盒基础兼容修复**（`1f287dc`）。
 - **自动化验收基线**：
-  - 边车单测 `node --test --test-timeout=15000 core/test/*.test.mjs`：**184/184**
+  - 边车单测 `node --test --test-timeout=15000 core/test/*.test.mjs`：**204/204**
   - 编译部署 `cmd /c build.cmd`：`BUILD OK` → `DEPLOYED -> E:\penguin-wall2\penguin-wall.exe`
   - 挂盾回归：`tests/m39/run.mjs` **44/44**、`tests/m40/run.mjs` **39/39**
 - **运行时锁定**：面板锁定 **WebView2 Chromium 157**（无框架、零 npm 构建链）；C# 5（`csc.exe` 14.8 / .NET Framework 4.8）；Node 内置模块底座（含 `node:sqlite`）。
@@ -30,7 +30,7 @@
 | **阶段 B** | **文档瘦身与打包边界清理（`9412ab1`）** | 清理根目录 20 份旧交接单与 3 份旧归档、精简刷新 4 份活文档、`build.cmd` 同步 `使用说明.md`、`pack.py` 排除单测与研发计划并动态扫 `ui/` | `git revert` | **✅ 已交付** |
 | **阶段 C** | **§3.2 前半：去重与开机自启（`f91bdd4`）** | 设置页/桌面页/音乐页单一入口收口（移除 `#setTaskbarMode` 与非工作台 `lyricAi`）、`#btnPause` 语义分离（`pause_stops_music` 默认 `0`）、开机自启 3 缺陷（路径校验/诚实 Toast/撞单实例静默退出） | `pause_stops_music=1` / `git revert` | **✅ 已交付** |
 | **阶段 D** | **§3.2 后半：源码拆分与 CSS 清洗（`2cf9ce5`）** | `MainWindow.cs` 拆 8 个 C# 5 `partial class`、`ui/app.js` 拆 7 个 `ui/js/*.js` + `app.js` 并经 `Flatten()` 内联、`ui/style.css` 拍平 6 层覆盖（3052→2594 行）、增量 `statePatch` 推送 | `git revert` | **✅ 已交付** |
-| **§3.3** | **透明相框底板、控件对齐 & AI 歌词通道修复** | 去中间层实现透明相框（不贴全透明/贴图可毛玻璃）、统一开关按钮对齐；修复 `chrome.webview` 消息转发与提示词/沙盒竞态（开工前 `/plan` + `/grill-me`） | 独立开关 / `git revert` | **📋 下一项优先** |
+| **§3.3** | **透明相框底板、控件对齐 & 真机遗留 2 项排查** | 去中间层实现透明相框（不贴全透明/贴图可毛玻璃）、统一开关按钮对齐；排查「AI 歌词脚本真桌面仍用不了」与「切歌 UI 霓虹光不变色」（通道基础修复已进 `1f287dc`，开工前 `/plan` + `/grill-me`） | 独立开关 / `git revert` | **📋 下一项优先** |
 | **§3.4 / 阶段 4** | **音游探索 & 独立收纳盒** | 逐字时间轴转音游玩法立项；独立桌面收纳抽屉（零 Explorer 注入）远期评估 | 独立开关 | **🔍 远期评估** |
 
 **架构底线**：模块化按需拉起、关闭即零开销（不开音乐不跑高频音频/歌词循环；不开任务栏美化/桌面整理不挂全局 `SetWinEventHook` 或额外窗口）。
@@ -80,9 +80,11 @@
    - **待 `/grill-me` 拍板细节**：① 空白处鼠标接住 vs 穿透；② 裸文字（标题/计数/空态）归位或阴影兜底；③ 纯透明态与贴图态小方框不透明度是否分档；④ 壁纸库联动/动态图帧（绑定 M39 失焦暂停）。
 2. **开关与按钮视觉对齐**：
    - 排查并统一修复 UI 各页 `.switch`、图标按钮与胶囊按钮的视觉对齐与基线偏移问题。
-3. **AI 歌词渲染器 `chrome.webview` 消息通道兼容与沙盒修复（已实锤）**：
-   - **根因**：`assets/prompts/lyric-animation.md` 第 22 行写了 `window.addEventListener('message', …)`，但桌面渲染与 `LayerPreview` 沙盒仅经 `window.chrome.webview` 发消息，导致按提示词生成的脚本（如 `海屿你.js`、`我不难过.js`）收不到时钟/文档，缩略图必报「渲染器没就绪」且真桌面不出字；
-   - **修复方向**：修正提示词契约，同时在内核注入层与 `docs/samples/lyric-sandbox.html` 中把 `chrome.webview` 消息顺手桥接转发至 `window`（兼修沙盒 `120ms` 一次性发文档竞态及 `ack` 对象兼容），让既有 AI 脚本无需重生成即可直接恢复。
+3. **AI 歌词渲染器 `chrome.webview` 消息通道兼容与沙盒修复（基础通道已于 `1f287dc` 交付）**：
+   - 已修复提示词 `assets/prompts/lyric-animation.md`、`COMPACT_SKELETON`、内核 `MessageEvent` 转发与 `lyric-sandbox.html` 竞态，缩略图预览（`海屿你.js` / `我不难过.js`）已正常出图（`thumbs\index.json` 全 `error: ""`）。
+4. **真机遗留问题排查（2026-12-03 用户实测反馈，待 Neon 定位）**：
+   - **① `海屿你.js` / `我不难过.js` 真桌面仍无法使用**：日志已见 `page renderer penguin.lyric/1` 与 `music: page drift=0/-1ms`，但用户实测真桌面侧仍无法正常使用；
+   - **② 切换歌曲时 UI 霓虹光颜色不随歌曲变化**：切歌期间 `penguin-wall.log` 仅见 `source=wallpaper` 的 `ui: accent` 记录，未见切歌触发的霓虹取色/切色日志。
 
 ### 3.4 §3.4 音游模式探索（原 P3 逐词打拍转型）
 
