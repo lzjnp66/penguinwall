@@ -3,7 +3,7 @@
   "use strict";
 
   var PW = window.PW = window.PW || {};
-  var host = PW.host, mock = PW.mock, S = PW.S, ui = PW.ui, motionMql = PW.motionMql, send = PW.send, log = PW.log, accentEntry = PW.accentEntry, $ = PW.$, esc = PW.esc, placeholder = PW.placeholder, switchHtml = PW.switchHtml, sectionHead = PW.sectionHead;
+  var host = PW.host, mock = PW.mock, S = PW.S, ui = PW.ui, motionMql = PW.motionMql, send = PW.send, log = PW.log, accentEntry = PW.accentEntry, $ = PW.$, esc = PW.esc, placeholder = PW.placeholder, switchHtml = PW.switchHtml, sectionHead = PW.sectionHead, toast = PW.toast;
 
   // ---- AI 写动画 -----------------------------------------------------------
   // 让模型照这首歌写一版渲染器。接口、模型名、密钥各存各的：每格离开时发一条命令落盘，
@@ -366,6 +366,103 @@
       "</div>";
   }
 
+  var SHELF_ANIM_LABELS = [
+    ["card", "就地玻璃面板"],
+    ["center", "居中玻璃展台"],
+    ["strip", "条状抽屉拉伸"],
+    ["radial", "径向扇形弹出"]
+  ];
+
+  function shelfSectionHtml() {
+    var s = S.settings || {};
+    var shelf = s.desktopShelf || {};
+    var groups = Array.isArray(shelf.groups) ? shelf.groups : [];
+    var opacity = Number(shelf.opacity);
+    if (!isFinite(opacity)) opacity = 72;
+    var iconsVisible = s.desktopIconsVisible !== false;
+    var showHideHint = groups.length > 0 && s.desktopIconsAvailable !== false && iconsVisible;
+
+    var html = '<div class="section">' +
+      '<div class="section-head"><h3>桌面玻璃分类收纳</h3>' +
+        '<span class="section-sub">纯路径引用保存于 data\\desktop-shelf.json，绝不移动或删除桌面原文件</span>' +
+      "</div>" +
+      '<div class="row"><div class="info"><label for="setShelfEnabled"><b>启用玻璃分类收纳</b><span>在桌面图标层生成可拖动小玻璃入口；关闭即零窗口零开销</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setShelfEnabled", !!shelf.enabled, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setShelfLocked"><b>锁定入口位置</b><span>开启后禁止拖动桌面玻璃入口，防止误触位移</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setShelfLocked", !!shelf.locked, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setShelfMoodAccent"><b>玻璃边框跟随情绪色</b><span>同步当前歌曲情绪色或壁纸主色微光</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setShelfMoodAccent", shelf.moodAccent !== false, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setShelfOpacity"><b>玻璃不透明度</b><span>调节桌面小入口与展开面板底板浓淡</span></label></div>' +
+      '<div class="ctl shd">' +
+        '<input type="range" id="setShelfOpacity" min="25" max="95" step="5" value="' + opacity + '">' +
+        '<span class="shd-v" id="setShelfOpacityValue">' + opacity + '%</span>' +
+      "</div></div>" +
+      '<div class="shelf-ops">' +
+        '<button type="button" class="btn primary" id="btnShelfScan" data-shelf-action="scan">一键扫描桌面自动分组</button>' +
+        '<span class="llm-field shelf-new-wrap"><label class="sr-only" for="shelfNewGroupName">新分组名称</label>' +
+          '<input type="text" id="shelfNewGroupName" value="' + esc(ui.shelfNewName || "") + '" placeholder="新分组名称（可空）" autocomplete="off"></span>' +
+        '<button type="button" class="btn" id="btnShelfCreate" data-shelf-action="createGroup">新建空分组</button>' +
+        '<button type="button" class="btn" id="btnShelfLinkFolder" data-shelf-action="linkFolder">直连本机文件夹…</button>' +
+        '<button type="button" class="btn ghost" id="btnShelfArrange" data-shelf-action="arrange"' + (groups.length ? "" : " disabled") + ">整齐排列入口</button>" +
+      "</div>";
+
+    if (showHideHint) {
+      html += '<div class="shelf-banner">' +
+        '<span>已完成桌面归纳：可一键隐藏原生桌面图标，关闭玻璃收纳或退出程序时自动恢复。</span>' +
+        '<button type="button" class="btn tiny" id="btnShelfHideIcons" data-shelf-action="hideDesktopIcons">一键隐藏原生桌面图标</button>' +
+      "</div>";
+    } else if (shelf.hidIcons && !iconsVisible) {
+      html += '<div class="shelf-banner">' +
+        '<span>原生桌面图标当前已随收纳隐藏（关闭收纳会自动恢复）。</span>' +
+        '<button type="button" class="btn tiny ghost" id="btnShelfShowIcons" data-shelf-action="showDesktopIcons">立即恢复显示</button>' +
+      "</div>";
+    }
+
+    if (!groups.length) {
+      html += '<div class="empty-state"><b>还没有玻璃收纳分组</b>点击上方「一键扫描桌面自动分组」按应用/文档/媒体/文件夹生成入口，或新建分组并拖入桌面文件。</div>';
+    } else {
+      html += '<div class="shelf-list">' + groups.map(function (g) {
+        var isFolder = g.kind === "folder";
+        var renaming = ui.shelfRenamingId === g.id;
+        var animId = "shelfAnim-" + g.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+        var samples = Array.isArray(g.sampleNames) && g.sampleNames.length
+          ? g.sampleNames.join("、") + (g.count > g.sampleNames.length ? " 等" : "")
+          : (isFolder ? (g.folderPath || "空目录") : "暂无条目（可把桌面文件拖到入口卡片）");
+        return '<div class="shelf-card' + (g.pinned ? " pinned" : "") + '">' +
+          '<div class="shelf-card-head">' +
+            '<div class="shelf-card-title">' +
+              (renaming
+                ? '<span class="llm-field shelf-rename-wrap"><input type="text" id="shelfRenameInput" value="' + esc(ui.shelfRenamingText || "") + '" autocomplete="off"></span>' +
+                  '<button type="button" class="btn tiny primary" data-shelf-rename-ok="' + esc(g.id) + '">保存</button>' +
+                  '<button type="button" class="btn tiny ghost" data-shelf-rename-cancel="1">取消</button>'
+                : '<b>' + esc(g.name) + '</b>' +
+                  '<span class="shelf-badge">' + (isFolder ? "文件夹直连" : (g.autoGroup ? "桌面扫描" : "自定义")) + "</span>" +
+                  '<span class="shelf-badge">' + (g.count || 0) + " 项</span>" +
+                  (g.pinned ? '<span class="shelf-badge pin">图钉常开</span>' : "")) +
+            "</div>" +
+            '<div class="shelf-card-actions">' +
+              '<label class="shelf-anim-label" for="' + esc(animId) + '"><span>展开动画</span>' +
+                '<select id="' + esc(animId) + '" data-shelf-anim="' + esc(g.id) + '">' +
+                  SHELF_ANIM_LABELS.map(function (a) {
+                    return '<option value="' + a[0] + '"' + (g.animation === a[0] ? " selected" : "") + ">" + a[1] + "</option>";
+                  }).join("") +
+                "</select></label>" +
+              '<button type="button" class="btn tiny" data-shelf-preview="' + esc(g.id) + '">预览展开</button>' +
+              '<button type="button" class="btn tiny ' + (g.pinned ? "primary" : "ghost") + '" data-shelf-pin="' + esc(g.id) + '" data-pinned="' + (g.pinned ? "1" : "0") + '">' +
+                (g.pinned ? "取消常开" : "图钉常开") + "</button>" +
+              (!isFolder ? '<button type="button" class="btn tiny ghost" data-shelf-add-files="' + esc(g.id) + '">添加文件…</button>' : "") +
+              (!renaming ? '<button type="button" class="btn tiny ghost" data-shelf-rename="' + esc(g.id) + '" data-name="' + esc(g.name) + '">改名</button>' : "") +
+              '<button type="button" class="btn tiny danger" data-shelf-delete="' + esc(g.id) + '" title="仅移除收纳配置引用，不删除磁盘原文件">移除</button>' +
+            "</div>" +
+          "</div>" +
+          '<div class="shelf-card-meta">' + esc(samples) + "</div>" +
+        "</div>";
+      }).join("") + "</div>";
+    }
+    html += "</div>";
+    return html;
+  }
+
   function bindDesktopControls() {
     var tbDyn = $("setTaskbarDynamic");
     if (tbDyn) tbDyn.onchange = function () { send({ cmd: "setting", key: "taskbarDynamic", value: tbDyn.checked }); };
@@ -389,16 +486,43 @@
     if (snapNameInput) snapNameInput.oninput = function () { ui.iconSnapName = snapNameInput.value; };
     var snapSelect = $("iconSnapshotSelect");
     if (snapSelect) snapSelect.onchange = function () { ui.iconSnapSelected = snapSelect.value; };
+
+    var shelfEnabled = $("setShelfEnabled");
+    if (shelfEnabled) shelfEnabled.onchange = function () { send({ cmd: "setting", key: "desktopShelfEnabled", value: shelfEnabled.checked }); };
+    var shelfLocked = $("setShelfLocked");
+    if (shelfLocked) shelfLocked.onchange = function () { send({ cmd: "setting", key: "desktopShelfLocked", value: shelfLocked.checked }); };
+    var shelfMood = $("setShelfMoodAccent");
+    if (shelfMood) shelfMood.onchange = function () { send({ cmd: "setting", key: "desktopShelfMoodAccent", value: shelfMood.checked }); };
+    var shelfOp = $("setShelfOpacity");
+    if (shelfOp) {
+      shelfOp.oninput = function () {
+        var valEl = $("setShelfOpacityValue");
+        if (valEl) valEl.textContent = shelfOp.value + "%";
+      };
+      shelfOp.onchange = function () { send({ cmd: "setting", key: "desktopShelfOpacity", value: parseInt(shelfOp.value, 10) }); };
+    }
+    var shelfNewInput = $("shelfNewGroupName");
+    if (shelfNewInput) shelfNewInput.oninput = function () { ui.shelfNewName = shelfNewInput.value; };
+    var shelfRenameInput = $("shelfRenameInput");
+    if (shelfRenameInput) shelfRenameInput.oninput = function () { ui.shelfRenamingText = shelfRenameInput.value; };
+    var animSelects = document.querySelectorAll("[data-shelf-anim]");
+    for (var i = 0; i < animSelects.length; i++) {
+      animSelects[i].onchange = function (ev) {
+        var sel = ev.target;
+        send({ cmd: "shelf", action: "setAnimation", id: sel.dataset.shelfAnim, animation: sel.value });
+      };
+    }
   }
 
   function renderDesktop() {
     var s = S.settings || {};
     var focused = document.activeElement;
-    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput")
+    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput" || focused.id === "shelfNewGroupName" || focused.id === "shelfRenameInput")
       ? focused.id : null;
     var caret = 0;
     if (focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
 
+    var activeTab = ui.desktopSubTab === "shelf" ? "shelf" : "taskbar";
     var curMode = s.taskbarMode || "off";
     var modes = [
       ["off", "系统默认", "不改动 Windows 任务栏外观"],
@@ -420,15 +544,32 @@
       "</div>" +
     "</div>";
 
-    html += '<div class="desk-mode-grid" role="radiogroup" aria-label="任务栏样式">' +
-      modes.map(function (m) {
-        var active = curMode === m[0];
-        return '<button class="desk-mode-card' + (active ? " active" : "") + '" role="radio" aria-checked="' + (active ? "true" : "false") + '" data-desk-mode="' + m[0] + '">' +
-          "<b>" + m[1] + "</b><span>" + m[2] + "</span></button>";
-      }).join("") +
+    html += '<div class="sub-tabs desk-subtabs" role="tablist" focusgroup="tablist nomemory" aria-label="桌面功能分区">' +
+      '<button type="button" role="tab" id="deskTabTaskbar" class="sub-tab' + (activeTab === "taskbar" ? " active" : "") + '"' +
+        ' data-desk-tab="taskbar" aria-selected="' + (activeTab === "taskbar" ? "true" : "false") + '"' +
+        (activeTab === "taskbar" ? " focusgroupstart" : "") + ">任务栏与桌面图标</button>" +
+      '<button type="button" role="tab" id="deskTabShelf" class="sub-tab' + (activeTab === "shelf" ? " active" : "") + '"' +
+        ' data-desk-tab="shelf" aria-selected="' + (activeTab === "shelf" ? "true" : "false") + '"' +
+        (activeTab === "shelf" ? " focusgroupstart" : "") + ">玻璃分类收纳</button>" +
     "</div>";
 
-    html += desktopSectionHtml();
+    if (activeTab === "shelf") {
+      html += '<div role="tabpanel" aria-labelledby="deskTabShelf" tabindex="0">' +
+        shelfSectionHtml() +
+      "</div>";
+    } else {
+      html += '<div role="tabpanel" aria-labelledby="deskTabTaskbar">' +
+        '<div class="desk-mode-grid" role="radiogroup" aria-label="任务栏样式">' +
+          modes.map(function (m) {
+            var active = curMode === m[0];
+            return '<button class="desk-mode-card' + (active ? " active" : "") + '" role="radio" aria-checked="' + (active ? "true" : "false") + '" data-desk-mode="' + m[0] + '">' +
+              "<b>" + m[1] + "</b><span>" + m[2] + "</span></button>";
+          }).join("") +
+        "</div>" +
+        desktopSectionHtml() +
+      "</div>";
+    }
+
     $("content").innerHTML = html;
     bindDesktopControls();
 
@@ -534,6 +675,77 @@
     }
   }
 
+  function handleShelfClick(target) {
+    if (target.dataset.deskTab) {
+      ui.desktopSubTab = target.dataset.deskTab === "shelf" ? "shelf" : "taskbar";
+      renderDesktop();
+      var activeTabEl = document.querySelector('[data-desk-tab="' + ui.desktopSubTab + '"]');
+      if (activeTabEl && activeTabEl.scrollIntoView) activeTabEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return true;
+    }
+    if (target.dataset.shelfAction) {
+      var shelfAct = target.dataset.shelfAction;
+      if (shelfAct === "createGroup") {
+        var gName = ($("shelfNewGroupName") && $("shelfNewGroupName").value) || ui.shelfNewName || "";
+        ui.shelfNewName = "";
+        send({ cmd: "shelf", action: "createGroup", name: gName.trim() });
+      } else {
+        send({ cmd: "shelf", action: shelfAct });
+      }
+      log("ui: shelf " + shelfAct);
+      return true;
+    }
+    if (target.dataset.shelfPreview) { send({ cmd: "shelf", action: "preview", id: target.dataset.shelfPreview }); return true; }
+    if (target.dataset.shelfPin) { send({ cmd: "shelf", action: "togglePin", id: target.dataset.shelfPin, pinned: target.dataset.pinned !== "1" }); return true; }
+    if (target.dataset.shelfAddFiles) { send({ cmd: "shelf", action: "addFiles", id: target.dataset.shelfAddFiles }); return true; }
+    if (target.dataset.shelfRename) {
+      ui.shelfRenamingId = target.dataset.shelfRename;
+      ui.shelfRenamingText = target.dataset.name || "";
+      renderDesktop();
+      return true;
+    }
+    if (target.dataset.shelfRenameOk) {
+      var newShelfName = (($("shelfRenameInput") && $("shelfRenameInput").value) || ui.shelfRenamingText || "").trim();
+      if (!newShelfName) { toast("分组名称不能是空的", "warn"); return true; }
+      ui.shelfRenamingId = null;
+      ui.shelfRenamingText = "";
+      send({ cmd: "shelf", action: "rename", id: target.dataset.shelfRenameOk, name: newShelfName });
+      return true;
+    }
+    if (target.dataset.shelfRenameCancel) {
+      ui.shelfRenamingId = null;
+      ui.shelfRenamingText = "";
+      renderDesktop();
+      return true;
+    }
+    if (target.dataset.shelfDelete) { send({ cmd: "shelf", action: "delete", id: target.dataset.shelfDelete }); return true; }
+    if (target.dataset.deskMode) {
+      var mode = target.dataset.deskMode;
+      S.settings.taskbarMode = mode;
+      send({ cmd: "setting", key: "taskbarMode", value: mode });
+      document.querySelectorAll(".desk-mode-card[data-desk-mode]").forEach(function (card) {
+        var on = card.dataset.deskMode === mode;
+        card.classList.toggle("active", on);
+        card.setAttribute("aria-checked", on ? "true" : "false");
+      });
+      return true;
+    }
+    return false;
+  }
+
+  function handleDeskTabKeydown(event) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return false;
+    var tabEl = event.target && event.target.closest ? event.target.closest("[data-desk-tab]") : null;
+    if (!tabEl) return false;
+    var nextTab = ui.desktopSubTab === "shelf" ? "taskbar" : "shelf";
+    ui.desktopSubTab = nextTab;
+    renderDesktop();
+    var nextBtn = document.querySelector('[data-desk-tab="' + nextTab + '"]');
+    if (nextBtn) nextBtn.focus();
+    event.preventDefault();
+    return true;
+  }
+
   PW.AI_PROMPT_PRESETS = AI_PROMPT_PRESETS;
   PW.LLM_COMMANDS = LLM_COMMANDS;
   PW.LLM_FIELDS = LLM_FIELDS;
@@ -542,6 +754,8 @@
   PW.bindDesktopControls = bindDesktopControls;
   PW.bindLlmControls = bindLlmControls;
   PW.desktopSectionHtml = desktopSectionHtml;
+  PW.handleDeskTabKeydown = handleDeskTabKeydown;
+  PW.handleShelfClick = handleShelfClick;
   PW.llmAi = llmAi;
   PW.llmCostEstimateHtml = llmCostEstimateHtml;
   PW.llmFieldHtml = llmFieldHtml;

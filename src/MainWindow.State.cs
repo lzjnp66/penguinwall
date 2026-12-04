@@ -207,6 +207,7 @@ namespace PenguinWall
             settings["desktopIconsAvailable"] = _engine.DesktopIcons.Available;
             settings["iconLayoutAutoRestore"] = _engine.DesktopIcons.AutoRestoreOnTopologyChange;
             settings["iconSnapshots"] = _engine.DesktopIcons.PanelSnapshotsPayload();
+            settings["desktopShelf"] = _engine.DesktopShelf.PanelPayload();
             settings["wallpaperAudioEnabled"] = _engine.WallpaperAudioEnabled;
             settings["wallpaperAudioMuteReason"] = _engine.WallpaperAudioMuteReason;
             settings["videoThumbs"] = _engine.VideoThumbsEnabled;

@@ -120,6 +120,18 @@ namespace PenguinWall
         public int iGroup;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct SHFILEINFOW
+    {
+        public IntPtr hIcon;
+        public int iIcon;
+        public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+        public string szTypeName;
+    }
+
     internal static class Native
     {
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -259,8 +271,25 @@ namespace PenguinWall
         [DllImport("user32.dll", SetLastError = true)]
         public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+        public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
         public const int GWL_STYLE = -16;
         public const int GWL_EXSTYLE = -20;
+        public const int GWL_HWNDPARENT = -8;
+
+        public const uint SHGFI_ICON = 0x000000100;
+        public const uint SHGFI_LARGEICON = 0x000000000;
+        public const uint SHGFI_USEFILEATTRIBUTES = 0x000000010;
+        public const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
+        public const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes,
+            out SHFILEINFOW psfi, uint cbFileInfo, uint uFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool DestroyIcon(IntPtr hIcon);
 
         public static readonly IntPtr HWND_TOP = IntPtr.Zero;
         public static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
@@ -676,6 +705,20 @@ namespace PenguinWall
             catch (Exception ex)
             {
                 Log.Write("shell open failed for " + path + ": " + ex.Message);
+            }
+        }
+
+        /// <summary>Opens Explorer and selects the given file or folder without moving or modifying it.</summary>
+        public static void RevealInExplorer(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + path + "\"");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("shell reveal failed for " + path + ": " + ex.Message);
             }
         }
     }

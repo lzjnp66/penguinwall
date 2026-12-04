@@ -137,6 +137,9 @@ namespace PenguinWall
                 RaiseChanged();
                 RaiseStatus();
             };
+            DesktopShelf = new DesktopShelf(dispatcher, Path.Combine(CoreSidecar.Folder(), "desktop-shelf.json"));
+            DesktopShelf.Changed += delegate { RaiseChanged(); };
+            DesktopShelf.LockChangedFromDock += delegate(bool locked) { SetDesktopShelfLocked(locked); };
         }
 
         /// <summary>
@@ -260,6 +263,7 @@ namespace PenguinWall
         public string BatteryMode { get; private set; }
         public TaskbarStyle Taskbar { get; private set; }
         public DesktopIcons DesktopIcons { get; private set; }
+        public DesktopShelf DesktopShelf { get; private set; }
 
         public WallpaperItem Current
         {
@@ -421,6 +425,18 @@ namespace PenguinWall
             bool autoRestore = Config.GetBool("icon_layout_auto_restore", false);
             bool restoreExit = Config.GetBool("desktop_icons_restore_on_exit", true);
             DesktopIcons.Configure(dblHide, autoRestore, restoreExit);
+
+            bool shelfEnabled = !Options.NoShelf && Config.GetBool("desktop_shelf_enabled", false);
+            bool shelfLocked = Config.GetBool("desktop_shelf_locked", false);
+            bool shelfMood = Config.GetBool("desktop_shelf_mood_accent", true);
+            int shelfOpacity = Config.GetInt("desktop_shelf_opacity", 72);
+            DesktopShelf.SetMotion(UiMotion);
+            DesktopShelf.Configure(shelfEnabled, shelfLocked, shelfMood, shelfOpacity, Options.TestSurface || Options.Preview);
+            if (shelfEnabled) DesktopShelf.SetWallpaperColor(SampleWallpaperHex(Current));
+            Log.Write("shelf: enabled=" + (DesktopShelf.Enabled ? "1" : "0")
+                      + " locked=" + (DesktopShelf.Locked ? "1" : "0")
+                      + " mood=" + (DesktopShelf.MoodAccent ? "1" : "0")
+                      + " opacity=" + DesktopShelf.Opacity);
 
             Log.Write("m40: taskbar_mode=" + Taskbar.Mode + " dynamic=" + (Taskbar.Dynamic ? "1" : "0")
                       + " max=" + Taskbar.MaxMode + " tint=" + Taskbar.Tint
@@ -925,6 +941,8 @@ namespace PenguinWall
                 foreach (Surface surface in _surfaces) surface.SetProperties(_propValues);
             if (Taskbar != null && Taskbar.Active && Taskbar.Tint == "wallpaper")
                 Taskbar.SetWallpaperColor(SampleWallpaperHex(item));
+            if (DesktopShelf != null && DesktopShelf.Enabled)
+                DesktopShelf.SetWallpaperColor(SampleWallpaperHex(item));
             // The overlay follows the same renderer as the desktop layer, so a song change
             // (SelectLyricLayer -> ApplyAll) swaps it here too.
             RefreshOverlay();
@@ -1672,6 +1690,7 @@ namespace PenguinWall
             Config.Save();
             foreach (Surface surface in _surfaces) surface.SetMotion(on);
             if (_overlay != null) _overlay.SetMotion(on);
+            if (DesktopShelf != null) DesktopShelf.SetMotion(on);
             Log.Write("ui: motion " + (on ? "on" : "off") + " (ui_motion=" + (on ? "1" : "0") + ")");
         }
 
@@ -1728,6 +1747,53 @@ namespace PenguinWall
         public void SetTaskbarMoodColor(string hex)
         {
             if (Taskbar != null) Taskbar.SetMoodColor(hex);
+            if (DesktopShelf != null) DesktopShelf.SetMoodColor(hex);
+        }
+
+        public void SetDesktopShelfEnabled(bool on)
+        {
+            bool effective = !Options.NoShelf && on;
+            Config.Set("desktop_shelf_enabled", on);
+            Config.Save();
+            if (DesktopShelf != null)
+            {
+                DesktopShelf.SetEnabled(effective);
+                if (!effective && DesktopShelf.HidIconsForShelf)
+                {
+                    DesktopIcons.SetVisible(true, "shelf-off");
+                    DesktopShelf.MarkHidIconsForShelf(false);
+                }
+                else if (effective)
+                {
+                    DesktopShelf.SetWallpaperColor(SampleWallpaperHex(Current));
+                }
+            }
+            Changed();
+        }
+
+        public void SetDesktopShelfLocked(bool locked)
+        {
+            Config.Set("desktop_shelf_locked", locked);
+            Config.Save();
+            if (DesktopShelf != null) DesktopShelf.SetLocked(locked);
+            Changed();
+        }
+
+        public void SetDesktopShelfMoodAccent(bool on)
+        {
+            Config.Set("desktop_shelf_mood_accent", on);
+            Config.Save();
+            if (DesktopShelf != null) DesktopShelf.SetMoodAccent(on);
+            Changed();
+        }
+
+        public void SetDesktopShelfOpacity(int opacity)
+        {
+            int clamped = Math.Max(25, Math.Min(95, opacity));
+            Config.Set("desktop_shelf_opacity", clamped);
+            Config.Save();
+            if (DesktopShelf != null) DesktopShelf.SetOpacity(clamped);
+            Changed();
         }
 
         public void SetDesktopDblClick(bool on)
@@ -1950,6 +2016,7 @@ namespace PenguinWall
 
             Evaluate();
             RotateIfDue();
+            if (DesktopShelf != null && DesktopShelf.Enabled) DesktopShelf.RebindOwners();
         }
 
         private void RotateIfDue()
@@ -2111,6 +2178,8 @@ namespace PenguinWall
             if (Music.PausesOnLock && state == Native.QUNS_NOT_PRESENT) Music.Suspend();
             else Music.Unsuspend();
             if (Taskbar != null) Taskbar.SetLocked(state == Native.QUNS_NOT_PRESENT);
+            if (DesktopShelf != null)
+                DesktopShelf.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
 
             bool nextSuspended = globalSuspend || (_surfaces.Count > 0 && suspendedCount == _surfaces.Count);
             string nextReason = globalSuspend ? globalReason : (nextSuspended ? "被窗口遮住" : "none");
@@ -2241,6 +2310,7 @@ namespace PenguinWall
             _thumbs.Stop();
             if (_watcher != null) _watcher.Dispose();
             if (Taskbar != null) Taskbar.Dispose();
+            if (DesktopShelf != null) DesktopShelf.Dispose();
             if (DesktopIcons != null) DesktopIcons.Dispose();
             if (Audio != null) Audio.Dispose();
             if (Core != null) Core.Dispose();

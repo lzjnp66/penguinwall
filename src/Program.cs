@@ -27,6 +27,10 @@ namespace PenguinWall
             {
                 return M40SelfTest.Run();
             }
+            if (options.ShelfSelfTest)
+            {
+                return DesktopShelfSelfTest.Run();
+            }
 
             // Low integrity: the desktop refuses the surface with error 5 and the panel cannot
             // even write its own files. Nothing this process can do makes the shell start a

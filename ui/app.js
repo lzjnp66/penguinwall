@@ -181,20 +181,10 @@
   };
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-ai-preset],[data-ai-open-lyric]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-ai-preset],[data-ai-open-lyric]");
     if (!target) return;
 
-    if (target.dataset.deskMode) {
-      var mode = target.dataset.deskMode;
-      S.settings.taskbarMode = mode;
-      send({ cmd: "setting", key: "taskbarMode", value: mode });
-      document.querySelectorAll(".desk-mode-card[data-desk-mode]").forEach(function (card) {
-        var on = card.dataset.deskMode === mode;
-        card.classList.toggle("active", on);
-        card.setAttribute("aria-checked", on ? "true" : "false");
-      });
-      return;
-    }
+    if (PW.handleShelfClick(target)) return;
 
     if (target.dataset.aiPreset) {
       var preset = target.dataset.aiPreset;
@@ -640,6 +630,7 @@
   });
 
   document.addEventListener("keydown", function (event) {
+    if (PW.handleDeskTabKeydown(event)) return;
     if (event.key === "Escape") {
       ui.selectedId = S.current;
       renderAll();
@@ -784,6 +775,7 @@
       else if (message.type === "lxState") PW.applyLxState(message);
       else if (message.type === "panelFocus") PW.setPanelFocused(!!message.active);
       else if (message.type === "dropOverlay") setDropOverlay(!!message.visible);
+      else if (message.type === "openDesktopShelfTab") { ui.view = "desktop"; ui.desktopSubTab = "shelf"; renderAll(); }
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });
@@ -818,7 +810,13 @@
       current: "C:\\demo\\Gargantua 卡冈图雅黑洞",
       paused: false,
       playlist: { enabled: true, shuffle: false, interval: 600, ids: ["C:\\demo\\极光雪原", "C:\\demo\\雨窗城市"] },
-      settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: true },
+      settings: {
+        fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: true,
+        desktopShelf: { enabled: false, locked: false, moodAccent: true, opacity: 72, hidIcons: false, groups: [
+          { id: "auto-apps", name: "应用", kind: "group", animation: "radial", count: 6, pinned: false, autoGroup: true, sampleNames: ["Edge", "Code", "Steam", "OBS"] },
+          { id: "dir-demo", name: "工作资料", kind: "folder", folderPath: "E:\\Work", animation: "strip", count: 8, pinned: false, autoGroup: false, sampleNames: ["方案.docx", "素材"] }
+        ] }
+      },
       status: { attached: true, surfaces: 1, render: "运行中", error: "ok", title: "Gargantua 卡冈图雅黑洞", paused: false, fps: 30 },
       folders: [
         { path: "E:\\penguin-wall2\\wallpapers", origin: "本地" },

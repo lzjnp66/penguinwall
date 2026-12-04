@@ -2546,6 +2546,8 @@ select {
   .desk-mode-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .desk-hero,
   .ai-hero { flex-direction: column; align-items: flex-start; }
+  .shelf-card-head { flex-direction: column; align-items: flex-start; }
+  .shelf-card-actions { width: 100%; justify-content: flex-start; }
 }
 
 /* ---- §3.1 面板拖放导入浮层 ---- */
@@ -2617,6 +2619,29 @@ select {
 }
 .lx-url-input:focus { border-color: var(--accent); }
 .lx-url-input::placeholder { color: var(--muted); opacity: 0.75; }
+
+/* ---- §3.4A 桌面子标签与玻璃分类收纳 ---- */
+.desk-subtabs { display: inline-flex; flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.desk-subtabs::-webkit-scrollbar { display: none; }
+.desk-subtabs .sub-tab { position: relative; flex: none; font-weight: 500; }
+.desk-subtabs .sub-tab[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 10px 0; border-block-end: 2px solid var(--neon-a); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.shelf-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0 4px; }
+.shelf-new-wrap { width: 156px; }
+.shelf-rename-wrap { width: 148px; }
+.shelf-banner { margin-top: 10px; padding: 10px 12px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: color-mix(in oklab, var(--neon-a) 12%, var(--ink-2)); border: 1px solid color-mix(in oklab, var(--neon-a) 38%, rgba(255, 255, 255, 0.14)); font-size: 12.5px; color: var(--text-hi); }
+.shelf-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.shelf-card { padding: 12px 14px; border-radius: 10px; background: color-mix(in oklab, var(--ink-2) 60%, transparent); border: 1px solid color-mix(in oklab, var(--neon-a) 24%, rgba(255, 255, 255, 0.10)); display: flex; flex-direction: column; gap: 6px; }
+.shelf-card.pinned { border-color: color-mix(in oklab, var(--neon-a) 56%, rgba(255, 255, 255, 0.2)); }
+.shelf-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.shelf-card-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.shelf-card-title b { font-size: 14px; font-weight: 600; color: var(--text-hi); }
+.shelf-badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12); color: var(--text); }
+.shelf-badge.pin { background: color-mix(in oklab, var(--neon-a) 24%, var(--ink-1)); border-color: color-mix(in oklab, var(--neon-a) 55%, transparent); color: var(--text-hi); }
+.shelf-card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.shelf-anim-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+.shelf-anim-label select { min-height: 26px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--ink-2); color: var(--text-hi); font-size: 12px; }
+.shelf-card-meta { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (prefers-reduced-motion: no-preference) {
   :root:not(.motion-off) .btn { transition: background 0.15s, border-color 0.15s, transform 0.1s; }

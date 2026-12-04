@@ -10,6 +10,8 @@ namespace PenguinWall
         public bool TestSurface;
         public bool NoTaskbar;
         public bool M40SelfTest;
+        public bool NoShelf;
+        public bool ShelfSelfTest;
         public bool NoDialog;
         public bool NoTray;
         public bool StartHidden;
@@ -102,6 +104,8 @@ namespace PenguinWall
                 else if (a == "--test-surface") o.TestSurface = true;
                 else if (a == "--no-taskbar") o.NoTaskbar = true;
                 else if (a == "--m40-selftest") o.M40SelfTest = true;
+                else if (a == "--no-shelf") o.NoShelf = true;
+                else if (a == "--shelf-selftest") o.ShelfSelfTest = true;
                 else if (a == "--no-we-library") o.NoWallpaperEngineLibrary = true;
                 else if (a == "--prop" && i + 1 < args.Length)
                 {

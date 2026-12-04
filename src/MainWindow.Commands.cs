@@ -108,6 +108,10 @@ namespace PenguinWall
                     ToggleDesktopIcons("panel");
                     break;
 
+                case "shelf":
+                    ShelfCommand(message);
+                    break;
+
                 case "iconSnapshotSave":
                 {
                     IconSnapshot created;
@@ -468,6 +472,30 @@ namespace PenguinWall
 
                 case "iconLayoutAutoRestore":
                     _engine.SetIconLayoutAutoRestore(Bool(message, "value"));
+                    break;
+
+                case "desktopShelfEnabled":
+                {
+                    bool on = Bool(message, "value");
+                    _engine.SetDesktopShelfEnabled(on);
+                    Toast(on ? "已开启桌面玻璃分类收纳" : "已关闭桌面玻璃分类收纳", "info");
+                    break;
+                }
+
+                case "desktopShelfLocked":
+                {
+                    bool locked = Bool(message, "value");
+                    _engine.SetDesktopShelfLocked(locked);
+                    Toast(locked ? "已锁定玻璃入口位置" : "已解锁玻璃入口，可自由拖动", "info");
+                    break;
+                }
+
+                case "desktopShelfMoodAccent":
+                    _engine.SetDesktopShelfMoodAccent(Bool(message, "value"));
+                    break;
+
+                case "desktopShelfOpacity":
+                    _engine.SetDesktopShelfOpacity(Int(message, "value"));
                     break;
 
                 case "autostart":

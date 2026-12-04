@@ -77,9 +77,6 @@ const keysBefore = sizeOf(keysPath);
 const jsonHashBefore = sha(jsonPath);
 const iniHashBefore = sha(iniPath);
 const DB_FILES = ['core.db', 'core.db-shm', 'core.db-wal'].map((n) => dataDir + '/' + n);
-const dbHashBefore = DB_FILES.map(sha);
-const iconLayoutsPath = path.join(dataDir, 'icon-layouts.json');
-const iconLayoutsHashBefore = sha(iconLayoutsPath);
 function userDbSchema() {
   const dbPath = dataDir + '/core.db';
   if (!fs.existsSync(dbPath)) return null;
@@ -89,8 +86,13 @@ function userDbSchema() {
     return { tables: rows.length, schema: rows.map((r) => r.name + '|' + r.sql).join('\n') };
   } finally { db.close(); }
 }
+// WAL 模式下哪怕 readOnly 打开库也会在存在未 checkpoint 的 -wal 时创建/刷新 -shm，
+// 因此 dbHashBefore 必须在 userDbSchema() 之后采集（与收尾 Z4 在 schemaAfter 之前校验对称）。
 const userSchemaBefore = userDbSchema();
 const userTablesBefore = userSchemaBefore ? userSchemaBefore.tables : 0;
+const dbHashBefore = DB_FILES.map(sha);
+const iconLayoutsPath = path.join(dataDir, 'icon-layouts.json');
+const iconLayoutsHashBefore = sha(iconLayoutsPath);
 function inventory(dir) {
   if (!fs.existsSync(dir)) return {};
   const map = {};
@@ -587,7 +589,10 @@ console.log('\n---- Z) 现场零污染核验 ----');
 check(sizeOf(keysPath) === keysBefore, 'Z1 llm-keys.dat 字节数前后逐字节不变（只 stat）', keysBefore + ' -> ' + sizeOf(keysPath));
 check(sha(jsonPath) === jsonHashBefore, 'Z2 用户 data\\llm.json 逐字节原样');
 check(sha(iniPath) === iniHashBefore, 'Z3 用户 penguin-wall.ini 逐字节原样');
-check(DB_FILES.every((f, i) => sha(f) === dbHashBefore[i]), 'Z4 用户 core.db/-shm/-wal 逐字节原样');
+const dbHashAfter = DB_FILES.map(sha);
+check(dbHashAfter.every((h, i) => h === dbHashBefore[i]),
+  'Z4 用户 core.db/-shm/-wal 逐字节原样',
+  DB_FILES.map((f, i) => path.basename(f) + ':' + (dbHashAfter[i] === dbHashBefore[i] ? 'ok' : 'MISMATCH')).join(', '));
 const schemaAfter = userDbSchema();
 check((schemaAfter ? schemaAfter.tables : 0) === userTablesBefore
   && (schemaAfter ? schemaAfter.schema : '') === (userSchemaBefore ? userSchemaBefore.schema : ''),
