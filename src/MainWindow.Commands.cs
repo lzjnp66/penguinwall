@@ -607,7 +607,7 @@ namespace PenguinWall
             {
                 dialog.Description = "选一个放壁纸的文件夹（里面可以是图片、视频、HTML 或 WE 工程）";
                 dialog.ShowNewFolderButton = true;
-                if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
 
                 string path = dialog.SelectedPath;
                 AddFolderPath(path);
@@ -640,7 +640,7 @@ namespace PenguinWall
                         }
                     }
                     catch (Exception) { }
-                    if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                    if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
                     picked = dialog.FileName;
                 }
             }

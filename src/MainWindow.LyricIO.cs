@@ -108,7 +108,7 @@ namespace PenguinWall
                 dialog.FileName = suggestedBaseName + ext;
                 string initialDir = InitialLyricDir("lyric_export_dir");
                 if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
-                if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
 
                 string target = dialog.FileName;
                 try
@@ -163,7 +163,7 @@ namespace PenguinWall
                     dialog.Filter = "歌词文件 (*.yrc;*.lrc;*.krc;*.vtt;*.json)|*.yrc;*.lrc;*.krc;*.vtt;*.json|所有文件 (*.*)|*.*";
                     string initialDir = InitialLyricDir("lyric_import_dir");
                     if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
-                    if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                    if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
                     picked = dialog.FileName;
                 }
             }

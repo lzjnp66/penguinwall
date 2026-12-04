@@ -119,6 +119,20 @@ namespace PenguinWall
             _next.Enabled = title != null;
         }
 
+        public void ShowBalloon(string text, bool warn)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            try
+            {
+                string body = text.Length > 220 ? text.Substring(0, 219) + "…" : text;
+                _icon.ShowBalloonTip(3500, "企鹅壁纸", body, warn ? WF.ToolTipIcon.Warning : WF.ToolTipIcon.Info);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("tray: balloon failed: " + ex.Message);
+            }
+        }
+
         public void Dispose()
         {
             try

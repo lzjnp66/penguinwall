@@ -36,13 +36,14 @@ namespace PenguinWall
                 string deployed = Relocate.FindDeployedCopy();
                 Log.Write("penguin-wall2: low integrity, deployed copy = " + (deployed ?? "none"));
                 if (!options.NoDialog)
-                    MessageBox.Show(
+                    Dialogs.ShowMessage(
+                        null,
                         "这一份程序带“低完整性”标签：Windows 会拒绝把壁纸贴到桌面上，面板也写不了自己的文件。\r\n\r\n" +
                         "请直接双击这个文件运行：\r\n" +
                         (deployed ?? "E:\\penguin-wall2\\penguin-wall.exe") + "\r\n\r\n" +
                         "（源码目录 E:\\deepseekworkspace 带这个标签，编译产物不要在那里直接运行；" +
                         "build.cmd 编译后会自动部署一份到上面的位置。）",
-                        "企鹅壁纸", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        "企鹅壁纸", MessageBoxImage.Warning);
                 return 0;
             }
 
@@ -54,9 +55,11 @@ namespace PenguinWall
                     Log.Write("another instance is already running");
                     if (!options.NoDialog && !options.StartHidden && !options.SilentIfRunning)
                     {
-                        MessageBox.Show("企鹅壁纸已经在运行了。\r\n\r\n" +
-                                        "控制面板在任务栏右下角的托盘里，双击那个企鹅图标就能打开。",
-                            "企鹅壁纸", MessageBoxButton.OK, MessageBoxImage.Information);
+                        Dialogs.ShowMessage(
+                            null,
+                            "企鹅壁纸已经在运行了。\r\n\r\n" +
+                            "控制面板在任务栏右下角的托盘里，双击那个企鹅图标就能打开。",
+                            "企鹅壁纸", MessageBoxImage.Information);
                     }
                     return 0;
                 }
@@ -69,7 +72,12 @@ namespace PenguinWall
 
                 Engine engine = new Engine(application.Dispatcher, config, options);
                 MainWindow window = new MainWindow(engine, options);
+                application.MainWindow = window;
                 TrayIcon tray = options.NoTray ? null : new TrayIcon(engine, window, delegate { application.Shutdown(); });
+                if (tray != null && !options.NoDialog)
+                {
+                    window.BackgroundNotify = delegate(string msg, bool warn) { tray.ShowBalloon(msg, warn); };
+                }
 
                 engine.Start();
 

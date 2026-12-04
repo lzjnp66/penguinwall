@@ -1394,7 +1394,7 @@ namespace PenguinWall
                     " --disable-background-timer-throttling" +
                     " --disable-features=CalculateNativeWinOcclusion,BackgroundVideoTrackOptimization" +
                     (AllowWallpaperAudio ? "" : " --mute-audio"));
-                _environment = CoreWebView2Environment.CreateAsync(null, data, options);
+                _environment = CoreWebView2Environment.CreateAsync(CoreSidecar.FindBundledWebView2(), data, options);
             }
             return _environment;
         }

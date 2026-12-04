@@ -82,7 +82,14 @@ namespace PenguinWall
 
         private void Toast(string text, string level)
         {
-            if (!_uiReady || _panelDormant) return;
+            if (!_uiReady || _panelDormant)
+            {
+                if (level == "warn" && BackgroundNotify != null && !_options.NoDialog && !PanelAutomationActive())
+                {
+                    BackgroundNotify(text, true);
+                }
+                return;
+            }
             Dictionary<string, object> message = new Dictionary<string, object>();
             message["type"] = "toast";
             message["text"] = text;

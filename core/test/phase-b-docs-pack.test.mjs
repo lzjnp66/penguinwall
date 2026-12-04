@@ -39,7 +39,7 @@ test('阶段 B：4 份核心活文档内容对齐最新基线且无坏链接', (
   assert.ok(manual.includes('在线导入'), '使用说明.md must cover online LX source import');
   assert.ok(manual.includes('拖放'), '使用说明.md must cover drag-and-drop import');
 
-  assert.ok(plan.includes('v4.2'), 'docs/upgrade-plan.md must be updated to v4.2');
+  assert.ok(/v4\.[2-9]/.test(plan), 'docs/upgrade-plan.md must be v4.2 or newer');
   assert.ok(!plan.includes('](upgrade-plan-v3-archived.md)'), 'docs/upgrade-plan.md must not link to deleted local archive');
   assert.ok(!plan.includes('](plan-v3-archived.md)'), 'docs/upgrade-plan.md must not link to deleted local archive');
 

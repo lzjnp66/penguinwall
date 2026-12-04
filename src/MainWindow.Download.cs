@@ -222,7 +222,7 @@ namespace PenguinWall
                         dialog.FileName = baseName + ext;
                         string initialDir = InitialDownloadDir();
                         if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
-                        if (dialog.ShowDialog() != WF.DialogResult.OK)
+                        if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK)
                         {
                             DeleteQuietly(partPath);
                             SendDownloadState(false, trackKey, name, quality, 0, 0, -1, "", _lastDownloadedPath);
@@ -435,7 +435,7 @@ namespace PenguinWall
                     dialog.Filter = "音频文件 (*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.opus;*.wav;*.wma;*.ape)|*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.opus;*.wav;*.wma;*.ape|所有文件 (*.*)|*.*";
                     string initialDir = InitialLocalAudioDir();
                     if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
-                    if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                    if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
                     picked = dialog.FileName;
                 }
             }

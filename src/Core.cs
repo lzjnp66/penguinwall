@@ -213,7 +213,8 @@ namespace PenguinWall
             // Optional DNS-over-HTTPS endpoint: the local resolver black-holes some music hosts.
             _doh = _config.Get("dns_doh", null);
             _status = "starting";
-            Log.Write("core: node=" + _node + " script=" + _script + " db=" + DatabaseFile
+            string nodeKind = IsBundledPath(_node) ? " (bundled)" : " (system)";
+            Log.Write("core: node=" + _node + nodeKind + " script=" + _script + " db=" + DatabaseFile
                       + " ffmpeg=" + (_ffmpeg ?? "not found") + " doh=" + (_doh ?? "default"));
             _thread.Start();
         }
@@ -1206,8 +1207,8 @@ namespace PenguinWall
         }
 
         /// <summary>
-        /// An external tool, in the order a user would expect: the ini override, the usual install
-        /// folders, then PATH. First hit wins; nothing is installed on the user's behalf.
+        /// An external tool, in the order a user would expect: the ini override, bundled runtime/
+        /// folders next to the exe, the usual install folders, then PATH. First hit wins.
         /// </summary>
         internal static string FindTool(string configured, string exeName)
         {
@@ -1215,6 +1216,20 @@ namespace PenguinWall
             {
                 if (File.Exists(configured)) return configured;
                 Log.Write("core: " + exeName + " path in the ini does not exist: " + configured);
+            }
+
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string[] bundledPaths = new string[]
+            {
+                Path.Combine(baseDir, "runtime", exeName),
+                Path.Combine(baseDir, "runtime", "node", exeName),
+                Path.Combine(baseDir, "runtime", "ffmpeg", exeName),
+                Path.Combine(baseDir, "tools", exeName)
+            };
+            foreach (string candidate in bundledPaths)
+            {
+                try { if (File.Exists(candidate)) return candidate; }
+                catch (Exception) { }
             }
 
             string[] fixedPaths = new string[]
@@ -1245,6 +1260,34 @@ namespace PenguinWall
                     catch (Exception) { }
                 }
             }
+            return null;
+        }
+
+        internal static bool IsBundledPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            try
+            {
+                string runtimeDir = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime"));
+                string toolsDir = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tools"));
+                string full = Path.GetFullPath(path);
+                return full.StartsWith(runtimeDir, StringComparison.OrdinalIgnoreCase)
+                    || full.StartsWith(toolsDir, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        internal static string FindBundledWebView2()
+        {
+            try
+            {
+                string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime", "webview2");
+                if (File.Exists(Path.Combine(folder, "msedgewebview2.exe"))) return folder;
+            }
+            catch (Exception) { }
             return null;
         }
     }

@@ -280,7 +280,7 @@ namespace PenguinWall
                         if (Directory.Exists(music)) dialog.InitialDirectory = music;
                     }
                     catch (Exception) { }
-                    if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                    if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
                     picked = dialog.FileName;
                 }
             }

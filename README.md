@@ -29,7 +29,7 @@
 | 操作系统 | Windows 10 / 11 x64 |
 | .NET Framework | 4.8（Win10 1803+ / Win11 自带） |
 | WebView2 Runtime | Win11 自带；Win10 若未安装，请安装 [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) |
-| **Node.js (`node.exe`)** | **音乐播放、歌词获取与 AI 工作台必需**（自动读取 `PATH` 或 `penguin-wall.ini` 的 `core_node`；不装仍可正常使用壁纸与桌面功能） |
+| **Node.js (`node.exe`)** | **音乐播放、歌词获取与 AI 工作台必需**（需 Node 22+；程序优先使用自带 `runtime\node.exe`——**完整版压缩包已内置，无需另行安装**；精简包会自动读取 `PATH` 或 `penguin-wall.ini` 的 `core_node`，不装仍可正常使用壁纸与桌面功能） |
 | **FFmpeg / FFprobe** | **完全可选**（自动读取 `PATH` 或 `ffmpeg_path`/`ffprobe_path`；未安装时跳过离线节拍分析与后台抽帧，**不影响壁纸播放、视频硬件解码与音乐播放**） |
 
 ---
@@ -71,7 +71,7 @@ penguin-wall.exe --window                    预览窗口模式（不接管桌�
 | 文档 | 用途 |
 |---|---|
 | [使用说明.md](使用说明.md) | 面向用户的面板操作、音源导入、歌词规则与常用 `ini` 配置指南 |
-| [docs/upgrade-plan.md](docs/upgrade-plan.md) | 当前开发路线图（v4.2）与工程硬纪律 |
+| [docs/upgrade-plan.md](docs/upgrade-plan.md) | 当前开发路线图（v4.6）与工程硬纪律 |
 | [docs/wallpaper-guide.md](docs/wallpaper-guide.md) | 自制网页壁纸与 `wallpaper.json` 参数系统教程（示例在 `docs/samples/`） |
 | [docs/lyric-renderer-guide.md](docs/lyric-renderer-guide.md) | 自制歌词动画脚本 `penguin.lyric/1` 开发指南 |
 | [docs/ui-tokens-v2.md](docs/ui-tokens-v2.md) | 面板 v2 视觉 Token 与无障碍规范 |

@@ -105,6 +105,9 @@ namespace PenguinWall
         /// <summary>The flattened panel document in %TEMP%; deleted on exit.</summary>
         public string RuntimeFile { get; private set; }
 
+        /// <summary>Fallback notification when the panel is dormant or not ready yet (BUG-001).</summary>
+        public Action<string, bool> BackgroundNotify;
+
         /// <summary>
         /// Workaround for MicrosoftEdge/WebView2Feedback #5099 (WebView2.Wpf 1.0.3179.45 on .NET 4.8):
         /// On ClickCount==2, UIElement.OnMouseDownThunk calls OnMouseDown (0x201 LeftButtonDown) BEFORE
@@ -978,7 +981,8 @@ namespace PenguinWall
                 string data = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "webview2-ui");
                 CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions(
                     "--autoplay-policy=no-user-gesture-required --allow-file-access-from-files");
-                CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, data, options);
+                string browserFolder = CoreSidecar.FindBundledWebView2();
+                CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(browserFolder, data, options);
                 await _web.EnsureCoreWebView2Async(environment);
 
                 CoreWebView2Settings settings = _web.CoreWebView2.Settings;
@@ -992,7 +996,7 @@ namespace PenguinWall
                 if (!File.Exists(index))
                 {
                     Log.Write("ui: missing " + index);
-                    MessageBox.Show("找不到界面文件：\r\n" + index, "企鹅壁纸");
+                    Dialogs.ShowMessage(this, "找不到界面文件：\r\n" + index, "企鹅壁纸", MessageBoxImage.Warning);
                     return;
                 }
 
@@ -1011,9 +1015,24 @@ namespace PenguinWall
             catch (Exception ex)
             {
                 Log.Write("ui: WebView2 failed: " + ex);
-                MessageBox.Show("控制面板没能启动。\r\n\r\n" + ex.Message, "企鹅壁纸",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                Dialogs.ShowMessage(this, FormatWebView2Error(ex), "企鹅壁纸", MessageBoxImage.Warning);
             }
+        }
+
+        private static string FormatWebView2Error(Exception ex)
+        {
+            string full = ex == null ? "" : ex.ToString();
+            string typeName = ex == null ? "" : ex.GetType().Name;
+            if (typeName.IndexOf("WebView2RuntimeNotFound", StringComparison.OrdinalIgnoreCase) >= 0
+                || full.IndexOf("WebView2RuntimeNotFound", StringComparison.OrdinalIgnoreCase) >= 0
+                || full.IndexOf("Couldn't find a compatible Webview2 Runtime", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "控制面板没能启动：当前电脑缺少 Microsoft Edge WebView2 运行时。\r\n\r\n" +
+                       "Windows 11 自带该组件；Windows 10 用户请安装微软官方 WebView2 Evergreen Runtime，" +
+                       "或下载带 runtime\\webview2 的完整环境包。\r\n\r\n" +
+                       "原始信息：" + ex.Message;
+            }
+            return "控制面板没能启动。\r\n\r\n" + (ex == null ? "未知错误" : ex.Message);
         }
 
         /// <summary>

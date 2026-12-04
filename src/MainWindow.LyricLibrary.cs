@@ -169,7 +169,7 @@ namespace PenguinWall
                     dialog.Title = "导入一份歌词动画";
                     dialog.Filter = "歌词渲染器 (*.js)|*.js|所有文件 (*.*)|*.*";
                     try { dialog.InitialDirectory = LyricFolder(); } catch (Exception) { }
-                    if (dialog.ShowDialog() != WF.DialogResult.OK) return;
+                    if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
                     picked = dialog.FileName;
                 }
             }

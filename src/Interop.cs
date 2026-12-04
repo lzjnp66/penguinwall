@@ -331,6 +331,18 @@ namespace PenguinWall
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
 
+        public const uint MB_OK = 0x00000000;
+        public const uint MB_ICONERROR = 0x00000010;
+        public const uint MB_ICONWARNING = 0x00000030;
+        public const uint MB_ICONINFORMATION = 0x00000040;
+        public const uint MB_APPLMODAL = 0x00000000;
+        public const uint MB_TASKMODAL = 0x00002000;
+        public const uint MB_SETFOREGROUND = 0x00010000;
+        public const uint MB_TOPMOST = 0x00040000;
+
+        [DllImport("user32.dll", EntryPoint = "MessageBoxW", CharSet = CharSet.Unicode)]
+        public static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
         [DllImport("user32.dll")]
         public static extern bool ReleaseCapture();
 
