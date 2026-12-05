@@ -23,6 +23,22 @@ namespace PenguinWall
         public bool AutoGroup;
     }
 
+    internal sealed class ShelfHubPosition
+    {
+        public bool HasPosition;
+        public double X;
+        public double Y;
+    }
+
+    internal sealed class ShelfSectorSpec
+    {
+        public double StartDeg;
+        public double SweepDeg;
+        public double Radius;
+        public Point Origin;
+        public string Quadrant = "top-right";
+    }
+
     internal sealed class ShelfNodePos
     {
         public double X;
@@ -72,6 +88,13 @@ namespace PenguinWall
 
         public static List<ShelfGroup> Load(string path)
         {
+            ShelfHubPosition ignored;
+            return LoadWithHub(path, out ignored);
+        }
+
+        public static List<ShelfGroup> LoadWithHub(string path, out ShelfHubPosition hubPos)
+        {
+            hubPos = new ShelfHubPosition();
             List<ShelfGroup> groups = new List<ShelfGroup>();
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return groups;
             try
@@ -81,6 +104,17 @@ namespace PenguinWall
                 json.MaxJsonLength = 16 * 1024 * 1024;
                 Dictionary<string, object> root = json.Deserialize<Dictionary<string, object>>(raw);
                 if (root == null) return groups;
+                if (root.ContainsKey("hubX") && root.ContainsKey("hubY"))
+                {
+                    double hx = Num(root, "hubX", double.NaN);
+                    double hy = Num(root, "hubY", double.NaN);
+                    if (!double.IsNaN(hx) && !double.IsNaN(hy))
+                    {
+                        hubPos.HasPosition = true;
+                        hubPos.X = hx;
+                        hubPos.Y = hy;
+                    }
+                }
                 object rawGroups;
                 if (!root.TryGetValue("groups", out rawGroups) || rawGroups == null) return groups;
                 System.Collections.IEnumerable seq = rawGroups as System.Collections.IEnumerable;
@@ -128,6 +162,11 @@ namespace PenguinWall
 
         public static bool Save(string path, List<ShelfGroup> groups)
         {
+            return SaveWithHub(path, groups, null);
+        }
+
+        public static bool SaveWithHub(string path, List<ShelfGroup> groups, ShelfHubPosition hubPos)
+        {
             if (string.IsNullOrEmpty(path)) return false;
             try
             {
@@ -158,6 +197,11 @@ namespace PenguinWall
 
                 Dictionary<string, object> root = new Dictionary<string, object>();
                 root["version"] = 1;
+                if (hubPos != null && hubPos.HasPosition)
+                {
+                    root["hubX"] = Math.Round(hubPos.X, 1);
+                    root["hubY"] = Math.Round(hubPos.Y, 1);
+                }
                 root["groups"] = outGroups.ToArray();
 
                 JavaScriptSerializer json = new JavaScriptSerializer();
@@ -382,6 +426,194 @@ namespace PenguinWall
     {
         public const double DockWidth = 86;
         public const double DockHeight = 104;
+        public const double HubWindowSize = 84;
+        public const double HubCardSize = 64;
+
+        public static Point DefaultHubPosition(Rect workArea)
+        {
+            double x = workArea.Left + 26;
+            double y = workArea.Bottom - HubWindowSize - 26;
+            return ClampDockPosition(x, y, HubWindowSize, HubWindowSize, workArea);
+        }
+
+        public static ShelfSectorSpec ComputeHubSector(Point hubCenter, Rect workArea, int groupCount)
+        {
+            double pad = 18.0;
+            double spaceLeft = Math.Max(0, hubCenter.X - workArea.Left - pad);
+            double spaceRight = Math.Max(0, workArea.Right - hubCenter.X - pad);
+            double spaceTop = Math.Max(0, hubCenter.Y - workArea.Top - pad);
+            double spaceBottom = Math.Max(0, workArea.Bottom - hubCenter.Y - pad);
+
+            ShelfSectorSpec spec = new ShelfSectorSpec();
+            double idealR = groupCount > 4 ? 395.0 : 356.0;
+
+            bool centerX = Math.Abs(spaceRight - spaceLeft) < workArea.Width * 0.20;
+            if (centerX && spaceTop < spaceBottom * 0.45)
+            {
+                spec.Quadrant = "bottom-fan";
+                spec.StartDeg = 35.0;
+                spec.SweepDeg = 110.0;
+                double maxHalfW = Math.Min(spaceLeft, spaceRight) / Math.Max(0.2, Math.Cos(35.0 * Math.PI / 180.0));
+                double availR = Math.Min(maxHalfW, spaceBottom);
+                spec.Radius = Math.Max(220.0, Math.Min(idealR, availR));
+            }
+            else if (centerX && spaceBottom < spaceTop * 0.45)
+            {
+                spec.Quadrant = "top-fan";
+                spec.StartDeg = -145.0;
+                spec.SweepDeg = 110.0;
+                double maxHalfW = Math.Min(spaceLeft, spaceRight) / Math.Max(0.2, Math.Cos(35.0 * Math.PI / 180.0));
+                double availR = Math.Min(maxHalfW, spaceTop);
+                spec.Radius = Math.Max(220.0, Math.Min(idealR, availR));
+            }
+            else if (spaceRight >= spaceLeft && spaceTop >= spaceBottom)
+            {
+                spec.Quadrant = "top-right";
+                spec.StartDeg = -90.0;
+                spec.SweepDeg = 90.0;
+                spec.Radius = Math.Max(240.0, Math.Min(idealR, Math.Min(spaceRight, spaceTop)));
+            }
+            else if (spaceRight < spaceLeft && spaceTop >= spaceBottom)
+            {
+                spec.Quadrant = "top-left";
+                spec.StartDeg = -180.0;
+                spec.SweepDeg = 90.0;
+                spec.Radius = Math.Max(240.0, Math.Min(idealR, Math.Min(spaceLeft, spaceTop)));
+            }
+            else if (spaceRight >= spaceLeft && spaceTop < spaceBottom)
+            {
+                spec.Quadrant = "bottom-right";
+                spec.StartDeg = 0.0;
+                spec.SweepDeg = 90.0;
+                spec.Radius = Math.Max(240.0, Math.Min(idealR, Math.Min(spaceRight, spaceBottom)));
+            }
+            else
+            {
+                spec.Quadrant = "bottom-left";
+                spec.StartDeg = 90.0;
+                spec.SweepDeg = 90.0;
+                spec.Radius = Math.Max(240.0, Math.Min(idealR, Math.Min(spaceLeft, spaceBottom)));
+            }
+
+            // Clamp origin gently inward if needed so the swept sector arc stays inside workArea
+            double minOx = workArea.Left + pad;
+            double maxOx = Math.Max(minOx, workArea.Right - pad);
+            double minOy = workArea.Top + pad;
+            double maxOy = Math.Max(minOy, workArea.Bottom - pad);
+
+            double ox = hubCenter.X;
+            double oy = hubCenter.Y;
+            if (spec.Quadrant == "top-right")
+            {
+                maxOx = Math.Max(minOx, workArea.Right - pad - spec.Radius);
+                minOy = Math.Min(maxOy, workArea.Top + pad + spec.Radius);
+            }
+            else if (spec.Quadrant == "top-left")
+            {
+                minOx = Math.Min(maxOx, workArea.Left + pad + spec.Radius);
+                minOy = Math.Min(maxOy, workArea.Top + pad + spec.Radius);
+            }
+            else if (spec.Quadrant == "bottom-right")
+            {
+                maxOx = Math.Max(minOx, workArea.Right - pad - spec.Radius);
+                maxOy = Math.Max(minOy, workArea.Bottom - pad - spec.Radius);
+            }
+            else if (spec.Quadrant == "bottom-left")
+            {
+                minOx = Math.Min(maxOx, workArea.Left + pad + spec.Radius);
+                maxOy = Math.Max(minOy, workArea.Bottom - pad - spec.Radius);
+            }
+            else if (spec.Quadrant == "bottom-fan")
+            {
+                double xSpan = Math.Cos(35.0 * Math.PI / 180.0) * spec.Radius;
+                minOx = Math.Min(maxOx, workArea.Left + pad + xSpan);
+                maxOx = Math.Max(minOx, workArea.Right - pad - xSpan);
+                maxOy = Math.Max(minOy, workArea.Bottom - pad - spec.Radius);
+            }
+            else if (spec.Quadrant == "top-fan")
+            {
+                double xSpan = Math.Cos(35.0 * Math.PI / 180.0) * spec.Radius;
+                minOx = Math.Min(maxOx, workArea.Left + pad + xSpan);
+                maxOx = Math.Max(minOx, workArea.Right - pad - xSpan);
+                minOy = Math.Min(maxOy, workArea.Top + pad + spec.Radius);
+            }
+
+            ox = Math.Max(minOx, Math.Min(maxOx, ox));
+            oy = Math.Max(minOy, Math.Min(maxOy, oy));
+            spec.Origin = new Point(Math.Round(ox), Math.Round(oy));
+            return spec;
+        }
+
+        public static List<ShelfNodePos> ComputeSectorCardPositions(
+            ShelfSectorSpec spec, int count, double cardW, double cardH, Rect workArea)
+        {
+            List<ShelfNodePos> result = new List<ShelfNodePos>();
+            if (spec == null || count <= 0) return result;
+
+            double pad = 12.0;
+            double halfW = cardW * 0.5;
+            double halfH = cardH * 0.5;
+            double minX = workArea.Left + pad;
+            double minY = workArea.Top + pad;
+            double maxX = Math.Max(minX, workArea.Right - cardW - pad);
+            double maxY = Math.Max(minY, workArea.Bottom - cardH - pad);
+
+            if (count <= 4)
+            {
+                double r = spec.Radius * 0.72;
+                double edgePad = count == 1 ? spec.SweepDeg * 0.5 : 16.0;
+                double usable = Math.Max(0.0, spec.SweepDeg - edgePad * 2.0);
+                for (int i = 0; i < count; i++)
+                {
+                    double deg = count == 1
+                        ? (spec.StartDeg + spec.SweepDeg * 0.5)
+                        : (spec.StartDeg + edgePad + (usable * i) / (count - 1));
+                    double rad = deg * (Math.PI / 180.0);
+                    double x = Math.Round(spec.Origin.X + Math.Cos(rad) * r - halfW);
+                    double y = Math.Round(spec.Origin.Y + Math.Sin(rad) * r - halfH);
+                    x = Math.Max(minX, Math.Min(maxX, x));
+                    y = Math.Max(minY, Math.Min(maxY, y));
+                    result.Add(new ShelfNodePos(x, y, deg));
+                }
+                return result;
+            }
+
+            int outerCount = (count + 1) / 2;
+            int innerCount = count - outerCount;
+            double rOuter = spec.Radius * 0.76;
+            double rInner = spec.Radius * 0.44;
+
+            for (int i = 0; i < outerCount; i++)
+            {
+                double edgePad = outerCount == 1 ? spec.SweepDeg * 0.5 : 14.0;
+                double usable = Math.Max(0.0, spec.SweepDeg - edgePad * 2.0);
+                double deg = outerCount == 1
+                    ? (spec.StartDeg + spec.SweepDeg * 0.5)
+                    : (spec.StartDeg + edgePad + (usable * i) / (outerCount - 1));
+                double rad = deg * (Math.PI / 180.0);
+                double x = Math.Round(spec.Origin.X + Math.Cos(rad) * rOuter - halfW);
+                double y = Math.Round(spec.Origin.Y + Math.Sin(rad) * rOuter - halfH);
+                x = Math.Max(minX, Math.Min(maxX, x));
+                y = Math.Max(minY, Math.Min(maxY, y));
+                result.Add(new ShelfNodePos(x, y, deg));
+            }
+
+            for (int j = 0; j < innerCount; j++)
+            {
+                double edgePad = innerCount == 1 ? spec.SweepDeg * 0.5 : 22.0;
+                double usable = Math.Max(0.0, spec.SweepDeg - edgePad * 2.0);
+                double deg = innerCount == 1
+                    ? (spec.StartDeg + spec.SweepDeg * 0.5)
+                    : (spec.StartDeg + edgePad + (usable * j) / (innerCount - 1));
+                double rad = deg * (Math.PI / 180.0);
+                double x = Math.Round(spec.Origin.X + Math.Cos(rad) * rInner - halfW);
+                double y = Math.Round(spec.Origin.Y + Math.Sin(rad) * rInner - halfH);
+                x = Math.Max(minX, Math.Min(maxX, x));
+                y = Math.Max(minY, Math.Min(maxY, y));
+                result.Add(new ShelfNodePos(x, y, deg));
+            }
+            return result;
+        }
 
         public static Point ClampDockPosition(double x, double y, double dockW, double dockH, Rect workArea)
         {

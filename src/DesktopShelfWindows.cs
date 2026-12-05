@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -76,6 +77,207 @@ namespace PenguinWall
             LinearGradientBrush br = new LinearGradientBrush(cHi, cLo, new Point(0, 0), new Point(1, 1));
             br.Freeze();
             return br;
+        }
+
+        public static Brush CreateNeonBorderBrush(Color accent, double strength)
+        {
+            double s = Math.Max(0.15, Math.Min(1.0, strength));
+            byte aHi = (byte)Math.Round(232 * s);
+            byte aLo = (byte)Math.Round(190 * s);
+            Color cyanBase = Blend(Color.FromRgb(84, 226, 255), accent, 0.35);
+            Color violetBase = Blend(Color.FromRgb(146, 120, 255), accent, 0.20);
+            Color cHi = Color.FromArgb(aHi, cyanBase.R, cyanBase.G, cyanBase.B);
+            Color cLo = Color.FromArgb(aLo, violetBase.R, violetBase.G, violetBase.B);
+            LinearGradientBrush br = new LinearGradientBrush(cHi, cLo, new Point(0, 0), new Point(1, 1));
+            br.Freeze();
+            return br;
+        }
+
+        public static void ConfigureCrispWindow(Window w)
+        {
+            if (w == null) return;
+            w.UseLayoutRounding = true;
+            w.SnapsToDevicePixels = true;
+            TextOptions.SetTextFormattingMode(w, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(w, TextRenderingMode.Auto);
+            RenderOptions.SetBitmapScalingMode(w, BitmapScalingMode.HighQuality);
+        }
+
+        public static Grid CreateLayeredGlassShell(
+            double width,
+            double height,
+            Color accent,
+            int opacityPct,
+            double radius,
+            double borderThickness,
+            double glowStrength,
+            out Border contentBorder)
+        {
+            Grid host = new Grid();
+            host.Width = width;
+            host.Height = height;
+            host.UseLayoutRounding = true;
+            host.SnapsToDevicePixels = true;
+
+            Border glowLayer = new Border();
+            glowLayer.Width = width;
+            glowLayer.Height = height;
+            glowLayer.CornerRadius = new CornerRadius(radius);
+            glowLayer.Background = new SolidColorBrush(Color.FromArgb(14, 8, 12, 20));
+            glowLayer.IsHitTestVisible = false;
+            if (glowStrength > 0.01)
+            {
+                DropShadowEffect fx = new DropShadowEffect();
+                fx.Color = Color.FromArgb(150, accent.R, accent.G, accent.B);
+                fx.BlurRadius = 18;
+                fx.ShadowDepth = 2;
+                fx.Opacity = Math.Max(0.15, Math.Min(0.60, 0.44 * glowStrength));
+                fx.Freeze();
+                glowLayer.Effect = fx;
+            }
+
+            contentBorder = new Border();
+            contentBorder.Width = width;
+            contentBorder.Height = height;
+            contentBorder.CornerRadius = new CornerRadius(radius);
+            contentBorder.Background = CreateGlassBrush(accent, opacityPct, 1.08);
+            contentBorder.BorderBrush = CreateNeonBorderBrush(accent, 0.92);
+            contentBorder.BorderThickness = new Thickness(borderThickness);
+            contentBorder.UseLayoutRounding = true;
+            contentBorder.SnapsToDevicePixels = true;
+
+            host.Children.Add(glowLayer);
+            host.Children.Add(contentBorder);
+            return host;
+        }
+
+        public static void ApplyGlassScrollStyle(ScrollViewer sv, Color accent)
+        {
+            if (sv == null) return;
+            Color hi = Blend(Color.FromRgb(190, 238, 255), accent, 0.45);
+            string normalHex = "#58D8E6F5";
+            string hoverHex = string.Format(CultureInfo.InvariantCulture, "#B4{0:X2}{1:X2}{2:X2}", hi.R, hi.G, hi.B);
+            string dragHex = string.Format(CultureInfo.InvariantCulture, "#E6{0:X2}{1:X2}{2:X2}", accent.R, accent.G, accent.B);
+
+            string xaml =
+                "<Style xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
+                "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" TargetType=\"{x:Type ScrollBar}\">" +
+                "<Setter Property=\"Background\" Value=\"Transparent\"/>" +
+                "<Setter Property=\"BorderBrush\" Value=\"Transparent\"/>" +
+                "<Setter Property=\"BorderThickness\" Value=\"0\"/>" +
+                "<Setter Property=\"SnapsToDevicePixels\" Value=\"True\"/>" +
+                "<Style.Triggers>" +
+                "<Trigger Property=\"Orientation\" Value=\"Vertical\">" +
+                "<Setter Property=\"Width\" Value=\"7\"/>" +
+                "<Setter Property=\"MinWidth\" Value=\"7\"/>" +
+                "<Setter Property=\"Template\">" +
+                "<Setter.Value>" +
+                "<ControlTemplate TargetType=\"{x:Type ScrollBar}\">" +
+                "<Grid x:Name=\"GridRoot\" Background=\"Transparent\">" +
+                "<Track x:Name=\"PART_Track\" IsDirectionReversed=\"true\" Focusable=\"false\">" +
+                "<Track.DecreaseRepeatButton><RepeatButton Command=\"ScrollBar.PageUpCommand\" Opacity=\"0\" Focusable=\"false\" IsTabStop=\"false\"/></Track.DecreaseRepeatButton>" +
+                "<Track.IncreaseRepeatButton><RepeatButton Command=\"ScrollBar.PageDownCommand\" Opacity=\"0\" Focusable=\"false\" IsTabStop=\"false\"/></Track.IncreaseRepeatButton>" +
+                "<Track.Thumb><Thumb x:Name=\"Thumb\" MinHeight=\"24\" Cursor=\"Hand\">" +
+                "<Thumb.Template><ControlTemplate TargetType=\"{x:Type Thumb}\">" +
+                "<Border x:Name=\"Pill\" CornerRadius=\"3.5\" Margin=\"1,2,1,2\" Background=\"" + normalHex + "\"/>" +
+                "<ControlTemplate.Triggers>" +
+                "<Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"Pill\" Property=\"Background\" Value=\"" + hoverHex + "\"/></Trigger>" +
+                "<Trigger Property=\"IsDragging\" Value=\"True\"><Setter TargetName=\"Pill\" Property=\"Background\" Value=\"" + dragHex + "\"/></Trigger>" +
+                "</ControlTemplate.Triggers>" +
+                "</ControlTemplate></Thumb.Template></Thumb></Track.Thumb>" +
+                "</Track></Grid></ControlTemplate></Setter.Value></Setter></Trigger>" +
+                "<Trigger Property=\"Orientation\" Value=\"Horizontal\">" +
+                "<Setter Property=\"Height\" Value=\"7\"/>" +
+                "<Setter Property=\"MinHeight\" Value=\"7\"/>" +
+                "<Setter Property=\"Template\">" +
+                "<Setter.Value>" +
+                "<ControlTemplate TargetType=\"{x:Type ScrollBar}\">" +
+                "<Grid x:Name=\"GridRoot\" Background=\"Transparent\">" +
+                "<Track x:Name=\"PART_Track\" IsDirectionReversed=\"false\" Focusable=\"false\">" +
+                "<Track.DecreaseRepeatButton><RepeatButton Command=\"ScrollBar.PageLeftCommand\" Opacity=\"0\" Focusable=\"false\" IsTabStop=\"false\"/></Track.DecreaseRepeatButton>" +
+                "<Track.IncreaseRepeatButton><RepeatButton Command=\"ScrollBar.PageRightCommand\" Opacity=\"0\" Focusable=\"false\" IsTabStop=\"false\"/></Track.IncreaseRepeatButton>" +
+                "<Track.Thumb><Thumb x:Name=\"Thumb\" MinWidth=\"24\" Cursor=\"Hand\">" +
+                "<Thumb.Template><ControlTemplate TargetType=\"{x:Type Thumb}\">" +
+                "<Border x:Name=\"Pill\" CornerRadius=\"3.5\" Margin=\"2,1,2,1\" Background=\"" + normalHex + "\"/>" +
+                "<ControlTemplate.Triggers>" +
+                "<Trigger Property=\"IsMouseOver\" Value=\"True\"><Setter TargetName=\"Pill\" Property=\"Background\" Value=\"" + hoverHex + "\"/></Trigger>" +
+                "<Trigger Property=\"IsDragging\" Value=\"True\"><Setter TargetName=\"Pill\" Property=\"Background\" Value=\"" + dragHex + "\"/></Trigger>" +
+                "</ControlTemplate.Triggers>" +
+                "</ControlTemplate></Thumb.Template></Thumb></Track.Thumb>" +
+                "</Track></Grid></ControlTemplate></Setter.Value></Setter></Trigger>" +
+                "</Style.Triggers></Style>";
+
+            try
+            {
+                Style st = XamlReader.Parse(xaml) as Style;
+                if (st != null) sv.Resources[typeof(ScrollBar)] = st;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("shelf: scroll style parse failed: " + ex.Message);
+            }
+        }
+
+        public static FrameworkElement BuildHubGlyph(double boxSize)
+        {
+            Grid host = new Grid();
+            host.Width = boxSize;
+            host.Height = boxSize;
+            host.UseLayoutRounding = true;
+            host.SnapsToDevicePixels = true;
+
+            double cell = Math.Max(4.0, Math.Round(boxSize * 0.24));
+            double gap = Math.Max(2.0, Math.Round(boxSize * 0.08));
+            double corner = Math.Max(1.5, Math.Round(cell * 0.28));
+
+            UniformGrid bento = new UniformGrid();
+            bento.Rows = 2;
+            bento.Columns = 2;
+            bento.Width = cell * 2 + gap;
+            bento.Height = cell * 2 + gap;
+            bento.HorizontalAlignment = HorizontalAlignment.Center;
+            bento.VerticalAlignment = VerticalAlignment.Center;
+
+            Color[] shades = new Color[]
+            {
+                Color.FromArgb(240, 232, 248, 255),
+                Color.FromArgb(200, 148, 232, 255),
+                Color.FromArgb(200, 178, 164, 255),
+                Color.FromArgb(235, 224, 238, 255)
+            };
+
+            for (int i = 0; i < 4; i++)
+            {
+                Border tile = new Border();
+                tile.Width = cell;
+                tile.Height = cell;
+                tile.CornerRadius = new CornerRadius(corner);
+                tile.Margin = new Thickness(gap * 0.5);
+                tile.Background = new SolidColorBrush(shades[i]);
+                bento.Children.Add(tile);
+            }
+            host.Children.Add(bento);
+
+            double arrowScale = boxSize >= 48 ? 1.0 : 0.72;
+            System.Windows.Shapes.Path arrow = new System.Windows.Shapes.Path();
+            arrow.Data = Geometry.Parse("M 0,7 L 7,0 M 3.2,0 L 7,0 L 7,3.8 M 0,3.2 L 0,7 L 3.8,7");
+            arrow.Stroke = new SolidColorBrush(Color.FromArgb(230, 235, 248, 255));
+            arrow.StrokeThickness = boxSize >= 48 ? 1.45 : 1.2;
+            arrow.StrokeStartLineCap = PenLineCap.Round;
+            arrow.StrokeEndLineCap = PenLineCap.Round;
+            arrow.StrokeLineJoin = PenLineJoin.Round;
+            arrow.Width = 7;
+            arrow.Height = 7;
+            arrow.HorizontalAlignment = HorizontalAlignment.Right;
+            arrow.VerticalAlignment = VerticalAlignment.Top;
+            arrow.Margin = new Thickness(0, Math.Max(2, Math.Round(boxSize * 0.09)), Math.Max(2, Math.Round(boxSize * 0.09)), 0);
+            if (arrowScale < 0.99)
+            {
+                arrow.LayoutTransform = new ScaleTransform(arrowScale, arrowScale);
+            }
+            host.Children.Add(arrow);
+
+            return host;
         }
 
         public static Brush CreateTileBrush(Color accent)
@@ -208,6 +410,7 @@ namespace PenguinWall
             _group = group;
             _skipDesktopBind = skipDesktopBind;
 
+            ShelfTheme.ConfigureCrispWindow(this);
             Title = "PenguinWallShelfDock-" + (group != null ? group.Id : "");
             Width = ShelfLayout.DockWidth;
             Height = ShelfLayout.DockHeight;
@@ -553,14 +756,329 @@ namespace PenguinWall
         }
     }
 
+    internal sealed class ShelfHubWindow : Window
+    {
+        private readonly bool _skipDesktopBind;
+        private Color _accent = Color.FromRgb(92, 225, 230);
+        private int _opacityPct = 72;
+        private bool _locked;
+        private bool _motion = true;
+        private bool _active;
+
+        private Grid _cardHost;
+        private Border _glowLayer;
+        private Border _card;
+        private ScaleTransform _hoverScale;
+        private Border _countBadge;
+        private TextBlock _countText;
+
+        private bool _pressed;
+        private bool _dragging;
+        private POINT _pressCursorPx;
+        private double _pressLeft;
+        private double _pressTop;
+
+        public event Action Clicked;
+        public event Action<double, double> Moved;
+        public event Action<string[]> FilesDropped;
+        public event Action ScanRequested;
+        public event Action LockToggleRequested;
+        public event Action OpenPanelRequested;
+
+        public ShelfHubWindow(bool skipDesktopBind)
+        {
+            _skipDesktopBind = skipDesktopBind;
+
+            ShelfTheme.ConfigureCrispWindow(this);
+            Title = "PenguinWallShelfHub";
+            Width = ShelfLayout.HubWindowSize;
+            Height = ShelfLayout.HubWindowSize;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            ResizeMode = ResizeMode.NoResize;
+            Topmost = false;
+            AllowDrop = true;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Cursor = Cursors.Hand;
+
+            BuildVisual();
+            SourceInitialized += OnSourceInitialized;
+            MouseEnter += delegate { AnimateHover(1.06); };
+            MouseLeave += delegate { AnimateHover(1.0); };
+            MouseLeftButtonDown += OnMouseDown;
+            MouseMove += OnMouseMove;
+            MouseLeftButtonUp += OnMouseUp;
+            LostMouseCapture += delegate { _pressed = false; _dragging = false; };
+            DragOver += OnDragOver;
+            Drop += OnDrop;
+            ContextMenuOpening += OnContextMenuOpening;
+        }
+
+        public Rect AnchorRect
+        {
+            get { return new Rect(Left, Top, Width, Height); }
+        }
+
+        private void BuildVisual()
+        {
+            Grid root = new Grid();
+            root.Width = ShelfLayout.HubWindowSize;
+            root.Height = ShelfLayout.HubWindowSize;
+            root.Background = Brushes.Transparent;
+
+            _hoverScale = new ScaleTransform(1.0, 1.0);
+            _cardHost = new Grid();
+            _cardHost.Width = ShelfLayout.HubCardSize;
+            _cardHost.Height = ShelfLayout.HubCardSize;
+            _cardHost.HorizontalAlignment = HorizontalAlignment.Center;
+            _cardHost.VerticalAlignment = VerticalAlignment.Center;
+            _cardHost.RenderTransformOrigin = new Point(0.5, 0.5);
+            _cardHost.RenderTransform = _hoverScale;
+
+            _glowLayer = new Border();
+            _glowLayer.Width = ShelfLayout.HubCardSize;
+            _glowLayer.Height = ShelfLayout.HubCardSize;
+            _glowLayer.CornerRadius = new CornerRadius(15);
+            _glowLayer.Background = new SolidColorBrush(Color.FromArgb(14, 10, 16, 26));
+            _glowLayer.IsHitTestVisible = false;
+
+            _card = new Border();
+            _card.Width = ShelfLayout.HubCardSize;
+            _card.Height = ShelfLayout.HubCardSize;
+            _card.CornerRadius = new CornerRadius(15);
+            _card.BorderThickness = new Thickness(1.4);
+            _card.SnapsToDevicePixels = true;
+            _card.UseLayoutRounding = true;
+            _card.ToolTip = "点击展开玻璃收纳扇区 · 右键菜单";
+            _card.Child = ShelfTheme.BuildHubGlyph(ShelfLayout.HubCardSize);
+
+            _cardHost.Children.Add(_glowLayer);
+            _cardHost.Children.Add(_card);
+
+            _countBadge = new Border();
+            _countBadge.HorizontalAlignment = HorizontalAlignment.Right;
+            _countBadge.VerticalAlignment = VerticalAlignment.Bottom;
+            _countBadge.Margin = new Thickness(0, 0, 6, 6);
+            _countBadge.Padding = new Thickness(5, 1, 5, 1);
+            _countBadge.CornerRadius = new CornerRadius(8);
+            _countBadge.BorderThickness = new Thickness(1);
+            _countBadge.Visibility = Visibility.Collapsed;
+            _countText = new TextBlock();
+            _countText.FontSize = 10;
+            _countText.FontWeight = FontWeights.SemiBold;
+            _countText.Foreground = Brushes.White;
+            _countBadge.Child = _countText;
+
+            root.Children.Add(_cardHost);
+            root.Children.Add(_countBadge);
+            Content = root;
+            BuildContextMenu();
+        }
+
+        private void BuildContextMenu()
+        {
+            ContextMenu menu = new ContextMenu();
+            MenuItem openItem = new MenuItem { Header = "展开 / 收起分类扇区" };
+            openItem.Click += delegate { if (Clicked != null) Clicked(); };
+            menu.Items.Add(openItem);
+
+            MenuItem scanItem = new MenuItem { Header = "一键扫描桌面并更新分组" };
+            scanItem.Click += delegate { if (ScanRequested != null) ScanRequested(); };
+            menu.Items.Add(scanItem);
+
+            menu.Items.Add(new Separator());
+
+            MenuItem lockItem = new MenuItem { Header = "锁定入口位置", Name = "HubLockMenuItem" };
+            lockItem.Click += delegate { if (LockToggleRequested != null) LockToggleRequested(); };
+            menu.Items.Add(lockItem);
+
+            MenuItem panelItem = new MenuItem { Header = "打开桌面收纳设置..." };
+            panelItem.Click += delegate { if (OpenPanelRequested != null) OpenPanelRequested(); };
+            menu.Items.Add(panelItem);
+
+            ContextMenu = menu;
+        }
+
+        private void OnContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            if (ContextMenu == null) return;
+            foreach (object obj in ContextMenu.Items)
+            {
+                MenuItem mi = obj as MenuItem;
+                if (mi != null && mi.Name == "HubLockMenuItem") mi.IsChecked = _locked;
+            }
+        }
+
+        private void OnSourceInitialized(object sender, EventArgs e)
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            int ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
+            Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE, ex | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
+            BindDesktopOwner();
+        }
+
+        public void BindDesktopOwner()
+        {
+            if (_skipDesktopBind) return;
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            IntPtr owner = DesktopHost.FindDefView();
+            if (owner == IntPtr.Zero) owner = DesktopHost.Progman;
+            if (owner != IntPtr.Zero)
+            {
+                Native.SetWindowLongPtr(hwnd, Native.GWL_HWNDPARENT, owner);
+            }
+        }
+
+        public void ApplyState(double x, double y, int groupCount, Color accent, int opacityPct, bool locked, bool motion, bool active, Rect workArea)
+        {
+            _accent = accent;
+            _opacityPct = opacityPct;
+            _locked = locked;
+            _motion = motion;
+            _active = active;
+
+            Point clamped = ShelfLayout.ClampDockPosition(x, y, Width, Height, workArea);
+            if (!_dragging)
+            {
+                Left = Math.Round(clamped.X);
+                Top = Math.Round(clamped.Y);
+            }
+
+            _card.Background = ShelfTheme.CreateGlassBrush(_accent, _opacityPct, _active ? 1.18 : 1.05);
+            _card.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, _active ? 1.0 : 0.85);
+            _glowLayer.Effect = ShelfTheme.CreatePanelGlow(_accent);
+
+            _countBadge.Background = new SolidColorBrush(Color.FromArgb(225, 18, 24, 34));
+            _countBadge.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.82);
+            _countText.Text = groupCount.ToString(CultureInfo.InvariantCulture);
+            _countBadge.Visibility = groupCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void AnimateHover(double targetScale)
+        {
+            if (_hoverScale == null) return;
+            if (!_motion)
+            {
+                _hoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                _hoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                _hoverScale.ScaleX = targetScale;
+                _hoverScale.ScaleY = targetScale;
+                return;
+            }
+            Duration dur = new Duration(TimeSpan.FromMilliseconds(200));
+            DoubleAnimation ax = new DoubleAnimation(targetScale, dur);
+            ax.EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut };
+            DoubleAnimation ay = new DoubleAnimation(targetScale, dur);
+            ay.EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut };
+            Timeline.SetDesiredFrameRate(ax, 60);
+            Timeline.SetDesiredFrameRate(ay, 60);
+            ax.Completed += delegate
+            {
+                if (Math.Abs(targetScale - 1.0) < 0.001)
+                {
+                    _hoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    _hoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    _hoverScale.ScaleX = 1.0;
+                    _hoverScale.ScaleY = 1.0;
+                }
+            };
+            _hoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, ax);
+            _hoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, ay);
+        }
+
+        private void OnMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            _pressed = true;
+            _dragging = false;
+            Native.GetCursorPos(out _pressCursorPx);
+            _pressLeft = Left;
+            _pressTop = Top;
+            CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void OnMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_pressed || e.LeftButton != MouseButtonState.Pressed) return;
+            POINT curPx;
+            if (!Native.GetCursorPos(out curPx)) return;
+            Matrix m = Matrix.Identity;
+            PresentationSource ps = PresentationSource.FromVisual(this);
+            if (ps != null && ps.CompositionTarget != null) m = ps.CompositionTarget.TransformFromDevice;
+            Vector d = m.Transform(new Vector(curPx.X - _pressCursorPx.X, curPx.Y - _pressCursorPx.Y));
+
+            if (!_dragging && !_locked && (d.X * d.X + d.Y * d.Y) >= 36.0)
+            {
+                _dragging = true;
+            }
+            if (_dragging && !_locked)
+            {
+                Point clamped = ShelfLayout.ClampDockPosition(
+                    _pressLeft + d.X, _pressTop + d.Y, Width, Height, SystemParameters.WorkArea);
+                Left = Math.Round(clamped.X);
+                Top = Math.Round(clamped.Y);
+            }
+        }
+
+        private void OnMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_pressed) return;
+            bool wasDragging = _dragging;
+            _pressed = false;
+            _dragging = false;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+
+            if (wasDragging)
+            {
+                Point clamped = ShelfLayout.ClampDockPosition(Left, Top, Width, Height, SystemParameters.WorkArea);
+                Left = Math.Round(clamped.X);
+                Top = Math.Round(clamped.Y);
+                if (Moved != null) Moved(Left, Top);
+            }
+            else
+            {
+                if (Clicked != null) Clicked();
+            }
+            e.Handled = true;
+        }
+
+        private void OnDragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+                e.Effects = DragDropEffects.Link;
+            else
+                e.Effects = DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void OnDrop(object sender, DragEventArgs e)
+        {
+            if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (paths != null && paths.Length > 0 && FilesDropped != null)
+                    FilesDropped(paths);
+            }
+            e.Handled = true;
+        }
+    }
+
     internal sealed class ShelfStageWindow : Window
     {
         private readonly bool _skipDesktopBind;
         private readonly Border _backdrop;
         private readonly Canvas _canvas;
+        private readonly ScaleTransform _canvasScale;
 
         private Rect _workArea;
         private string _activeGroupId;
+        private bool _hubSectorOpen;
         private bool _pinned;
         private bool _motion = true;
         private bool _animatingClose;
@@ -579,12 +1097,17 @@ namespace PenguinWall
         public event Action<string, string> AnimationRequested;
         public event Action<string, string> RemoveItemRequested;
         public event Action<string> OpenFolderRequested;
+        public event Action<string, Rect> CategorySelected;
+        public event Action BackToHubRequested;
+        public event Action OpenSettingsRequested;
+        public event Action<string> DeleteGroupRequested;
 
         public ShelfStageWindow(Rect workArea, bool skipDesktopBind)
         {
             _workArea = workArea;
             _skipDesktopBind = skipDesktopBind;
 
+            ShelfTheme.ConfigureCrispWindow(this);
             Title = "PenguinWallShelfStage";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -609,8 +1132,11 @@ namespace PenguinWall
                 if (!_pinned) CloseAnimated("backdrop");
             };
 
+            _canvasScale = new ScaleTransform(1.0, 1.0);
             _canvas = new Canvas();
             _canvas.Background = null;
+            _canvas.RenderTransformOrigin = new Point(0.5, 0.5);
+            _canvas.RenderTransform = _canvasScale;
 
             root.Children.Add(_backdrop);
             root.Children.Add(_canvas);
@@ -631,6 +1157,11 @@ namespace PenguinWall
         public string ActiveGroupId
         {
             get { return _activeGroupId; }
+        }
+
+        public bool IsHubSectorOpen
+        {
+            get { return _hubSectorOpen && IsVisible; }
         }
 
         public void SyncWorkArea(Rect workArea)
@@ -665,6 +1196,41 @@ namespace PenguinWall
             Native.SetWindowLongPtr(hwnd, Native.GWL_HWNDPARENT, owner);
         }
 
+        public void ShowHubSector(List<ShelfGroup> groups, Rect hubAnchor, Color accent, int opacityPct, bool motion, Rect workArea)
+        {
+            SyncWorkArea(workArea);
+            _animGen++;
+            int gen = _animGen;
+            _animatingClose = false;
+            _activeGroupId = null;
+            _hubSectorOpen = true;
+            _pinned = false;
+            _motion = motion;
+
+            if (_activeStoryboard != null)
+            {
+                _activeStoryboard.Stop();
+                _activeStoryboard = null;
+            }
+            ResetCanvasAnimationState();
+            _canvas.Children.Clear();
+
+            ShowActivated = true;
+            _backdrop.IsHitTestVisible = true;
+            _backdrop.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+
+            Rect localArea = new Rect(0, 0, _workArea.Width, _workArea.Height);
+            Point hubCenter = new Point(
+                (hubAnchor.Left + hubAnchor.Width * 0.5) - _workArea.Left,
+                (hubAnchor.Top + hubAnchor.Height * 0.5) - _workArea.Top);
+
+            if (!IsVisible) Show();
+            BindDesktopOwner(false);
+            Activate();
+
+            RenderHubSector(groups ?? new List<ShelfGroup>(), hubCenter, accent, opacityPct, localArea, gen);
+        }
+
         public void ShowGroup(ShelfGroup group, Rect dockRect, Color accent, int opacityPct, bool motion, Rect workArea)
         {
             if (group == null) return;
@@ -672,6 +1238,7 @@ namespace PenguinWall
             _animGen++;
             int gen = _animGen;
             _animatingClose = false;
+            _hubSectorOpen = false;
             _activeGroupId = group.Id;
             _pinned = group.Pinned;
             _motion = motion;
@@ -681,6 +1248,7 @@ namespace PenguinWall
                 _activeStoryboard.Stop();
                 _activeStoryboard = null;
             }
+            ResetCanvasAnimationState();
             _canvas.Children.Clear();
 
             string anim = DesktopShelfStore.NormalizeAnimation(group.Animation);
@@ -695,7 +1263,7 @@ namespace PenguinWall
             {
                 _backdrop.IsHitTestVisible = true;
                 _backdrop.Background = isCenter
-                    ? new SolidColorBrush(Color.FromArgb(46, 8, 12, 18))
+                    ? new SolidColorBrush(Color.FromArgb(52, 8, 12, 18))
                     : new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
             }
 
@@ -722,6 +1290,7 @@ namespace PenguinWall
             if (!IsVisible || _animatingClose) return;
             _animatingClose = true;
             _activeGroupId = null;
+            _hubSectorOpen = false;
             int gen = ++_animGen;
 
             if (!_motion || _canvas.Children.Count == 0)
@@ -732,13 +1301,12 @@ namespace PenguinWall
 
             Storyboard sb = new Storyboard();
             Timeline.SetDesiredFrameRate(sb, 60);
-            Duration dur = new Duration(TimeSpan.FromMilliseconds(150));
+            Duration dur = new Duration(TimeSpan.FromMilliseconds(260));
+            CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
 
-            DoubleAnimation fade = new DoubleAnimation(0.0, dur);
-            fade.EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn };
-            Storyboard.SetTarget(fade, _canvas);
-            Storyboard.SetTargetProperty(fade, new PropertyPath("Opacity"));
-            sb.Children.Add(fade);
+            AddAnim(sb, _canvas, "Opacity", _canvas.Opacity, 0.0, dur, ease, 0);
+            AddAnim(sb, _canvasScale, ScaleTransform.ScaleXProperty, _canvasScale.ScaleX, 0.94, dur, ease, 0);
+            AddAnim(sb, _canvasScale, ScaleTransform.ScaleYProperty, _canvasScale.ScaleY, 0.94, dur, ease, 0);
 
             sb.Completed += delegate { FinishClose(gen); };
             _activeStoryboard = sb;
@@ -750,13 +1318,14 @@ namespace PenguinWall
             _animGen++;
             _animatingClose = false;
             _activeGroupId = null;
+            _hubSectorOpen = false;
             if (_activeStoryboard != null)
             {
                 _activeStoryboard.Stop();
                 _activeStoryboard = null;
             }
             _canvas.Children.Clear();
-            _canvas.Opacity = 1.0;
+            ResetCanvasAnimationState();
             if (IsVisible) Hide();
         }
 
@@ -764,83 +1333,565 @@ namespace PenguinWall
         {
             if (gen != _animGen) return;
             _animatingClose = false;
+            _hubSectorOpen = false;
             _canvas.Children.Clear();
-            _canvas.Opacity = 1.0;
+            ResetCanvasAnimationState();
             if (IsVisible) Hide();
             if (ClosedByUser != null) ClosedByUser();
+        }
+
+        private void ResetCanvasAnimationState()
+        {
+            _canvas.BeginAnimation(OpacityProperty, null);
+            _canvasScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _canvasScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _canvas.Opacity = 1.0;
+            _canvasScale.ScaleX = 1.0;
+            _canvasScale.ScaleY = 1.0;
+        }
+
+        private void RenderHubSector(List<ShelfGroup> groups, Point hubCenter, Color accent, int opacityPct, Rect localArea, int gen)
+        {
+            ShelfSectorSpec spec = ShelfLayout.ComputeHubSector(hubCenter, localArea, groups.Count);
+            double startRad = spec.StartDeg * (Math.PI / 180.0);
+            double endRad = (spec.StartDeg + spec.SweepDeg) * (Math.PI / 180.0);
+
+            Point p1 = new Point(
+                spec.Origin.X + Math.Cos(startRad) * spec.Radius,
+                spec.Origin.Y + Math.Sin(startRad) * spec.Radius);
+            Point p2 = new Point(
+                spec.Origin.X + Math.Cos(endRad) * spec.Radius,
+                spec.Origin.Y + Math.Sin(endRad) * spec.Radius);
+
+            PathFigure fig = new PathFigure();
+            fig.StartPoint = spec.Origin;
+            fig.IsClosed = true;
+            fig.Segments.Add(new LineSegment(p1, true));
+            fig.Segments.Add(new ArcSegment(
+                p2,
+                new Size(spec.Radius, spec.Radius),
+                0.0,
+                spec.SweepDeg > 180.0,
+                SweepDirection.Clockwise,
+                true));
+            PathGeometry sectorGeo = new PathGeometry();
+            sectorGeo.Figures.Add(fig);
+            sectorGeo.Freeze();
+
+            Canvas sectorContainer = new Canvas();
+            sectorContainer.Width = localArea.Width;
+            sectorContainer.Height = localArea.Height;
+            sectorContainer.UseLayoutRounding = true;
+            sectorContainer.SnapsToDevicePixels = true;
+
+            ScaleTransform sectorScale = new ScaleTransform(_motion ? 0.35 : 1.0, _motion ? 0.35 : 1.0, spec.Origin.X, spec.Origin.Y);
+            sectorContainer.RenderTransform = sectorScale;
+            sectorContainer.Opacity = _motion ? 0.0 : 1.0;
+
+            // Layer 1: Glow path (Effect isolated from text/icons)
+            System.Windows.Shapes.Path glowPath = new System.Windows.Shapes.Path();
+            glowPath.Data = sectorGeo;
+            glowPath.Fill = new SolidColorBrush(Color.FromArgb(12, 8, 14, 24));
+            glowPath.Stroke = ShelfTheme.CreateNeonBorderBrush(accent, 0.72);
+            glowPath.StrokeThickness = 2.0;
+            glowPath.IsHitTestVisible = false;
+            glowPath.Effect = ShelfTheme.CreatePanelGlow(accent);
+            sectorContainer.Children.Add(glowPath);
+
+            // Layer 2: Crisp translucent sector surface (NO Effect)
+            System.Windows.Shapes.Path glassPath = new System.Windows.Shapes.Path();
+            glassPath.Data = sectorGeo;
+            glassPath.Fill = ShelfTheme.CreateGlassBrush(accent, opacityPct, 1.04);
+            glassPath.Stroke = ShelfTheme.CreateNeonBorderBrush(accent, 0.96);
+            glassPath.StrokeThickness = 1.6;
+            glassPath.IsHitTestVisible = true;
+            glassPath.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+            };
+            sectorContainer.Children.Add(glassPath);
+
+            // Layer 3: Radar concentric arcs & radial spokes clipped inside sector
+            Canvas gridLayer = new Canvas();
+            gridLayer.Width = localArea.Width;
+            gridLayer.Height = localArea.Height;
+            gridLayer.Clip = sectorGeo;
+            gridLayer.IsHitTestVisible = false;
+
+            double[] ringFactors = new double[] { 0.36, 0.62, 0.86 };
+            Brush ringBrush = ShelfTheme.CreateNeonBorderBrush(accent, 0.34);
+            foreach (double rf in ringFactors)
+            {
+                double rr = spec.Radius * rf;
+                Point ap1 = new Point(spec.Origin.X + Math.Cos(startRad) * rr, spec.Origin.Y + Math.Sin(startRad) * rr);
+                Point ap2 = new Point(spec.Origin.X + Math.Cos(endRad) * rr, spec.Origin.Y + Math.Sin(endRad) * rr);
+                PathFigure rfFig = new PathFigure();
+                rfFig.StartPoint = ap1;
+                rfFig.IsClosed = false;
+                rfFig.Segments.Add(new ArcSegment(ap2, new Size(rr, rr), 0.0, spec.SweepDeg > 180.0, SweepDirection.Clockwise, true));
+                PathGeometry rfGeo = new PathGeometry();
+                rfGeo.Figures.Add(rfFig);
+                rfGeo.Freeze();
+
+                System.Windows.Shapes.Path ring = new System.Windows.Shapes.Path();
+                ring.Data = rfGeo;
+                ring.Stroke = ringBrush;
+                ring.StrokeThickness = 1.0;
+                gridLayer.Children.Add(ring);
+            }
+
+            Brush spokeBrush = new SolidColorBrush(Color.FromArgb(38, 220, 238, 255));
+            int spokes = 5;
+            for (int si = 1; si <= spokes; si++)
+            {
+                double deg = spec.StartDeg + (spec.SweepDeg * si) / (spokes + 1);
+                double rad = deg * (Math.PI / 180.0);
+                Line ln = new Line();
+                ln.X1 = spec.Origin.X;
+                ln.Y1 = spec.Origin.Y;
+                ln.X2 = spec.Origin.X + Math.Cos(rad) * spec.Radius;
+                ln.Y2 = spec.Origin.Y + Math.Sin(rad) * spec.Radius;
+                ln.Stroke = spokeBrush;
+                ln.StrokeThickness = 1.0;
+                gridLayer.Children.Add(ln);
+            }
+            sectorContainer.Children.Add(gridLayer);
+
+            // Layer 4: Secondary category cards
+            List<FrameworkElement> cardVisuals = new List<FrameworkElement>();
+            List<ScaleTransform> cardScales = new List<ScaleTransform>();
+            if (groups.Count == 0)
+            {
+                double midRad = (spec.StartDeg + spec.SweepDeg * 0.5) * (Math.PI / 180.0);
+                double dist = spec.Radius * 0.56;
+                double cx = Math.Round(spec.Origin.X + Math.Cos(midRad) * dist - 108);
+                double cy = Math.Round(spec.Origin.Y + Math.Sin(midRad) * dist - 42);
+                cx = Math.Max(16, Math.Min(localArea.Width - 232, cx));
+                cy = Math.Max(16, Math.Min(localArea.Height - 100, cy));
+
+                Border emptyCard;
+                Grid emptyShell = ShelfTheme.CreateLayeredGlassShell(216, 84, accent, opacityPct, 16, 1.2, 0.7, out emptyCard);
+                emptyCard.Padding = new Thickness(14, 10, 14, 10);
+                emptyCard.Cursor = Cursors.Hand;
+                StackPanel sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                sp.Children.Add(new TextBlock
+                {
+                    Text = "暂无收纳分类",
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+                sp.Children.Add(new TextBlock
+                {
+                    Text = "点击打开设置，一键扫描桌面",
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(Color.FromRgb(186, 206, 226)),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 4, 0, 0)
+                });
+                emptyCard.Child = sp;
+                emptyShell.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+                {
+                    CloseAnimated("open-settings");
+                    if (OpenSettingsRequested != null) OpenSettingsRequested();
+                    e.Handled = true;
+                };
+                Canvas.SetLeft(emptyShell, cx);
+                Canvas.SetTop(emptyShell, cy);
+                sectorContainer.Children.Add(emptyShell);
+            }
+            else
+            {
+                double tileOuterW = 92;
+                double tileOuterH = 112;
+                List<ShelfNodePos> positions = ShelfLayout.ComputeSectorCardPositions(
+                    spec, groups.Count, tileOuterW, tileOuterH, localArea);
+
+                for (int i = 0; i < groups.Count && i < positions.Count; i++)
+                {
+                    ShelfGroup grp = groups[i];
+                    ShelfNodePos pos = positions[i];
+                    ScaleTransform cardSt;
+                    FrameworkElement catCard = BuildSectorCategoryCard(grp, accent, opacityPct, out cardSt);
+                    double left = Math.Round(pos.X);
+                    double top = Math.Round(pos.Y);
+                    Canvas.SetLeft(catCard, left);
+                    Canvas.SetTop(catCard, top);
+                    if (_motion)
+                    {
+                        catCard.Opacity = 0.0;
+                        cardSt.ScaleX = 0.72;
+                        cardSt.ScaleY = 0.72;
+                    }
+                    cardVisuals.Add(catCard);
+                    cardScales.Add(cardSt);
+                    sectorContainer.Children.Add(catCard);
+                }
+            }
+
+            _canvas.Opacity = 1.0;
+            _canvas.Children.Add(sectorContainer);
+
+            if (!_motion) return;
+
+            Storyboard sb = new Storyboard();
+            Timeline.SetDesiredFrameRate(sb, 60);
+
+            Duration sectorDur = new Duration(TimeSpan.FromMilliseconds(400));
+            QuinticEase sectorEase = new QuinticEase { EasingMode = EasingMode.EaseOut };
+            AddAnim(sb, sectorContainer, "Opacity", 0.0, 1.0, sectorDur, sectorEase, 0);
+            AddAnim(sb, sectorScale, ScaleTransform.ScaleXProperty, 0.35, 1.0, sectorDur, sectorEase, 0);
+            AddAnim(sb, sectorScale, ScaleTransform.ScaleYProperty, 0.35, 1.0, sectorDur, sectorEase, 0);
+
+            Duration cardDur = new Duration(TimeSpan.FromMilliseconds(360));
+            BackEase cardEase = new BackEase { Amplitude = 0.18, EasingMode = EasingMode.EaseOut };
+            for (int i = 0; i < cardVisuals.Count; i++)
+            {
+                int delay = 70 + i * 45;
+                AddAnim(sb, cardVisuals[i], "Opacity", 0.0, 1.0, cardDur, new CubicEase { EasingMode = EasingMode.EaseOut }, delay);
+                AddAnim(sb, cardScales[i], ScaleTransform.ScaleXProperty, 0.72, 1.0, cardDur, cardEase, delay);
+                AddAnim(sb, cardScales[i], ScaleTransform.ScaleYProperty, 0.72, 1.0, cardDur, cardEase, delay);
+            }
+
+            sb.Completed += delegate
+            {
+                if (gen != _animGen) return;
+                sectorContainer.BeginAnimation(OpacityProperty, null);
+                sectorScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                sectorScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                sectorContainer.Opacity = 1.0;
+                sectorScale.ScaleX = 1.0;
+                sectorScale.ScaleY = 1.0;
+                for (int i = 0; i < cardVisuals.Count; i++)
+                {
+                    cardVisuals[i].BeginAnimation(OpacityProperty, null);
+                    cardScales[i].BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    cardScales[i].BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    cardVisuals[i].Opacity = 1.0;
+                    cardScales[i].ScaleX = 1.0;
+                    cardScales[i].ScaleY = 1.0;
+                }
+            };
+
+            _activeStoryboard = sb;
+            sb.Begin();
+        }
+
+        private FrameworkElement BuildSectorCategoryCard(ShelfGroup grp, Color accent, int opacityPct, out ScaleTransform cardScale)
+        {
+            List<string> items = DesktopShelfStore.GetEffectiveItems(grp, 64);
+
+            StackPanel outer = new StackPanel();
+            outer.Width = 92;
+            outer.Orientation = Orientation.Vertical;
+            outer.Cursor = Cursors.Hand;
+            outer.UseLayoutRounding = true;
+            outer.SnapsToDevicePixels = true;
+
+            cardScale = new ScaleTransform(1.0, 1.0);
+            outer.RenderTransformOrigin = new Point(0.5, 0.42);
+            outer.RenderTransform = cardScale;
+            ScaleTransform localScale = cardScale;
+
+            Grid tileWrap = new Grid();
+            tileWrap.Width = 84;
+            tileWrap.Height = 84;
+            tileWrap.HorizontalAlignment = HorizontalAlignment.Center;
+
+            Border card = new Border();
+            card.Width = 84;
+            card.Height = 84;
+            card.CornerRadius = new CornerRadius(18);
+            card.BorderThickness = new Thickness(1.2);
+            card.Padding = new Thickness(8);
+            card.Background = new SolidColorBrush(Color.FromArgb(148, 42, 50, 66));
+            Brush normalBorder = new SolidColorBrush(Color.FromArgb(116, 255, 255, 255));
+            Brush hoverBorder = ShelfTheme.CreateNeonBorderBrush(accent, 0.96);
+            card.BorderBrush = normalBorder;
+            card.UseLayoutRounding = true;
+            card.SnapsToDevicePixels = true;
+
+            UniformGrid miniGrid = new UniformGrid();
+            miniGrid.Rows = 2;
+            miniGrid.Columns = 2;
+            int show = Math.Min(4, items.Count);
+            for (int i = 0; i < 4; i++)
+            {
+                Border slot = new Border();
+                slot.Margin = new Thickness(2);
+                slot.CornerRadius = new CornerRadius(6);
+                slot.Background = i < show
+                    ? new SolidColorBrush(Color.FromArgb(46, 255, 255, 255))
+                    : new SolidColorBrush(Color.FromArgb(18, 255, 255, 255));
+                if (i < show)
+                {
+                    FrameworkElement iconEl = ShelfTheme.BuildItemIcon(items[i], 26);
+                    iconEl.HorizontalAlignment = HorizontalAlignment.Center;
+                    iconEl.VerticalAlignment = VerticalAlignment.Center;
+                    slot.Child = iconEl;
+                }
+                miniGrid.Children.Add(slot);
+            }
+            card.Child = miniGrid;
+            tileWrap.Children.Add(card);
+
+            Border countBadge = new Border();
+            countBadge.HorizontalAlignment = HorizontalAlignment.Right;
+            countBadge.VerticalAlignment = VerticalAlignment.Top;
+            countBadge.Margin = new Thickness(0, -5, -5, 0);
+            countBadge.MinWidth = 22;
+            countBadge.Height = 22;
+            countBadge.Padding = new Thickness(5, 0, 5, 0);
+            countBadge.CornerRadius = new CornerRadius(11);
+            countBadge.Background = new SolidColorBrush(Color.FromArgb(238, 28, 33, 44));
+            countBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(145, 255, 255, 255));
+            countBadge.BorderThickness = new Thickness(1);
+            TextBlock countTxt = new TextBlock
+            {
+                Text = items.Count.ToString(CultureInfo.InvariantCulture),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            countBadge.Child = countTxt;
+            tileWrap.Children.Add(countBadge);
+
+            TextBlock nameLbl = new TextBlock();
+            nameLbl.Text = grp.Name ?? "分类";
+            nameLbl.Margin = new Thickness(0, 6, 0, 0);
+            nameLbl.FontSize = 12.5;
+            nameLbl.FontWeight = FontWeights.SemiBold;
+            nameLbl.Foreground = new SolidColorBrush(Color.FromRgb(244, 248, 255));
+            nameLbl.TextAlignment = TextAlignment.Center;
+            nameLbl.TextTrimming = TextTrimming.CharacterEllipsis;
+            nameLbl.MaxWidth = 90;
+
+            outer.Children.Add(tileWrap);
+            outer.Children.Add(nameLbl);
+
+            outer.MouseEnter += delegate
+            {
+                card.BorderBrush = hoverBorder;
+                card.Background = new SolidColorBrush(Color.FromArgb(178, 52, 62, 82));
+                if (_motion)
+                {
+                    Duration d = new Duration(TimeSpan.FromMilliseconds(180));
+                    CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                    DoubleAnimation ax = new DoubleAnimation(1.06, d) { EasingFunction = ease };
+                    DoubleAnimation ay = new DoubleAnimation(1.06, d) { EasingFunction = ease };
+                    Timeline.SetDesiredFrameRate(ax, 60);
+                    Timeline.SetDesiredFrameRate(ay, 60);
+                    localScale.BeginAnimation(ScaleTransform.ScaleXProperty, ax);
+                    localScale.BeginAnimation(ScaleTransform.ScaleYProperty, ay);
+                }
+            };
+            outer.MouseLeave += delegate
+            {
+                card.BorderBrush = normalBorder;
+                card.Background = new SolidColorBrush(Color.FromArgb(148, 42, 50, 66));
+                if (_motion)
+                {
+                    Duration d = new Duration(TimeSpan.FromMilliseconds(180));
+                    CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                    DoubleAnimation ax = new DoubleAnimation(1.0, d) { EasingFunction = ease };
+                    DoubleAnimation ay = new DoubleAnimation(1.0, d) { EasingFunction = ease };
+                    Timeline.SetDesiredFrameRate(ax, 60);
+                    Timeline.SetDesiredFrameRate(ay, 60);
+                    ax.Completed += delegate
+                    {
+                        localScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                        localScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                        localScale.ScaleX = 1.0;
+                        localScale.ScaleY = 1.0;
+                    };
+                    localScale.BeginAnimation(ScaleTransform.ScaleXProperty, ax);
+                    localScale.BeginAnimation(ScaleTransform.ScaleYProperty, ay);
+                }
+            };
+            outer.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                double x = Canvas.GetLeft(outer);
+                double y = Canvas.GetTop(outer);
+                Rect screenCardRect = new Rect(_workArea.Left + x, _workArea.Top + y, outer.Width, outer.Height);
+                if (CategorySelected != null) CategorySelected(grp.Id, screenCardRect);
+                e.Handled = true;
+            };
+
+            ContextMenu menu = new ContextMenu();
+            menu.Opened += delegate { _menuOpen = true; };
+            menu.Closed += delegate { _menuOpen = false; };
+            MenuItem openMi = new MenuItem { Header = "展开此分类" };
+            openMi.Click += delegate
+            {
+                double x = Canvas.GetLeft(outer);
+                double y = Canvas.GetTop(outer);
+                Rect screenCardRect = new Rect(_workArea.Left + x, _workArea.Top + y, outer.Width, outer.Height);
+                if (CategorySelected != null) CategorySelected(grp.Id, screenCardRect);
+            };
+            menu.Items.Add(openMi);
+
+            MenuItem pinMi = new MenuItem { Header = "图钉常开在桌面", IsChecked = grp.Pinned };
+            pinMi.Click += delegate { if (PinRequested != null) PinRequested(grp.Id, !grp.Pinned); };
+            menu.Items.Add(pinMi);
+
+            MenuItem animMenu = new MenuItem { Header = "切换展开动画" };
+            AddCatAnimItem(animMenu, grp, "card", "就地玻璃面板");
+            AddCatAnimItem(animMenu, grp, "center", "居中玻璃展台");
+            AddCatAnimItem(animMenu, grp, "strip", "条状抽屉拉伸");
+            AddCatAnimItem(animMenu, grp, "radial", "径向扇形弹出");
+            menu.Items.Add(animMenu);
+
+            menu.Items.Add(new Separator());
+            MenuItem delMi = new MenuItem { Header = "移除此分组（不删文件）" };
+            delMi.Click += delegate { if (DeleteGroupRequested != null) DeleteGroupRequested(grp.Id); };
+            menu.Items.Add(delMi);
+
+            outer.ContextMenu = menu;
+            return outer;
+        }
+
+        private void AddCatAnimItem(MenuItem parent, ShelfGroup grp, string anim, string label)
+        {
+            MenuItem mi = new MenuItem
+            {
+                Header = label,
+                IsChecked = string.Equals(grp.Animation, anim, StringComparison.OrdinalIgnoreCase)
+            };
+            mi.Click += delegate { if (AnimationRequested != null) AnimationRequested(grp.Id, anim); };
+            parent.Items.Add(mi);
         }
 
         private void RenderCard(ShelfGroup group, List<string> items, Rect localDock, Color accent, int opacityPct, Rect localArea, int gen)
         {
             Point origin;
-            Rect box = ShelfLayout.ComputeCardRect(localDock, new Size(364, 336), localArea, out origin);
-            Border panel = CreateGlassPanel(box.Width, box.Height, accent, opacityPct, 16);
-            panel.Child = BuildGridPanelContent(group, items, accent, 4);
-            Canvas.SetLeft(panel, box.Left);
-            Canvas.SetTop(panel, box.Top);
+            Rect box = ShelfLayout.ComputeCardRect(localDock, new Size(376, 344), localArea, out origin);
+            Border panel;
+            Grid shell = CreateGlassShell(box.Width, box.Height, accent, opacityPct, 16, out panel);
+            List<Border> tiles;
+            panel.Child = BuildGridPanelContent(group, items, accent, 4, out tiles);
+            Canvas.SetLeft(shell, Math.Round(box.Left));
+            Canvas.SetTop(shell, Math.Round(box.Top));
 
             ScaleTransform st = new ScaleTransform(_motion ? 0.86 : 1.0, _motion ? 0.86 : 1.0);
-            panel.RenderTransformOrigin = origin;
-            panel.RenderTransform = st;
-            panel.Opacity = _motion ? 0.0 : 1.0;
+            shell.RenderTransformOrigin = origin;
+            shell.RenderTransform = st;
+            shell.Opacity = _motion ? 0.0 : 1.0;
+            if (_motion)
+            {
+                for (int i = 0; i < tiles.Count && i < 16; i++) tiles[i].Opacity = 0.0;
+            }
             _canvas.Opacity = 1.0;
-            _canvas.Children.Add(panel);
+            _canvas.Children.Add(shell);
 
             if (!_motion) return;
             Storyboard sb = new Storyboard();
             Timeline.SetDesiredFrameRate(sb, 60);
-            Duration dur = new Duration(TimeSpan.FromMilliseconds(220));
-            CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            AddAnim(sb, panel, "Opacity", 0.0, 1.0, dur, ease, 0);
+            Duration dur = new Duration(TimeSpan.FromMilliseconds(360));
+            QuinticEase ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
+            AddAnim(sb, shell, "Opacity", 0.0, 1.0, dur, ease, 0);
             AddAnim(sb, st, ScaleTransform.ScaleXProperty, 0.86, 1.0, dur, ease, 0);
             AddAnim(sb, st, ScaleTransform.ScaleYProperty, 0.86, 1.0, dur, ease, 0);
+            Duration tileDur = new Duration(TimeSpan.FromMilliseconds(240));
+            CubicEase tileEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+            for (int i = 0; i < tiles.Count && i < 16; i++)
+            {
+                AddAnim(sb, tiles[i], "Opacity", 0.0, 1.0, tileDur, tileEase, 60 + i * 22);
+            }
+            sb.Completed += delegate
+            {
+                if (gen != _animGen) return;
+                shell.BeginAnimation(OpacityProperty, null);
+                st.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                shell.Opacity = 1.0;
+                st.ScaleX = 1.0;
+                st.ScaleY = 1.0;
+                for (int i = 0; i < tiles.Count && i < 16; i++)
+                {
+                    tiles[i].BeginAnimation(OpacityProperty, null);
+                    tiles[i].Opacity = 1.0;
+                }
+            };
             _activeStoryboard = sb;
             sb.Begin();
         }
 
         private void RenderCenter(ShelfGroup group, List<string> items, Color accent, int opacityPct, Rect localArea, int gen)
         {
-            Rect box = ShelfLayout.ComputeCenterRect(new Size(590, 430), localArea);
-            Border panel = CreateGlassPanel(box.Width, box.Height, accent, opacityPct, 18);
-            panel.Child = BuildGridPanelContent(group, items, accent, 6);
-            Canvas.SetLeft(panel, box.Left);
-            Canvas.SetTop(panel, box.Top);
+            Rect box = ShelfLayout.ComputeCenterRect(new Size(600, 440), localArea);
+            Border panel;
+            Grid shell = CreateGlassShell(box.Width, box.Height, accent, opacityPct, 18, out panel);
+            List<Border> tiles;
+            panel.Child = BuildGridPanelContent(group, items, accent, 6, out tiles);
+            Canvas.SetLeft(shell, Math.Round(box.Left));
+            Canvas.SetTop(shell, Math.Round(box.Top));
 
             ScaleTransform st = new ScaleTransform(_motion ? 0.90 : 1.0, _motion ? 0.90 : 1.0);
-            TranslateTransform tt = new TranslateTransform(0, _motion ? 20.0 : 0.0);
+            TranslateTransform tt = new TranslateTransform(0, _motion ? 24.0 : 0.0);
             TransformGroup tg = new TransformGroup();
             tg.Children.Add(st);
             tg.Children.Add(tt);
-            panel.RenderTransformOrigin = new Point(0.5, 0.5);
-            panel.RenderTransform = tg;
-            panel.Opacity = _motion ? 0.0 : 1.0;
+            shell.RenderTransformOrigin = new Point(0.5, 0.5);
+            shell.RenderTransform = tg;
+            shell.Opacity = _motion ? 0.0 : 1.0;
+            if (_motion)
+            {
+                for (int i = 0; i < tiles.Count && i < 18; i++) tiles[i].Opacity = 0.0;
+            }
             _canvas.Opacity = 1.0;
-            _canvas.Children.Add(panel);
+            _canvas.Children.Add(shell);
 
             if (!_motion) return;
             Storyboard sb = new Storyboard();
             Timeline.SetDesiredFrameRate(sb, 60);
-            Duration dur = new Duration(TimeSpan.FromMilliseconds(250));
-            BackEase ease = new BackEase { Amplitude = 0.18, EasingMode = EasingMode.EaseOut };
-            AddAnim(sb, panel, "Opacity", 0.0, 1.0, dur, ease, 0);
+            Duration dur = new Duration(TimeSpan.FromMilliseconds(400));
+            BackEase ease = new BackEase { Amplitude = 0.14, EasingMode = EasingMode.EaseOut };
+            AddAnim(sb, shell, "Opacity", 0.0, 1.0, dur, new CubicEase { EasingMode = EasingMode.EaseOut }, 0);
             AddAnim(sb, st, ScaleTransform.ScaleXProperty, 0.90, 1.0, dur, ease, 0);
             AddAnim(sb, st, ScaleTransform.ScaleYProperty, 0.90, 1.0, dur, ease, 0);
-            AddAnim(sb, tt, TranslateTransform.YProperty, 20.0, 0.0, dur, ease, 0);
+            AddAnim(sb, tt, TranslateTransform.YProperty, 24.0, 0.0, dur, ease, 0);
+            Duration tileDur = new Duration(TimeSpan.FromMilliseconds(240));
+            CubicEase tileEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+            for (int i = 0; i < tiles.Count && i < 18; i++)
+            {
+                AddAnim(sb, tiles[i], "Opacity", 0.0, 1.0, tileDur, tileEase, 70 + i * 20);
+            }
+            sb.Completed += delegate
+            {
+                if (gen != _animGen) return;
+                shell.BeginAnimation(OpacityProperty, null);
+                st.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                tt.BeginAnimation(TranslateTransform.YProperty, null);
+                shell.Opacity = 1.0;
+                st.ScaleX = 1.0;
+                st.ScaleY = 1.0;
+                tt.Y = 0.0;
+                for (int i = 0; i < tiles.Count && i < 18; i++)
+                {
+                    tiles[i].BeginAnimation(OpacityProperty, null);
+                    tiles[i].Opacity = 1.0;
+                }
+            };
             _activeStoryboard = sb;
             sb.Begin();
         }
 
         private void RenderStrip(ShelfGroup group, List<string> items, Rect localDock, Color accent, int opacityPct, Rect localArea, int gen)
         {
-            double desiredW = Math.Max(260, Math.Min(740, 152 + Math.Max(1, items.Count) * 78));
+            double desiredW = Math.Max(280, Math.Min(760, 168 + Math.Max(1, items.Count) * 78));
             Point origin;
             bool expandLeft;
-            Rect box = ShelfLayout.ComputeStripRect(localDock, new Size(desiredW, 112), localArea, out origin, out expandLeft);
-            Border panel = CreateGlassPanel(box.Width, box.Height, accent, opacityPct, 16);
+            Rect box = ShelfLayout.ComputeStripRect(localDock, new Size(desiredW, 120), localArea, out origin, out expandLeft);
+            Border panel;
+            Grid shell = CreateGlassShell(box.Width, box.Height, accent, opacityPct, 16, out panel);
             panel.Padding = new Thickness(12, 10, 12, 10);
 
             Grid layout = new Grid();
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(116) });
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
             layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             StackPanel side = new StackPanel();
@@ -849,10 +1900,9 @@ namespace PenguinWall
             TextBlock title = new TextBlock();
             title.Text = group.Name ?? "分组";
             title.Foreground = Brushes.White;
-            title.FontSize = 13;
+            title.FontSize = 13.5;
             title.FontWeight = FontWeights.SemiBold;
             title.TextTrimming = TextTrimming.CharacterEllipsis;
-            title.Effect = ShelfTheme.CreateTextShadow();
             side.Children.Add(title);
 
             TextBlock sub = new TextBlock();
@@ -863,6 +1913,10 @@ namespace PenguinWall
             side.Children.Add(sub);
 
             StackPanel ops = new StackPanel { Orientation = Orientation.Horizontal };
+            ops.Children.Add(MakeHeaderButton("‹", accent, delegate
+            {
+                if (BackToHubRequested != null) BackToHubRequested();
+            }));
             ops.Children.Add(MakeHeaderButton(group.Pinned ? "解钉" : "图钉", accent, delegate
             {
                 if (PinRequested != null) PinRequested(group.Id, !group.Pinned);
@@ -879,6 +1933,8 @@ namespace PenguinWall
             ScrollViewer sv = new ScrollViewer();
             sv.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
             sv.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            sv.Padding = new Thickness(0, 0, 0, 3);
+            ShelfTheme.ApplyGlassScrollStyle(sv, accent);
             sv.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs we)
             {
                 sv.ScrollToHorizontalOffset(sv.HorizontalOffset - we.Delta * 0.5);
@@ -907,26 +1963,41 @@ namespace PenguinWall
             layout.Children.Add(sv);
             panel.Child = layout;
 
-            Canvas.SetLeft(panel, box.Left);
-            Canvas.SetTop(panel, box.Top);
+            Canvas.SetLeft(shell, Math.Round(box.Left));
+            Canvas.SetTop(shell, Math.Round(box.Top));
             ScaleTransform st = new ScaleTransform(_motion ? 0.18 : 1.0, 1.0);
-            panel.RenderTransformOrigin = origin;
-            panel.RenderTransform = st;
-            panel.Opacity = _motion ? 0.0 : 1.0;
+            shell.RenderTransformOrigin = origin;
+            shell.RenderTransform = st;
+            shell.Opacity = _motion ? 0.0 : 1.0;
             _canvas.Opacity = 1.0;
-            _canvas.Children.Add(panel);
+            _canvas.Children.Add(shell);
 
             if (!_motion) return;
             Storyboard sb = new Storyboard();
             Timeline.SetDesiredFrameRate(sb, 60);
-            Duration dur = new Duration(TimeSpan.FromMilliseconds(220));
-            CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            AddAnim(sb, panel, "Opacity", 0.0, 1.0, dur, ease, 0);
+            Duration dur = new Duration(TimeSpan.FromMilliseconds(380));
+            QuinticEase ease = new QuinticEase { EasingMode = EasingMode.EaseOut };
+            AddAnim(sb, shell, "Opacity", 0.0, 1.0, dur, ease, 0);
             AddAnim(sb, st, ScaleTransform.ScaleXProperty, 0.18, 1.0, dur, ease, 0);
+            Duration tileDur = new Duration(TimeSpan.FromMilliseconds(220));
+            CubicEase tileEase = new CubicEase { EasingMode = EasingMode.EaseOut };
             for (int i = 0; i < tiles.Count && i < 16; i++)
             {
-                AddAnim(sb, tiles[i], "Opacity", 0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(160)), ease, 40 + i * 18);
+                AddAnim(sb, tiles[i], "Opacity", 0.0, 1.0, tileDur, tileEase, 70 + i * 24);
             }
+            sb.Completed += delegate
+            {
+                if (gen != _animGen) return;
+                shell.BeginAnimation(OpacityProperty, null);
+                st.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                shell.Opacity = 1.0;
+                st.ScaleX = 1.0;
+                for (int i = 0; i < tiles.Count && i < 16; i++)
+                {
+                    tiles[i].BeginAnimation(OpacityProperty, null);
+                    tiles[i].Opacity = 1.0;
+                }
+            };
             _activeStoryboard = sb;
             sb.Begin();
         }
@@ -934,19 +2005,20 @@ namespace PenguinWall
         private void RenderRadial(ShelfGroup group, List<string> items, Rect localDock, Color accent, int opacityPct, Rect localArea, int gen)
         {
             Point center = new Point(localDock.Left + localDock.Width * 0.5, localDock.Top + localDock.Height * 0.5);
-            Border hub = CreateGlassPanel(64, 64, accent, opacityPct, 32);
-            hub.Padding = new Thickness(6);
+            Border hubContent;
+            Grid hub = ShelfTheme.CreateLayeredGlassShell(68, 68, accent, opacityPct, 34, 1.2, 0.9, out hubContent);
+            hubContent.Padding = new Thickness(6);
             hub.Cursor = Cursors.Hand;
             StackPanel hubInner = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
             TextBlock hubTitle = new TextBlock
             {
                 Text = group.Name ?? "收起",
-                FontSize = 11,
+                FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
                 TextAlignment = TextAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 50
+                MaxWidth = 54
             };
             TextBlock hubHint = new TextBlock
             {
@@ -957,47 +2029,53 @@ namespace PenguinWall
             };
             hubInner.Children.Add(hubTitle);
             hubInner.Children.Add(hubHint);
-            hub.Child = hubInner;
+            hubContent.Child = hubInner;
             hub.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
                 if (group.Pinned && PinRequested != null) PinRequested(group.Id, false);
                 else CloseAnimated("radial-hub");
                 e.Handled = true;
             };
-            Canvas.SetLeft(hub, center.X - 32);
-            Canvas.SetTop(hub, center.Y - 32);
+            Canvas.SetLeft(hub, Math.Round(center.X - 34));
+            Canvas.SetTop(hub, Math.Round(center.Y - 34));
             _canvas.Opacity = 1.0;
             _canvas.Children.Add(hub);
 
             if (items.Count == 0)
             {
-                Border emptyPill = CreateGlassPanel(210, 44, accent, opacityPct, 12);
-                emptyPill.Padding = new Thickness(12, 8, 12, 8);
-                emptyPill.Child = MakeEmptyHint("空分组 · 拖文件到入口图标");
-                Canvas.SetLeft(emptyPill, Math.Max(12, Math.Min(localArea.Width - 222, center.X + 44)));
-                Canvas.SetTop(emptyPill, Math.Max(12, Math.Min(localArea.Height - 56, center.Y - 22)));
+                Border emptyContent;
+                Grid emptyPill = ShelfTheme.CreateLayeredGlassShell(216, 46, accent, opacityPct, 12, 1.2, 0.7, out emptyContent);
+                emptyContent.Padding = new Thickness(12, 8, 12, 8);
+                emptyContent.Child = MakeEmptyHint("空分组 · 拖文件到入口图标");
+                Canvas.SetLeft(emptyPill, Math.Round(Math.Max(12, Math.Min(localArea.Width - 228, center.X + 46))));
+                Canvas.SetTop(emptyPill, Math.Round(Math.Max(12, Math.Min(localArea.Height - 58, center.Y - 23))));
                 _canvas.Children.Add(emptyPill);
                 return;
             }
 
             bool hasOverflow = items.Count > 12;
             int nodeCount = hasOverflow ? 12 : items.Count;
-            double nodeSize = 74;
+            double nodeSize = 76;
             List<ShelfNodePos> nodes = ShelfLayout.ComputeRadialNodes(center, nodeCount, nodeSize, localArea);
 
             Storyboard sb = _motion ? new Storyboard() : null;
             if (sb != null) Timeline.SetDesiredFrameRate(sb, 60);
-            Duration dur = new Duration(TimeSpan.FromMilliseconds(260));
-            BackEase ease = new BackEase { Amplitude = 0.28, EasingMode = EasingMode.EaseOut };
+            Duration dur = new Duration(TimeSpan.FromMilliseconds(420));
+            BackEase ease = new BackEase { Amplitude = 0.20, EasingMode = EasingMode.EaseOut };
+
+            List<FrameworkElement> nodeEls = new List<FrameworkElement>();
+            List<ScaleTransform> nodeScales = new List<ScaleTransform>();
+            List<TranslateTransform> nodeTrans = new List<TranslateTransform>();
 
             for (int i = 0; i < nodes.Count; i++)
             {
                 ShelfNodePos pos = nodes[i];
-                Border nodeEl;
+                FrameworkElement nodeEl;
                 if (hasOverflow && i == nodes.Count - 1)
                 {
-                    nodeEl = CreateGlassPanel(nodeSize, nodeSize, accent, opacityPct, 20);
-                    nodeEl.Padding = new Thickness(6);
+                    Border overContent;
+                    nodeEl = ShelfTheme.CreateLayeredGlassShell(nodeSize, nodeSize, accent, opacityPct, 20, 1.2, 0.75, out overContent);
+                    overContent.Padding = new Thickness(6);
                     nodeEl.Cursor = Cursors.Hand;
                     StackPanel sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
                     sp.Children.Add(new TextBlock
@@ -1015,7 +2093,7 @@ namespace PenguinWall
                         Foreground = Brushes.White,
                         HorizontalAlignment = HorizontalAlignment.Center
                     });
-                    nodeEl.Child = sp;
+                    overContent.Child = sp;
                     nodeEl.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
                     {
                         if (AnimationRequested != null) AnimationRequested(group.Id, "card");
@@ -1024,18 +2102,21 @@ namespace PenguinWall
                 }
                 else
                 {
-                    nodeEl = BuildItemTile(group, items[i], accent, nodeSize, nodeSize);
-                    nodeEl.CornerRadius = new CornerRadius(16);
-                    nodeEl.Background = ShelfTheme.CreateGlassBrush(accent, opacityPct, 1.04);
-                    nodeEl.BorderBrush = ShelfTheme.CreateBorderBrush(accent, 0.78);
-                    nodeEl.BorderThickness = new Thickness(1);
+                    Border tile = BuildItemTile(group, items[i], accent, nodeSize, nodeSize);
+                    tile.CornerRadius = new CornerRadius(16);
+                    tile.Background = ShelfTheme.CreateGlassBrush(accent, opacityPct, 1.04);
+                    tile.BorderBrush = ShelfTheme.CreateNeonBorderBrush(accent, 0.80);
+                    tile.BorderThickness = new Thickness(1);
+                    nodeEl = tile;
                 }
 
-                Canvas.SetLeft(nodeEl, pos.X);
-                Canvas.SetTop(nodeEl, pos.Y);
+                double nx = Math.Round(pos.X);
+                double ny = Math.Round(pos.Y);
+                Canvas.SetLeft(nodeEl, nx);
+                Canvas.SetTop(nodeEl, ny);
 
-                double startDx = center.X - (pos.X + nodeSize * 0.5);
-                double startDy = center.Y - (pos.Y + nodeSize * 0.5);
+                double startDx = center.X - (nx + nodeSize * 0.5);
+                double startDy = center.Y - (ny + nodeSize * 0.5);
                 ScaleTransform st = new ScaleTransform(_motion ? 0.35 : 1.0, _motion ? 0.35 : 1.0);
                 TranslateTransform tt = new TranslateTransform(_motion ? startDx : 0.0, _motion ? startDy : 0.0);
                 TransformGroup tg = new TransformGroup();
@@ -1046,10 +2127,14 @@ namespace PenguinWall
                 if (_motion) nodeEl.Opacity = 0.0;
                 _canvas.Children.Add(nodeEl);
 
+                nodeEls.Add(nodeEl);
+                nodeScales.Add(st);
+                nodeTrans.Add(tt);
+
                 if (sb != null)
                 {
-                    int delay = i * 16;
-                    AddAnim(sb, nodeEl, "Opacity", 0.0, 1.0, dur, ease, delay);
+                    int delay = i * 30;
+                    AddAnim(sb, nodeEl, "Opacity", 0.0, 1.0, dur, new CubicEase { EasingMode = EasingMode.EaseOut }, delay);
                     AddAnim(sb, st, ScaleTransform.ScaleXProperty, 0.35, 1.0, dur, ease, delay);
                     AddAnim(sb, st, ScaleTransform.ScaleYProperty, 0.35, 1.0, dur, ease, delay);
                     AddAnim(sb, tt, TranslateTransform.XProperty, startDx, 0.0, dur, ease, delay);
@@ -1058,27 +2143,38 @@ namespace PenguinWall
             }
             if (sb != null)
             {
+                sb.Completed += delegate
+                {
+                    if (gen != _animGen) return;
+                    for (int i = 0; i < nodeEls.Count; i++)
+                    {
+                        nodeEls[i].BeginAnimation(OpacityProperty, null);
+                        nodeScales[i].BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                        nodeScales[i].BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                        nodeTrans[i].BeginAnimation(TranslateTransform.XProperty, null);
+                        nodeTrans[i].BeginAnimation(TranslateTransform.YProperty, null);
+                        nodeEls[i].Opacity = 1.0;
+                        nodeScales[i].ScaleX = 1.0;
+                        nodeScales[i].ScaleY = 1.0;
+                        nodeTrans[i].X = 0.0;
+                        nodeTrans[i].Y = 0.0;
+                    }
+                };
                 _activeStoryboard = sb;
                 sb.Begin();
             }
         }
 
-        private Border CreateGlassPanel(double width, double height, Color accent, int opacityPct, double radius)
+        private Grid CreateGlassShell(double width, double height, Color accent, int opacityPct, double radius, out Border contentBorder)
         {
-            Border panel = new Border();
-            panel.Width = width;
-            panel.Height = height;
-            panel.CornerRadius = new CornerRadius(radius);
-            panel.Background = ShelfTheme.CreateGlassBrush(accent, opacityPct, 1.08);
-            panel.BorderBrush = ShelfTheme.CreateBorderBrush(accent, 0.88);
-            panel.BorderThickness = new Thickness(1.2);
-            panel.Padding = new Thickness(14);
-            panel.Effect = ShelfTheme.CreatePanelGlow(accent);
-            return panel;
+            Grid shell = ShelfTheme.CreateLayeredGlassShell(width, height, accent, opacityPct, radius, 1.3, 1.0, out contentBorder);
+            contentBorder.Padding = new Thickness(14);
+            return shell;
         }
 
-        private UIElement BuildGridPanelContent(ShelfGroup group, List<string> items, Color accent, int cols)
+        private UIElement BuildGridPanelContent(ShelfGroup group, List<string> items, Color accent, int cols, out List<Border> outTiles)
         {
+            outTiles = new List<Border>();
             Grid root = new Grid();
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -1087,6 +2183,10 @@ namespace PenguinWall
             StackPanel rightBtns = new StackPanel { Orientation = Orientation.Horizontal };
             DockPanel.SetDock(rightBtns, Dock.Right);
 
+            rightBtns.Children.Add(MakeHeaderButton("‹ 分类", accent, delegate
+            {
+                if (BackToHubRequested != null) BackToHubRequested();
+            }));
             if (DesktopShelfStore.NormalizeKind(group.Kind) == "folder" && !string.IsNullOrEmpty(group.FolderPath))
             {
                 rightBtns.Children.Add(MakeHeaderButton("打开目录", accent, delegate
@@ -1117,8 +2217,7 @@ namespace PenguinWall
                 Text = group.Name ?? "分组",
                 FontSize = 14.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White,
-                Effect = ShelfTheme.CreateTextShadow()
+                Foreground = Brushes.White
             };
             TextBlock count = new TextBlock
             {
@@ -1136,9 +2235,11 @@ namespace PenguinWall
             ScrollViewer sv = new ScrollViewer();
             sv.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             sv.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            sv.Padding = new Thickness(0, 0, 4, 0);
+            ShelfTheme.ApplyGlassScrollStyle(sv, accent);
             if (items.Count == 0)
             {
-                sv.Content = MakeEmptyHint("暂无项目 · 把桌面文件拖到入口卡片即可添加引用");
+                sv.Content = MakeEmptyHint("暂无项目 · 把桌面文件拖到入口图标即可添加引用");
             }
             else
             {
@@ -1147,6 +2248,7 @@ namespace PenguinWall
                 {
                     Border tile = BuildItemTile(group, path, accent, 78, 84);
                     tile.Margin = new Thickness(3);
+                    outTiles.Add(tile);
                     wrap.Children.Add(tile);
                 }
                 sv.Content = wrap;
@@ -1168,6 +2270,8 @@ namespace PenguinWall
             tile.BorderThickness = new Thickness(1);
             tile.Cursor = Cursors.Hand;
             tile.ToolTip = path;
+            tile.UseLayoutRounding = true;
+            tile.SnapsToDevicePixels = true;
 
             Brush normalBg = tile.Background;
             Brush hoverBg = ShelfTheme.CreateTileBrush(accent);
@@ -1175,7 +2279,7 @@ namespace PenguinWall
             tile.MouseLeave += delegate { tile.Background = normalBg; };
 
             StackPanel stack = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
-            FrameworkElement icon = ShelfTheme.BuildItemIcon(path, 32);
+            FrameworkElement icon = ShelfTheme.BuildItemIcon(path, 34);
             icon.HorizontalAlignment = HorizontalAlignment.Center;
             icon.Margin = new Thickness(0, 1, 0, 4);
             stack.Children.Add(icon);
@@ -1188,8 +2292,7 @@ namespace PenguinWall
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 MaxHeight = 29,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Effect = ShelfTheme.CreateTextShadow()
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
             stack.Children.Add(lbl);
             tile.Child = stack;
@@ -1276,7 +2379,7 @@ namespace PenguinWall
             btn.Margin = new Thickness(4, 0, 0, 0);
             btn.Foreground = Brushes.White;
             btn.Background = new SolidColorBrush(Color.FromArgb(64, 24, 30, 42));
-            btn.BorderBrush = ShelfTheme.CreateBorderBrush(accent, 0.7);
+            btn.BorderBrush = ShelfTheme.CreateNeonBorderBrush(accent, 0.72);
             btn.BorderThickness = new Thickness(1);
             btn.Cursor = Cursors.Hand;
             btn.Click += delegate { if (onClick != null) onClick(); };

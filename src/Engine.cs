@@ -141,7 +141,11 @@ namespace PenguinWall
             DesktopShelf = new DesktopShelf(dispatcher, Path.Combine(CoreSidecar.Folder(), "desktop-shelf.json"));
             DesktopShelf.Changed += delegate
             {
-                if (DynamicIsland != null) DynamicIsland.SetShelfGroups(DesktopShelf.GetQuickGroups(4));
+                if (DynamicIsland != null)
+                {
+                    DynamicIsland.SetShelfGroups(DesktopShelf.GetQuickGroups(4));
+                    DynamicIsland.SetQuickItems(DesktopShelf.GetQuickItems(7));
+                }
                 RaiseChanged();
             };
             DesktopShelf.LockChangedFromDock += delegate(bool locked) { SetDesktopShelfLocked(locked); };
@@ -460,10 +464,22 @@ namespace PenguinWall
             int islandOpacity = Config.GetInt("dynamic_island_opacity", 78);
             bool islandAutoSliver = Config.GetBool("dynamic_island_auto_sliver", true);
             bool islandHoverExpand = Config.GetBool("dynamic_island_hover_expand", true);
+            bool islandNotifyEnabled = Config.GetBool("dynamic_island_notify_enabled", false);
+            bool islandNotifyPrivacy = Config.GetBool("dynamic_island_notify_privacy", true);
+            string islandNotifyScope = IslandNotifyPolicy.NormalizeScope(Config.Get("dynamic_island_notify_scope", "chat"));
             DynamicIsland.SetMotion(UiMotion);
             DynamicIsland.SetDesktopIconsVisible(DesktopIcons.IconsVisible);
             DynamicIsland.SetShelfGroups(DesktopShelf.GetQuickGroups(4));
-            DynamicIsland.Configure(islandEnabled, islandMood, islandOpacity, islandAutoSliver, islandHoverExpand);
+            DynamicIsland.SetQuickItems(DesktopShelf.GetQuickItems(7));
+            DynamicIsland.Configure(
+                islandEnabled,
+                islandMood,
+                islandOpacity,
+                islandAutoSliver,
+                islandHoverExpand,
+                islandNotifyEnabled,
+                islandNotifyPrivacy,
+                islandNotifyScope);
             if (islandEnabled)
             {
                 DynamicIsland.SetWallpaperColor(SampleWallpaperHex(Current));
@@ -1881,6 +1897,7 @@ namespace PenguinWall
                 {
                     DynamicIsland.SetDesktopIconsVisible(DesktopIcons.IconsVisible);
                     DynamicIsland.SetShelfGroups(DesktopShelf != null ? DesktopShelf.GetQuickGroups(4) : new List<IslandQuickGroup>());
+                    DynamicIsland.SetQuickItems(DesktopShelf != null ? DesktopShelf.GetQuickItems(7) : new List<string>());
                     DynamicIsland.SetWallpaperColor(SampleWallpaperHex(Current));
                     DynamicIsland.SetFallbackCoverPath(WallpaperCoverPath(Current));
                 }
@@ -1918,6 +1935,31 @@ namespace PenguinWall
             Config.Set("dynamic_island_hover_expand", on);
             Config.Save();
             if (DynamicIsland != null) DynamicIsland.SetHoverExpand(on);
+            Changed();
+        }
+
+        public void SetDynamicIslandNotifyEnabled(bool on)
+        {
+            Config.Set("dynamic_island_notify_enabled", on);
+            Config.Save();
+            if (DynamicIsland != null) DynamicIsland.SetNotifyEnabled(on);
+            Changed();
+        }
+
+        public void SetDynamicIslandNotifyPrivacy(bool on)
+        {
+            Config.Set("dynamic_island_notify_privacy", on);
+            Config.Save();
+            if (DynamicIsland != null) DynamicIsland.SetNotifyPrivacy(on);
+            Changed();
+        }
+
+        public void SetDynamicIslandNotifyScope(string scope)
+        {
+            string norm = IslandNotifyPolicy.NormalizeScope(scope);
+            Config.Set("dynamic_island_notify_scope", norm);
+            Config.Save();
+            if (DynamicIsland != null) DynamicIsland.SetNotifyScope(norm);
             Changed();
         }
 

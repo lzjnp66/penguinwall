@@ -132,6 +132,21 @@ namespace PenguinWall
         public string szTypeName;
     }
 
+    [ComImport]
+    [Guid("46EB5926-582E-4017-9FDF-E8998DAA0950")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IImageList
+    {
+        [PreserveSig] int Add(IntPtr hbmImage, IntPtr hbmMask, ref int pi);
+        [PreserveSig] int ReplaceIcon(int i, IntPtr hicon, ref int pi);
+        [PreserveSig] int SetOverlayImage(int iImage, int iOverlay);
+        [PreserveSig] int Replace(int i, IntPtr hbmImage, IntPtr hbmMask);
+        [PreserveSig] int AddMasked(IntPtr hbmImage, int crMask, ref int pi);
+        [PreserveSig] int Draw(IntPtr pimldp);
+        [PreserveSig] int Remove(int i);
+        [PreserveSig] int GetIcon(int i, int flags, out IntPtr picon);
+    }
+
     internal static class Native
     {
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -189,7 +204,10 @@ namespace PenguinWall
         public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
         public const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
         public const uint EVENT_OBJECT_SHOW = 0x8002;
+        public const uint EVENT_OBJECT_NAMECHANGE = 0x800C;
         public const int OBJID_WINDOW = 0;
+        public const int HSHELL_REDRAW = 6;
+        public const int HSHELL_FLASH = 0x8006;
 
         public const int WM_THEMECHANGED = 0x031A;
         public const int WM_DWMCOMPOSITIONCHANGED = 0x031E;
@@ -280,13 +298,21 @@ namespace PenguinWall
 
         public const uint SHGFI_ICON = 0x000000100;
         public const uint SHGFI_LARGEICON = 0x000000000;
+        public const uint SHGFI_SYSICONINDEX = 0x000004000;
         public const uint SHGFI_USEFILEATTRIBUTES = 0x000000010;
         public const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
         public const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+        public const int SHIL_EXTRALARGE = 2;
+        public const int SHIL_JUMBO = 4;
+        public const int ILD_TRANSPARENT = 0x00000001;
+        public static readonly Guid IID_IImageList = new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes,
             out SHFILEINFOW psfi, uint cbFileInfo, uint uFlags);
+
+        [DllImport("shell32.dll", EntryPoint = "#727")]
+        public static extern int SHGetImageList(int iImageList, ref Guid riid, out IImageList ppv);
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool DestroyIcon(IntPtr hIcon);
@@ -359,6 +385,15 @@ namespace PenguinWall
 
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool RegisterShellHookWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool DeregisterShellHookWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern uint RegisterWindowMessage(string lpString);
 
         public const uint MB_OK = 0x00000000;
         public const uint MB_ICONERROR = 0x00000010;
@@ -719,6 +754,36 @@ namespace PenguinWall
             catch (Exception ex)
             {
                 Log.Write("shell reveal failed for " + path + ": " + ex.Message);
+            }
+        }
+
+        public static string GetWindowTextString(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return "";
+            try
+            {
+                StringBuilder sb = new StringBuilder(512);
+                int len = GetWindowTextW(hWnd, sb, sb.Capacity);
+                return len > 0 ? sb.ToString() : "";
+            }
+            catch (Exception)
+            {
+                return "";
+            }
+        }
+
+        public static bool ActivateExternalWindow(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+            try
+            {
+                if (IsIconic(hWnd)) ShowWindow(hWnd, SW_RESTORE);
+                else ShowWindow(hWnd, SW_SHOW);
+                return SetForegroundWindow(hWnd);
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
     }

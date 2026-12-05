@@ -17,8 +17,9 @@ namespace PenguinWall
     {
         private readonly Dispatcher _dispatcher;
         private readonly string _storePath;
-        private readonly Dictionary<string, ShelfDockWindow> _docks =
-            new Dictionary<string, ShelfDockWindow>(StringComparer.Ordinal);
+        private ShelfHubWindow _hub;
+        private ShelfHubPosition _hubPos;
+        private Rect _lastSectorAnchor;
         private ShelfStageWindow _stage;
         private List<ShelfGroup> _groups = new List<ShelfGroup>();
         private bool _disposed;
@@ -36,7 +37,15 @@ namespace PenguinWall
         {
             _dispatcher = dispatcher;
             _storePath = storePath;
-            _groups = DesktopShelfStore.Load(storePath);
+            _groups = DesktopShelfStore.LoadWithHub(storePath, out _hubPos);
+            if (_hubPos == null) _hubPos = new ShelfHubPosition();
+            if (!_hubPos.HasPosition)
+            {
+                Point defPt = ShelfLayout.DefaultHubPosition(SystemParameters.WorkArea);
+                _hubPos.HasPosition = true;
+                _hubPos.X = defPt.X;
+                _hubPos.Y = defPt.Y;
+            }
             Opacity = 72;
             MoodAccent = true;
             Motion = true;
@@ -146,10 +155,7 @@ namespace PenguinWall
             if (active)
             {
                 if (_stage != null) _stage.HideImmediately();
-                foreach (ShelfDockWindow dock in _docks.Values)
-                {
-                    if (dock.IsVisible) dock.Hide();
-                }
+                if (_hub != null && _hub.IsVisible) _hub.Hide();
             }
             else
             {
@@ -161,7 +167,7 @@ namespace PenguinWall
         public void RebindOwners()
         {
             if (!Enabled || _skipDesktopBind || _fullscreenOrLocked) return;
-            foreach (ShelfDockWindow dock in _docks.Values) dock.BindDesktopOwner();
+            if (_hub != null) _hub.BindDesktopOwner();
             if (_stage != null && _stage.IsVisible)
             {
                 ShelfGroup g = FindGroup(_stage.ActiveGroupId);
@@ -427,15 +433,20 @@ namespace PenguinWall
 
         public bool ArrangeDocks(out string message)
         {
-            if (_groups.Count == 0)
+            Rect wa = SystemParameters.WorkArea;
+            Point defPt = ShelfLayout.DefaultHubPosition(wa);
+            if (_hubPos == null) _hubPos = new ShelfHubPosition();
+            _hubPos.HasPosition = true;
+            _hubPos.X = defPt.X;
+            _hubPos.Y = defPt.Y;
+
+            if (_groups.Count > 0)
             {
-                message = "还没有任何收纳分组";
-                return false;
+                DesktopShelfStore.AssignInitialPositions(_groups, wa);
             }
-            DesktopShelfStore.AssignInitialPositions(_groups, SystemParameters.WorkArea);
             SaveStore();
             if (Enabled) SyncWindows();
-            message = "已按桌面边缘网格整齐排列 " + _groups.Count + " 个入口";
+            message = "已复位桌面收纳总入口至左下角安全区，并整理 " + _groups.Count + " 个分类";
             RaiseChanged();
             return true;
         }
@@ -509,6 +520,56 @@ namespace PenguinWall
             return list;
         }
 
+        public List<string> GetQuickItems(int maxCount)
+        {
+            List<string> result = new List<string>();
+            if (_groups == null || maxCount <= 0) return result;
+
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<ShelfGroup> ordered = new List<ShelfGroup>();
+            foreach (ShelfGroup g in _groups)
+            {
+                if (g != null && string.Equals(g.Id, "auto-apps", StringComparison.Ordinal)) ordered.Add(g);
+            }
+            foreach (ShelfGroup g in _groups)
+            {
+                if (g != null && !g.AutoGroup) ordered.Add(g);
+            }
+            foreach (ShelfGroup g in _groups)
+            {
+                if (g != null && g.AutoGroup && !string.Equals(g.Id, "auto-apps", StringComparison.Ordinal)) ordered.Add(g);
+            }
+
+            foreach (ShelfGroup g in ordered)
+            {
+                List<string> eff = DesktopShelfStore.GetEffectiveItems(g, 32);
+                foreach (string p in eff)
+                {
+                    if (string.IsNullOrEmpty(p)) continue;
+                    if (!File.Exists(p) && !Directory.Exists(p)) continue;
+                    if (seen.Add(p))
+                    {
+                        result.Add(p);
+                        if (result.Count >= maxCount) return result;
+                    }
+                }
+            }
+            return result;
+        }
+
+        public void OpenHubFromAnchor(Rect anchorRect)
+        {
+            if (_disposed || _fullscreenOrLocked) return;
+            EnsureStage();
+            if (anchorRect.Width <= 0 || anchorRect.Height <= 0)
+            {
+                anchorRect = CurrentHubAnchor();
+            }
+            _lastSectorAnchor = anchorRect;
+            _stage.ShowHubSector(_groups, anchorRect, ResolveAccentColor(), Opacity, Motion, SystemParameters.WorkArea);
+            RaiseChanged();
+        }
+
         private ShelfGroup FindGroup(string id)
         {
             if (string.IsNullOrEmpty(id)) return null;
@@ -540,7 +601,11 @@ namespace PenguinWall
         {
             if (_stage != null) return;
             _stage = new ShelfStageWindow(SystemParameters.WorkArea, _skipDesktopBind);
-            _stage.ClosedByUser += delegate { RaiseChanged(); };
+            _stage.ClosedByUser += delegate
+            {
+                if (Enabled && _hub != null) SyncWindows();
+                RaiseChanged();
+            };
             _stage.PinRequested += delegate(string id, bool pin)
             {
                 string msg;
@@ -557,6 +622,36 @@ namespace PenguinWall
                 RemoveItemFromGroup(id, path, out msg);
                 if (Notice != null) Notice(msg, "info");
             };
+            _stage.CategorySelected += delegate(string id, Rect cardAnchor)
+            {
+                ShelfGroup g = FindGroup(id);
+                if (g != null) ShowStageForGroup(g, cardAnchor);
+                RaiseChanged();
+            };
+            _stage.BackToHubRequested += delegate
+            {
+                Rect anchor = (_lastSectorAnchor.Width > 0 && _lastSectorAnchor.Height > 0)
+                    ? _lastSectorAnchor
+                    : CurrentHubAnchor();
+                OpenHubFromAnchor(anchor);
+            };
+            _stage.OpenSettingsRequested += delegate
+            {
+                if (RequestOpenPanel != null) RequestOpenPanel();
+            };
+            _stage.DeleteGroupRequested += delegate(string id)
+            {
+                string msg;
+                DeleteGroup(id, out msg);
+                if (Notice != null) Notice(msg, "info");
+                if (Enabled && _stage != null && _stage.IsVisible)
+                {
+                    Rect anchor = (_lastSectorAnchor.Width > 0 && _lastSectorAnchor.Height > 0)
+                        ? _lastSectorAnchor
+                        : CurrentHubAnchor();
+                    _stage.ShowHubSector(_groups, anchor, ResolveAccentColor(), Opacity, Motion, SystemParameters.WorkArea);
+                }
+            };
         }
 
         private void EnsurePinnedStageOpen()
@@ -572,48 +667,104 @@ namespace PenguinWall
             }
         }
 
+        private Rect CurrentHubAnchor()
+        {
+            if (_hub != null) return _hub.AnchorRect;
+            Rect wa = SystemParameters.WorkArea;
+            if (_hubPos != null && _hubPos.HasPosition)
+            {
+                Point clamped = ShelfLayout.ClampDockPosition(_hubPos.X, _hubPos.Y, ShelfLayout.HubWindowSize, ShelfLayout.HubWindowSize, wa);
+                return new Rect(clamped.X, clamped.Y, ShelfLayout.HubWindowSize, ShelfLayout.HubWindowSize);
+            }
+            Point defPt = ShelfLayout.DefaultHubPosition(wa);
+            return new Rect(defPt.X, defPt.Y, ShelfLayout.HubWindowSize, ShelfLayout.HubWindowSize);
+        }
+
         private void ShowStageForGroup(ShelfGroup group)
+        {
+            if (group == null) return;
+            Rect anchor = CurrentHubAnchor();
+            if (_hub == null)
+            {
+                anchor = new Rect(group.X, group.Y, ShelfLayout.DockWidth, ShelfLayout.DockHeight);
+            }
+            ShowStageForGroup(group, anchor);
+        }
+
+        private void ShowStageForGroup(ShelfGroup group, Rect anchor)
         {
             if (!Enabled || _fullscreenOrLocked || group == null) return;
             EnsureStage();
-            ShelfDockWindow dock;
-            Rect anchor = _docks.TryGetValue(group.Id, out dock)
-                ? dock.AnchorRect
-                : new Rect(group.X, group.Y, ShelfLayout.DockWidth, ShelfLayout.DockHeight);
+            if (anchor.Width <= 0 || anchor.Height <= 0) anchor = CurrentHubAnchor();
             _stage.ShowGroup(group, anchor, ResolveAccentColor(), Opacity, Motion, SystemParameters.WorkArea);
         }
 
-        private void OnDockClicked(string id)
+        private void OnHubClicked()
         {
-            ShelfGroup g = FindGroup(id);
-            if (g == null) return;
-            if (_stage != null && _stage.IsVisible && string.Equals(_stage.ActiveGroupId, id, StringComparison.Ordinal))
+            if (!Enabled || _fullscreenOrLocked) return;
+            EnsureStage();
+            if (_stage.IsHubSectorOpen || (_stage.IsVisible && !string.IsNullOrEmpty(_stage.ActiveGroupId) && !IsGroupPinned(_stage.ActiveGroupId)))
             {
-                if (g.Pinned)
-                {
-                    string msg;
-                    SetGroupPinned(id, false, out msg);
-                }
-                else
-                {
-                    _stage.CloseAnimated("dock-toggle");
-                }
+                _stage.CloseAnimated("hub-toggle");
                 return;
             }
-            ShowStageForGroup(g);
+            OpenHubFromAnchor(CurrentHubAnchor());
+        }
+
+        private bool IsGroupPinned(string id)
+        {
+            ShelfGroup g = FindGroup(id);
+            return g != null && g.Pinned;
+        }
+
+        private void OnHubMoved(double left, double top)
+        {
+            if (_hubPos == null) _hubPos = new ShelfHubPosition();
+            _hubPos.HasPosition = true;
+            _hubPos.X = left;
+            _hubPos.Y = top;
+            SaveStore();
+            if (_stage != null && _stage.IsHubSectorOpen)
+            {
+                OpenHubFromAnchor(CurrentHubAnchor());
+            }
             RaiseChanged();
         }
 
-        private void OnDockMoved(string id, double left, double top)
+        private void OnHubFilesDropped(string[] files)
         {
-            ShelfGroup g = FindGroup(id);
-            if (g == null) return;
-            g.X = left;
-            g.Y = top;
-            SaveStore();
-            if (_stage != null && _stage.IsVisible && string.Equals(_stage.ActiveGroupId, id, StringComparison.Ordinal))
-                ShowStageForGroup(g);
-            RaiseChanged();
+            if (files == null || files.Length == 0) return;
+            ShelfGroup target = null;
+            foreach (ShelfGroup g in _groups)
+            {
+                if (g != null && DesktopShelfStore.NormalizeKind(g.Kind) == "group" && !g.AutoGroup)
+                {
+                    target = g;
+                    break;
+                }
+            }
+            if (target == null)
+            {
+                foreach (ShelfGroup g in _groups)
+                {
+                    if (g != null && DesktopShelfStore.NormalizeKind(g.Kind) == "group")
+                    {
+                        target = g;
+                        break;
+                    }
+                }
+            }
+            if (target == null)
+            {
+                string createMsg;
+                CreateGroup("快捷收纳", out target, out createMsg);
+            }
+            if (target == null) return;
+
+            int added;
+            string msg;
+            AddItemsToGroup(target.Id, files, out added, out msg);
+            if (Notice != null) Notice(msg, added > 0 ? "info" : "warn");
         }
 
         private void SyncWindows()
@@ -621,79 +772,49 @@ namespace PenguinWall
             if (!Enabled || _disposed || _fullscreenOrLocked)
             {
                 if (_stage != null) _stage.HideImmediately();
-                foreach (ShelfDockWindow dock in _docks.Values)
-                {
-                    if (dock.IsVisible) dock.Hide();
-                }
+                if (_hub != null && _hub.IsVisible) _hub.Hide();
                 return;
-            }
-
-            HashSet<string> keep = new HashSet<string>(StringComparer.Ordinal);
-            foreach (ShelfGroup g in _groups) keep.Add(g.Id);
-
-            List<string> dropIds = new List<string>();
-            foreach (string existingId in _docks.Keys)
-            {
-                if (!keep.Contains(existingId)) dropIds.Add(existingId);
-            }
-            foreach (string id in dropIds)
-            {
-                ShelfDockWindow oldDock = _docks[id];
-                _docks.Remove(id);
-                try { oldDock.Close(); }
-                catch (Exception) { }
             }
 
             Color accent = ResolveAccentColor();
             Rect wa = SystemParameters.WorkArea;
-            string activeId = ActiveGroupId;
-
-            foreach (ShelfGroup g in _groups)
+            if (_hubPos == null || !_hubPos.HasPosition)
             {
-                ShelfDockWindow dock;
-                if (!_docks.TryGetValue(g.Id, out dock))
-                {
-                    dock = new ShelfDockWindow(g, _skipDesktopBind);
-                    dock.Clicked += OnDockClicked;
-                    dock.Moved += OnDockMoved;
-                    dock.FilesDropped += delegate(string gid, string[] files)
-                    {
-                        int added;
-                        string msg;
-                        AddItemsToGroup(gid, files, out added, out msg);
-                        if (Notice != null) Notice(msg, added > 0 ? "info" : "warn");
-                    };
-                    dock.AnimationRequested += delegate(string gid, string anim)
-                    {
-                        string msg;
-                        SetGroupAnimation(gid, anim, out msg);
-                    };
-                    dock.PinRequested += delegate(string gid, bool pin)
-                    {
-                        string msg;
-                        SetGroupPinned(gid, pin, out msg);
-                    };
-                    dock.DeleteRequested += delegate(string gid)
-                    {
-                        string msg;
-                        DeleteGroup(gid, out msg);
-                        if (Notice != null) Notice(msg, "info");
-                    };
-                    dock.LockToggleRequested += delegate
-                    {
-                        if (LockChangedFromDock != null) LockChangedFromDock(!Locked);
-                        else SetLocked(!Locked);
-                    };
-                    dock.OpenPanelRequested += delegate
-                    {
-                        if (RequestOpenPanel != null) RequestOpenPanel();
-                    };
-                    _docks[g.Id] = dock;
-                }
-                dock.ApplyState(g, accent, Opacity, Locked, Motion, string.Equals(g.Id, activeId, StringComparison.Ordinal), wa);
-                if (!dock.IsVisible) dock.Show();
-                dock.BindDesktopOwner();
+                Point defPt = ShelfLayout.DefaultHubPosition(wa);
+                _hubPos = new ShelfHubPosition { HasPosition = true, X = defPt.X, Y = defPt.Y };
             }
+            Point clamped = ShelfLayout.ClampDockPosition(_hubPos.X, _hubPos.Y, ShelfLayout.HubWindowSize, ShelfLayout.HubWindowSize, wa);
+            _hubPos.X = clamped.X;
+            _hubPos.Y = clamped.Y;
+
+            if (_hub == null)
+            {
+                _hub = new ShelfHubWindow(_skipDesktopBind);
+                _hub.Clicked += OnHubClicked;
+                _hub.Moved += OnHubMoved;
+                _hub.FilesDropped += OnHubFilesDropped;
+                _hub.ScanRequested += delegate
+                {
+                    int gc, ic;
+                    string msg;
+                    bool ok = ScanDesktop(out gc, out ic, out msg);
+                    if (Notice != null) Notice(msg, ok ? "info" : "warn");
+                };
+                _hub.LockToggleRequested += delegate
+                {
+                    if (LockChangedFromDock != null) LockChangedFromDock(!Locked);
+                    else SetLocked(!Locked);
+                };
+                _hub.OpenPanelRequested += delegate
+                {
+                    if (RequestOpenPanel != null) RequestOpenPanel();
+                };
+            }
+
+            bool active = _stage != null && _stage.IsVisible;
+            _hub.ApplyState(_hubPos.X, _hubPos.Y, _groups.Count, accent, Opacity, Locked, Motion, active, wa);
+            if (!_hub.IsVisible) _hub.Show();
+            _hub.BindDesktopOwner();
         }
 
         private void RefreshAppearance()
@@ -702,8 +823,15 @@ namespace PenguinWall
             SyncWindows();
             if (_stage != null && _stage.IsVisible)
             {
-                ShelfGroup g = FindGroup(_stage.ActiveGroupId);
-                if (g != null) ShowStageForGroup(g);
+                if (_stage.IsHubSectorOpen)
+                {
+                    OpenHubFromAnchor(CurrentHubAnchor());
+                }
+                else
+                {
+                    ShelfGroup g = FindGroup(_stage.ActiveGroupId);
+                    if (g != null) ShowStageForGroup(g);
+                }
             }
         }
 
@@ -715,17 +843,17 @@ namespace PenguinWall
                 catch (Exception) { }
                 _stage = null;
             }
-            foreach (ShelfDockWindow dock in _docks.Values)
+            if (_hub != null)
             {
-                try { dock.Close(); }
+                try { _hub.Close(); }
                 catch (Exception) { }
+                _hub = null;
             }
-            _docks.Clear();
         }
 
         private void SaveStore()
         {
-            DesktopShelfStore.Save(_storePath, _groups);
+            DesktopShelfStore.SaveWithHub(_storePath, _groups, _hubPos);
         }
 
         private void RaiseChanged()
@@ -817,11 +945,14 @@ namespace PenguinWall
 
                 scanned[0].Animation = "radial";
                 scanned[0].Pinned = true;
-                bool savedOk = DesktopShelfStore.Save(storePath, scanned);
-                List<ShelfGroup> loaded = DesktopShelfStore.Load(storePath);
+                ShelfHubPosition savedHub = new ShelfHubPosition { HasPosition = true, X = 120, Y = 880 };
+                bool savedOk = DesktopShelfStore.SaveWithHub(storePath, scanned, savedHub);
+                ShelfHubPosition loadedHub;
+                List<ShelfGroup> loaded = DesktopShelfStore.LoadWithHub(storePath, out loadedHub);
                 check(savedOk && !File.Exists(storePath + ".tmp")
-                      && loaded.Count == 3 && loaded[0].Animation == "radial" && loaded[0].Pinned,
-                    "DesktopShelfStore atomic Save & Load roundtrip");
+                      && loaded.Count == 3 && loaded[0].Animation == "radial" && loaded[0].Pinned
+                      && loadedHub != null && loadedHub.HasPosition && Math.Abs(loadedHub.X - 120.0) < 0.1,
+                    "DesktopShelfStore atomic SaveWithHub & LoadWithHub roundtrip");
 
                 // 4. Layout geometry bounds & inward radial clamping
                 Point cardOrigin;
@@ -854,6 +985,26 @@ namespace PenguinWall
                         allInside = false;
                 }
                 check(allInside, "ComputeRadialNodes 360 center + inward corner fan stay strictly inside WorkArea");
+
+                // 5. Adaptive Level-1 hub sector orientations (5 quadrants/fan) + card bounds
+                ShelfSectorSpec sBL = ShelfLayout.ComputeHubSector(new Point(70, 960), wa, 3);
+                ShelfSectorSpec sBR = ShelfLayout.ComputeHubSector(new Point(1850, 960), wa, 3);
+                ShelfSectorSpec sTL = ShelfLayout.ComputeHubSector(new Point(70, 70), wa, 3);
+                ShelfSectorSpec sTR = ShelfLayout.ComputeHubSector(new Point(1850, 70), wa, 3);
+                ShelfSectorSpec sTC = ShelfLayout.ComputeHubSector(new Point(960, 120), wa, 3);
+                check(sBL.Quadrant == "top-right" && sBR.Quadrant == "top-left"
+                      && sTL.Quadrant == "bottom-right" && sTR.Quadrant == "bottom-left"
+                      && sTC.Quadrant == "bottom-fan",
+                    "ComputeHubSector selects inward safe quadrant for all screen edges and top-center");
+
+                List<ShelfNodePos> secCards = ShelfLayout.ComputeSectorCardPositions(sBL, 6, 92, 112, wa);
+                bool secAllInside = secCards.Count == 6;
+                foreach (ShelfNodePos c in secCards)
+                {
+                    if (c.X < wa.Left || c.X + 92 > wa.Right || c.Y < wa.Top || c.Y + 112 > wa.Bottom)
+                        secAllInside = false;
+                }
+                check(secAllInside, "ComputeSectorCardPositions keeps all category cards inside WorkArea");
             }
             finally
             {

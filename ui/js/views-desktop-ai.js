@@ -81,7 +81,7 @@
       '<div class="section-head"><h3>桌面玻璃分类收纳</h3>' +
         '<span class="section-sub">纯路径引用保存于 data\\desktop-shelf.json，绝不移动或删除桌面原文件</span>' +
       "</div>" +
-      '<div class="row"><div class="info"><label for="setShelfEnabled"><b>启用玻璃分类收纳</b><span>在桌面图标层生成可拖动小玻璃入口；关闭即零窗口零开销</span></label></div>' +
+      '<div class="row"><div class="info"><label for="setShelfEnabled"><b>启用玻璃分类收纳</b><span>在桌面生成可拖动总入口图标，点击按屏幕位置灵动扇形展开二级分类；关闭即零窗口零开销</span></label></div>' +
       '<div class="ctl">' + switchHtml("setShelfEnabled", !!shelf.enabled, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setShelfLocked"><b>锁定入口位置</b><span>开启后禁止拖动桌面玻璃入口，防止误触位移</span></label></div>' +
       '<div class="ctl">' + switchHtml("setShelfLocked", !!shelf.locked, true) + "</div></div>" +
@@ -180,6 +180,13 @@
       '<div class="row"><div class="info"><label for="setIslandEnabled"><b>启用顶部玻璃灵动岛</b><span>主屏顶部悬浮显示时钟、迷你律动条、音乐控制与文件中转搁板；关闭即零窗口零钩子</span></label></div><div class="ctl">' + switchHtml("setIslandEnabled", !!isl.enabled, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandAutoSliver"><b>最大化窗口防遮挡微光胶囊</b><span>主屏存在最大化窗口时自动缩成 10px 贴顶细条，避免挡住浏览器标签页</span></label></div><div class="ctl">' + switchHtml("setIslandAutoSliver", isl.autoSliver !== false, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandHoverExpand"><b>悬停自动弹性展开</b><span>鼠标停留在顶部胶囊或拖入文件时自动展开大岛</span></label></div><div class="ctl">' + switchHtml("setIslandHoverExpand", isl.hoverExpand !== false, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setIslandNotifyEnabled"><b>微信 / 聊天消息提醒</b><span>接收微信、QQ、飞书等新消息并在灵动岛胶囊弹出提醒，点击可直达对应窗口；关闭即零监听零开销</span></label></div><div class="ctl">' + switchHtml("setIslandNotifyEnabled", !!isl.notifyEnabled, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setIslandNotifyPrivacy"><b>隐私保护（隐藏消息正文）</b><span>开启后仅显示应用名称与未读数，不在桌面露出发送者与消息内容</span></label></div><div class="ctl">' + switchHtml("setIslandNotifyPrivacy", isl.notifyPrivacy !== false, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setIslandNotifyScope"><b>消息监听范围</b><span>选择仅监听聊天软件还是包含全部系统通知</span></label></div>' +
+      '<div class="ctl"><select id="setIslandNotifyScope">' +
+        '<option value="chat"' + ((isl.notifyScope || "chat") === "chat" ? " selected" : "") + ">仅微信 / QQ / 飞书等聊天应用</option>" +
+        '<option value="all"' + (isl.notifyScope === "all" ? " selected" : "") + ">全部 Windows 通知</option>" +
+      "</select></div></div>" +
       '<div class="row"><div class="info"><label for="setIslandMoodAccent"><b>玻璃边框跟随情绪色</b><span>同步当前歌曲情绪色或壁纸主色微光</span></label></div><div class="ctl">' + switchHtml("setIslandMoodAccent", isl.moodAccent !== false, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandOpacity"><b>玻璃不透明度</b><span>调节灵动岛胶囊与展开面板底板浓淡</span></label></div>' +
       '<div class="ctl shd">' +
@@ -188,6 +195,7 @@
       "</div></div>" +
       '<div class="shelf-ops">' +
         '<button type="button" class="btn primary" id="btnIslandExpand" data-island-action="expand">预览展开大岛</button>' +
+        '<button type="button" class="btn" id="btnIslandTestNotify" data-island-action="testNotify">模拟测试微信提醒</button>' +
         '<button type="button" class="btn" id="btnIslandAddFiles" data-island-action="addFiles">添加文件到中转搁板…</button>' +
         '<button type="button" class="btn danger ghost" id="btnIslandClear" data-island-action="clearStash"' + (stash.length ? "" : " disabled") + ">清空中转搁板</button>" +
       "</div>";
@@ -328,6 +336,9 @@
     bindCheck("setIslandEnabled", "dynamicIslandEnabled");
     bindCheck("setIslandAutoSliver", "dynamicIslandAutoSliver");
     bindCheck("setIslandHoverExpand", "dynamicIslandHoverExpand");
+    bindCheck("setIslandNotifyEnabled", "dynamicIslandNotifyEnabled");
+    bindCheck("setIslandNotifyPrivacy", "dynamicIslandNotifyPrivacy");
+    bindVal("setIslandNotifyScope", "dynamicIslandNotifyScope");
     bindCheck("setIslandMoodAccent", "dynamicIslandMoodAccent");
     bindPctRange("setIslandOpacity", "setIslandOpacityValue", "dynamicIslandOpacity");
     bindCheck("setWidgetsEnabled", "desktopWidgetsEnabled");

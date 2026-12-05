@@ -21,14 +21,14 @@ namespace PenguinWall
     /// </summary>
     internal static class DynamicIslandPolicy
     {
-        public const double StageWidth = 540.0;
-        public const double StageHeight = 324.0;
+        public const double StageWidth = 592.0;
+        public const double StageHeight = 352.0;
         public const double SliverWidth = 148.0;
         public const double SliverHeight = 10.0;
-        public const double CompactWidth = 280.0;
-        public const double CompactHeight = 38.0;
-        public const double ExpandedWidth = 512.0;
-        public const double ExpandedHeight = 278.0;
+        public const double CompactWidth = 296.0;
+        public const double CompactHeight = 40.0;
+        public const double ExpandedWidth = 560.0;
+        public const double ExpandedHeight = 312.0;
 
         public static int ClampOpacity(int value)
         {

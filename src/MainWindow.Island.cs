@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Windows;
 using WF = System.Windows.Forms;
 
 namespace PenguinWall
@@ -42,6 +43,21 @@ namespace PenguinWall
                     Toast("请先开启「玻璃分类收纳」以从桌面快速展开分组", "info");
                 }
             };
+            _engine.DynamicIsland.RequestOpenShelfHub += delegate(Rect anchor)
+            {
+                if (_engine.DesktopShelf != null && _engine.DesktopShelf.Enabled)
+                {
+                    _engine.DesktopShelf.OpenHubFromAnchor(anchor);
+                }
+                else
+                {
+                    Raise();
+                    Dictionary<string, object> msg = new Dictionary<string, object>();
+                    msg["type"] = "openDesktopShelfTab";
+                    Send(msg);
+                    Toast("请先开启「玻璃分类收纳」以展开分类扇区", "info");
+                }
+            };
             _engine.DynamicIsland.Notice += delegate(string text, string level)
             {
                 Toast(text, level);
@@ -76,6 +92,12 @@ namespace PenguinWall
                 case "expand":
                 {
                     ok = _engine.DynamicIsland.ToggleExpandPreview(out msg);
+                    Toast(msg, ok ? "info" : "warn");
+                    break;
+                }
+                case "testNotify":
+                {
+                    ok = _engine.DynamicIsland.TriggerTestNotification(out msg);
                     Toast(msg, ok ? "info" : "warn");
                     break;
                 }

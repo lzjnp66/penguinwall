@@ -29,6 +29,9 @@ namespace PenguinWall
 
         private IslandMusicSnapshot _music = new IslandMusicSnapshot();
         private List<IslandQuickGroup> _groups = new List<IslandQuickGroup>();
+        private List<string> _quickItems = new List<string>();
+        private IslandNotificationMonitor _notifyMonitor;
+        private IslandNotification _activeNotification;
         private string _moodHex = "";
         private string _wallpaperHex = "";
         private bool _desktopIconsVisible = true;
@@ -50,6 +53,7 @@ namespace PenguinWall
         public event Action RequestNextTrack;
         public event Action RequestToggleDesktopIcons;
         public event Action<string> RequestOpenShelfGroup;
+        public event Action<Rect> RequestOpenShelfHub;
 
         public DynamicIsland(Dispatcher dispatcher, string storePath)
         {
@@ -61,6 +65,9 @@ namespace PenguinWall
             AutoSliver = true;
             HoverExpand = true;
             Motion = true;
+            NotifyEnabled = false;
+            NotifyPrivacy = true;
+            NotifyScope = "chat";
         }
 
         public bool Enabled { get; private set; }
@@ -69,6 +76,9 @@ namespace PenguinWall
         public bool AutoSliver { get; private set; }
         public bool HoverExpand { get; private set; }
         public bool Motion { get; private set; }
+        public bool NotifyEnabled { get; private set; }
+        public bool NotifyPrivacy { get; private set; }
+        public string NotifyScope { get; private set; }
 
         public IslandVisualMode CurrentMode
         {
@@ -85,11 +95,27 @@ namespace PenguinWall
 
         public void Configure(bool enabled, bool moodAccent, int opacity, bool autoSliver, bool hoverExpand)
         {
+            Configure(enabled, moodAccent, opacity, autoSliver, hoverExpand, NotifyEnabled, NotifyPrivacy, NotifyScope);
+        }
+
+        public void Configure(
+            bool enabled,
+            bool moodAccent,
+            int opacity,
+            bool autoSliver,
+            bool hoverExpand,
+            bool notifyEnabled,
+            bool notifyPrivacy,
+            string notifyScope)
+        {
             Enabled = enabled;
             MoodAccent = moodAccent;
             Opacity = DynamicIslandPolicy.ClampOpacity(opacity);
             AutoSliver = autoSliver;
             HoverExpand = hoverExpand;
+            NotifyEnabled = notifyEnabled;
+            NotifyPrivacy = notifyPrivacy;
+            NotifyScope = IslandNotifyPolicy.NormalizeScope(notifyScope);
 
             if (!Enabled || _disposed)
             {
@@ -97,6 +123,7 @@ namespace PenguinWall
                 return;
             }
             EnsureRuntime();
+            SyncNotificationMonitor();
             EvaluatePrimaryWindowState();
             SyncWindowAll();
         }
@@ -113,6 +140,7 @@ namespace PenguinWall
             else
             {
                 EnsureRuntime();
+                SyncNotificationMonitor();
                 EvaluatePrimaryWindowState();
                 SyncWindowAll();
                 Log.Write("island: enabled stash=" + _stash.Count);
@@ -164,6 +192,34 @@ namespace PenguinWall
             if (Enabled && _window != null) _window.ApplyAppearance(ResolveAccentColor(), Opacity, Motion, HoverExpand);
         }
 
+        public void SetNotifyEnabled(bool on)
+        {
+            if (NotifyEnabled == on) return;
+            NotifyEnabled = on;
+            if (Enabled && !_disposed) SyncNotificationMonitor();
+            RaiseChanged();
+        }
+
+        public void SetNotifyPrivacy(bool on)
+        {
+            if (NotifyPrivacy == on) return;
+            NotifyPrivacy = on;
+            if (Enabled && _window != null && _activeNotification != null)
+            {
+                _window.ShowNotification(_activeNotification, NotifyPrivacy);
+            }
+            RaiseChanged();
+        }
+
+        public void SetNotifyScope(string scope)
+        {
+            string norm = IslandNotifyPolicy.NormalizeScope(scope);
+            if (string.Equals(NotifyScope, norm, StringComparison.Ordinal)) return;
+            NotifyScope = norm;
+            if (_notifyMonitor != null) _notifyMonitor.Scope = norm;
+            RaiseChanged();
+        }
+
         public void SetMoodColor(string hex)
         {
             _moodHex = hex ?? "";
@@ -207,6 +263,61 @@ namespace PenguinWall
         {
             _groups = groups ?? new List<IslandQuickGroup>();
             if (Enabled && _window != null) _window.UpdateQuickGroups(_groups);
+        }
+
+        public void SetQuickItems(List<string> items)
+        {
+            _quickItems = items ?? new List<string>();
+            if (Enabled && _window != null) _window.UpdateQuickItems(_quickItems);
+        }
+
+        public bool TriggerTestNotification(out string message)
+        {
+            if (!Enabled || _window == null)
+            {
+                message = "请先开启「启用顶部玻璃灵动岛」再预览消息提醒";
+                return false;
+            }
+            if (_fullscreenOrLocked || _borderlessFullscreen)
+            {
+                message = "当前处于全屏或锁屏隐身状态，灵动岛已自动隐藏";
+                return false;
+            }
+
+            IslandNotification sample = new IslandNotification();
+            sample.Id = "test-" + Guid.NewGuid().ToString("N");
+            sample.AppKey = "wechat";
+            sample.AppName = "微信";
+            sample.AccentHex = "#07C160";
+            sample.Sender = "文件传输助手";
+            sample.Preview = "测试提醒：收到一条新消息（隐私模式可隐藏正文）";
+            sample.ProcessName = "WeChat";
+            sample.ReceivedAtUtc = DateTime.UtcNow;
+            sample.UnreadCount = 1;
+
+            _activeNotification = sample;
+            _window.ShowNotification(sample, NotifyPrivacy);
+            message = NotifyPrivacy
+                ? "已在灵动岛弹出微信提醒示例（当前隐私保护已开启，正文已隐藏）"
+                : "已在灵动岛弹出微信提醒示例";
+            RaiseChanged();
+            return true;
+        }
+
+        public void OpenActiveNotification()
+        {
+            IslandNotification cur = _activeNotification;
+            DismissNotification();
+            if (cur == null) return;
+            if (_notifyMonitor != null) _notifyMonitor.ActivateSource(cur);
+        }
+
+        public void DismissNotification()
+        {
+            _activeNotification = null;
+            if (_notifyMonitor != null) _notifyMonitor.ResetUnread();
+            if (_window != null) _window.ClearNotification();
+            RaiseChanged();
         }
 
         public void OnFullscreenOrLock(bool active)
@@ -361,6 +472,10 @@ namespace PenguinWall
             d["autoSliver"] = AutoSliver;
             d["hoverExpand"] = HoverExpand;
             d["mode"] = DynamicIslandPolicy.ModeName(CurrentMode);
+            d["notifyEnabled"] = NotifyEnabled;
+            d["notifyPrivacy"] = NotifyPrivacy;
+            d["notifyScope"] = NotifyScope;
+            d["hasNotification"] = _activeNotification != null;
             d["stashCount"] = _stash.Count;
 
             List<object> list = new List<object>();
@@ -439,15 +554,69 @@ namespace PenguinWall
                 _window.NextTrackRequested += delegate { if (RequestNextTrack != null) RequestNextTrack(); };
                 _window.ToggleIconsRequested += delegate { if (RequestToggleDesktopIcons != null) RequestToggleDesktopIcons(); };
                 _window.OpenShelfGroupRequested += delegate(string gid) { if (RequestOpenShelfGroup != null) RequestOpenShelfGroup(gid); };
+                _window.OpenShelfHubRequested += delegate(Rect anchor) { if (RequestOpenShelfHub != null) RequestOpenShelfHub(anchor); };
                 _window.OpenPanelRequested += delegate(string tab) { if (RequestOpenPanel != null) RequestOpenPanel(tab); };
                 _window.Notice += delegate(string text, string lvl) { if (Notice != null) Notice(text, lvl); };
+                _window.ShellHookFlash += delegate(IntPtr hwnd)
+                {
+                    if (_notifyMonitor != null && Enabled && NotifyEnabled)
+                        _notifyMonitor.HandleShellHookFlash(hwnd);
+                };
+                _window.NotificationClicked += delegate { OpenActiveNotification(); };
+                _window.NotificationDismissed += delegate { DismissNotification(); };
             }
+        }
+
+        private void SyncNotificationMonitor()
+        {
+            bool active = Enabled && NotifyEnabled && !_disposed;
+            if (!active)
+            {
+                _activeNotification = null;
+                if (_notifyMonitor != null)
+                {
+                    _notifyMonitor.Stop();
+                    _notifyMonitor.Dispose();
+                    _notifyMonitor = null;
+                }
+                if (_window != null)
+                {
+                    _window.SetShellHookEnabled(false);
+                    _window.ClearNotification();
+                }
+                return;
+            }
+
+            if (_notifyMonitor == null)
+            {
+                _notifyMonitor = new IslandNotificationMonitor(_dispatcher);
+                _notifyMonitor.NotificationArrived += OnNotificationArrived;
+            }
+            _notifyMonitor.Scope = NotifyScope;
+            if (!_notifyMonitor.IsRunning) _notifyMonitor.Start();
+            if (_window != null) _window.SetShellHookEnabled(true);
+        }
+
+        private void OnNotificationArrived(IslandNotification n)
+        {
+            if (!Enabled || !NotifyEnabled || _disposed || n == null) return;
+            if (CurrentMode == IslandVisualMode.Hidden) return;
+            _activeNotification = n;
+            if (_window != null) _window.ShowNotification(n, NotifyPrivacy);
+            RaiseChanged();
         }
 
         private void DestroyRuntime()
         {
             _expandedRequested = false;
             _lastBarsActive = false;
+            _activeNotification = null;
+            if (_notifyMonitor != null)
+            {
+                _notifyMonitor.Stop();
+                _notifyMonitor.Dispose();
+                _notifyMonitor = null;
+            }
             if (_evalDebounce != null)
             {
                 _evalDebounce.Stop();
@@ -533,6 +702,7 @@ namespace PenguinWall
             _window.UpdateClock(_lastClockText, now.ToString("MM/dd", CultureInfo.InvariantCulture));
             _window.UpdateDesktopIconsVisible(_desktopIconsVisible);
             _window.UpdateQuickGroups(_groups);
+            _window.UpdateQuickItems(_quickItems);
             _window.UpdateStash(_stash);
             _window.UpdateMusic(_music);
             SyncMode();
@@ -662,6 +832,39 @@ namespace PenguinWall
                 try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); }
                 catch (Exception) { }
             }
+
+            // 5. BUG-006 Notification classification, scope filter, privacy mode, and deduplication
+            string appKey, appName, accentHex;
+            IslandNotifyPolicy.ClassifyApp("WeChat", "微信", "", out appKey, out appName, out accentHex);
+            check(appKey == "wechat" && appName == "微信" && accentHex == "#07C160"
+                  && IslandNotifyPolicy.IsChatApp(appKey),
+                "IslandNotifyPolicy classifies WeChat accurately");
+
+            IslandNotifyPolicy.ClassifyApp("explorer", "系统更新", "Windows 更新", out appKey, out appName, out accentHex);
+            check(appKey == "other"
+                  && !IslandNotifyPolicy.ShouldAccept(appKey, "chat")
+                  && IslandNotifyPolicy.ShouldAccept(appKey, "all"),
+                "IslandNotifyPolicy scope='chat' filters non-chat apps while scope='all' accepts them");
+
+            IslandNotification sample = new IslandNotification
+            {
+                AppKey = "wechat",
+                AppName = "微信",
+                Sender = "张三",
+                Preview = "晚上一起吃饭吗？",
+                UnreadCount = 2
+            };
+            string hlPriv, dtPriv, hlFull, dtFull;
+            IslandNotifyPolicy.FormatDisplay(sample, true, out hlPriv, out dtPriv);
+            IslandNotifyPolicy.FormatDisplay(sample, false, out hlFull, out dtFull);
+            check(hlPriv == "微信 (2)" && dtPriv.IndexOf("张三", StringComparison.Ordinal) < 0 && dtPriv.IndexOf("吃饭", StringComparison.Ordinal) < 0
+                  && hlFull.IndexOf("张三", StringComparison.Ordinal) >= 0 && dtFull.IndexOf("吃饭", StringComparison.Ordinal) >= 0,
+                "IslandNotifyPolicy privacy mode hides sender and body while non-privacy shows preview");
+
+            DateTime t0 = new DateTime(2026, 12, 5, 12, 0, 0, DateTimeKind.Utc);
+            check(IslandNotifyPolicy.IsDuplicate("wechat|a|b", t0, "wechat|a|b", t0.AddSeconds(1.5))
+                  && !IslandNotifyPolicy.IsDuplicate("wechat|a|b", t0, "wechat|a|b", t0.AddSeconds(4.0)),
+                "IslandNotifyPolicy deduplicates rapid duplicate bursts within 2.5s window");
 
             Console.WriteLine("SUMMARY " + (checks - failures) + "/" + checks + " passed");
             return failures == 0 ? 0 : 1;

@@ -530,6 +530,22 @@ namespace PenguinWall
                     _engine.SetDynamicIslandHoverExpand(Bool(message, "value"));
                     break;
 
+                case "dynamicIslandNotifyEnabled":
+                {
+                    bool on = Bool(message, "value");
+                    _engine.SetDynamicIslandNotifyEnabled(on);
+                    Toast(on ? "已开启灵动岛微信/消息提醒监听" : "已关闭灵动岛消息提醒监听（零钩子零开销）", "info");
+                    break;
+                }
+
+                case "dynamicIslandNotifyPrivacy":
+                    _engine.SetDynamicIslandNotifyPrivacy(Bool(message, "value"));
+                    break;
+
+                case "dynamicIslandNotifyScope":
+                    _engine.SetDynamicIslandNotifyScope(Str(message, "value"));
+                    break;
+
                 case "desktopWidgetsEnabled":
                 {
                     bool on = Bool(message, "value");
