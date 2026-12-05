@@ -175,12 +175,13 @@
       '<div class="island-status-bar">' +
         '<span class="shelf-badge ' + (isl.enabled ? "pin" : "") + '">' + (isl.enabled ? "运行中" : "已关闭（零开销）") + "</span>" +
         '<span class="shelf-badge">形态：' + esc(modeLabel) + "</span>" +
+        '<span class="shelf-badge ' + (isl.notifyEnabled ? "pin" : "") + '">消息监听：' + (isl.notifyEnabled ? "已开启" : "未开启") + "</span>" +
         '<span class="shelf-badge">中转搁板：' + stash.length + " 项</span>" +
       "</div>" +
       '<div class="row"><div class="info"><label for="setIslandEnabled"><b>启用顶部玻璃灵动岛</b><span>主屏顶部悬浮显示时钟、迷你律动条、音乐控制与文件中转搁板；关闭即零窗口零钩子</span></label></div><div class="ctl">' + switchHtml("setIslandEnabled", !!isl.enabled, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandAutoSliver"><b>最大化窗口防遮挡微光胶囊</b><span>主屏存在最大化窗口时自动缩成 10px 贴顶细条，避免挡住浏览器标签页</span></label></div><div class="ctl">' + switchHtml("setIslandAutoSliver", isl.autoSliver !== false, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandHoverExpand"><b>悬停自动弹性展开</b><span>鼠标停留在顶部胶囊或拖入文件时自动展开大岛</span></label></div><div class="ctl">' + switchHtml("setIslandHoverExpand", isl.hoverExpand !== false, true) + "</div></div>" +
-      '<div class="row"><div class="info"><label for="setIslandNotifyEnabled"><b>微信 / 聊天消息提醒</b><span>接收微信、QQ、飞书等新消息并在灵动岛胶囊弹出提醒，点击可直达对应窗口；关闭即零监听零开销</span></label></div><div class="ctl">' + switchHtml("setIslandNotifyEnabled", !!isl.notifyEnabled, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setIslandNotifyEnabled"><b>微信 / 聊天消息提醒</b><span>监听微信 3.x/4.x（窗口闪烁/提示音/Windows 通知）、QQ、飞书等新消息并在灵动岛弹出提醒，点击可直达对应窗口；关闭即零监听零开销</span></label></div><div class="ctl">' + switchHtml("setIslandNotifyEnabled", !!isl.notifyEnabled, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandNotifyPrivacy"><b>隐私保护（隐藏消息正文）</b><span>开启后仅显示应用名称与未读数，不在桌面露出发送者与消息内容</span></label></div><div class="ctl">' + switchHtml("setIslandNotifyPrivacy", isl.notifyPrivacy !== false, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandNotifyScope"><b>消息监听范围</b><span>选择仅监听聊天软件还是包含全部系统通知</span></label></div>' +
       '<div class="ctl"><select id="setIslandNotifyScope">' +

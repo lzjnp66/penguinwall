@@ -215,6 +215,7 @@ namespace PenguinWall
             {
                 _notifyPeekTimer.Stop();
                 _notifyPeekActive = false;
+                RefreshCompactLabels();
                 if (_visualMode != IslandVisualMode.Expanded && _baseMode != IslandVisualMode.Hidden && _visualMode != _baseMode)
                 {
                     TransitionTo(_baseMode, !_motion);
@@ -903,6 +904,7 @@ namespace PenguinWall
                 if (_shellHookMsg == 0) _shellHookMsg = Native.RegisterWindowMessage("SHELLHOOK");
                 try { _shellHookRegistered = Native.RegisterShellHookWindow(hwnd); }
                 catch (Exception) { _shellHookRegistered = false; }
+                Log.Write("island: shellhook reg=" + _shellHookRegistered);
             }
             else if (!enabled && _shellHookRegistered)
             {
@@ -937,11 +939,10 @@ namespace PenguinWall
             _compactNotifyDot.Visibility = Visibility.Visible;
             _compactBarsHost.Visibility = Visibility.Collapsed;
             _compactCoverBox.BorderBrush = new SolidColorBrush(Color.FromArgb(220, appColor.R, appColor.G, appColor.B));
-            RefreshCompactLabels();
-
             _notifyPeekTimer.Stop();
             _notifyPeekActive = true;
             _notifyPeekTimer.Start();
+            RefreshCompactLabels();
 
             if (_visualMode == IslandVisualMode.Sliver && IsVisible)
             {

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Automation;
 using System.Windows.Threading;
@@ -23,6 +25,10 @@ namespace PenguinWall
 
     internal static class IslandNotifyPolicy
     {
+        private static readonly Regex UnreadBadgeRegex = new Regex(
+            @"(?:\(|（|\[)\s*\d+\+?\s*(?:\)|）|\])",
+            RegexOptions.Compiled);
+
         public static string NormalizeScope(string raw)
         {
             string s = (raw ?? "").Trim().ToLowerInvariant();
@@ -39,30 +45,34 @@ namespace PenguinWall
         {
             string hay = ((processName ?? "") + " " + (windowTitle ?? "") + " " + (appLabel ?? "")).Trim();
             string lower = hay.ToLowerInvariant();
+            string procLower = (processName ?? "").Trim().ToLowerInvariant();
 
-            if (lower.IndexOf("wechat", StringComparison.Ordinal) >= 0
-                || lower.IndexOf("weixin", StringComparison.Ordinal) >= 0
-                || hay.IndexOf("微信", StringComparison.Ordinal) >= 0)
+            if (procLower.IndexOf("wechatappex", StringComparison.Ordinal) >= 0
+                || procLower.IndexOf("wechatplayer", StringComparison.Ordinal) >= 0
+                || procLower.IndexOf("wechatutility", StringComparison.Ordinal) >= 0
+                || procLower.IndexOf("wechatupdate", StringComparison.Ordinal) >= 0)
             {
-                if (lower.IndexOf("wxwork", StringComparison.Ordinal) >= 0
-                    || hay.IndexOf("企业微信", StringComparison.Ordinal) >= 0)
-                {
-                    appKey = "wxwork";
-                    appName = "企业微信";
-                    accentHex = "#2A7BF6";
-                    return;
-                }
-                appKey = "wechat";
-                appName = "微信";
-                accentHex = "#07C160";
+                appKey = "other";
+                appName = Truncate(procLower.Length > 0 ? processName.Trim() : "应用通知", 18);
+                accentHex = "#5CE1E6";
                 return;
             }
+
             if (lower.IndexOf("wxwork", StringComparison.Ordinal) >= 0
                 || hay.IndexOf("企业微信", StringComparison.Ordinal) >= 0)
             {
                 appKey = "wxwork";
                 appName = "企业微信";
                 accentHex = "#2A7BF6";
+                return;
+            }
+            if (lower.IndexOf("wechat", StringComparison.Ordinal) >= 0
+                || lower.IndexOf("weixin", StringComparison.Ordinal) >= 0
+                || hay.IndexOf("微信", StringComparison.Ordinal) >= 0)
+            {
+                appKey = "wechat";
+                appName = "微信";
+                accentHex = "#07C160";
                 return;
             }
             if (lower == "qq" || lower.IndexOf("qq.exe", StringComparison.Ordinal) >= 0
@@ -133,6 +143,34 @@ namespace PenguinWall
             return IsChatApp(appKey);
         }
 
+        public static bool HasUnreadTitleHint(string title)
+        {
+            if (string.IsNullOrEmpty(title)) return false;
+            string t = title.Trim();
+            if (t.Length == 0) return false;
+            if (t.IndexOf("条新消息", StringComparison.Ordinal) >= 0
+                || t.IndexOf("新消息", StringComparison.Ordinal) >= 0
+                || t.IndexOf("条未读", StringComparison.Ordinal) >= 0
+                || t.IndexOf("未读", StringComparison.Ordinal) >= 0
+                || t.IndexOf("unread", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+            return UnreadBadgeRegex.IsMatch(t);
+        }
+
+        public static bool IsChatAudioRisingEdge(
+            bool wasActive,
+            DateTime silentSinceUtc,
+            DateTime lastAlertUtc,
+            DateTime nowUtc)
+        {
+            if (wasActive) return false;
+            if ((nowUtc - silentSinceUtc).TotalSeconds < 1.2) return false;
+            if ((nowUtc - lastAlertUtc).TotalSeconds < 3.0) return false;
+            return true;
+        }
+
         public static void FormatDisplay(
             IslandNotification n,
             bool privacyMode,
@@ -178,19 +216,139 @@ namespace PenguinWall
         }
     }
 
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    internal class MMDeviceEnumeratorCom
+    {
+    }
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IMMDeviceEnumerator
+    {
+        [PreserveSig]
+        int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IntPtr ppDevices);
+
+        [PreserveSig]
+        int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IMMDevice
+    {
+        [PreserveSig]
+        int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    }
+
+    [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioSessionManager2
+    {
+        [PreserveSig]
+        int GetAudioSessionControl(IntPtr AudioSessionGuid, int StreamFlags, out IntPtr SessionControl);
+
+        [PreserveSig]
+        int GetSimpleAudioVolume(IntPtr AudioSessionGuid, int StreamFlags, out IntPtr AudioVolume);
+
+        [PreserveSig]
+        int GetSessionEnumerator(out IAudioSessionEnumerator SessionEnum);
+    }
+
+    [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioSessionEnumerator
+    {
+        [PreserveSig]
+        int GetCount(out int SessionCount);
+
+        [PreserveSig]
+        int GetSession(int SessionCount, out IAudioSessionControl2 Session);
+    }
+
+    [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioSessionControl2
+    {
+        [PreserveSig]
+        int GetState(out int pRetVal);
+
+        [PreserveSig]
+        int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+
+        [PreserveSig]
+        int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+
+        [PreserveSig]
+        int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+
+        [PreserveSig]
+        int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+
+        [PreserveSig]
+        int GetGroupingParam(out Guid pRetVal);
+
+        [PreserveSig]
+        int SetGroupingParam(ref Guid Override, ref Guid EventContext);
+
+        [PreserveSig]
+        int RegisterAudioSessionNotification(IntPtr NewNotifications);
+
+        [PreserveSig]
+        int UnregisterAudioSessionNotification(IntPtr NewNotifications);
+
+        [PreserveSig]
+        int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+
+        [PreserveSig]
+        int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+
+        [PreserveSig]
+        int GetProcessId(out uint pRetVal);
+
+        [PreserveSig]
+        int IsSystemSoundsSession();
+
+        [PreserveSig]
+        int SetDuckingPreference(bool optOut);
+    }
+
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioMeterInformation
+    {
+        [PreserveSig]
+        int GetPeakValue(out float pfPeak);
+    }
+
     /// <summary>
-    /// Out-of-context Windows toast + taskbar flash monitor for §3.4B Dynamic Island.
+    /// Out-of-context Windows toast + taskbar flash + chat audio session + title monitor for §3.4B Dynamic Island.
     /// Zero hooks and zero timers when stopped/disabled.
     /// </summary>
     internal sealed class IslandNotificationMonitor : IDisposable
     {
+        private sealed class AudioTrackState
+        {
+            public bool WasActive;
+            public DateTime SilentSinceUtc = DateTime.MinValue;
+            public DateTime LastAlertUtc = DateTime.MinValue;
+        }
+
+        private sealed class CachedProcName
+        {
+            public string Name = "";
+            public DateTime CachedAtUtc = DateTime.MinValue;
+        }
+
         private readonly Dispatcher _dispatcher;
-        private IntPtr _showHook = IntPtr.Zero;
+        private readonly Dictionary<string, AudioTrackState> _audioStates = new Dictionary<string, AudioTrackState>(StringComparer.Ordinal);
+        private readonly Dictionary<uint, CachedProcName> _pidProcCache = new Dictionary<uint, CachedProcName>();
+        private readonly object _audioLock = new object();
+
+        private IntPtr _createShowHook = IntPtr.Zero;
+        private IntPtr _nameHook = IntPtr.Zero;
         private Native.WinEventDelegate _winEventDelegate;
+        private Timer _audioTimer;
+        private int _audioPolling;
+        private int _audioPollCount;
         private string _scope = "chat";
         private bool _running;
         private bool _disposed;
 
+        private DateTime _lastToastInspectUtc = DateTime.MinValue;
         private string _lastDedupKey = "";
         private DateTime _lastDedupUtc = DateTime.MinValue;
         private string _lastActiveAppKey = "";
@@ -219,31 +377,61 @@ namespace PenguinWall
         {
             if (_disposed || _running) return;
             _running = true;
+            _audioPollCount = 0;
             _winEventDelegate = OnWinEvent;
             uint flags = Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS;
-            _showHook = Native.SetWinEventHook(
-                Native.EVENT_OBJECT_SHOW,
+            _createShowHook = Native.SetWinEventHook(
+                Native.EVENT_OBJECT_CREATE,
                 Native.EVENT_OBJECT_SHOW,
                 IntPtr.Zero,
                 _winEventDelegate,
                 0,
                 0,
                 flags);
+            _nameHook = Native.SetWinEventHook(
+                Native.EVENT_OBJECT_NAMECHANGE,
+                Native.EVENT_OBJECT_NAMECHANGE,
+                IntPtr.Zero,
+                _winEventDelegate,
+                0,
+                0,
+                flags);
+            _audioTimer = new Timer(OnAudioPollTick, null, 400, 250);
+            Log.Write("island: notify monitor started scope=" + _scope);
         }
 
         public void Stop()
         {
+            if (!_running && _createShowHook == IntPtr.Zero && _nameHook == IntPtr.Zero && _audioTimer == null) return;
             _running = false;
-            if (_showHook != IntPtr.Zero)
+            if (_createShowHook != IntPtr.Zero)
             {
-                try { Native.UnhookWinEvent(_showHook); }
+                try { Native.UnhookWinEvent(_createShowHook); }
                 catch (Exception) { }
-                _showHook = IntPtr.Zero;
+                _createShowHook = IntPtr.Zero;
+            }
+            if (_nameHook != IntPtr.Zero)
+            {
+                try { Native.UnhookWinEvent(_nameHook); }
+                catch (Exception) { }
+                _nameHook = IntPtr.Zero;
+            }
+            if (_audioTimer != null)
+            {
+                try { _audioTimer.Dispose(); }
+                catch (Exception) { }
+                _audioTimer = null;
+            }
+            lock (_audioLock)
+            {
+                _audioStates.Clear();
+                _pidProcCache.Clear();
             }
             _winEventDelegate = null;
             _lastDedupKey = "";
             _lastActiveAppKey = "";
             _unreadCount = 0;
+            Log.Write("island: notify monitor stopped");
         }
 
         public void ResetUnread()
@@ -270,13 +458,13 @@ namespace PenguinWall
                 sender = title;
             }
 
-            EmitNotification(appKey, appName, accentHex, sender, "有新的未读消息（窗口闪烁提醒）", flashingHwnd, procName);
+            EmitNotification(appKey, appName, accentHex, sender, "有新的未读消息（窗口闪烁提醒）", flashingHwnd, procName, "flash");
         }
 
         public bool ActivateSource(IslandNotification n)
         {
             if (n == null) return false;
-            if (n.SourceHwnd != IntPtr.Zero && Native.ActivateExternalWindow(n.SourceHwnd))
+            if (n.SourceHwnd != IntPtr.Zero && Native.IsWindow(n.SourceHwnd) && Native.ActivateExternalWindow(n.SourceHwnd))
             {
                 return true;
             }
@@ -285,11 +473,169 @@ namespace PenguinWall
             if (string.IsNullOrEmpty(hint)) return false;
 
             IntPtr found = FindAppWindowByProcessHint(hint);
-            if (found != IntPtr.Zero)
+            if (found != IntPtr.Zero && Native.ActivateExternalWindow(found))
             {
-                return Native.ActivateExternalWindow(found);
+                return true;
             }
-            return false;
+
+            return TryActivateViaProcessExecutable(hint);
+        }
+
+        private void OnAudioPollTick(object state)
+        {
+            if (!_running || _disposed) return;
+            if (Interlocked.CompareExchange(ref _audioPolling, 1, 0) != 0) return;
+
+            try
+            {
+                PollChatAudioSessions();
+            }
+            catch (Exception)
+            {
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _audioPolling, 0);
+            }
+        }
+
+        private void PollChatAudioSessions()
+        {
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice device = null;
+            object mgrObj = null;
+            IAudioSessionManager2 mgr = null;
+            IAudioSessionEnumerator sessionEnum = null;
+            Dictionary<string, string> activeApps = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorCom());
+                if (enumerator.GetDefaultAudioEndpoint(0, 1, out device) != 0 || device == null) return;
+
+                Guid iid = typeof(IAudioSessionManager2).GUID;
+                if (device.Activate(ref iid, 23, IntPtr.Zero, out mgrObj) != 0 || mgrObj == null) return;
+                mgr = mgrObj as IAudioSessionManager2;
+                if (mgr == null) return;
+
+                if (mgr.GetSessionEnumerator(out sessionEnum) != 0 || sessionEnum == null) return;
+                int count = 0;
+                if (sessionEnum.GetCount(out count) != 0 || count <= 0)
+                {
+                    UpdateAudioStates(activeApps);
+                    return;
+                }
+
+                for (int i = 0; i < count; i++)
+                {
+                    IAudioSessionControl2 sc = null;
+                    try
+                    {
+                        if (sessionEnum.GetSession(i, out sc) != 0 || sc == null) continue;
+                        int st;
+                        if (sc.GetState(out st) != 0 || st != 1) continue;
+                        uint pid;
+                        if (sc.GetProcessId(out pid) != 0 || pid == 0) continue;
+
+                        IAudioMeterInformation meter = sc as IAudioMeterInformation;
+                        float peak = 0.0f;
+                        if (meter != null && meter.GetPeakValue(out peak) == 0 && peak < 0.005f) continue;
+
+                        string procName = ResolveProcessNameByPid(pid);
+                        if (string.IsNullOrEmpty(procName)) continue;
+
+                        string appKey, appName, accentHex;
+                        IslandNotifyPolicy.ClassifyApp(procName, "", "", out appKey, out appName, out accentHex);
+                        if (!IslandNotifyPolicy.IsChatApp(appKey) || !IslandNotifyPolicy.ShouldAccept(appKey, _scope)) continue;
+
+                        if (!activeApps.ContainsKey(appKey))
+                        {
+                            activeApps[appKey] = procName;
+                        }
+                    }
+                    finally
+                    {
+                        if (sc != null) try { Marshal.ReleaseComObject(sc); } catch (Exception) { }
+                    }
+                }
+
+                UpdateAudioStates(activeApps);
+            }
+            finally
+            {
+                if (sessionEnum != null) try { Marshal.ReleaseComObject(sessionEnum); } catch (Exception) { }
+                if (mgrObj != null) try { Marshal.ReleaseComObject(mgrObj); } catch (Exception) { }
+                if (device != null) try { Marshal.ReleaseComObject(device); } catch (Exception) { }
+                if (enumerator != null) try { Marshal.ReleaseComObject(enumerator); } catch (Exception) { }
+            }
+        }
+
+        private void UpdateAudioStates(Dictionary<string, string> activeApps)
+        {
+            DateTime nowUtc = DateTime.UtcNow;
+            List<KeyValuePair<string, string>> toTrigger = null;
+
+            lock (_audioLock)
+            {
+                if (!_running || _disposed) return;
+                bool isFirstPoll = (_audioPollCount == 0);
+                _audioPollCount++;
+
+                foreach (KeyValuePair<string, string> kv in activeApps)
+                {
+                    string appKey = kv.Key;
+                    string procName = kv.Value;
+                    AudioTrackState st;
+                    if (!_audioStates.TryGetValue(appKey, out st))
+                    {
+                        st = new AudioTrackState();
+                        if (isFirstPoll)
+                        {
+                            st.WasActive = true;
+                            st.SilentSinceUtc = nowUtc;
+                            st.LastAlertUtc = nowUtc;
+                        }
+                        else
+                        {
+                            st.WasActive = false;
+                            st.SilentSinceUtc = nowUtc.AddSeconds(-5.0);
+                            st.LastAlertUtc = DateTime.MinValue;
+                        }
+                        _audioStates[appKey] = st;
+                    }
+
+                    if (IslandNotifyPolicy.IsChatAudioRisingEdge(st.WasActive, st.SilentSinceUtc, st.LastAlertUtc, nowUtc))
+                    {
+                        st.LastAlertUtc = nowUtc;
+                        if (toTrigger == null) toTrigger = new List<KeyValuePair<string, string>>();
+                        toTrigger.Add(kv);
+                    }
+                    st.WasActive = true;
+                }
+
+                foreach (KeyValuePair<string, AudioTrackState> kv in _audioStates)
+                {
+                    if (!activeApps.ContainsKey(kv.Key) && kv.Value.WasActive)
+                    {
+                        kv.Value.WasActive = false;
+                        kv.Value.SilentSinceUtc = nowUtc;
+                    }
+                }
+            }
+
+            if (toTrigger == null) return;
+            foreach (KeyValuePair<string, string> kv in toTrigger)
+            {
+                string procName = kv.Value;
+                string appKey, appName, accentHex;
+                IslandNotifyPolicy.ClassifyApp(procName, "", "", out appKey, out appName, out accentHex);
+                IntPtr srcHwnd = FindAppWindowByProcessHint(procName);
+                _dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (!_running || _disposed) return;
+                    EmitNotification(appKey, appName, accentHex, "", "收到新消息（声音提醒）", srcHwnd, procName, "audio");
+                });
+            }
         }
 
         private void OnWinEvent(
@@ -302,20 +648,73 @@ namespace PenguinWall
             uint dwmsEventTime)
         {
             if (!_running || _disposed || hwnd == IntPtr.Zero) return;
-            if (idObject != Native.OBJID_WINDOW) return;
 
-            string cls = Native.ClassOf(hwnd);
-            if (cls != "Windows.UI.Core.CoreWindow") return;
+            IntPtr rootHwnd = Native.GetAncestor(hwnd, Native.GA_ROOT);
+            if (rootHwnd == IntPtr.Zero) rootHwnd = hwnd;
 
-            string title = Native.GetWindowTextString(hwnd);
-            bool looksLikeToast = title.IndexOf("通知", StringComparison.Ordinal) >= 0
-                || title.IndexOf("notification", StringComparison.OrdinalIgnoreCase) >= 0;
-            if (!looksLikeToast) return;
-
-            ThreadPool.QueueUserWorkItem(delegate
+            string cls = Native.ClassOf(rootHwnd);
+            if (cls == "Windows.UI.Core.CoreWindow")
             {
-                InspectToastWindowAsync(hwnd);
-            });
+                string toastTitle = Native.GetWindowTextString(rootHwnd);
+                bool looksLikeToast = toastTitle.IndexOf("通知", StringComparison.Ordinal) >= 0
+                    || toastTitle.IndexOf("notification", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!looksLikeToast)
+                {
+                    string hostProc = ResolveProcessName(rootHwnd);
+                    looksLikeToast = string.Equals(hostProc, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(hostProc, "NotificationCenter", StringComparison.OrdinalIgnoreCase);
+                }
+                if (!looksLikeToast || !Native.IsWindowVisible(rootHwnd)) return;
+
+                DateTime nowUtc = DateTime.UtcNow;
+                if ((nowUtc - _lastToastInspectUtc).TotalMilliseconds < 350.0) return;
+                _lastToastInspectUtc = nowUtc;
+
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    InspectToastWindowAsync(rootHwnd);
+                });
+                return;
+            }
+
+            if (idObject != Native.OBJID_WINDOW) return;
+            if (cls == "Shell_TrayWnd" || cls == "Progman" || cls == "WorkerW" || cls == "tooltips_class32") return;
+
+            if (eventType == Native.EVENT_OBJECT_NAMECHANGE)
+            {
+                string title = Native.GetWindowTextString(rootHwnd);
+                if (!IslandNotifyPolicy.HasUnreadTitleHint(title)) return;
+
+                string procName = ResolveProcessName(rootHwnd);
+                string appKey, appName, accentHex;
+                IslandNotifyPolicy.ClassifyApp(procName, title, "", out appKey, out appName, out accentHex);
+                if (!IslandNotifyPolicy.IsChatApp(appKey) || !IslandNotifyPolicy.ShouldAccept(appKey, _scope)) return;
+
+                EmitNotification(appKey, appName, accentHex, "", IslandNotifyPolicy.Truncate(title, 48), rootHwnd, procName, "title");
+                return;
+            }
+
+            if (eventType == Native.EVENT_OBJECT_SHOW && LooksLikePopupClass(cls))
+            {
+                string procName = ResolveProcessName(rootHwnd);
+                string title = Native.GetWindowTextString(rootHwnd);
+                string appKey, appName, accentHex;
+                IslandNotifyPolicy.ClassifyApp(procName, title, "", out appKey, out appName, out accentHex);
+                if (!IslandNotifyPolicy.IsChatApp(appKey) || !IslandNotifyPolicy.ShouldAccept(appKey, _scope)) return;
+
+                string preview = !string.IsNullOrEmpty(title) ? IslandNotifyPolicy.Truncate(title, 48) : "收到新消息（桌面提醒）";
+                EmitNotification(appKey, appName, accentHex, "", preview, rootHwnd, procName, "popup");
+            }
+        }
+
+        private static bool LooksLikePopupClass(string cls)
+        {
+            if (string.IsNullOrEmpty(cls)) return false;
+            return cls.IndexOf("Notify", StringComparison.OrdinalIgnoreCase) >= 0
+                || cls.IndexOf("TrayMsg", StringComparison.OrdinalIgnoreCase) >= 0
+                || cls.IndexOf("Toast", StringComparison.OrdinalIgnoreCase) >= 0
+                || cls.IndexOf("Balloon", StringComparison.OrdinalIgnoreCase) >= 0
+                || cls.IndexOf("MsgTip", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private void InspectToastWindowAsync(IntPtr hwnd)
@@ -365,7 +764,7 @@ namespace PenguinWall
                 _dispatcher.BeginInvoke((Action)delegate
                 {
                     if (!_running || _disposed) return;
-                    EmitNotification(appKey, appName, accentHex, sender, preview, srcHwnd, procHint);
+                    EmitNotification(appKey, appName, accentHex, sender, preview, srcHwnd, procHint, "toast");
                 });
             }
             catch (Exception)
@@ -380,7 +779,8 @@ namespace PenguinWall
             string sender,
             string preview,
             IntPtr srcHwnd,
-            string procName)
+            string procName,
+            string sourceTag)
         {
             DateTime nowUtc = DateTime.UtcNow;
             string dedupKey = appKey + "|" + (sender ?? "") + "|" + (preview ?? "");
@@ -413,6 +813,7 @@ namespace PenguinWall
             n.ReceivedAtUtc = nowUtc;
             n.UnreadCount = _unreadCount;
 
+            Log.Write("island: notify arrived src=" + (sourceTag ?? "") + " app=" + appKey + " unread=" + _unreadCount);
             if (NotificationArrived != null) NotificationArrived(n);
         }
 
@@ -425,7 +826,7 @@ namespace PenguinWall
 
         private static string DefaultProcessHint(string appKey)
         {
-            if (appKey == "wechat") return "WeChat";
+            if (appKey == "wechat") return "Weixin";
             if (appKey == "wxwork") return "WXWork";
             if (appKey == "qq") return "QQ";
             if (appKey == "feishu") return "Feishu";
@@ -435,17 +836,24 @@ namespace PenguinWall
             return "";
         }
 
-        private static string ResolveProcessName(IntPtr hwnd)
+        private static string[] ProcessCandidatesForHint(string procHint)
+        {
+            if (string.IsNullOrEmpty(procHint)) return new string[0];
+            if (string.Equals(procHint, "WeChat", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(procHint, "Weixin", StringComparison.OrdinalIgnoreCase))
+            {
+                return new string[] { "Weixin", "WeChat" };
+            }
+            return new string[] { procHint };
+        }
+
+        private string ResolveProcessName(IntPtr hwnd)
         {
             try
             {
                 uint pid;
                 Native.GetWindowThreadProcessId(hwnd, out pid);
-                if (pid == 0) return "";
-                using (Process p = Process.GetProcessById((int)pid))
-                {
-                    return p != null ? (p.ProcessName ?? "") : "";
-                }
+                return ResolveProcessNameByPid(pid);
             }
             catch (Exception)
             {
@@ -453,14 +861,51 @@ namespace PenguinWall
             }
         }
 
-        private static IntPtr FindAppWindowByProcessHint(string procHint)
+        private string ResolveProcessNameByPid(uint pid)
         {
-            if (string.IsNullOrEmpty(procHint)) return IntPtr.Zero;
+            if (pid == 0) return "";
+            DateTime nowUtc = DateTime.UtcNow;
+            lock (_audioLock)
+            {
+                CachedProcName cached;
+                if (_pidProcCache.TryGetValue(pid, out cached) && (nowUtc - cached.CachedAtUtc).TotalSeconds < 20.0)
+                {
+                    return cached.Name;
+                }
+            }
+
+            string name = "";
             try
             {
-                string[] candidates = procHint == "WeChat"
-                    ? new string[] { "WeChat", "Weixin" }
-                    : new string[] { procHint };
+                using (Process p = Process.GetProcessById((int)pid))
+                {
+                    name = p != null ? (p.ProcessName ?? "") : "";
+                }
+            }
+            catch (Exception)
+            {
+                name = "";
+            }
+
+            lock (_audioLock)
+            {
+                if (_pidProcCache.Count > 128) _pidProcCache.Clear();
+                CachedProcName entry = new CachedProcName();
+                entry.Name = name;
+                entry.CachedAtUtc = nowUtc;
+                _pidProcCache[pid] = entry;
+            }
+            return name;
+        }
+
+        private static IntPtr FindAppWindowByProcessHint(string procHint)
+        {
+            string[] candidates = ProcessCandidatesForHint(procHint);
+            if (candidates.Length == 0) return IntPtr.Zero;
+
+            HashSet<uint> pids = new HashSet<uint>();
+            try
+            {
                 foreach (string name in candidates)
                 {
                     Process[] procs = Process.GetProcessesByName(name);
@@ -469,6 +914,7 @@ namespace PenguinWall
                     {
                         try
                         {
+                            pids.Add((uint)p.Id);
                             if (p.MainWindowHandle != IntPtr.Zero) return p.MainWindowHandle;
                         }
                         finally
@@ -479,7 +925,71 @@ namespace PenguinWall
                 }
             }
             catch (Exception) { }
-            return IntPtr.Zero;
+
+            if (pids.Count == 0) return IntPtr.Zero;
+
+            IntPtr visibleMatch = IntPtr.Zero;
+            IntPtr anyMatch = IntPtr.Zero;
+            try
+            {
+                Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lp)
+                {
+                    uint pid;
+                    Native.GetWindowThreadProcessId(hwnd, out pid);
+                    if (!pids.Contains(pid)) return true;
+
+                    string cls = Native.ClassOf(hwnd);
+                    string title = Native.GetWindowTextString(hwnd);
+                    bool looksMain = cls == "WeChatMainWndForPC"
+                        || cls.IndexOf("mmui", StringComparison.OrdinalIgnoreCase) >= 0
+                        || (cls.IndexOf("QWindow", StringComparison.OrdinalIgnoreCase) >= 0 && !string.IsNullOrEmpty(title))
+                        || (!string.IsNullOrEmpty(title) && (title.IndexOf("微信", StringComparison.Ordinal) >= 0 || title.IndexOf("WeChat", StringComparison.OrdinalIgnoreCase) >= 0));
+                    if (!looksMain) return true;
+
+                    if (Native.IsWindowVisible(hwnd))
+                    {
+                        visibleMatch = hwnd;
+                        return false;
+                    }
+                    if (anyMatch == IntPtr.Zero) anyMatch = hwnd;
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch (Exception) { }
+
+            return visibleMatch != IntPtr.Zero ? visibleMatch : anyMatch;
+        }
+
+        private static bool TryActivateViaProcessExecutable(string procHint)
+        {
+            string[] candidates = ProcessCandidatesForHint(procHint);
+            foreach (string name in candidates)
+            {
+                try
+                {
+                    Process[] procs = Process.GetProcessesByName(name);
+                    if (procs == null) continue;
+                    foreach (Process p in procs)
+                    {
+                        try
+                        {
+                            string exePath = p.MainModule != null ? p.MainModule.FileName : "";
+                            if (!string.IsNullOrEmpty(exePath))
+                            {
+                                Process.Start(new ProcessStartInfo(exePath) { UseShellExecute = true });
+                                return true;
+                            }
+                        }
+                        catch (Exception) { }
+                        finally
+                        {
+                            p.Dispose();
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+            return false;
         }
 
         public void Dispose()

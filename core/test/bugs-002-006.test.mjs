@@ -136,11 +136,20 @@ test('BUG-006：灵动岛微信等消息提醒监听、隐私保护与零开销�
   assert.ok(notifyCs.includes('class IslandNotificationMonitor')
     && notifyCs.includes('IslandNotifyPolicy')
     && notifyCs.includes('HandleShellHookFlash')
-    && notifyCs.includes('ActivateExternalWindow'),
-    'IslandNotifications implements toast/flash monitor and safe window activation');
+    && notifyCs.includes('ActivateExternalWindow')
+    && notifyCs.includes('IAudioSessionManager2')
+    && notifyCs.includes('IAudioMeterInformation')
+    && notifyCs.includes('IsChatAudioRisingEdge')
+    && notifyCs.includes('HasUnreadTitleHint')
+    && notifyCs.includes('wechatappex')
+    && notifyCs.includes('EVENT_OBJECT_CREATE')
+    && notifyCs.includes('EVENT_OBJECT_NAMECHANGE'),
+    'IslandNotifications implements multi-channel WeChat 3.x/4.x + Win11 monitor and safe window activation');
   assert.ok(islandWin.includes('RegisterShellHookWindow') && islandWin.includes('HSHELL_FLASH')
     && islandWin.includes('ShowNotification(') && islandWin.includes('_notifyBanner'),
     'DynamicIslandWindow handles HSHELL_FLASH and renders compact/expanded notification alerts');
+  assert.ok(/_notifyPeekActive = true;[\s\S]{0,80}RefreshCompactLabels\(\);/.test(islandWin),
+    'DynamicIslandWindow activates _notifyPeekActive before RefreshCompactLabels on first alert');
   assert.ok(engine.includes('Config.GetBool("dynamic_island_notify_enabled", false)')
     && engine.includes('Config.GetBool("dynamic_island_notify_privacy", true)')
     && engine.includes('Config.Get("dynamic_island_notify_scope", "chat")'),
@@ -160,4 +169,6 @@ test('BUG-006：灵动岛微信等消息提醒监听、隐私保护与零开销�
   }
   assert.ok(deskJs.includes('data-island-action="testNotify"'),
     'views-desktop-ai.js includes testNotify button');
+  assert.ok(deskJs.includes('消息监听：'),
+    'views-desktop-ai.js renders explicit message monitoring status badge');
 });

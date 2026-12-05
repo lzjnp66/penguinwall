@@ -297,9 +297,16 @@ namespace PenguinWall
 
             _activeNotification = sample;
             _window.ShowNotification(sample, NotifyPrivacy);
-            message = NotifyPrivacy
-                ? "已在灵动岛弹出微信提醒示例（当前隐私保护已开启，正文已隐藏）"
-                : "已在灵动岛弹出微信提醒示例";
+            if (!NotifyEnabled)
+            {
+                message = "已预览微信提醒样式（注意：上方「微信 / 聊天消息提醒」开关尚未开启，开启后才会接收真实消息）";
+            }
+            else
+            {
+                message = NotifyPrivacy
+                    ? "已在灵动岛弹出微信提醒示例（当前隐私保护已开启，正文已隐藏）"
+                    : "已在灵动岛弹出微信提醒示例";
+            }
             RaiseChanged();
             return true;
         }
@@ -840,6 +847,23 @@ namespace PenguinWall
                   && IslandNotifyPolicy.IsChatApp(appKey),
                 "IslandNotifyPolicy classifies WeChat accurately");
 
+            IslandNotifyPolicy.ClassifyApp("Weixin", "", "", out appKey, out appName, out accentHex);
+            string wxAppExKey, wxAppExName, wxAppExHex;
+            IslandNotifyPolicy.ClassifyApp("WeChatAppEx", "", "", out wxAppExKey, out wxAppExName, out wxAppExHex);
+            check(appKey == "wechat" && wxAppExKey == "other" && !IslandNotifyPolicy.IsChatApp(wxAppExKey),
+                "IslandNotifyPolicy treats Weixin as wechat while excluding WeChatAppEx helper");
+
+            check(IslandNotifyPolicy.HasUnreadTitleHint("微信 (2)")
+                  && IslandNotifyPolicy.HasUnreadTitleHint("微信 - 3条新消息")
+                  && !IslandNotifyPolicy.HasUnreadTitleHint("微信"),
+                "IslandNotifyPolicy.HasUnreadTitleHint detects unread counters without false positives");
+
+            DateTime t0 = new DateTime(2026, 12, 5, 12, 0, 0, DateTimeKind.Utc);
+            check(IslandNotifyPolicy.IsChatAudioRisingEdge(false, t0.AddSeconds(-2.0), DateTime.MinValue, t0)
+                  && !IslandNotifyPolicy.IsChatAudioRisingEdge(true, t0.AddSeconds(-2.0), DateTime.MinValue, t0)
+                  && !IslandNotifyPolicy.IsChatAudioRisingEdge(false, t0.AddSeconds(-2.0), t0.AddSeconds(-1.5), t0),
+                "IslandNotifyPolicy.IsChatAudioRisingEdge catches new chime and throttles calls/bursts");
+
             IslandNotifyPolicy.ClassifyApp("explorer", "系统更新", "Windows 更新", out appKey, out appName, out accentHex);
             check(appKey == "other"
                   && !IslandNotifyPolicy.ShouldAccept(appKey, "chat")
@@ -861,7 +885,6 @@ namespace PenguinWall
                   && hlFull.IndexOf("张三", StringComparison.Ordinal) >= 0 && dtFull.IndexOf("吃饭", StringComparison.Ordinal) >= 0,
                 "IslandNotifyPolicy privacy mode hides sender and body while non-privacy shows preview");
 
-            DateTime t0 = new DateTime(2026, 12, 5, 12, 0, 0, DateTimeKind.Utc);
             check(IslandNotifyPolicy.IsDuplicate("wechat|a|b", t0, "wechat|a|b", t0.AddSeconds(1.5))
                   && !IslandNotifyPolicy.IsDuplicate("wechat|a|b", t0, "wechat|a|b", t0.AddSeconds(4.0)),
                 "IslandNotifyPolicy deduplicates rapid duplicate bursts within 2.5s window");
