@@ -112,6 +112,10 @@ namespace PenguinWall
                     ShelfCommand(message);
                     break;
 
+                case "island":
+                    IslandCommand(message);
+                    break;
+
                 case "iconSnapshotSave":
                 {
                     IconSnapshot created;
@@ -496,6 +500,30 @@ namespace PenguinWall
 
                 case "desktopShelfOpacity":
                     _engine.SetDesktopShelfOpacity(Int(message, "value"));
+                    break;
+
+                case "dynamicIslandEnabled":
+                {
+                    bool on = Bool(message, "value");
+                    _engine.SetDynamicIslandEnabled(on);
+                    Toast(on ? "已开启顶部玻璃灵动岛" : "已关闭顶部玻璃灵动岛", "info");
+                    break;
+                }
+
+                case "dynamicIslandMoodAccent":
+                    _engine.SetDynamicIslandMoodAccent(Bool(message, "value"));
+                    break;
+
+                case "dynamicIslandOpacity":
+                    _engine.SetDynamicIslandOpacity(Int(message, "value"));
+                    break;
+
+                case "dynamicIslandAutoSliver":
+                    _engine.SetDynamicIslandAutoSliver(Bool(message, "value"));
+                    break;
+
+                case "dynamicIslandHoverExpand":
+                    _engine.SetDynamicIslandHoverExpand(Bool(message, "value"));
                     break;
 
                 case "autostart":

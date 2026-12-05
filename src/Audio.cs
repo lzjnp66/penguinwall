@@ -227,6 +227,23 @@ namespace PenguinWall
             if (_style != null && _styleApplied) message["styleIntensity"] = _style.Intensity;
         }
 
+        public bool TryGetBars(double positionMs, double[] outBars4)
+        {
+            if (outBars4 == null || outBars4.Length < 4 || _hardOff) return false;
+            int index = FrameAt(positionMs);
+            if (index < 0 || _frames == null) return false;
+            int offset = index * 10;
+            if (offset + 9 >= _frames.Length) return false;
+            for (int i = 0; i < 4; i++)
+            {
+                double avg = (_frames[offset + i * 2] + _frames[offset + i * 2 + 1]) * 0.5 / 255.0;
+                if (avg < 0.0) avg = 0.0;
+                if (avg > 1.0) avg = 1.0;
+                outBars4[i] = avg;
+            }
+            return true;
+        }
+
         // ---------------------------------------------------------------- request/poll loop
 
         private void Pump()

@@ -134,12 +134,19 @@ namespace PenguinWall
             DesktopIcons = new DesktopIcons(dispatcher, Path.Combine(CoreSidecar.Folder(), "icon-layouts.json"));
             DesktopIcons.Changed += delegate
             {
+                if (DynamicIsland != null) DynamicIsland.SetDesktopIconsVisible(DesktopIcons.IconsVisible);
                 RaiseChanged();
                 RaiseStatus();
             };
             DesktopShelf = new DesktopShelf(dispatcher, Path.Combine(CoreSidecar.Folder(), "desktop-shelf.json"));
-            DesktopShelf.Changed += delegate { RaiseChanged(); };
+            DesktopShelf.Changed += delegate
+            {
+                if (DynamicIsland != null) DynamicIsland.SetShelfGroups(DesktopShelf.GetQuickGroups(4));
+                RaiseChanged();
+            };
             DesktopShelf.LockChangedFromDock += delegate(bool locked) { SetDesktopShelfLocked(locked); };
+            DynamicIsland = new DynamicIsland(dispatcher, Path.Combine(CoreSidecar.Folder(), "island-stash.json"));
+            DynamicIsland.Changed += delegate { RaiseChanged(); };
         }
 
         /// <summary>
@@ -193,6 +200,7 @@ namespace PenguinWall
             foreach (Surface surface in _surfaces) surface.SetClock(positionMs, playing, durationMs);
             // The overlay follows the SAME clock - no second timer, no extra /v1/lyric ask.
             if (_overlay != null) _overlay.SetClock(positionMs, playing, durationMs);
+            if (DynamicIsland != null && DynamicIsland.Enabled) DynamicIsland.OnMusicTick(positionMs, playing, durationMs, Audio);
         }
 
         public event Action Changed;          // library / selection / playlist changed
@@ -264,6 +272,7 @@ namespace PenguinWall
         public TaskbarStyle Taskbar { get; private set; }
         public DesktopIcons DesktopIcons { get; private set; }
         public DesktopShelf DesktopShelf { get; private set; }
+        public DynamicIsland DynamicIsland { get; private set; }
 
         public WallpaperItem Current
         {
@@ -437,6 +446,26 @@ namespace PenguinWall
                       + " locked=" + (DesktopShelf.Locked ? "1" : "0")
                       + " mood=" + (DesktopShelf.MoodAccent ? "1" : "0")
                       + " opacity=" + DesktopShelf.Opacity);
+
+            bool islandEnabled = !Options.NoIsland && Config.GetBool("dynamic_island_enabled", false);
+            bool islandMood = Config.GetBool("dynamic_island_mood_accent", true);
+            int islandOpacity = Config.GetInt("dynamic_island_opacity", 78);
+            bool islandAutoSliver = Config.GetBool("dynamic_island_auto_sliver", true);
+            bool islandHoverExpand = Config.GetBool("dynamic_island_hover_expand", true);
+            DynamicIsland.SetMotion(UiMotion);
+            DynamicIsland.SetDesktopIconsVisible(DesktopIcons.IconsVisible);
+            DynamicIsland.SetShelfGroups(DesktopShelf.GetQuickGroups(4));
+            DynamicIsland.Configure(islandEnabled, islandMood, islandOpacity, islandAutoSliver, islandHoverExpand);
+            if (islandEnabled)
+            {
+                DynamicIsland.SetWallpaperColor(SampleWallpaperHex(Current));
+                DynamicIsland.SetFallbackCoverPath(WallpaperCoverPath(Current));
+            }
+            Log.Write("island: enabled=" + (DynamicIsland.Enabled ? "1" : "0")
+                      + " mood=" + (DynamicIsland.MoodAccent ? "1" : "0")
+                      + " opacity=" + DynamicIsland.Opacity
+                      + " auto_sliver=" + (DynamicIsland.AutoSliver ? "1" : "0")
+                      + " hover_expand=" + (DynamicIsland.HoverExpand ? "1" : "0"));
 
             Log.Write("m40: taskbar_mode=" + Taskbar.Mode + " dynamic=" + (Taskbar.Dynamic ? "1" : "0")
                       + " max=" + Taskbar.MaxMode + " tint=" + Taskbar.Tint
@@ -943,6 +972,11 @@ namespace PenguinWall
                 Taskbar.SetWallpaperColor(SampleWallpaperHex(item));
             if (DesktopShelf != null && DesktopShelf.Enabled)
                 DesktopShelf.SetWallpaperColor(SampleWallpaperHex(item));
+            if (DynamicIsland != null && DynamicIsland.Enabled)
+            {
+                DynamicIsland.SetWallpaperColor(SampleWallpaperHex(item));
+                DynamicIsland.SetFallbackCoverPath(WallpaperCoverPath(item));
+            }
             // The overlay follows the same renderer as the desktop layer, so a song change
             // (SelectLyricLayer -> ApplyAll) swaps it here too.
             RefreshOverlay();
@@ -1691,6 +1725,7 @@ namespace PenguinWall
             foreach (Surface surface in _surfaces) surface.SetMotion(on);
             if (_overlay != null) _overlay.SetMotion(on);
             if (DesktopShelf != null) DesktopShelf.SetMotion(on);
+            if (DynamicIsland != null) DynamicIsland.SetMotion(on);
             Log.Write("ui: motion " + (on ? "on" : "off") + " (ui_motion=" + (on ? "1" : "0") + ")");
         }
 
@@ -1748,6 +1783,7 @@ namespace PenguinWall
         {
             if (Taskbar != null) Taskbar.SetMoodColor(hex);
             if (DesktopShelf != null) DesktopShelf.SetMoodColor(hex);
+            if (DynamicIsland != null) DynamicIsland.SetMoodColor(hex);
         }
 
         public void SetDesktopShelfEnabled(bool on)
@@ -1794,6 +1830,67 @@ namespace PenguinWall
             Config.Save();
             if (DesktopShelf != null) DesktopShelf.SetOpacity(clamped);
             Changed();
+        }
+
+        public void SetDynamicIslandEnabled(bool on)
+        {
+            bool effective = !Options.NoIsland && on;
+            Config.Set("dynamic_island_enabled", on);
+            Config.Save();
+            if (DynamicIsland != null)
+            {
+                DynamicIsland.SetEnabled(effective);
+                if (effective)
+                {
+                    DynamicIsland.SetDesktopIconsVisible(DesktopIcons.IconsVisible);
+                    DynamicIsland.SetShelfGroups(DesktopShelf != null ? DesktopShelf.GetQuickGroups(4) : new List<IslandQuickGroup>());
+                    DynamicIsland.SetWallpaperColor(SampleWallpaperHex(Current));
+                    DynamicIsland.SetFallbackCoverPath(WallpaperCoverPath(Current));
+                }
+            }
+            Changed();
+        }
+
+        public void SetDynamicIslandMoodAccent(bool on)
+        {
+            Config.Set("dynamic_island_mood_accent", on);
+            Config.Save();
+            if (DynamicIsland != null) DynamicIsland.SetMoodAccent(on);
+            Changed();
+        }
+
+        public void SetDynamicIslandOpacity(int opacity)
+        {
+            int clamped = DynamicIslandPolicy.ClampOpacity(opacity);
+            Config.Set("dynamic_island_opacity", clamped);
+            Config.Save();
+            if (DynamicIsland != null) DynamicIsland.SetOpacity(clamped);
+            Changed();
+        }
+
+        public void SetDynamicIslandAutoSliver(bool on)
+        {
+            Config.Set("dynamic_island_auto_sliver", on);
+            Config.Save();
+            if (DynamicIsland != null) DynamicIsland.SetAutoSliver(on);
+            Changed();
+        }
+
+        public void SetDynamicIslandHoverExpand(bool on)
+        {
+            Config.Set("dynamic_island_hover_expand", on);
+            Config.Save();
+            if (DynamicIsland != null) DynamicIsland.SetHoverExpand(on);
+            Changed();
+        }
+
+        private static string WallpaperCoverPath(WallpaperItem item)
+        {
+            if (item == null) return "";
+            if (!string.IsNullOrEmpty(item.PreviewPath) && File.Exists(item.PreviewPath)) return item.PreviewPath;
+            if (item.Kind == WallpaperKind.Image && !string.IsNullOrEmpty(item.MediaPath) && File.Exists(item.MediaPath))
+                return item.MediaPath;
+            return "";
         }
 
         public void SetDesktopDblClick(bool on)
@@ -2017,6 +2114,7 @@ namespace PenguinWall
             Evaluate();
             RotateIfDue();
             if (DesktopShelf != null && DesktopShelf.Enabled) DesktopShelf.RebindOwners();
+            if (DynamicIsland != null && DynamicIsland.Enabled) DynamicIsland.RefreshClock();
         }
 
         private void RotateIfDue()
@@ -2180,6 +2278,8 @@ namespace PenguinWall
             if (Taskbar != null) Taskbar.SetLocked(state == Native.QUNS_NOT_PRESENT);
             if (DesktopShelf != null)
                 DesktopShelf.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
+            if (DynamicIsland != null)
+                DynamicIsland.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
 
             bool nextSuspended = globalSuspend || (_surfaces.Count > 0 && suspendedCount == _surfaces.Count);
             string nextReason = globalSuspend ? globalReason : (nextSuspended ? "被窗口遮住" : "none");
@@ -2311,6 +2411,7 @@ namespace PenguinWall
             if (_watcher != null) _watcher.Dispose();
             if (Taskbar != null) Taskbar.Dispose();
             if (DesktopShelf != null) DesktopShelf.Dispose();
+            if (DynamicIsland != null) DynamicIsland.Dispose();
             if (DesktopIcons != null) DesktopIcons.Dispose();
             if (Audio != null) Audio.Dispose();
             if (Core != null) Core.Dispose();

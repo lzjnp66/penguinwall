@@ -181,7 +181,7 @@
   };
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-ai-preset],[data-ai-open-lyric]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-ai-preset],[data-ai-open-lyric]");
     if (!target) return;
 
     if (PW.handleShelfClick(target)) return;
@@ -776,6 +776,7 @@
       else if (message.type === "panelFocus") PW.setPanelFocused(!!message.active);
       else if (message.type === "dropOverlay") setDropOverlay(!!message.visible);
       else if (message.type === "openDesktopShelfTab") { ui.view = "desktop"; ui.desktopSubTab = "shelf"; renderAll(); }
+      else if (message.type === "openDesktopIslandTab") { ui.view = "desktop"; ui.desktopSubTab = "island"; renderAll(); }
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });
@@ -815,6 +816,9 @@
         desktopShelf: { enabled: false, locked: false, moodAccent: true, opacity: 72, hidIcons: false, groups: [
           { id: "auto-apps", name: "应用", kind: "group", animation: "radial", count: 6, pinned: false, autoGroup: true, sampleNames: ["Edge", "Code", "Steam", "OBS"] },
           { id: "dir-demo", name: "工作资料", kind: "folder", folderPath: "E:\\Work", animation: "strip", count: 8, pinned: false, autoGroup: false, sampleNames: ["方案.docx", "素材"] }
+        ] },
+        dynamicIsland: { enabled: false, moodAccent: true, opacity: 78, autoSliver: true, hoverExpand: true, mode: "compact", stashCount: 1, stash: [
+          { path: "C:\\demo\\素材包.zip", name: "素材包.zip", isDir: false, exists: true }
         ] }
       },
       status: { attached: true, surfaces: 1, render: "运行中", error: "ok", title: "Gargantua 卡冈图雅黑洞", paused: false, fps: 30 },

@@ -491,6 +491,24 @@ namespace PenguinWall
             return d;
         }
 
+        public List<IslandQuickGroup> GetQuickGroups(int maxCount)
+        {
+            List<IslandQuickGroup> list = new List<IslandQuickGroup>();
+            if (_groups == null || maxCount <= 0) return list;
+            for (int i = 0; i < _groups.Count && list.Count < maxCount; i++)
+            {
+                ShelfGroup g = _groups[i];
+                if (g == null) continue;
+                List<string> eff = DesktopShelfStore.GetEffectiveItems(g, 64);
+                IslandQuickGroup q = new IslandQuickGroup();
+                q.Id = g.Id;
+                q.Name = g.Name ?? "分组";
+                q.Count = eff.Count;
+                list.Add(q);
+            }
+            return list;
+        }
+
         private ShelfGroup FindGroup(string id)
         {
             if (string.IsNullOrEmpty(id)) return null;

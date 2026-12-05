@@ -2643,6 +2643,15 @@ select {
 .shelf-anim-label select { min-height: 26px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--ink-2); color: var(--text-hi); font-size: 12px; }
 .shelf-card-meta { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---- §3.4B 顶部玻璃灵动岛与文件中转搁板 ---- */
+.island-status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 0 4px; }
+.island-stash-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.island-stash-item { padding: 10px 12px; border-radius: 10px; background: color-mix(in oklab, var(--ink-2) 60%, transparent); border: 1px solid color-mix(in oklab, var(--neon-a) 22%, rgba(255, 255, 255, 0.10)); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.island-stash-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.island-stash-info b { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13.5px; font-weight: 600; color: var(--text-hi); }
+.island-stash-info span { font-size: 11.5px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.island-stash-ops { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: none; }
+
 @media (prefers-reduced-motion: no-preference) {
   :root:not(.motion-off) .btn { transition: background 0.15s, border-color 0.15s, transform 0.1s; }
   :root:not(.motion-off) .btn:active { transform: scale(0.98); }

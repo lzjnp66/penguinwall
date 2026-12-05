@@ -1,0 +1,670 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using WF = System.Windows.Forms;
+
+namespace PenguinWall
+{
+    /// <summary>
+    /// §3.4B Top Glass Dynamic Island & Temporary File Stash manager.
+    /// Zero overhead when disabled (zero windows, zero WinEvent hooks, zero timers).
+    /// </summary>
+    internal sealed class DynamicIsland : IDisposable
+    {
+        private readonly Dispatcher _dispatcher;
+        private readonly string _storePath;
+        private readonly List<IntPtr> _hooks = new List<IntPtr>();
+        private readonly double[] _barsBuf = new double[4];
+
+        private List<string> _stash;
+        private DynamicIslandWindow _window;
+        private Native.WinEventDelegate _winEventDelegate;
+        private DispatcherTimer _evalDebounce;
+
+        private IslandMusicSnapshot _music = new IslandMusicSnapshot();
+        private List<IslandQuickGroup> _groups = new List<IslandQuickGroup>();
+        private string _moodHex = "";
+        private string _wallpaperHex = "";
+        private bool _desktopIconsVisible = true;
+        private bool _fullscreenOrLocked;
+        private bool _primaryMaximized;
+        private bool _borderlessFullscreen;
+        private bool _expandedRequested;
+        private bool _disposed;
+
+        private DateTime _lastTickUtc = DateTime.MinValue;
+        private string _lastClockText = "";
+        private bool _lastBarsActive;
+
+        public event Action Changed;
+        public event Action<string, string> Notice;
+        public event Action<string> RequestOpenPanel;
+        public event Action RequestPlayPause;
+        public event Action RequestPrevTrack;
+        public event Action RequestNextTrack;
+        public event Action RequestToggleDesktopIcons;
+        public event Action<string> RequestOpenShelfGroup;
+
+        public DynamicIsland(Dispatcher dispatcher, string storePath)
+        {
+            _dispatcher = dispatcher;
+            _storePath = storePath;
+            _stash = DynamicIslandStore.Load(storePath);
+            Opacity = 78;
+            MoodAccent = true;
+            AutoSliver = true;
+            HoverExpand = true;
+            Motion = true;
+        }
+
+        public bool Enabled { get; private set; }
+        public bool MoodAccent { get; private set; }
+        public int Opacity { get; private set; }
+        public bool AutoSliver { get; private set; }
+        public bool HoverExpand { get; private set; }
+        public bool Motion { get; private set; }
+
+        public IslandVisualMode CurrentMode
+        {
+            get
+            {
+                return DynamicIslandPolicy.ComputeEffectiveMode(
+                    Enabled,
+                    _fullscreenOrLocked || _borderlessFullscreen,
+                    AutoSliver,
+                    _primaryMaximized,
+                    _expandedRequested);
+            }
+        }
+
+        public void Configure(bool enabled, bool moodAccent, int opacity, bool autoSliver, bool hoverExpand)
+        {
+            Enabled = enabled;
+            MoodAccent = moodAccent;
+            Opacity = DynamicIslandPolicy.ClampOpacity(opacity);
+            AutoSliver = autoSliver;
+            HoverExpand = hoverExpand;
+
+            if (!Enabled || _disposed)
+            {
+                DestroyRuntime();
+                return;
+            }
+            EnsureRuntime();
+            EvaluatePrimaryWindowState();
+            SyncWindowAll();
+        }
+
+        public void SetEnabled(bool enabled)
+        {
+            if (Enabled == enabled) return;
+            Enabled = enabled;
+            if (!Enabled)
+            {
+                DestroyRuntime();
+                Log.Write("island: disabled (zero windows/hooks)");
+            }
+            else
+            {
+                EnsureRuntime();
+                EvaluatePrimaryWindowState();
+                SyncWindowAll();
+                Log.Write("island: enabled stash=" + _stash.Count);
+            }
+            RaiseChanged();
+        }
+
+        public void SetMoodAccent(bool moodAccent)
+        {
+            if (MoodAccent == moodAccent) return;
+            MoodAccent = moodAccent;
+            if (Enabled && _window != null) _window.ApplyAppearance(ResolveAccentColor(), Opacity, Motion, HoverExpand);
+            RaiseChanged();
+        }
+
+        public void SetOpacity(int opacity)
+        {
+            int clamped = DynamicIslandPolicy.ClampOpacity(opacity);
+            if (Opacity == clamped) return;
+            Opacity = clamped;
+            if (Enabled && _window != null) _window.ApplyAppearance(ResolveAccentColor(), Opacity, Motion, HoverExpand);
+            RaiseChanged();
+        }
+
+        public void SetAutoSliver(bool autoSliver)
+        {
+            if (AutoSliver == autoSliver) return;
+            AutoSliver = autoSliver;
+            if (Enabled)
+            {
+                EvaluatePrimaryWindowState();
+                SyncMode();
+            }
+            RaiseChanged();
+        }
+
+        public void SetHoverExpand(bool hoverExpand)
+        {
+            if (HoverExpand == hoverExpand) return;
+            HoverExpand = hoverExpand;
+            if (Enabled && _window != null) _window.ApplyAppearance(ResolveAccentColor(), Opacity, Motion, HoverExpand);
+            RaiseChanged();
+        }
+
+        public void SetMotion(bool motion)
+        {
+            if (Motion == motion) return;
+            Motion = motion;
+            if (Enabled && _window != null) _window.ApplyAppearance(ResolveAccentColor(), Opacity, Motion, HoverExpand);
+        }
+
+        public void SetMoodColor(string hex)
+        {
+            _moodHex = hex ?? "";
+            if (Enabled && MoodAccent && _window != null)
+                _window.ApplyAppearance(ResolveAccentColor(), Opacity, Motion, HoverExpand);
+        }
+
+        public void SetWallpaperColor(string hex)
+        {
+            _wallpaperHex = hex ?? "";
+            if (Enabled && MoodAccent && _window != null)
+                _window.ApplyAppearance(ResolveAccentColor(), Opacity, Motion, HoverExpand);
+        }
+
+        public void SetFallbackCoverPath(string path)
+        {
+            _music.FallbackCoverPath = path ?? "";
+            if (Enabled && _window != null) _window.UpdateMusic(_music);
+        }
+
+        public void SetMusicSnapshot(string title, string subtitle, string coverUrl, bool playing, bool hasTrack,
+            double positionMs, double durationMs)
+        {
+            _music.Title = title ?? "";
+            _music.Subtitle = subtitle ?? "";
+            _music.CoverUrl = coverUrl ?? "";
+            _music.Playing = playing;
+            _music.HasTrack = hasTrack;
+            _music.PositionMs = positionMs;
+            _music.DurationMs = durationMs;
+            if (Enabled && _window != null) _window.UpdateMusic(_music);
+        }
+
+        public void SetDesktopIconsVisible(bool visible)
+        {
+            _desktopIconsVisible = visible;
+            if (Enabled && _window != null) _window.UpdateDesktopIconsVisible(visible);
+        }
+
+        public void SetShelfGroups(List<IslandQuickGroup> groups)
+        {
+            _groups = groups ?? new List<IslandQuickGroup>();
+            if (Enabled && _window != null) _window.UpdateQuickGroups(_groups);
+        }
+
+        public void OnFullscreenOrLock(bool active)
+        {
+            if (_fullscreenOrLocked == active) return;
+            _fullscreenOrLocked = active;
+            if (Enabled) SyncMode();
+        }
+
+        public void RefreshClock()
+        {
+            if (!Enabled || _disposed || _window == null) return;
+            _window.SyncWorkArea(SystemParameters.WorkArea);
+
+            DateTime now = DateTime.Now;
+            string hhmm = now.ToString("HH:mm", CultureInfo.InvariantCulture);
+            if (!string.Equals(hhmm, _lastClockText, StringComparison.Ordinal))
+            {
+                _lastClockText = hhmm;
+                _window.UpdateClock(hhmm, now.ToString("MM/dd", CultureInfo.InvariantCulture));
+            }
+
+            if (EvaluatePrimaryWindowState()) SyncMode();
+        }
+
+        public void OnMusicTick(double positionMs, bool playing, double durationMs, Audio audio)
+        {
+            if (!Enabled || _disposed || _window == null) return;
+            if (CurrentMode == IslandVisualMode.Hidden) return;
+
+            _music.PositionMs = positionMs;
+            _music.DurationMs = durationMs;
+            _music.Playing = playing;
+
+            if (!playing)
+            {
+                if (_lastBarsActive)
+                {
+                    _lastBarsActive = false;
+                    for (int i = 0; i < 4; i++) _barsBuf[i] = 0.22;
+                    _window.UpdateProgressAndBars(positionMs, durationMs, _barsBuf, false);
+                }
+                return;
+            }
+
+            DateTime utcNow = DateTime.UtcNow;
+            if ((utcNow - _lastTickUtc).TotalMilliseconds < 50.0) return;
+            _lastTickUtc = utcNow;
+            _lastBarsActive = true;
+
+            bool gotAudio = audio != null && audio.TryGetBars(positionMs, _barsBuf);
+            if (!gotAudio)
+            {
+                double t = positionMs * 0.0045;
+                for (int i = 0; i < 4; i++)
+                {
+                    double wave = 0.34 + 0.28 * Math.Sin(t + i * 1.15) + 0.14 * Math.Cos(t * 1.7 + i * 0.7);
+                    if (wave < 0.18) wave = 0.18;
+                    if (wave > 0.88) wave = 0.88;
+                    _barsBuf[i] = wave;
+                }
+            }
+            _window.UpdateProgressAndBars(positionMs, durationMs, _barsBuf, true);
+        }
+
+        public bool ToggleExpandPreview(out string message)
+        {
+            if (!Enabled || _window == null)
+            {
+                message = "请先开启「启用顶部玻璃灵动岛」再预览展开大岛";
+                return false;
+            }
+            if (_fullscreenOrLocked || _borderlessFullscreen)
+            {
+                message = "当前处于全屏或锁屏隐身状态，灵动岛已自动隐藏";
+                return false;
+            }
+            if (_window.VisualMode == IslandVisualMode.Expanded)
+            {
+                _window.CollapseNow();
+                message = "已收起顶部灵动岛";
+            }
+            else
+            {
+                _window.RequestExpand(true);
+                message = "已展开顶部灵动岛（含音乐控制、快捷收纳与文件中转搁板）";
+            }
+            RaiseChanged();
+            return true;
+        }
+
+        public bool AddStashFiles(string[] paths, out int added, out string message)
+        {
+            added = 0;
+            if (paths == null || paths.Length == 0)
+            {
+                message = "没有可加入中转搁板的文件";
+                return false;
+            }
+            List<string> addedPaths;
+            added = DynamicIslandStore.MergePaths(_stash, paths, out addedPaths);
+            if (added > 0)
+            {
+                SaveStore();
+                if (Enabled && _window != null) _window.UpdateStash(_stash);
+                message = "已暂存 " + added + " 项到中转搁板（纯路径引用，原文件未移动）";
+                Log.Write("island: stash added=" + added + " total=" + _stash.Count);
+                RaiseChanged();
+                return true;
+            }
+            message = "所选项目已在中转搁板中";
+            return false;
+        }
+
+        public bool RemoveStashFile(string path, out string message)
+        {
+            if (DynamicIslandStore.RemovePath(_stash, path))
+            {
+                SaveStore();
+                if (Enabled && _window != null) _window.UpdateStash(_stash);
+                message = "已移出中转搁板（原文件未删除）";
+                RaiseChanged();
+                return true;
+            }
+            message = "中转搁板未找到该项目";
+            return false;
+        }
+
+        public bool ClearStash(out string message)
+        {
+            if (_stash.Count == 0)
+            {
+                message = "中转搁板已经是空的";
+                return false;
+            }
+            int count = _stash.Count;
+            _stash.Clear();
+            SaveStore();
+            if (Enabled && _window != null) _window.UpdateStash(_stash);
+            message = "已清空中转搁板 " + count + " 项引用（磁盘原文件未动）";
+            Log.Write("island: stash cleared count=" + count);
+            RaiseChanged();
+            return true;
+        }
+
+        public Dictionary<string, object> PanelPayload()
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["enabled"] = Enabled;
+            d["moodAccent"] = MoodAccent;
+            d["opacity"] = Opacity;
+            d["autoSliver"] = AutoSliver;
+            d["hoverExpand"] = HoverExpand;
+            d["mode"] = DynamicIslandPolicy.ModeName(CurrentMode);
+            d["stashCount"] = _stash.Count;
+
+            List<object> list = new List<object>();
+            foreach (string p in _stash)
+            {
+                bool exists = File.Exists(p) || Directory.Exists(p);
+                Dictionary<string, object> item = new Dictionary<string, object>();
+                item["path"] = p;
+                item["name"] = ShelfTheme.ShortLabel(p);
+                item["isDir"] = Directory.Exists(p);
+                item["exists"] = exists;
+                list.Add(item);
+            }
+            d["stash"] = list.ToArray();
+            return d;
+        }
+
+        private void EnsureRuntime()
+        {
+            if (_disposed) return;
+
+            if (_evalDebounce == null)
+            {
+                _evalDebounce = new DispatcherTimer(DispatcherPriority.Background, _dispatcher);
+                _evalDebounce.Interval = TimeSpan.FromMilliseconds(120);
+                _evalDebounce.Tick += delegate
+                {
+                    _evalDebounce.Stop();
+                    if (Enabled && !_disposed && EvaluatePrimaryWindowState()) SyncMode();
+                };
+            }
+
+            if (_hooks.Count == 0)
+            {
+                _winEventDelegate = OnWinEvent;
+                uint flags = Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS;
+                IntPtr h1 = Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND,
+                    IntPtr.Zero, _winEventDelegate, 0, 0, flags);
+                IntPtr h2 = Native.SetWinEventHook(Native.EVENT_SYSTEM_MOVESIZEEND, Native.EVENT_SYSTEM_MOVESIZEEND,
+                    IntPtr.Zero, _winEventDelegate, 0, 0, flags);
+                IntPtr h3 = Native.SetWinEventHook(Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZEEND,
+                    IntPtr.Zero, _winEventDelegate, 0, 0, flags);
+                if (h1 != IntPtr.Zero) _hooks.Add(h1);
+                if (h2 != IntPtr.Zero) _hooks.Add(h2);
+                if (h3 != IntPtr.Zero) _hooks.Add(h3);
+            }
+
+            if (_window == null)
+            {
+                _window = new DynamicIslandWindow();
+                _window.ExpandStateChanged += delegate
+                {
+                    if (_window != null) _expandedRequested = _window.ExpandedRequested;
+                };
+                _window.FilesDropped += delegate(string[] files)
+                {
+                    int added;
+                    string msg;
+                    AddStashFiles(files, out added, out msg);
+                    if (Notice != null) Notice(msg, added > 0 ? "info" : "warn");
+                };
+                _window.RemoveStashRequested += delegate(string path)
+                {
+                    string msg;
+                    RemoveStashFile(path, out msg);
+                    if (Notice != null) Notice(msg, "info");
+                };
+                _window.ClearStashRequested += delegate
+                {
+                    string msg;
+                    ClearStash(out msg);
+                    if (Notice != null) Notice(msg, "info");
+                };
+                _window.PlayPauseRequested += delegate { if (RequestPlayPause != null) RequestPlayPause(); };
+                _window.PrevTrackRequested += delegate { if (RequestPrevTrack != null) RequestPrevTrack(); };
+                _window.NextTrackRequested += delegate { if (RequestNextTrack != null) RequestNextTrack(); };
+                _window.ToggleIconsRequested += delegate { if (RequestToggleDesktopIcons != null) RequestToggleDesktopIcons(); };
+                _window.OpenShelfGroupRequested += delegate(string gid) { if (RequestOpenShelfGroup != null) RequestOpenShelfGroup(gid); };
+                _window.OpenPanelRequested += delegate(string tab) { if (RequestOpenPanel != null) RequestOpenPanel(tab); };
+                _window.Notice += delegate(string text, string lvl) { if (Notice != null) Notice(text, lvl); };
+            }
+        }
+
+        private void DestroyRuntime()
+        {
+            _expandedRequested = false;
+            _lastBarsActive = false;
+            if (_evalDebounce != null)
+            {
+                _evalDebounce.Stop();
+                _evalDebounce = null;
+            }
+            if (_hooks.Count > 0)
+            {
+                foreach (IntPtr h in _hooks)
+                {
+                    try { Native.UnhookWinEvent(h); }
+                    catch (Exception) { }
+                }
+                _hooks.Clear();
+                _winEventDelegate = null;
+            }
+            if (_window != null)
+            {
+                try { _window.Close(); }
+                catch (Exception) { }
+                _window = null;
+            }
+        }
+
+        private void OnWinEvent(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+            int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+        {
+            if (!Enabled || _disposed || _evalDebounce == null) return;
+            _dispatcher.BeginInvoke((Action)delegate
+            {
+                if (!Enabled || _disposed || _evalDebounce == null) return;
+                _evalDebounce.Stop();
+                _evalDebounce.Start();
+            });
+        }
+
+        private bool EvaluatePrimaryWindowState()
+        {
+            bool nextMax = false;
+            bool nextBorderless = false;
+
+            try
+            {
+                IntPtr fg = Native.GetForegroundWindow();
+                IntPtr islandHwnd = _window != null ? new WindowInteropHelper(_window).Handle : IntPtr.Zero;
+                if (fg != IntPtr.Zero && fg != islandHwnd && Native.IsWindowVisible(fg) && !Native.IsIconic(fg))
+                {
+                    string cls = Native.ClassOf(fg);
+                    if (cls != "WorkerW" && cls != "Progman"
+                        && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd")
+                    {
+                        WF.Screen primary = WF.Screen.PrimaryScreen;
+                        if (primary != null)
+                        {
+                            RECT frame = Native.VisibleFrame(fg);
+                            if (DynamicIslandPolicy.IsBorderlessFullscreenRect(frame, primary.Bounds))
+                            {
+                                nextBorderless = true;
+                            }
+                            else if (Native.IsZoomed(fg) && DynamicIslandPolicy.IsMaximizedCoverRect(frame, primary.Bounds))
+                            {
+                                nextMax = true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception) { }
+
+            if (nextMax == _primaryMaximized && nextBorderless == _borderlessFullscreen) return false;
+            _primaryMaximized = nextMax;
+            _borderlessFullscreen = nextBorderless;
+            return true;
+        }
+
+        private void SyncWindowAll()
+        {
+            if (_window == null) return;
+            _window.SyncWorkArea(SystemParameters.WorkArea);
+            _window.ApplyAppearance(ResolveAccentColor(), Opacity, Motion, HoverExpand);
+
+            DateTime now = DateTime.Now;
+            _lastClockText = now.ToString("HH:mm", CultureInfo.InvariantCulture);
+            _window.UpdateClock(_lastClockText, now.ToString("MM/dd", CultureInfo.InvariantCulture));
+            _window.UpdateDesktopIconsVisible(_desktopIconsVisible);
+            _window.UpdateQuickGroups(_groups);
+            _window.UpdateStash(_stash);
+            _window.UpdateMusic(_music);
+            SyncMode();
+        }
+
+        private void SyncMode()
+        {
+            if (_window == null) return;
+            bool fs = _fullscreenOrLocked || _borderlessFullscreen;
+            IslandVisualMode baseMode = DynamicIslandPolicy.ComputeBaseMode(Enabled, fs, AutoSliver, _primaryMaximized);
+            IslandVisualMode effective = DynamicIslandPolicy.ComputeEffectiveMode(Enabled, fs, AutoSliver, _primaryMaximized, _expandedRequested);
+            if (effective == IslandVisualMode.Hidden) _expandedRequested = false;
+            _window.SetModes(baseMode, effective);
+        }
+
+        private Color ResolveAccentColor()
+        {
+            if (!MoodAccent) return Color.FromRgb(92, 225, 230);
+            if (!string.IsNullOrEmpty(_moodHex)) return ShelfTheme.ParseAccent(_moodHex);
+            if (!string.IsNullOrEmpty(_wallpaperHex)) return ShelfTheme.ParseAccent(_wallpaperHex);
+            return Color.FromRgb(92, 225, 230);
+        }
+
+        private void SaveStore()
+        {
+            DynamicIslandStore.Save(_storePath, _stash);
+        }
+
+        private void RaiseChanged()
+        {
+            if (Changed != null) Changed();
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            DestroyRuntime();
+        }
+    }
+
+    internal static class DynamicIslandSelfTest
+    {
+        public static int Run()
+        {
+            int checks = 0;
+            int failures = 0;
+            Action<bool, string> check = delegate(bool ok, string label)
+            {
+                checks++;
+                if (!ok) failures++;
+                Console.WriteLine((ok ? "PASS " : "FAIL ") + label);
+            };
+
+            // 1. ClampOpacity & Sliver dimensions
+            check(DynamicIslandPolicy.ClampOpacity(10) == 25
+                  && DynamicIslandPolicy.ClampOpacity(78) == 78
+                  && DynamicIslandPolicy.ClampOpacity(120) == 95,
+                "ClampOpacity clamps to [25, 95]");
+            check(DynamicIslandPolicy.SliverHeight >= 8.0 && DynamicIslandPolicy.SliverHeight <= 12.0,
+                "SliverHeight stays inside 8-12px anti-tab-occlusion band (" + DynamicIslandPolicy.SliverHeight + "px)");
+
+            // 2. Three-state mode matrix
+            check(DynamicIslandPolicy.ComputeBaseMode(false, false, true, true) == IslandVisualMode.Hidden,
+                "Disabled island computes Hidden");
+            check(DynamicIslandPolicy.ComputeEffectiveMode(true, true, true, false, true) == IslandVisualMode.Hidden,
+                "Fullscreen or lock forces Hidden even when expanded");
+            check(DynamicIslandPolicy.ComputeBaseMode(true, false, true, true) == IslandVisualMode.Sliver,
+                "Maximized window + autoSliver -> Sliver");
+            check(DynamicIslandPolicy.ComputeBaseMode(true, false, false, true) == IslandVisualMode.Compact,
+                "Maximized window + !autoSliver -> Compact");
+            check(DynamicIslandPolicy.ComputeBaseMode(true, false, true, false) == IslandVisualMode.Compact,
+                "Normal desktop -> Compact");
+            check(DynamicIslandPolicy.ComputeEffectiveMode(true, false, true, true, true) == IslandVisualMode.Expanded,
+                "Expanded request promotes Sliver/Compact to Expanded");
+
+            // 3. Stage geometry & rect classifiers
+            Point pt = DynamicIslandPolicy.ComputeStageTopLeft(new Rect(0, 0, 1920, 1040), 540, 324);
+            check(Math.Abs(pt.X - 690.0) < 0.1 && Math.Abs(pt.Y - 0.0) < 0.1,
+                "ComputeStageTopLeft centers horizontally at top edge");
+
+            System.Drawing.Rectangle scr = new System.Drawing.Rectangle(0, 0, 1920, 1080);
+            RECT fsRect = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+            RECT maxRect = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1040 };
+            check(DynamicIslandPolicy.IsBorderlessFullscreenRect(fsRect, scr)
+                  && !DynamicIslandPolicy.IsBorderlessFullscreenRect(maxRect, scr),
+                "IsBorderlessFullscreenRect distinguishes fullscreen from taskbar-aware maximized");
+            check(DynamicIslandPolicy.IsMaximizedCoverRect(maxRect, scr),
+                "IsMaximizedCoverRect detects maximized window covering primary screen");
+
+            // 4. Non-destructive store roundtrip in isolated temp directory
+            string tempDir = Path.Combine(Path.GetTempPath(), "penguin-island-selftest-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                string storePath = Path.Combine(tempDir, "island-stash.json");
+                check(DynamicIslandStore.Load(storePath).Count == 0 && !File.Exists(storePath),
+                    "DynamicIslandStore.Load missing file returns empty without creating file");
+
+                string f1 = Path.Combine(tempDir, "draft.txt");
+                string f2 = Path.Combine(tempDir, "clip.mp4");
+                File.WriteAllText(f1, "hello");
+                File.WriteAllText(f2, "video");
+
+                List<string> stash = new List<string>();
+                List<string> addedPaths;
+                int added = DynamicIslandStore.MergePaths(stash, new string[] { f1, f2, f1.ToUpperInvariant(), "" }, out addedPaths);
+                check(added == 2 && stash.Count == 2 && string.Equals(stash[0], f1, StringComparison.OrdinalIgnoreCase),
+                    "MergePaths deduplicates case-insensitively and preserves order");
+
+                check(DynamicIslandStore.Save(storePath, stash) && File.Exists(storePath) && !File.Exists(storePath + ".tmp"),
+                    "DynamicIslandStore.Save writes atomically without leaving .tmp");
+                List<string> loaded = DynamicIslandStore.Load(storePath);
+                check(loaded.Count == 2 && string.Equals(loaded[1], f2, StringComparison.OrdinalIgnoreCase),
+                    "DynamicIslandStore.Load roundtrip matches saved paths");
+
+                string[] existing = DynamicIslandStore.FilterExistingPaths(new string[] { f1, Path.Combine(tempDir, "missing.png"), f2 });
+                check(existing.Length == 2, "FilterExistingPaths keeps only existing paths");
+
+                check(DynamicIslandStore.RemovePath(loaded, f1.ToUpperInvariant()) && loaded.Count == 1,
+                    "RemovePath removes reference case-insensitively");
+                check(File.Exists(f1) && File.Exists(f2),
+                    "Store operations never move or delete original files on disk");
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); }
+                catch (Exception) { }
+            }
+
+            Console.WriteLine("SUMMARY " + (checks - failures) + "/" + checks + " passed");
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}

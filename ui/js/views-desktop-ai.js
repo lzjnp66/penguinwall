@@ -366,12 +366,7 @@
       "</div>";
   }
 
-  var SHELF_ANIM_LABELS = [
-    ["card", "就地玻璃面板"],
-    ["center", "居中玻璃展台"],
-    ["strip", "条状抽屉拉伸"],
-    ["radial", "径向扇形弹出"]
-  ];
+  var SHELF_ANIM_LABELS = [["card", "就地玻璃面板"], ["center", "居中玻璃展台"], ["strip", "条状抽屉拉伸"], ["radial", "径向扇形弹出"]];
 
   function shelfSectionHtml() {
     var s = S.settings || {};
@@ -463,54 +458,109 @@
     return html;
   }
 
+  var ISLAND_MODE_LABELS = { hidden: "已隐身 / 未开启", sliver: "贴顶微光胶囊（防挡标签页）", compact: "常态灵动胶囊", expanded: "展开大岛" };
+
+  function islandSectionHtml() {
+    var s = S.settings || {};
+    var isl = s.dynamicIsland || {};
+    var stash = Array.isArray(isl.stash) ? isl.stash : [];
+    var opacity = Number(isl.opacity);
+    if (!isFinite(opacity)) opacity = 78;
+    var modeLabel = ISLAND_MODE_LABELS[isl.mode || "hidden"] || "常态灵动胶囊";
+
+    var html = '<div class="section">' +
+      '<div class="section-head"><h3>顶部玻璃灵动岛与文件中转搁板</h3>' +
+        '<span class="section-sub">纯引用暂存保存于 data\\island-stash.json，绝不移动或删除磁盘原文件</span>' +
+      "</div>" +
+      '<div class="island-status-bar">' +
+        '<span class="shelf-badge ' + (isl.enabled ? "pin" : "") + '">' + (isl.enabled ? "运行中" : "已关闭（零开销）") + "</span>" +
+        '<span class="shelf-badge">形态：' + esc(modeLabel) + "</span>" +
+        '<span class="shelf-badge">中转搁板：' + stash.length + " 项</span>" +
+      "</div>" +
+      '<div class="row"><div class="info"><label for="setIslandEnabled"><b>启用顶部玻璃灵动岛</b><span>主屏顶部悬浮显示时钟、迷你律动条、音乐控制与文件中转搁板；关闭即零窗口零钩子</span></label></div><div class="ctl">' + switchHtml("setIslandEnabled", !!isl.enabled, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setIslandAutoSliver"><b>最大化窗口防遮挡微光胶囊</b><span>主屏存在最大化窗口时自动缩成 10px 贴顶细条，避免挡住浏览器标签页</span></label></div><div class="ctl">' + switchHtml("setIslandAutoSliver", isl.autoSliver !== false, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setIslandHoverExpand"><b>悬停自动弹性展开</b><span>鼠标停留在顶部胶囊或拖入文件时自动展开大岛</span></label></div><div class="ctl">' + switchHtml("setIslandHoverExpand", isl.hoverExpand !== false, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setIslandMoodAccent"><b>玻璃边框跟随情绪色</b><span>同步当前歌曲情绪色或壁纸主色微光</span></label></div><div class="ctl">' + switchHtml("setIslandMoodAccent", isl.moodAccent !== false, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setIslandOpacity"><b>玻璃不透明度</b><span>调节灵动岛胶囊与展开面板底板浓淡</span></label></div>' +
+      '<div class="ctl shd">' +
+        '<input type="range" id="setIslandOpacity" min="25" max="95" step="5" value="' + opacity + '">' +
+        '<span class="shd-v" id="setIslandOpacityValue">' + opacity + "%</span>" +
+      "</div></div>" +
+      '<div class="shelf-ops">' +
+        '<button type="button" class="btn primary" id="btnIslandExpand" data-island-action="expand">预览展开大岛</button>' +
+        '<button type="button" class="btn" id="btnIslandAddFiles" data-island-action="addFiles">添加文件到中转搁板…</button>' +
+        '<button type="button" class="btn danger ghost" id="btnIslandClear" data-island-action="clearStash"' + (stash.length ? "" : " disabled") + ">清空中转搁板</button>" +
+      "</div>";
+
+    if (!stash.length) {
+      html += '<div class="empty-state"><b>文件中转搁板暂无暂存项</b>把任意文件或文件夹直接拖到屏幕顶部灵动岛，或点击上方「添加文件到中转搁板…」，即可在各软件间随时拖出使用。</div>';
+    } else {
+      html += '<div class="island-stash-list">' + stash.map(function (item) {
+        var missing = item.exists === false;
+        return '<div class="island-stash-item">' +
+          '<div class="island-stash-info">' +
+            '<b>' + esc(item.name || item.path) + (item.isDir ? '<span class="shelf-badge">文件夹</span>' : "") +
+              (missing ? '<span class="shelf-badge">原文件缺失</span>' : "") + "</b>" +
+            '<span>' + esc(item.path) + "</span>" +
+          "</div>" +
+          '<div class="island-stash-ops">' +
+            '<button type="button" class="btn tiny ghost" data-island-open="' + esc(item.path) + '"' + (missing ? " disabled" : "") + ">打开</button>" +
+            '<button type="button" class="btn tiny ghost" data-island-reveal="' + esc(item.path) + '"' + (missing ? " disabled" : "") + ">定位</button>" +
+            '<button type="button" class="btn tiny danger" data-island-remove="' + esc(item.path) + '" title="仅移出引用，不删原文件">移出</button>' +
+          "</div>" +
+        "</div>";
+      }).join("") + "</div>";
+    }
+    html += "</div>";
+    return html;
+  }
+
   function bindDesktopControls() {
-    var tbDyn = $("setTaskbarDynamic");
-    if (tbDyn) tbDyn.onchange = function () { send({ cmd: "setting", key: "taskbarDynamic", value: tbDyn.checked }); };
-    var tbMax = $("setTaskbarMaxMode");
-    if (tbMax) tbMax.onchange = function () { send({ cmd: "setting", key: "taskbarMaxMode", value: tbMax.value }); };
-    var tbTint = $("setTaskbarTint");
-    if (tbTint) tbTint.onchange = function () { send({ cmd: "setting", key: "taskbarTint", value: tbTint.value }); };
-    var dblClick = $("setDesktopDblClick");
-    if (dblClick) dblClick.onchange = function () { send({ cmd: "setting", key: "desktopDblClick", value: dblClick.checked }); };
+    var bindCheck = function (id, key) {
+      var el = $(id);
+      if (el) el.onchange = function () { send({ cmd: "setting", key: key, value: el.checked }); };
+    };
+    var bindVal = function (id, key) {
+      var el = $(id);
+      if (el) el.onchange = function () { send({ cmd: "setting", key: key, value: el.value }); };
+    };
+    var bindPctRange = function (id, valId, key) {
+      var el = $(id);
+      if (!el) return;
+      el.oninput = function () { var v = $(valId); if (v) v.textContent = el.value + "%"; };
+      el.onchange = function () { send({ cmd: "setting", key: key, value: parseInt(el.value, 10) }); };
+    };
+    bindCheck("setTaskbarDynamic", "taskbarDynamic");
+    bindVal("setTaskbarMaxMode", "taskbarMaxMode");
+    bindVal("setTaskbarTint", "taskbarTint");
+    bindCheck("setDesktopDblClick", "desktopDblClick");
+    bindCheck("setIconAutoRestore", "iconLayoutAutoRestore");
+    bindCheck("setShelfEnabled", "desktopShelfEnabled");
+    bindCheck("setShelfLocked", "desktopShelfLocked");
+    bindCheck("setShelfMoodAccent", "desktopShelfMoodAccent");
+    bindPctRange("setShelfOpacity", "setShelfOpacityValue", "desktopShelfOpacity");
+    bindCheck("setIslandEnabled", "dynamicIslandEnabled");
+    bindCheck("setIslandAutoSliver", "dynamicIslandAutoSliver");
+    bindCheck("setIslandHoverExpand", "dynamicIslandHoverExpand");
+    bindCheck("setIslandMoodAccent", "dynamicIslandMoodAccent");
+    bindPctRange("setIslandOpacity", "setIslandOpacityValue", "dynamicIslandOpacity");
+
     var hkInput = $("setDesktopIconsHotkey");
     if (hkInput) {
       hkInput.oninput = function () { ui.desktopHotkeyDraft = hkInput.value; };
-      hkInput.onchange = function () {
-        ui.desktopHotkeyDraft = null;
-        send({ cmd: "setting", key: "desktopIconsHotkey", value: hkInput.value });
-      };
+      hkInput.onchange = function () { ui.desktopHotkeyDraft = null; send({ cmd: "setting", key: "desktopIconsHotkey", value: hkInput.value }); };
     }
-    var autoRestore = $("setIconAutoRestore");
-    if (autoRestore) autoRestore.onchange = function () { send({ cmd: "setting", key: "iconLayoutAutoRestore", value: autoRestore.checked }); };
     var snapNameInput = $("iconSnapshotName");
     if (snapNameInput) snapNameInput.oninput = function () { ui.iconSnapName = snapNameInput.value; };
     var snapSelect = $("iconSnapshotSelect");
     if (snapSelect) snapSelect.onchange = function () { ui.iconSnapSelected = snapSelect.value; };
-
-    var shelfEnabled = $("setShelfEnabled");
-    if (shelfEnabled) shelfEnabled.onchange = function () { send({ cmd: "setting", key: "desktopShelfEnabled", value: shelfEnabled.checked }); };
-    var shelfLocked = $("setShelfLocked");
-    if (shelfLocked) shelfLocked.onchange = function () { send({ cmd: "setting", key: "desktopShelfLocked", value: shelfLocked.checked }); };
-    var shelfMood = $("setShelfMoodAccent");
-    if (shelfMood) shelfMood.onchange = function () { send({ cmd: "setting", key: "desktopShelfMoodAccent", value: shelfMood.checked }); };
-    var shelfOp = $("setShelfOpacity");
-    if (shelfOp) {
-      shelfOp.oninput = function () {
-        var valEl = $("setShelfOpacityValue");
-        if (valEl) valEl.textContent = shelfOp.value + "%";
-      };
-      shelfOp.onchange = function () { send({ cmd: "setting", key: "desktopShelfOpacity", value: parseInt(shelfOp.value, 10) }); };
-    }
     var shelfNewInput = $("shelfNewGroupName");
     if (shelfNewInput) shelfNewInput.oninput = function () { ui.shelfNewName = shelfNewInput.value; };
     var shelfRenameInput = $("shelfRenameInput");
     if (shelfRenameInput) shelfRenameInput.oninput = function () { ui.shelfRenamingText = shelfRenameInput.value; };
     var animSelects = document.querySelectorAll("[data-shelf-anim]");
     for (var i = 0; i < animSelects.length; i++) {
-      animSelects[i].onchange = function (ev) {
-        var sel = ev.target;
-        send({ cmd: "shelf", action: "setAnimation", id: sel.dataset.shelfAnim, animation: sel.value });
-      };
+      animSelects[i].onchange = function (ev) { send({ cmd: "shelf", action: "setAnimation", id: ev.target.dataset.shelfAnim, animation: ev.target.value }); };
     }
   }
 
@@ -522,7 +572,7 @@
     var caret = 0;
     if (focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
 
-    var activeTab = ui.desktopSubTab === "shelf" ? "shelf" : "taskbar";
+    var activeTab = ui.desktopSubTab === "shelf" ? "shelf" : (ui.desktopSubTab === "island" ? "island" : "taskbar");
     var curMode = s.taskbarMode || "off";
     var modes = [
       ["off", "系统默认", "不改动 Windows 任务栏外观"],
@@ -551,12 +601,15 @@
       '<button type="button" role="tab" id="deskTabShelf" class="sub-tab' + (activeTab === "shelf" ? " active" : "") + '"' +
         ' data-desk-tab="shelf" aria-selected="' + (activeTab === "shelf" ? "true" : "false") + '"' +
         (activeTab === "shelf" ? " focusgroupstart" : "") + ">玻璃分类收纳</button>" +
+      '<button type="button" role="tab" id="deskTabIsland" class="sub-tab' + (activeTab === "island" ? " active" : "") + '"' +
+        ' data-desk-tab="island" aria-selected="' + (activeTab === "island" ? "true" : "false") + '"' +
+        (activeTab === "island" ? " focusgroupstart" : "") + ">顶部灵动岛</button>" +
     "</div>";
 
     if (activeTab === "shelf") {
-      html += '<div role="tabpanel" aria-labelledby="deskTabShelf" tabindex="0">' +
-        shelfSectionHtml() +
-      "</div>";
+      html += '<div role="tabpanel" aria-labelledby="deskTabShelf" tabindex="0">' + shelfSectionHtml() + "</div>";
+    } else if (activeTab === "island") {
+      html += '<div role="tabpanel" aria-labelledby="deskTabIsland" tabindex="0">' + islandSectionHtml() + "</div>";
     } else {
       html += '<div role="tabpanel" aria-labelledby="deskTabTaskbar">' +
         '<div class="desk-mode-grid" role="radiogroup" aria-label="任务栏样式">' +
@@ -677,12 +730,21 @@
 
   function handleShelfClick(target) {
     if (target.dataset.deskTab) {
-      ui.desktopSubTab = target.dataset.deskTab === "shelf" ? "shelf" : "taskbar";
+      var tab = target.dataset.deskTab;
+      ui.desktopSubTab = (tab === "shelf" || tab === "island") ? tab : "taskbar";
       renderDesktop();
       var activeTabEl = document.querySelector('[data-desk-tab="' + ui.desktopSubTab + '"]');
       if (activeTabEl && activeTabEl.scrollIntoView) activeTabEl.scrollIntoView({ block: "nearest", inline: "nearest" });
       return true;
     }
+    if (target.dataset.islandAction) {
+      send({ cmd: "island", action: target.dataset.islandAction });
+      log("ui: island " + target.dataset.islandAction);
+      return true;
+    }
+    if (target.dataset.islandOpen) { send({ cmd: "island", action: "openFile", path: target.dataset.islandOpen }); return true; }
+    if (target.dataset.islandReveal) { send({ cmd: "island", action: "revealFile", path: target.dataset.islandReveal }); return true; }
+    if (target.dataset.islandRemove) { send({ cmd: "island", action: "removeFile", path: target.dataset.islandRemove }); return true; }
     if (target.dataset.shelfAction) {
       var shelfAct = target.dataset.shelfAction;
       if (shelfAct === "createGroup") {
@@ -737,7 +799,11 @@
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return false;
     var tabEl = event.target && event.target.closest ? event.target.closest("[data-desk-tab]") : null;
     if (!tabEl) return false;
-    var nextTab = ui.desktopSubTab === "shelf" ? "taskbar" : "shelf";
+    var order = ["taskbar", "shelf", "island"];
+    var curIdx = order.indexOf(ui.desktopSubTab);
+    if (curIdx < 0) curIdx = 0;
+    var delta = event.key === "ArrowRight" ? 1 : -1;
+    var nextTab = order[(curIdx + delta + order.length) % order.length];
     ui.desktopSubTab = nextTab;
     renderDesktop();
     var nextBtn = document.querySelector('[data-desk-tab="' + nextTab + '"]');

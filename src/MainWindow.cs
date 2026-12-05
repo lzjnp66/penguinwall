@@ -355,6 +355,7 @@ namespace PenguinWall
             _engine.ThumbReady += OnThumbReady;
             _engine.LyricDocChanged += OnEngineLyricDocChanged;
             HookDesktopShelfEvents();
+            HookDynamicIslandEvents();
 
             // A finished track advances the queue even when nobody is looking at the panel.
             _engine.Music.Ended += delegate { AdvanceQueue(1, true); };
