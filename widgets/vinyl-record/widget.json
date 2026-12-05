@@ -1,0 +1,25 @@
+{
+  "id": "vinyl-record",
+  "name": "黑胶唱片",
+  "version": "1.0.0",
+  "author": "Penguin Wall",
+  "description": "旋转黑胶玻璃唱片卡：同步专辑封面、唱针起落、切歌暂停与情绪色霓虹微光，暂停或全屏时零绘制。",
+  "entry": "index.html",
+  "width": 316,
+  "height": 176,
+  "minWidth": 220,
+  "minHeight": 140,
+  "defaultEnabled": true,
+  "capabilities": [
+    "music",
+    "musicControl",
+    "mood",
+    "motion",
+    "audio"
+  ],
+  "defaultPosition": {
+    "anchor": "bottom-right",
+    "offsetX": 28,
+    "offsetY": 36
+  }
+}

@@ -144,8 +144,8 @@ test('panel UI .desk-subtabs preserves M40 default tab and obeys tabs/CSS invari
     && deskJs.includes('aria-labelledby="deskTabIsland"')
     && !deskJs.includes('aria-controls='),
     'deskTabIsland follows modern-web-guidance tabs pattern without aria-controls');
-  assert.ok(deskJs.includes('["taskbar", "shelf", "island"]'),
-    'ArrowLeft/ArrowRight cycles cleanly across all 3 desktop subtabs');
+  assert.ok(deskJs.includes('["taskbar", "shelf", "island", "widgets"]'),
+    'ArrowLeft/ArrowRight cycles cleanly across all 4 desktop subtabs');
 
   for (const id of ['setIslandEnabled', 'setIslandAutoSliver', 'setIslandHoverExpand', 'setIslandMoodAccent', 'setIslandOpacity']) {
     assert.ok(deskJs.includes('for="' + id + '"')

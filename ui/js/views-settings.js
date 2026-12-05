@@ -566,11 +566,39 @@
     }
   }
 
+  /** 设置页「歌词阴影」那一行：开关 + 强度滑块（写 ini lyric_shadow / lyric_shadow_strength）。 */
+  function lyricShadowRow() {
+    var on = S.settings.lyricShadow !== false;
+    var strength = Number(S.settings.lyricShadowStrength);
+    if (!isFinite(strength)) strength = 70;
+    return '<div class="row"><div class="info"><b>歌词阴影</b></div>' +
+      '<div class="ctl shd">' +
+        '<input type="range" id="setShadowStrength" min="0" max="100" step="5" value="' + strength + '"' +
+          (on ? "" : " disabled") + ' title="阴影强度">' +
+        '<span class="shd-v" id="setShadowValue">' + strength + '</span>' +
+        switchHtml("setShadowOn", on) +
+      "</div></div>";
+  }
+
+  /** 设置页「默认歌词源」那一行（auto/lrc/qs，写 ini lyric_source）。 */
+  function lyricSourceRow() {
+    var mode = ((S.settings && S.settings.lyricSource) || "auto");
+    var opt = function (value, label) {
+      return '<option value="' + value + '"' + (mode === value ? " selected" : "") + ">" + label + "</option>";
+    };
+    return '<div class="row"><div class="info"><b>默认歌词源</b></div>' +
+      '<div class="ctl"><select id="setLyricSource">' +
+        opt("auto", "自动") + opt("lrc", "只平台") + opt("qs", "总是试汽水") +
+      "</select></div></div>";
+  }
+
   PW.applyLxState = applyLxState;
   PW.lxPoll = lxPoll;
   PW.lxRowHtml = lxRowHtml;
   PW.lxRuntime = lxRuntime;
+  PW.lyricShadowRow = lyricShadowRow;
   PW.lyricSourceBlock = lyricSourceBlock;
+  PW.lyricSourceRow = lyricSourceRow;
   PW.renderSettings = renderSettings;
   PW.setPanelFocused = setPanelFocused;
   PW.submitLxUrlImport = submitLxUrlImport;

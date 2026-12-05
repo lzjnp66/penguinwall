@@ -181,7 +181,7 @@
   };
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-ai-preset],[data-ai-open-lyric]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-widget-action],[data-widget-toggle],[data-widget-pin],[data-widget-reload],[data-widget-reset],[data-ai-preset],[data-ai-open-lyric]");
     if (!target) return;
 
     if (PW.handleShelfClick(target)) return;
@@ -777,6 +777,7 @@
       else if (message.type === "dropOverlay") setDropOverlay(!!message.visible);
       else if (message.type === "openDesktopShelfTab") { ui.view = "desktop"; ui.desktopSubTab = "shelf"; renderAll(); }
       else if (message.type === "openDesktopIslandTab") { ui.view = "desktop"; ui.desktopSubTab = "island"; renderAll(); }
+      else if (message.type === "openDesktopWidgetsTab") { ui.view = "desktop"; ui.desktopSubTab = "widgets"; renderAll(); }
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });
@@ -819,6 +820,9 @@
         ] },
         dynamicIsland: { enabled: false, moodAccent: true, opacity: 78, autoSliver: true, hoverExpand: true, mode: "compact", stashCount: 1, stash: [
           { path: "C:\\demo\\素材包.zip", name: "素材包.zip", isDir: false, exists: true }
+        ] },
+        desktopWidgets: { enabled: false, locked: false, moodAccent: true, opacity: 78, widgetsDir: "E:\\penguin-wall2\\widgets", activeCount: 0, totalCount: 1, widgets: [
+          { id: "vinyl-record", name: "黑胶唱片", version: "1.0.0", author: "Penguin Wall", description: "旋转黑胶玻璃唱片卡：同步专辑封面、唱针起落、切歌暂停与情绪色霓虹微光", width: 316, height: 176, capabilities: ["audio", "mood", "motion", "music", "musiccontrol"], enabled: true, running: false, scale: 100, pinned: false, x: 1180, y: 640 }
         ] }
       },
       status: { attached: true, surfaces: 1, render: "运行中", error: "ok", title: "Gargantua 卡冈图雅黑洞", paused: false, fps: 30 },

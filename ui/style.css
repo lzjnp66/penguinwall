@@ -2652,6 +2652,9 @@ select {
 .island-stash-info span { font-size: 11.5px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .island-stash-ops { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: none; }
 
+/* ---- §3.4C 桌面组件插件宿主 ---- */
+.widget-caps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
 @media (prefers-reduced-motion: no-preference) {
   :root:not(.motion-off) .btn { transition: background 0.15s, border-color 0.15s, transform 0.1s; }
   :root:not(.motion-off) .btn:active { transform: scale(0.98); }

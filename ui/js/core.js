@@ -39,6 +39,7 @@
                 iconLayoutAutoRestore: false, iconSnapshots: [],
                 desktopShelf: { enabled: false, locked: false, moodAccent: true, opacity: 72, hidIcons: false, activeGroupId: "", groups: [] },
                 dynamicIsland: { enabled: false, moodAccent: true, opacity: 78, autoSliver: true, hoverExpand: true, mode: "hidden", stashCount: 0, stash: [] },
+                desktopWidgets: { enabled: false, locked: false, moodAccent: true, opacity: 78, widgetsDir: "", activeCount: 0, totalCount: 0, widgets: [] },
                 lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false,
                          ai: { base: "", model: "", keySet: false, hint: "", busy: false, status: "" } } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },

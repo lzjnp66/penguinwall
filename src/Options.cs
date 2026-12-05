@@ -14,6 +14,8 @@ namespace PenguinWall
         public bool ShelfSelfTest;
         public bool NoIsland;
         public bool IslandSelfTest;
+        public bool NoWidgets;
+        public bool WidgetsSelfTest;
         public bool NoDialog;
         public bool NoTray;
         public bool StartHidden;
@@ -110,6 +112,8 @@ namespace PenguinWall
                 else if (a == "--shelf-selftest") o.ShelfSelfTest = true;
                 else if (a == "--no-island") o.NoIsland = true;
                 else if (a == "--island-selftest") o.IslandSelfTest = true;
+                else if (a == "--no-widgets") o.NoWidgets = true;
+                else if (a == "--widgets-selftest") o.WidgetsSelfTest = true;
                 else if (a == "--no-we-library") o.NoWallpaperEngineLibrary = true;
                 else if (a == "--prop" && i + 1 < args.Length)
                 {

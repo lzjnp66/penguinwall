@@ -65,6 +65,11 @@ if exist "%ROOT%assets" (
   xcopy /y /q /e "%ROOT%assets\*" "%ROOT%bin\assets\" >nul
 )
 
+if exist "%ROOT%widgets" (
+  if not exist "%ROOT%bin\widgets" mkdir "%ROOT%bin\widgets"
+  xcopy /y /q /e "%ROOT%widgets\*" "%ROOT%bin\widgets\" >nul
+)
+
 rem The Node sidecar (sources, proxy, lyrics). No npm install: node:sqlite ships with node.
 if exist "%ROOT%core" (
   if not exist "%ROOT%bin\core" mkdir "%ROOT%bin\core"
@@ -89,6 +94,7 @@ if exist "%ROOT%bin\ui" xcopy /y /q /e "%ROOT%bin\ui\*" "%DEPLOY%\ui\" >nul
 if exist "%ROOT%bin\runtimes" xcopy /y /q /e "%ROOT%bin\runtimes\*" "%DEPLOY%\runtimes\" >nul
 if exist "%ROOT%bin\wallpapers" xcopy /y /q /e "%ROOT%bin\wallpapers\*" "%DEPLOY%\wallpapers\" >nul
 if exist "%ROOT%bin\assets" xcopy /y /q /e "%ROOT%bin\assets\*" "%DEPLOY%\assets\" >nul
+if exist "%ROOT%bin\widgets" xcopy /y /q /e "%ROOT%bin\widgets\*" "%DEPLOY%\widgets\" >nul
 if exist "%ROOT%bin\core" xcopy /y /q /e "%ROOT%bin\core\*" "%DEPLOY%\core\" >nul
 if exist "%ROOT%bin\docs" xcopy /y /q /e "%ROOT%bin\docs\*" "%DEPLOY%\docs\" >nul
 if exist "%DEPLOY%\docs\upgrade-plan-v3-archived.md" del /q "%DEPLOY%\docs\upgrade-plan-v3-archived.md" >nul

@@ -116,6 +116,10 @@ namespace PenguinWall
                     IslandCommand(message);
                     break;
 
+                case "widgets":
+                    WidgetsCommand(message);
+                    break;
+
                 case "iconSnapshotSave":
                 {
                     IconSnapshot created;
@@ -524,6 +528,26 @@ namespace PenguinWall
 
                 case "dynamicIslandHoverExpand":
                     _engine.SetDynamicIslandHoverExpand(Bool(message, "value"));
+                    break;
+
+                case "desktopWidgetsEnabled":
+                {
+                    bool on = Bool(message, "value");
+                    _engine.SetDesktopWidgetsEnabled(on);
+                    Toast(on ? "已开启桌面组件宿主" : "已关闭桌面组件宿主（零进程零开销）", "info");
+                    break;
+                }
+
+                case "desktopWidgetsLocked":
+                    _engine.SetDesktopWidgetsLocked(Bool(message, "value"));
+                    break;
+
+                case "desktopWidgetsMoodAccent":
+                    _engine.SetDesktopWidgetsMoodAccent(Bool(message, "value"));
+                    break;
+
+                case "desktopWidgetsOpacity":
+                    _engine.SetDesktopWidgetsOpacity(Int(message, "value"));
                     break;
 
                 case "autostart":
