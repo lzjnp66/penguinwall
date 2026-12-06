@@ -1,6 +1,6 @@
 # 企鹅壁纸 2 · 里程碑与验收证据
 
-> 旧计划书 v3（M0–M14 时代）正文已逐字归档至 [docs/plan-v3-archived.md](docs/plan-v3-archived.md)；旧版 v3.18 归档至 [docs/upgrade-plan-v3-archived.md](docs/upgrade-plan-v3-archived.md)；当前权威路线图见 [docs/upgrade-plan.md](docs/upgrade-plan.md)（v4.0）。
+> 旧计划书 v3（M0–M14 时代）正文已逐字归档至 [docs/plan-v3-archived.md](docs/plan-v3-archived.md)；旧版 v3.18 归档至 [docs/upgrade-plan-v3-archived.md](docs/upgrade-plan-v3-archived.md)；当前权威路线图见 [docs/upgrade-plan.md](docs/upgrade-plan.md)（v4.8，§3.5 影视 → §3.6 阅读）。
 
 ---
 
