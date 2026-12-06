@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -426,10 +428,6 @@ namespace PenguinWall
         public const int SW_MINIMIZE = 6;
         public const int SW_RESTORE = 9;
 
-        [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        public static extern IntPtr ShellExecute(IntPtr hwnd, string lpOperation, string lpFile,
-            string lpParameters, string lpDirectory, int nShowCmd);
-
         [DllImport("advapi32.dll", SetLastError = true)]
         public static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
 
@@ -730,31 +728,159 @@ namespace PenguinWall
             return false;
         }
 
-        /// <summary>Only ShellExecute a path that really exists, so a typo cannot launch anything odd.</summary>
-        public static void OpenPath(string path)
+        private static readonly object OpenThrottleGate = new object();
+        private static string _lastOpenPath = "";
+        private static long _lastOpenTickMs;
+        public const long OpenDebounceMs = 450;
+
+        public static bool IsLaunchUri(string path)
         {
-            if (string.IsNullOrEmpty(path)) return;
-            try
+            if (string.IsNullOrEmpty(path)) return false;
+            return path.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string NormalizeLaunchPath(string path)
+        {
+            string s = (path ?? "").Trim();
+            if (s.Length >= 2 && s[0] == '"' && s[s.Length - 1] == '"')
             {
-                ShellExecute(IntPtr.Zero, "open", path, null, null, SW_SHOWNORMAL);
+                s = s.Substring(1, s.Length - 2).Trim();
             }
-            catch (Exception ex)
+            s = s.Replace("\"", "").Trim();
+            if (s.Length == 0) return "";
+            if (IsLaunchUri(s)) return s;
+
+            if ((s.Length == 2 && char.IsLetter(s[0]) && s[1] == ':')
+                || (s.Length == 3 && char.IsLetter(s[0]) && s[1] == ':' && (s[2] == '\\' || s[2] == '/')))
             {
-                Log.Write("shell open failed for " + path + ": " + ex.Message);
+                return s.Substring(0, 2) + "\\";
+            }
+
+            string trimmed = s.TrimEnd('\\', '/');
+            return trimmed.Length > 0 ? trimmed : s;
+        }
+
+        public static string FormatExplorerPathArgument(string path)
+        {
+            string clean = NormalizeLaunchPath(path);
+            if (clean.Length == 0) return "";
+            if (clean.Length == 3 && char.IsLetter(clean[0]) && clean[1] == ':' && clean[2] == '\\')
+            {
+                return clean;
+            }
+            return "\"" + clean + "\"";
+        }
+
+        internal static bool IsDuplicateOpenWithinWindow(string prevPath, long prevMs, string nextPath, long nowMs)
+        {
+            if (string.IsNullOrEmpty(prevPath) || string.IsNullOrEmpty(nextPath)) return false;
+            long elapsed = nowMs - prevMs;
+            return elapsed >= 0
+                && elapsed < OpenDebounceMs
+                && string.Equals(prevPath, nextPath, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool ShouldThrottleDuplicateOpen(string cleanPath, long nowMs)
+        {
+            if (string.IsNullOrEmpty(cleanPath)) return true;
+            lock (OpenThrottleGate)
+            {
+                if (IsDuplicateOpenWithinWindow(_lastOpenPath, _lastOpenTickMs, cleanPath, nowMs))
+                {
+                    return true;
+                }
+                _lastOpenPath = cleanPath;
+                _lastOpenTickMs = nowMs;
+                return false;
             }
         }
 
-        /// <summary>Opens Explorer and selects the given file or folder without moving or modifying it.</summary>
-        public static void RevealInExplorer(string path)
+        private static string ResolveExplorerExePath()
         {
-            if (string.IsNullOrEmpty(path)) return;
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if (!string.IsNullOrEmpty(winDir))
+            {
+                string candidate = Path.Combine(winDir, "explorer.exe");
+                if (File.Exists(candidate)) return candidate;
+            }
+            return "explorer.exe";
+        }
+
+        /// <summary>Launches a file, folder, shortcut, or URI out-of-process via explorer.exe to avoid loading third-party shell extensions into our process.</summary>
+        public static void OpenPath(string path)
+        {
+            string clean = NormalizeLaunchPath(path);
+            if (string.IsNullOrEmpty(clean)) return;
+
+            long nowMs = DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond;
+            if (ShouldThrottleDuplicateOpen(clean, nowMs)) return;
+
+            string arg = FormatExplorerPathArgument(clean);
             try
             {
-                System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + path + "\"");
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = ResolveExplorerExePath();
+                psi.Arguments = arg;
+                psi.UseShellExecute = false;
+                using (Process p = Process.Start(psi)) { }
+                Log.Write("shell: open via explorer -> " + clean);
+                return;
             }
             catch (Exception ex)
             {
-                Log.Write("shell reveal failed for " + path + ": " + ex.Message);
+                Log.Write("shell explorer open failed for " + clean + ": " + ex.Message);
+            }
+
+            try
+            {
+                if (File.Exists(clean) && clean.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    ProcessStartInfo direct = new ProcessStartInfo();
+                    direct.FileName = clean;
+                    direct.WorkingDirectory = Path.GetDirectoryName(clean) ?? "";
+                    direct.UseShellExecute = false;
+                    using (Process p = Process.Start(direct)) { }
+                    Log.Write("shell: open exe fallback -> " + clean);
+                }
+                else
+                {
+                    string sysDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+                    string cmdExe = !string.IsNullOrEmpty(sysDir) ? Path.Combine(sysDir, "cmd.exe") : "cmd.exe";
+                    ProcessStartInfo cmd = new ProcessStartInfo();
+                    cmd.FileName = cmdExe;
+                    cmd.Arguments = "/d /c start \"\" " + arg;
+                    cmd.UseShellExecute = false;
+                    cmd.CreateNoWindow = true;
+                    cmd.WindowStyle = ProcessWindowStyle.Hidden;
+                    using (Process p = Process.Start(cmd)) { }
+                    Log.Write("shell: open cmd fallback -> " + clean);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("shell open failed for " + clean + ": " + ex.Message);
+            }
+        }
+
+        /// <summary>Opens Explorer and selects the given file or folder out-of-process without moving or modifying it.</summary>
+        public static void RevealInExplorer(string path)
+        {
+            string clean = NormalizeLaunchPath(path);
+            if (string.IsNullOrEmpty(clean)) return;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = ResolveExplorerExePath();
+                psi.Arguments = "/select," + FormatExplorerPathArgument(clean);
+                psi.UseShellExecute = false;
+                using (Process p = Process.Start(psi)) { }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("shell reveal failed for " + clean + ": " + ex.Message);
             }
         }
 

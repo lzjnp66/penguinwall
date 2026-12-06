@@ -1149,6 +1149,7 @@ namespace PenguinWall
             };
             Deactivated += delegate
             {
+                ClearTilePressState();
                 if (IsVisible && !_pinned && !_animatingClose && !_draggingOut && !_menuOpen)
                     CloseAnimated("deactivated");
             };
@@ -1218,6 +1219,7 @@ namespace PenguinWall
             ShowActivated = true;
             _backdrop.IsHitTestVisible = true;
             _backdrop.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+            _canvas.IsHitTestVisible = true;
 
             Rect localArea = new Rect(0, 0, _workArea.Width, _workArea.Height);
             Point hubCenter = new Point(
@@ -1266,6 +1268,7 @@ namespace PenguinWall
                     ? new SolidColorBrush(Color.FromArgb(52, 8, 12, 18))
                     : new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
             }
+            _canvas.IsHitTestVisible = true;
 
             List<string> items = DesktopShelfStore.GetEffectiveItems(group, 64);
             Rect localDock = new Rect(
@@ -1289,6 +1292,9 @@ namespace PenguinWall
         {
             if (!IsVisible || _animatingClose) return;
             _animatingClose = true;
+            _backdrop.IsHitTestVisible = false;
+            _canvas.IsHitTestVisible = false;
+            ClearTilePressState();
             _activeGroupId = null;
             _hubSectorOpen = false;
             int gen = ++_animGen;
@@ -1317,6 +1323,9 @@ namespace PenguinWall
         {
             _animGen++;
             _animatingClose = false;
+            _backdrop.IsHitTestVisible = false;
+            _canvas.IsHitTestVisible = false;
+            ClearTilePressState();
             _activeGroupId = null;
             _hubSectorOpen = false;
             if (_activeStoryboard != null)
@@ -1327,6 +1336,13 @@ namespace PenguinWall
             _canvas.Children.Clear();
             ResetCanvasAnimationState();
             if (IsVisible) Hide();
+        }
+
+        private void ClearTilePressState()
+        {
+            _tilePressed = false;
+            _dragTile = null;
+            _dragPath = null;
         }
 
         private void FinishClose(int gen)
@@ -2299,6 +2315,7 @@ namespace PenguinWall
 
             tile.PreviewMouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
+                if (_animatingClose) return;
                 _dragTile = tile;
                 _dragPath = path;
                 _tilePressed = true;
@@ -2306,12 +2323,13 @@ namespace PenguinWall
             };
             tile.PreviewMouseMove += delegate(object s, MouseEventArgs e)
             {
+                if (_animatingClose) return;
                 if (!_tilePressed || _dragTile != tile || e.LeftButton != MouseButtonState.Pressed) return;
                 POINT curPx;
                 if (!Native.GetCursorPos(out curPx)) return;
                 double dx = curPx.X - _tilePressPx.X;
                 double dy = curPx.Y - _tilePressPx.Y;
-                if (dx * dx + dy * dy >= 36.0)
+                if (dx * dx + dy * dy >= 144.0)
                 {
                     _tilePressed = false;
                     _draggingOut = true;
@@ -2332,11 +2350,12 @@ namespace PenguinWall
             };
             tile.PreviewMouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
+                if (_animatingClose) return;
                 if (_tilePressed && _dragTile == tile)
                 {
-                    _tilePressed = false;
-                    Native.OpenPath(path);
+                    ClearTilePressState();
                     if (!_pinned) CloseAnimated("launch");
+                    Native.OpenPath(path);
                     e.Handled = true;
                 }
             };
@@ -2347,8 +2366,8 @@ namespace PenguinWall
             MenuItem openMi = new MenuItem { Header = "打开" };
             openMi.Click += delegate
             {
-                Native.OpenPath(path);
                 if (!_pinned) CloseAnimated("ctx-open");
+                Native.OpenPath(path);
             };
             menu.Items.Add(openMi);
 

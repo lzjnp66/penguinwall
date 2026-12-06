@@ -1090,6 +1090,21 @@ namespace PenguinWall
                   && !IslandNotifyPolicy.IsDuplicate("wechat|a|b", t0, "wechat|a|b", t0.AddSeconds(4.0)),
                 "IslandNotifyPolicy deduplicates rapid duplicate bursts within 2.5s window");
 
+            // 6. BUG-011 Out-of-process launch path normalization, quoting, and double-click debounce
+            string lnkPath = @"C:\Users\11520\OneDrive\桌面\A绘世启动器.exe - 快捷方式 (2).lnk";
+            check(Native.NormalizeLaunchPath("  \"" + lnkPath + "\\\"  ") == lnkPath
+                  && Native.NormalizeLaunchPath(@"C:\") == @"C:\"
+                  && Native.NormalizeLaunchPath("c:") == @"c:\"
+                  && Native.NormalizeLaunchPath("https://example.com/a?x=1") == "https://example.com/a?x=1",
+                "Native.NormalizeLaunchPath cleans quotes, trailing slashes, drive roots, and URIs");
+            check(Native.FormatExplorerPathArgument(lnkPath) == "\"" + lnkPath + "\""
+                  && Native.FormatExplorerPathArgument(@"C:\") == @"C:\",
+                "Native.FormatExplorerPathArgument safely quotes CJK/spaces/parens without breaking drive roots");
+            check(Native.IsDuplicateOpenWithinWindow(lnkPath, 1000, lnkPath.ToUpperInvariant(), 1200)
+                  && !Native.IsDuplicateOpenWithinWindow(lnkPath, 1000, lnkPath, 1000 + Native.OpenDebounceMs)
+                  && !Native.IsDuplicateOpenWithinWindow(lnkPath, 1000, @"C:\Other\app.lnk", 1100),
+                "Native.IsDuplicateOpenWithinWindow throttles rapid duplicate launches within debounce window");
+
             Console.WriteLine("SUMMARY " + (checks - failures) + "/" + checks + " passed");
             return failures == 0 ? 0 : 1;
         }

@@ -976,7 +976,7 @@ namespace PenguinWall
                             string exePath = p.MainModule != null ? p.MainModule.FileName : "";
                             if (!string.IsNullOrEmpty(exePath))
                             {
-                                Process.Start(new ProcessStartInfo(exePath) { UseShellExecute = true });
+                                Native.OpenPath(exePath);
                                 return true;
                             }
                         }

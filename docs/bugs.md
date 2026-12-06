@@ -14,6 +14,7 @@
 | **BUG-008** | §3.4B 顶部灵动岛 | 当其他应用处于全屏状态（灵动岛隐身）时，来消息无法弹出提醒 | 应用全屏状态下收到微信等新消息时，灵动岛仍可临时置顶弹出提醒卡片，展示数秒或点击后自动退回隐身（且不抢前台焦点） | 2026-12-05 | 🟢 **已编码待验** |
 | **BUG-009** | §3.4B 顶部灵动岛 | 灵动岛展开大岛中「常用应用」区域占位置过小，与下方文件中转搁板空间比例失衡 | 调整展开大岛布局，让「常用应用」区与「文件中转搁板」各占约一半空间，展示更均衡舒展 | 2026-12-05 | 🟢 **已编码待验** |
 | **BUG-010** | §3.4B / §3.4A 常用应用 | 灵动岛与收纳体系中的「常用应用」列表不支持用户自行编辑 | 支持用户自定义添加、删除、排序或重置「常用应用」条目，并持久化保存 | 2026-12-05 | 🟢 **已编码待验** |
+| **BUG-011** | §3.4B / §3.4A 灵动岛与收纳盒 | 从灵动岛和收纳盒里打开软件时，鼠标会不受控制且自动关闭壁纸软件，同时目标软件本身也打不开 | 点击灵动岛或收纳盒中的软件条目能正常启动目标软件，鼠标控制权正常且企鹅壁纸软件不自动退出 | 2026-12-06 | 🟢 **已编码待验** |
 
 ---
 
@@ -50,6 +51,18 @@
   - [DesktopShelfStore.cs](file:///e:/workspace/penguin-wall2/src/DesktopShelfStore.cs)、[DesktopShelf.cs](file:///e:/workspace/penguin-wall2/src/DesktopShelf.cs)（`GetQuickItems` 与持久化字段）
   - [MainWindow.Commands.cs](file:///e:/workspace/penguin-wall2/src/MainWindow.Commands.cs)、[views-desktop-ai.js](file:///e:/workspace/penguin-wall2/ui/js/views-desktop-ai.js)
 - **验收判据**：用户可在控制面板（或直接交互）自由添加、移除、排序常用应用，重启后持久化保留，且仍严格遵守纯路径引用不移动原文件原则。
+
+### BUG-011 · 从灵动岛和收纳盒打开软件导致鼠标失控、壁纸软件自动关闭且目标软件打不开
+
+- **用户反馈**：从灵动岛和收纳盒里打开软件时，鼠标会不受控制且会自动关闭壁纸软件，而且目标软件还打不开。
+- **已实证根因**：
+  - `Native.OpenPath` 原先在主进程 UI 线程内同步调用 `shell32.dll!ShellExecute`（以及 `RevealInExplorer` / `IslandNotifications` 的 `UseShellExecute = true`），解析 `.lnk` 时在 `penguin-wall.exe` 进程内加载第三方外壳扩展，Windows 应用程序事件日志实证在 `360ZipExt64.dll` 触发 `0xc0000005` 访问违例与 `ntdll.dll` 触发 `0xc0000374` 堆损坏，绕过 `try/catch` 直接崩溃退出且无法拉起目标软件；
+  - 崩溃瞬间 WER 冻结全进程线程（含 `DesktopIcons` 的 `WH_MOUSE_LL` 低级鼠标钩子线程）采集转储，叠加 6px 拖拽误触发与收起/关闭动画未禁用 `IsHitTestVisible`、缺少双击去抖，造成鼠标全局失控。
+- **修复要点**：
+  - [Interop.cs](file:///e:/workspace/penguin-wall2/src/Interop.cs)：删除进程内 `ShellExecute` 声明，`OpenPath` 与 `RevealInExplorer` 统一改为 `UseShellExecute = false` 进程外经 `explorer.exe` 拉起（`.exe` / `cmd.exe /d /c start ""` 进程外兜底），并增加路径规范化、引号/盘符根转义防护与 `450ms` 同路径去抖；
+  - [IslandNotifications.cs](file:///e:/workspace/penguin-wall2/src/IslandNotifications.cs)：移除 `UseShellExecute = true`，统一走 `Native.OpenPath`；
+  - [DesktopShelfWindows.cs](file:///e:/workspace/penguin-wall2/src/DesktopShelfWindows.cs)、[DynamicIslandWindow.cs](file:///e:/workspace/penguin-wall2/src/DynamicIslandWindow.cs)：拖出阈值由 6px 提升至 12px（`144.0`），在收起/关闭动画启动时立即禁用 `IsHitTestVisible` 并清理磁贴按压状态，先收起再异步进程外拉起。
+- **验收判据**：从灵动岛与收纳盒点击（含快速双击）打开任意已配置软件（`.exe` / `.lnk` / 目录 / 文档）时，目标软件正常拉起，鼠标指针与输入控制完全正常，壁纸软件不崩溃、不触发异常退出。
 
 ---
 

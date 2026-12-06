@@ -1372,6 +1372,7 @@ namespace PenguinWall
         {
             _hoverExpandTimer.Stop();
             _collapseDelayTimer.Stop();
+            ClearTilePressState();
             _pinned = false;
             UpdatePinVisual();
             if (_expandedRequested)
@@ -1389,6 +1390,14 @@ namespace PenguinWall
             }
         }
 
+        private void ClearTilePressState()
+        {
+            _tilePressed = false;
+            _dragTileEl = null;
+            _dragTilePath = "";
+            _dragAllPressed = false;
+        }
+
         private void HideAllImmediate()
         {
             _animGen++;
@@ -1399,7 +1408,11 @@ namespace PenguinWall
             }
             _hoverExpandTimer.Stop();
             _collapseDelayTimer.Stop();
+            ClearTilePressState();
             _visualMode = IslandVisualMode.Hidden;
+            _sliverHost.IsHitTestVisible = false;
+            _compactHost.IsHitTestVisible = false;
+            _expandedHost.IsHitTestVisible = false;
             _sliverHost.Visibility = Visibility.Collapsed;
             _compactHost.Visibility = Visibility.Collapsed;
             _expandedHost.Visibility = Visibility.Collapsed;
@@ -1425,6 +1438,9 @@ namespace PenguinWall
 
             IslandVisualMode prev = _visualMode;
             _visualMode = target;
+            _sliverHost.IsHitTestVisible = (target == IslandVisualMode.Sliver);
+            _compactHost.IsHitTestVisible = (target == IslandVisualMode.Compact);
+            _expandedHost.IsHitTestVisible = (target == IslandVisualMode.Expanded);
 
             if (immediate)
             {
@@ -1497,6 +1513,9 @@ namespace PenguinWall
 
         private void ApplyShellImmediate(IslandVisualMode target)
         {
+            _sliverHost.IsHitTestVisible = (target == IslandVisualMode.Sliver);
+            _compactHost.IsHitTestVisible = (target == IslandVisualMode.Compact);
+            _expandedHost.IsHitTestVisible = (target == IslandVisualMode.Expanded);
             _sliverHost.Visibility = target == IslandVisualMode.Sliver ? Visibility.Visible : Visibility.Collapsed;
             _compactHost.Visibility = target == IslandVisualMode.Compact ? Visibility.Visible : Visibility.Collapsed;
             _expandedHost.Visibility = target == IslandVisualMode.Expanded ? Visibility.Visible : Visibility.Collapsed;
@@ -1587,6 +1606,14 @@ namespace PenguinWall
             _expandedShell.MouseLeave += delegate
             {
                 ScheduleCollapseCheck();
+            };
+            _expandedShell.MouseLeftButtonUp += delegate
+            {
+                ClearTilePressState();
+            };
+            LostMouseCapture += delegate
+            {
+                ClearTilePressState();
             };
             _expandedShell.DragEnter += OnShellDragEnter;
             _expandedShell.DragOver += OnShellDragOver;
@@ -2114,10 +2141,17 @@ namespace PenguinWall
             };
             tile.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
+                if (_visualMode != IslandVisualMode.Expanded) return;
                 if (e.OriginalSource == removeBtn || IsDescendantOf(e.OriginalSource as DependencyObject, removeBtn))
                     return;
-                Native.OpenPath(path);
+                if (!File.Exists(path) && !Directory.Exists(path) && !Native.IsLaunchUri(path))
+                {
+                    if (Notice != null) Notice("原目标已不存在或已移动：" + ShelfTheme.ShortLabel(path), "warn");
+                    e.Handled = true;
+                    return;
+                }
                 if (!_pinned) CollapseNow();
+                Native.OpenPath(path);
                 e.Handled = true;
             };
 
@@ -2282,7 +2316,7 @@ namespace PenguinWall
                 if (!Native.GetCursorPos(out curPx)) return;
                 double dx = curPx.X - _pressPx.X;
                 double dy = curPx.Y - _pressPx.Y;
-                if (dx * dx + dy * dy >= 36.0)
+                if (dx * dx + dy * dy >= 144.0)
                 {
                     _tilePressed = false;
                     if (!File.Exists(_dragTilePath) && !Directory.Exists(_dragTilePath))
@@ -2310,9 +2344,10 @@ namespace PenguinWall
             };
             tile.PreviewMouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
+                if (_visualMode != IslandVisualMode.Expanded) return;
                 if (_tilePressed && _dragTileEl == tile)
                 {
-                    _tilePressed = false;
+                    ClearTilePressState();
                     if (File.Exists(path) || Directory.Exists(path))
                     {
                         Native.OpenPath(path);
@@ -2362,7 +2397,7 @@ namespace PenguinWall
                 if (!Native.GetCursorPos(out curPx)) return;
                 double dx = curPx.X - _pressPx.X;
                 double dy = curPx.Y - _pressPx.Y;
-                if (dx * dx + dy * dy >= 36.0)
+                if (dx * dx + dy * dy >= 144.0)
                 {
                     _dragAllPressed = false;
                     string[] existing = DynamicIslandStore.FilterExistingPaths(_stash);
