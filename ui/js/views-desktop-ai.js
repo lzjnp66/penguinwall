@@ -164,6 +164,7 @@
     var s = S.settings || {};
     var isl = s.dynamicIsland || {};
     var stash = Array.isArray(isl.stash) ? isl.stash : [];
+    var quickApps = Array.isArray(isl.quickApps) ? isl.quickApps : [];
     var opacity = Number(isl.opacity);
     if (!isFinite(opacity)) opacity = 78;
     var modeLabel = ISLAND_MODE_LABELS[isl.mode || "hidden"] || "常态灵动胶囊";
@@ -176,12 +177,14 @@
         '<span class="shelf-badge ' + (isl.enabled ? "pin" : "") + '">' + (isl.enabled ? "运行中" : "已关闭（零开销）") + "</span>" +
         '<span class="shelf-badge">形态：' + esc(modeLabel) + "</span>" +
         '<span class="shelf-badge ' + (isl.notifyEnabled ? "pin" : "") + '">消息监听：' + (isl.notifyEnabled ? "已开启" : "未开启") + "</span>" +
+        '<span class="shelf-badge">常用应用：' + quickApps.length + (isl.quickAppsCustomized ? " 项（自定义）" : " 项（自动同步）") + "</span>" +
         '<span class="shelf-badge">中转搁板：' + stash.length + " 项</span>" +
       "</div>" +
       '<div class="row"><div class="info"><label for="setIslandEnabled"><b>启用顶部玻璃灵动岛</b><span>主屏顶部悬浮显示时钟、迷你律动条、音乐控制与文件中转搁板；关闭即零窗口零钩子</span></label></div><div class="ctl">' + switchHtml("setIslandEnabled", !!isl.enabled, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandAutoSliver"><b>最大化窗口防遮挡微光胶囊</b><span>主屏存在最大化窗口时自动缩成 10px 贴顶细条，避免挡住浏览器标签页</span></label></div><div class="ctl">' + switchHtml("setIslandAutoSliver", isl.autoSliver !== false, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandHoverExpand"><b>悬停自动弹性展开</b><span>鼠标停留在顶部胶囊或拖入文件时自动展开大岛</span></label></div><div class="ctl">' + switchHtml("setIslandHoverExpand", isl.hoverExpand !== false, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandNotifyEnabled"><b>微信 / 聊天消息提醒</b><span>监听微信 3.x/4.x（窗口闪烁/提示音/Windows 通知）、QQ、飞书等新消息并在灵动岛弹出提醒，点击可直达对应窗口；关闭即零监听零开销</span></label></div><div class="ctl">' + switchHtml("setIslandNotifyEnabled", !!isl.notifyEnabled, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setIslandNotifyFullscreen"><b>应用全屏时弹出消息提醒</b><span>全屏看视频、游戏或全屏应用导致灵动岛隐身时，来新消息仍临时置顶弹出（不抢焦点）；系统锁屏下保持静默</span></label></div><div class="ctl">' + switchHtml("setIslandNotifyFullscreen", isl.notifyInFullscreen !== false, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandNotifyPrivacy"><b>隐私保护（隐藏消息正文）</b><span>开启后仅显示应用名称与未读数，不在桌面露出发送者与消息内容</span></label></div><div class="ctl">' + switchHtml("setIslandNotifyPrivacy", isl.notifyPrivacy !== false, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setIslandNotifyScope"><b>消息监听范围</b><span>选择仅监听聊天软件还是包含全部系统通知</span></label></div>' +
       '<div class="ctl"><select id="setIslandNotifyScope">' +
@@ -197,9 +200,38 @@
       '<div class="shelf-ops">' +
         '<button type="button" class="btn primary" id="btnIslandExpand" data-island-action="expand">预览展开大岛</button>' +
         '<button type="button" class="btn" id="btnIslandTestNotify" data-island-action="testNotify">模拟测试微信提醒</button>' +
+        '<button type="button" class="btn" id="btnIslandAddQuick" data-island-action="addQuickApps">添加常用应用…</button>' +
+        '<button type="button" class="btn ghost" id="btnIslandResetQuick" data-island-action="resetQuickApps"' + (isl.quickAppsCustomized ? "" : " disabled") + ">恢复自动同步</button>" +
         '<button type="button" class="btn" id="btnIslandAddFiles" data-island-action="addFiles">添加文件到中转搁板…</button>' +
         '<button type="button" class="btn danger ghost" id="btnIslandClear" data-island-action="clearStash"' + (stash.length ? "" : " disabled") + ">清空中转搁板</button>" +
       "</div>";
+
+    html += '<div class="section-head" style="margin-top:12px;"><h3>常用应用编辑（展开大岛左半区）</h3>' +
+      '<span class="section-sub">' + (isl.quickAppsCustomized ? "当前为自定义列表（可直接拖入大岛左区或在此调整顺序）" : "当前自动同步桌面玻璃收纳列表；新增、移出或调序后自动转为自定义") + "</span>" +
+      "</div>";
+    if (!quickApps.length) {
+      html += '<div class="empty-state"><b>暂无常用应用</b>点击上方「添加常用应用…」，或直接把程序/快捷方式拖进展开大岛左侧区域即可加入。</div>';
+    } else {
+      html += '<div class="island-stash-list">' + quickApps.map(function (q, qi) {
+        var qMissing = q.exists === false;
+        return '<div class="island-stash-item">' +
+          '<div class="island-stash-info">' +
+            '<b>' + esc(q.name || q.path) + (q.isDir ? '<span class="shelf-badge">文件夹</span>' : "") +
+              (qMissing ? '<span class="shelf-badge">目标缺失</span>' : "") + "</b>" +
+            '<span>' + esc(q.path) + "</span>" +
+          "</div>" +
+          '<div class="island-stash-ops">' +
+            '<button type="button" class="btn tiny ghost" data-island-quick-up="' + esc(q.path) + '"' + (qi === 0 ? " disabled" : "") + ">↑</button>" +
+            '<button type="button" class="btn tiny ghost" data-island-quick-down="' + esc(q.path) + '"' + (qi === quickApps.length - 1 ? " disabled" : "") + ">↓</button>" +
+            '<button type="button" class="btn tiny ghost" data-island-open="' + esc(q.path) + '"' + (qMissing ? " disabled" : "") + ">打开</button>" +
+            '<button type="button" class="btn tiny danger" data-island-quick-remove="' + esc(q.path) + '" title="仅从常用应用移出，不删原文件">移出</button>' +
+          "</div>" +
+        "</div>";
+      }).join("") + "</div>";
+    }
+
+    html += '<div class="section-head" style="margin-top:12px;"><h3>文件中转搁板（展开大岛右半区）</h3>' +
+      '<span class="section-sub">纯引用暂存，支持直接从大岛右区拖出到微信/浏览器</span></div>';
 
     if (!stash.length) {
       html += '<div class="empty-state"><b>文件中转搁板暂无暂存项</b>把任意文件或文件夹直接拖到屏幕顶部灵动岛，或点击上方「添加文件到中转搁板…」，即可在各软件间随时拖出使用。</div>';
@@ -338,6 +370,7 @@
     bindCheck("setIslandAutoSliver", "dynamicIslandAutoSliver");
     bindCheck("setIslandHoverExpand", "dynamicIslandHoverExpand");
     bindCheck("setIslandNotifyEnabled", "dynamicIslandNotifyEnabled");
+    bindCheck("setIslandNotifyFullscreen", "dynamicIslandNotifyFullscreen");
     bindCheck("setIslandNotifyPrivacy", "dynamicIslandNotifyPrivacy");
     bindVal("setIslandNotifyScope", "dynamicIslandNotifyScope");
     bindCheck("setIslandMoodAccent", "dynamicIslandMoodAccent");
@@ -480,6 +513,9 @@
     if (target.dataset.islandOpen) { send({ cmd: "island", action: "openFile", path: target.dataset.islandOpen }); return true; }
     if (target.dataset.islandReveal) { send({ cmd: "island", action: "revealFile", path: target.dataset.islandReveal }); return true; }
     if (target.dataset.islandRemove) { send({ cmd: "island", action: "removeFile", path: target.dataset.islandRemove }); return true; }
+    if (target.dataset.islandQuickUp) { send({ cmd: "island", action: "moveQuickApp", path: target.dataset.islandQuickUp, delta: -1 }); return true; }
+    if (target.dataset.islandQuickDown) { send({ cmd: "island", action: "moveQuickApp", path: target.dataset.islandQuickDown, delta: 1 }); return true; }
+    if (target.dataset.islandQuickRemove) { send({ cmd: "island", action: "removeQuickApp", path: target.dataset.islandQuickRemove }); return true; }
     if (target.dataset.shelfAction) {
       var shelfAct = target.dataset.shelfAction;
       if (shelfAct === "createGroup") {

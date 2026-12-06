@@ -22,20 +22,24 @@ namespace PenguinWall
         private readonly List<IntPtr> _hooks = new List<IntPtr>();
         private readonly double[] _barsBuf = new double[4];
 
+        private IslandStoreState _storeState;
         private List<string> _stash;
+        private List<string> _quickApps;
+        private bool _quickAppsCustomized;
+        private List<string> _autoQuickItems = new List<string>();
         private DynamicIslandWindow _window;
         private Native.WinEventDelegate _winEventDelegate;
         private DispatcherTimer _evalDebounce;
 
         private IslandMusicSnapshot _music = new IslandMusicSnapshot();
         private List<IslandQuickGroup> _groups = new List<IslandQuickGroup>();
-        private List<string> _quickItems = new List<string>();
         private IslandNotificationMonitor _notifyMonitor;
         private IslandNotification _activeNotification;
         private string _moodHex = "";
         private string _wallpaperHex = "";
         private bool _desktopIconsVisible = true;
         private bool _fullscreenOrLocked;
+        private bool _screenLocked;
         private bool _primaryMaximized;
         private bool _borderlessFullscreen;
         private bool _expandedRequested;
@@ -54,12 +58,16 @@ namespace PenguinWall
         public event Action RequestToggleDesktopIcons;
         public event Action<string> RequestOpenShelfGroup;
         public event Action<Rect> RequestOpenShelfHub;
+        public event Action RequestAddQuickApps;
 
         public DynamicIsland(Dispatcher dispatcher, string storePath)
         {
             _dispatcher = dispatcher;
             _storePath = storePath;
-            _stash = DynamicIslandStore.Load(storePath);
+            _storeState = DynamicIslandStore.LoadState(storePath);
+            _stash = _storeState.Stash;
+            _quickApps = _storeState.QuickApps;
+            _quickAppsCustomized = _storeState.QuickAppsCustomized;
             Opacity = 78;
             MoodAccent = true;
             AutoSliver = true;
@@ -68,6 +76,7 @@ namespace PenguinWall
             NotifyEnabled = false;
             NotifyPrivacy = true;
             NotifyScope = "chat";
+            NotifyInFullscreen = true;
         }
 
         public bool Enabled { get; private set; }
@@ -79,23 +88,28 @@ namespace PenguinWall
         public bool NotifyEnabled { get; private set; }
         public bool NotifyPrivacy { get; private set; }
         public string NotifyScope { get; private set; }
+        public bool NotifyInFullscreen { get; private set; }
 
         public IslandVisualMode CurrentMode
         {
             get
             {
-                return DynamicIslandPolicy.ComputeEffectiveMode(
+                bool peek = _window != null && _window.NotifyPeekActive;
+                return DynamicIslandPolicy.ComputeEffectiveModeWithAlert(
                     Enabled,
                     _fullscreenOrLocked || _borderlessFullscreen,
+                    _screenLocked,
                     AutoSliver,
                     _primaryMaximized,
-                    _expandedRequested);
+                    _expandedRequested,
+                    peek,
+                    NotifyInFullscreen);
             }
         }
 
         public void Configure(bool enabled, bool moodAccent, int opacity, bool autoSliver, bool hoverExpand)
         {
-            Configure(enabled, moodAccent, opacity, autoSliver, hoverExpand, NotifyEnabled, NotifyPrivacy, NotifyScope);
+            Configure(enabled, moodAccent, opacity, autoSliver, hoverExpand, NotifyEnabled, NotifyPrivacy, NotifyScope, NotifyInFullscreen);
         }
 
         public void Configure(
@@ -108,6 +122,20 @@ namespace PenguinWall
             bool notifyPrivacy,
             string notifyScope)
         {
+            Configure(enabled, moodAccent, opacity, autoSliver, hoverExpand, notifyEnabled, notifyPrivacy, notifyScope, NotifyInFullscreen);
+        }
+
+        public void Configure(
+            bool enabled,
+            bool moodAccent,
+            int opacity,
+            bool autoSliver,
+            bool hoverExpand,
+            bool notifyEnabled,
+            bool notifyPrivacy,
+            string notifyScope,
+            bool notifyInFullscreen)
+        {
             Enabled = enabled;
             MoodAccent = moodAccent;
             Opacity = DynamicIslandPolicy.ClampOpacity(opacity);
@@ -116,6 +144,7 @@ namespace PenguinWall
             NotifyEnabled = notifyEnabled;
             NotifyPrivacy = notifyPrivacy;
             NotifyScope = IslandNotifyPolicy.NormalizeScope(notifyScope);
+            NotifyInFullscreen = notifyInFullscreen;
 
             if (!Enabled || _disposed)
             {
@@ -123,6 +152,7 @@ namespace PenguinWall
                 return;
             }
             EnsureRuntime();
+            if (_window != null) _window.SetAllowNotifyInFullscreen(NotifyInFullscreen);
             SyncNotificationMonitor();
             EvaluatePrimaryWindowState();
             SyncWindowAll();
@@ -220,6 +250,15 @@ namespace PenguinWall
             RaiseChanged();
         }
 
+        public void SetNotifyInFullscreen(bool on)
+        {
+            if (NotifyInFullscreen == on) return;
+            NotifyInFullscreen = on;
+            if (_window != null) _window.SetAllowNotifyInFullscreen(on);
+            if (Enabled) SyncMode();
+            RaiseChanged();
+        }
+
         public void SetMoodColor(string hex)
         {
             _moodHex = hex ?? "";
@@ -267,8 +306,92 @@ namespace PenguinWall
 
         public void SetQuickItems(List<string> items)
         {
-            _quickItems = items ?? new List<string>();
-            if (Enabled && _window != null) _window.UpdateQuickItems(_quickItems);
+            _autoQuickItems = items ?? new List<string>();
+            if (!_quickAppsCustomized && Enabled && _window != null)
+            {
+                _window.UpdateQuickItems(_autoQuickItems);
+            }
+        }
+
+        private List<string> EffectiveQuickItems()
+        {
+            return _quickAppsCustomized ? _quickApps : _autoQuickItems;
+        }
+
+        private void EnsureQuickAppsMaterialized()
+        {
+            if (_quickAppsCustomized) return;
+            _quickApps.Clear();
+            List<string> dummy;
+            DynamicIslandStore.AddQuickApps(_quickApps, _autoQuickItems, out dummy);
+            _quickAppsCustomized = true;
+            _storeState.QuickAppsCustomized = true;
+        }
+
+        public bool AddQuickApps(string[] paths, out int added, out string message)
+        {
+            added = 0;
+            if (paths == null || paths.Length == 0)
+            {
+                message = "没有可添加的常用应用";
+                return false;
+            }
+            EnsureQuickAppsMaterialized();
+            List<string> addedPaths;
+            added = DynamicIslandStore.AddQuickApps(_quickApps, paths, out addedPaths);
+            if (added > 0)
+            {
+                SaveStore();
+                if (Enabled && _window != null) _window.UpdateQuickItems(EffectiveQuickItems());
+                message = "已添加 " + added + " 项到常用应用（纯路径引用）";
+                Log.Write("island: quickApps added=" + added + " total=" + _quickApps.Count);
+                RaiseChanged();
+                return true;
+            }
+            message = "所选项目已在常用应用中或已达上限（" + DynamicIslandStore.MaxQuickApps + " 项）";
+            return false;
+        }
+
+        public bool RemoveQuickApp(string path, out string message)
+        {
+            EnsureQuickAppsMaterialized();
+            if (DynamicIslandStore.RemoveQuickApp(_quickApps, path))
+            {
+                SaveStore();
+                if (Enabled && _window != null) _window.UpdateQuickItems(EffectiveQuickItems());
+                message = "已从常用应用移出（原文件未删除）";
+                RaiseChanged();
+                return true;
+            }
+            message = "常用应用中未找到该项目";
+            return false;
+        }
+
+        public bool MoveQuickApp(string path, int delta, out string message)
+        {
+            EnsureQuickAppsMaterialized();
+            if (DynamicIslandStore.MoveQuickApp(_quickApps, path, delta))
+            {
+                SaveStore();
+                if (Enabled && _window != null) _window.UpdateQuickItems(EffectiveQuickItems());
+                message = "已调整常用应用顺序";
+                RaiseChanged();
+                return true;
+            }
+            message = delta < 0 ? "已在最前位置" : "已在最后位置";
+            return false;
+        }
+
+        public bool ResetQuickApps(out string message)
+        {
+            _quickAppsCustomized = false;
+            _storeState.QuickAppsCustomized = false;
+            _quickApps.Clear();
+            SaveStore();
+            if (Enabled && _window != null) _window.UpdateQuickItems(EffectiveQuickItems());
+            message = "已恢复自动同步玻璃收纳里的常用应用";
+            RaiseChanged();
+            return true;
         }
 
         public bool TriggerTestNotification(out string message)
@@ -278,9 +401,10 @@ namespace PenguinWall
                 message = "请先开启「启用顶部玻璃灵动岛」再预览消息提醒";
                 return false;
             }
-            if (_fullscreenOrLocked || _borderlessFullscreen)
+            bool inFullscreen = _fullscreenOrLocked || _borderlessFullscreen;
+            if (_screenLocked || (inFullscreen && !NotifyInFullscreen))
             {
-                message = "当前处于全屏或锁屏隐身状态，灵动岛已自动隐藏";
+                message = "当前处于锁屏或全屏禁止弹出状态，灵动岛已自动隐藏";
                 return false;
             }
 
@@ -331,6 +455,13 @@ namespace PenguinWall
         {
             if (_fullscreenOrLocked == active) return;
             _fullscreenOrLocked = active;
+            if (Enabled) SyncMode();
+        }
+
+        public void OnScreenLock(bool locked)
+        {
+            if (_screenLocked == locked) return;
+            _screenLocked = locked;
             if (Enabled) SyncMode();
         }
 
@@ -482,8 +613,25 @@ namespace PenguinWall
             d["notifyEnabled"] = NotifyEnabled;
             d["notifyPrivacy"] = NotifyPrivacy;
             d["notifyScope"] = NotifyScope;
+            d["notifyInFullscreen"] = NotifyInFullscreen;
             d["hasNotification"] = _activeNotification != null;
             d["stashCount"] = _stash.Count;
+
+            List<string> effQuick = EffectiveQuickItems();
+            d["quickAppsCustomized"] = _quickAppsCustomized;
+            d["quickAppsCount"] = effQuick.Count;
+            List<object> quickList = new List<object>();
+            foreach (string qp in effQuick)
+            {
+                bool qExists = File.Exists(qp) || Directory.Exists(qp);
+                Dictionary<string, object> qItem = new Dictionary<string, object>();
+                qItem["path"] = qp;
+                qItem["name"] = ShelfTheme.ShortLabel(qp);
+                qItem["isDir"] = Directory.Exists(qp);
+                qItem["exists"] = qExists;
+                quickList.Add(qItem);
+            }
+            d["quickApps"] = quickList.ToArray();
 
             List<object> list = new List<object>();
             foreach (string p in _stash)
@@ -556,6 +704,29 @@ namespace PenguinWall
                     ClearStash(out msg);
                     if (Notice != null) Notice(msg, "info");
                 };
+                _window.AddQuickAppsRequested += delegate
+                {
+                    if (RequestAddQuickApps != null) RequestAddQuickApps();
+                };
+                _window.QuickAppsDropped += delegate(string[] paths)
+                {
+                    int added;
+                    string msg;
+                    AddQuickApps(paths, out added, out msg);
+                    if (Notice != null) Notice(msg, added > 0 ? "info" : "warn");
+                };
+                _window.RemoveQuickAppRequested += delegate(string path)
+                {
+                    string msg;
+                    RemoveQuickApp(path, out msg);
+                    if (Notice != null) Notice(msg, "info");
+                };
+                _window.MoveQuickAppRequested += delegate(string path, int delta)
+                {
+                    string msg;
+                    MoveQuickApp(path, delta, out msg);
+                    if (Notice != null) Notice(msg, "info");
+                };
                 _window.PlayPauseRequested += delegate { if (RequestPlayPause != null) RequestPlayPause(); };
                 _window.PrevTrackRequested += delegate { if (RequestPrevTrack != null) RequestPrevTrack(); };
                 _window.NextTrackRequested += delegate { if (RequestNextTrack != null) RequestNextTrack(); };
@@ -607,7 +778,9 @@ namespace PenguinWall
         private void OnNotificationArrived(IslandNotification n)
         {
             if (!Enabled || !NotifyEnabled || _disposed || n == null) return;
-            if (CurrentMode == IslandVisualMode.Hidden) return;
+            if (_screenLocked) return;
+            bool inFullscreen = _fullscreenOrLocked || _borderlessFullscreen;
+            if (inFullscreen && !NotifyInFullscreen) return;
             _activeNotification = n;
             if (_window != null) _window.ShowNotification(n, NotifyPrivacy);
             RaiseChanged();
@@ -709,9 +882,10 @@ namespace PenguinWall
             _window.UpdateClock(_lastClockText, now.ToString("MM/dd", CultureInfo.InvariantCulture));
             _window.UpdateDesktopIconsVisible(_desktopIconsVisible);
             _window.UpdateQuickGroups(_groups);
-            _window.UpdateQuickItems(_quickItems);
+            _window.UpdateQuickItems(EffectiveQuickItems());
             _window.UpdateStash(_stash);
             _window.UpdateMusic(_music);
+            _window.SetAllowNotifyInFullscreen(NotifyInFullscreen);
             SyncMode();
         }
 
@@ -719,8 +893,10 @@ namespace PenguinWall
         {
             if (_window == null) return;
             bool fs = _fullscreenOrLocked || _borderlessFullscreen;
-            IslandVisualMode baseMode = DynamicIslandPolicy.ComputeBaseMode(Enabled, fs, AutoSliver, _primaryMaximized);
-            IslandVisualMode effective = DynamicIslandPolicy.ComputeEffectiveMode(Enabled, fs, AutoSliver, _primaryMaximized, _expandedRequested);
+            bool peek = _window.NotifyPeekActive;
+            IslandVisualMode baseMode = DynamicIslandPolicy.ComputeBaseMode(Enabled, fs || _screenLocked, AutoSliver, _primaryMaximized);
+            IslandVisualMode effective = DynamicIslandPolicy.ComputeEffectiveModeWithAlert(
+                Enabled, fs, _screenLocked, AutoSliver, _primaryMaximized, _expandedRequested, peek, NotifyInFullscreen);
             if (effective == IslandVisualMode.Hidden) _expandedRequested = false;
             _window.SetModes(baseMode, effective);
         }
@@ -735,7 +911,10 @@ namespace PenguinWall
 
         private void SaveStore()
         {
-            DynamicIslandStore.Save(_storePath, _stash);
+            _storeState.Stash = _stash;
+            _storeState.QuickApps = _quickApps;
+            _storeState.QuickAppsCustomized = _quickAppsCustomized;
+            DynamicIslandStore.SaveState(_storePath, _storeState);
         }
 
         private void RaiseChanged()
@@ -785,6 +964,10 @@ namespace PenguinWall
                 "Normal desktop -> Compact");
             check(DynamicIslandPolicy.ComputeEffectiveMode(true, false, true, true, true) == IslandVisualMode.Expanded,
                 "Expanded request promotes Sliver/Compact to Expanded");
+            check(DynamicIslandPolicy.ComputeEffectiveModeWithAlert(true, true, false, true, false, false, true, true) == IslandVisualMode.Compact
+                  && DynamicIslandPolicy.ComputeEffectiveModeWithAlert(true, true, false, true, false, false, true, false) == IslandVisualMode.Hidden
+                  && DynamicIslandPolicy.ComputeEffectiveModeWithAlert(true, true, true, true, false, false, true, true) == IslandVisualMode.Hidden,
+                "ComputeEffectiveModeWithAlert allows fullscreen alert pop-over while staying hidden on screen lock");
 
             // 3. Stage geometry & rect classifiers
             Point pt = DynamicIslandPolicy.ComputeStageTopLeft(new Rect(0, 0, 1920, 1040), 540, 324);
@@ -831,6 +1014,24 @@ namespace PenguinWall
 
                 check(DynamicIslandStore.RemovePath(loaded, f1.ToUpperInvariant()) && loaded.Count == 1,
                     "RemovePath removes reference case-insensitively");
+
+                IslandStoreState st = new IslandStoreState();
+                st.Stash = loaded;
+                st.QuickAppsCustomized = true;
+                List<string> qAdded;
+                DynamicIslandStore.AddQuickApps(st.QuickApps, new string[] { f1, f2, f1.ToUpperInvariant() }, out qAdded);
+                check(qAdded.Count == 2 && st.QuickApps.Count == 2,
+                    "AddQuickApps appends unique quick apps");
+                check(DynamicIslandStore.MoveQuickApp(st.QuickApps, f2, -1) && string.Equals(st.QuickApps[0], f2, StringComparison.OrdinalIgnoreCase),
+                    "MoveQuickApp reorders quick apps cleanly");
+                check(DynamicIslandStore.SaveState(storePath, st),
+                    "DynamicIslandStore.SaveState persists stash and quick apps atomically");
+                IslandStoreState reloaded = DynamicIslandStore.LoadState(storePath);
+                check(reloaded.QuickAppsCustomized && reloaded.QuickApps.Count == 2 && reloaded.Stash.Count == 1
+                      && string.Equals(reloaded.QuickApps[0], f2, StringComparison.OrdinalIgnoreCase),
+                    "DynamicIslandStore.LoadState roundtrips quickApps and stash");
+                check(DynamicIslandStore.RemoveQuickApp(reloaded.QuickApps, f2) && reloaded.QuickApps.Count == 1,
+                    "RemoveQuickApp removes quick app case-insensitively");
                 check(File.Exists(f1) && File.Exists(f2),
                     "Store operations never move or delete original files on disk");
             }

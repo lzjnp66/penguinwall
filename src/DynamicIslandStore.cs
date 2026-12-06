@@ -16,19 +16,26 @@ namespace PenguinWall
         Expanded
     }
 
+    internal sealed class IslandStoreState
+    {
+        public List<string> Stash = new List<string>();
+        public List<string> QuickApps = new List<string>();
+        public bool QuickAppsCustomized;
+    }
+
     /// <summary>
     /// Three-state policy and geometry helpers for §3.4B Dynamic Island.
     /// </summary>
     internal static class DynamicIslandPolicy
     {
-        public const double StageWidth = 592.0;
-        public const double StageHeight = 352.0;
+        public const double StageWidth = 672.0;
+        public const double StageHeight = 376.0;
         public const double SliverWidth = 148.0;
         public const double SliverHeight = 10.0;
-        public const double CompactWidth = 296.0;
-        public const double CompactHeight = 40.0;
-        public const double ExpandedWidth = 560.0;
-        public const double ExpandedHeight = 312.0;
+        public const double CompactWidth = 316.0;
+        public const double CompactHeight = 42.0;
+        public const double ExpandedWidth = 640.0;
+        public const double ExpandedHeight = 336.0;
 
         public static int ClampOpacity(int value)
         {
@@ -52,6 +59,32 @@ namespace PenguinWall
             if (!enabled || fullscreenOrLock) return IslandVisualMode.Hidden;
             if (expandedRequested) return IslandVisualMode.Expanded;
             return ComputeBaseMode(enabled, fullscreenOrLock, autoSliver, primaryMaximized);
+        }
+
+        public static IslandVisualMode ComputeEffectiveModeWithAlert(
+            bool enabled,
+            bool fullscreenOrLock,
+            bool screenLocked,
+            bool autoSliver,
+            bool primaryMaximized,
+            bool expandedRequested,
+            bool notifyPeekActive,
+            bool allowNotifyInFullscreen)
+        {
+            if (!enabled || screenLocked) return IslandVisualMode.Hidden;
+            if (fullscreenOrLock)
+            {
+                return (notifyPeekActive && allowNotifyInFullscreen)
+                    ? IslandVisualMode.Compact
+                    : IslandVisualMode.Hidden;
+            }
+            if (expandedRequested) return IslandVisualMode.Expanded;
+            IslandVisualMode baseMode = ComputeBaseMode(enabled, false, autoSliver, primaryMaximized);
+            if (notifyPeekActive && baseMode == IslandVisualMode.Sliver)
+            {
+                return IslandVisualMode.Compact;
+            }
+            return baseMode;
         }
 
         public static Point ComputeStageTopLeft(Rect workArea, double stageWidth, double stageHeight)
@@ -99,50 +132,101 @@ namespace PenguinWall
     }
 
     /// <summary>
-    /// Pure-path-reference persistence for §3.4B temporary file stash shelf.
+    /// Pure-path-reference persistence for §3.4B temporary file stash shelf &amp; editable quick apps.
     /// Stores references in data\island-stash.json; never moves, renames, or deletes user files on disk.
     /// </summary>
     internal static class DynamicIslandStore
     {
         public const int MaxStashItems = 32;
+        public const int MaxQuickApps = 24;
 
         public static List<string> Load(string path)
         {
-            List<string> items = new List<string>();
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return items;
+            return LoadState(path).Stash;
+        }
+
+        public static IslandStoreState LoadState(string path)
+        {
+            IslandStoreState state = new IslandStoreState();
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return state;
             try
             {
                 string raw = File.ReadAllText(path, new UTF8Encoding(false));
                 JavaScriptSerializer json = new JavaScriptSerializer();
                 json.MaxJsonLength = 4 * 1024 * 1024;
                 Dictionary<string, object> root = json.Deserialize<Dictionary<string, object>>(raw);
-                if (root == null) return items;
-                object rawItems;
-                if (!root.TryGetValue("items", out rawItems) || rawItems == null) return items;
-                System.Collections.IEnumerable seq = rawItems as System.Collections.IEnumerable;
-                if (seq == null || rawItems is string) return items;
+                if (root == null) return state;
 
-                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (object entry in seq)
+                ReadDedupedStringArray(root, "items", MaxStashItems, state.Stash);
+                ReadDedupedStringArray(root, "quickApps", MaxQuickApps, state.QuickApps);
+
+                object custObj;
+                if (root.TryGetValue("quickAppsCustomized", out custObj) && custObj is bool)
                 {
-                    if (entry == null) continue;
-                    string s = Convert.ToString(entry, CultureInfo.InvariantCulture).Trim();
-                    if (s.Length == 0) continue;
-                    if (seen.Add(s))
-                    {
-                        items.Add(s);
-                        if (items.Count >= MaxStashItems) break;
-                    }
+                    state.QuickAppsCustomized = (bool)custObj;
+                }
+                else if (state.QuickApps.Count > 0)
+                {
+                    state.QuickAppsCustomized = true;
                 }
             }
             catch (Exception ex)
             {
                 Log.Write("island: stash load failed (" + path + "): " + ex.Message);
             }
-            return items;
+            return state;
+        }
+
+        private static void ReadDedupedStringArray(
+            Dictionary<string, object> root,
+            string key,
+            int maxItems,
+            List<string> dest)
+        {
+            object rawArr;
+            if (!root.TryGetValue(key, out rawArr) || rawArr == null) return;
+            System.Collections.IEnumerable seq = rawArr as System.Collections.IEnumerable;
+            if (seq == null || rawArr is string) return;
+
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (object entry in seq)
+            {
+                if (entry == null) continue;
+                string s = Convert.ToString(entry, CultureInfo.InvariantCulture).Trim();
+                if (s.Length == 0) continue;
+                if (seen.Add(s))
+                {
+                    dest.Add(s);
+                    if (dest.Count >= maxItems) break;
+                }
+            }
+        }
+
+        private static List<string> SanitizeList(IEnumerable<string> items, int maxItems)
+        {
+            List<string> clean = new List<string>();
+            if (items == null) return clean;
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in items)
+            {
+                string s = (raw ?? "").Trim();
+                if (s.Length > 0 && seen.Add(s))
+                {
+                    clean.Add(s);
+                    if (clean.Count >= maxItems) break;
+                }
+            }
+            return clean;
         }
 
         public static bool Save(string path, List<string> items)
+        {
+            IslandStoreState st = LoadState(path);
+            st.Stash = items != null ? new List<string>(items) : new List<string>();
+            return SaveState(path, st);
+        }
+
+        public static bool SaveState(string path, IslandStoreState state)
         {
             if (string.IsNullOrEmpty(path)) return false;
             try
@@ -150,24 +234,15 @@ namespace PenguinWall
                 string dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
-                List<string> clean = new List<string>();
-                if (items != null)
-                {
-                    HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (string raw in items)
-                    {
-                        string s = (raw ?? "").Trim();
-                        if (s.Length > 0 && seen.Add(s))
-                        {
-                            clean.Add(s);
-                            if (clean.Count >= MaxStashItems) break;
-                        }
-                    }
-                }
+                List<string> cleanStash = SanitizeList(state != null ? state.Stash : null, MaxStashItems);
+                List<string> cleanQuick = SanitizeList(state != null ? state.QuickApps : null, MaxQuickApps);
+                bool customized = state != null && state.QuickAppsCustomized;
 
                 Dictionary<string, object> root = new Dictionary<string, object>();
-                root["version"] = 1;
-                root["items"] = clean.ToArray();
+                root["version"] = 2;
+                root["items"] = cleanStash.ToArray();
+                root["quickApps"] = cleanQuick.ToArray();
+                root["quickAppsCustomized"] = customized;
 
                 JavaScriptSerializer json = new JavaScriptSerializer();
                 json.MaxJsonLength = 4 * 1024 * 1024;
@@ -241,6 +316,53 @@ namespace PenguinWall
                 }
             }
             return false;
+        }
+
+        public static int AddQuickApps(List<string> quickApps, IEnumerable<string> incoming, out List<string> addedPaths)
+        {
+            addedPaths = new List<string>();
+            if (quickApps == null || incoming == null) return 0;
+
+            HashSet<string> existing = new HashSet<string>(quickApps, StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in incoming)
+            {
+                if (quickApps.Count >= MaxQuickApps) break;
+                string s = (raw ?? "").Trim();
+                if (s.Length == 0) continue;
+                if (existing.Add(s))
+                {
+                    quickApps.Add(s);
+                    addedPaths.Add(s);
+                }
+            }
+            return addedPaths.Count;
+        }
+
+        public static bool RemoveQuickApp(List<string> quickApps, string path)
+        {
+            return RemovePath(quickApps, path);
+        }
+
+        public static bool MoveQuickApp(List<string> quickApps, string path, int delta)
+        {
+            if (quickApps == null || string.IsNullOrEmpty(path) || delta == 0) return false;
+            int idx = -1;
+            for (int i = 0; i < quickApps.Count; i++)
+            {
+                if (string.Equals(quickApps[i], path, StringComparison.OrdinalIgnoreCase))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0) return false;
+            int step = delta < 0 ? -1 : 1;
+            int nextIdx = idx + step;
+            if (nextIdx < 0 || nextIdx >= quickApps.Count) return false;
+            string item = quickApps[idx];
+            quickApps[idx] = quickApps[nextIdx];
+            quickApps[nextIdx] = item;
+            return true;
         }
 
         public static string[] FilterExistingPaths(IEnumerable<string> paths)

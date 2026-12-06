@@ -58,6 +58,7 @@ namespace PenguinWall
                     Toast("请先开启「玻璃分类收纳」以展开分类扇区", "info");
                 }
             };
+            _engine.DynamicIsland.RequestAddQuickApps += delegate { PromptAddQuickApps(); };
             _engine.DynamicIsland.Notice += delegate(string text, string level)
             {
                 Toast(text, level);
@@ -78,6 +79,27 @@ namespace PenguinWall
                 : (_now != null ? Num(_now, "durationMs") : 0.0);
             _engine.DynamicIsland.SetMusicSnapshot(
                 title, singer, coverUrl, _engine.Music.Playing, hasTrack, _engine.Music.PositionMs, dur);
+        }
+
+        private void PromptAddQuickApps()
+        {
+            if (_engine == null || _engine.DynamicIsland == null) return;
+            using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
+            {
+                dialog.Title = "选择要加入顶部灵动岛「常用应用」的程序、快捷方式或文件";
+                dialog.Multiselect = true;
+                dialog.DereferenceLinks = false;
+                dialog.Filter = "应用程序与快捷方式 (*.exe;*.lnk;*.url)|*.exe;*.lnk;*.url|所有文件 (*.*)|*.*";
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (!string.IsNullOrEmpty(desktop) && Directory.Exists(desktop))
+                    dialog.InitialDirectory = desktop;
+                if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
+                int added;
+                string msg;
+                bool ok = _engine.DynamicIsland.AddQuickApps(dialog.FileNames, out added, out msg);
+                Toast(msg, ok ? "info" : "warn");
+                SendSettingsPatch();
+            }
         }
 
         private void IslandCommand(Dictionary<string, object> message)
@@ -146,6 +168,53 @@ namespace PenguinWall
                 case "clearStash":
                 {
                     ok = _engine.DynamicIsland.ClearStash(out msg);
+                    Toast(msg, ok ? "info" : "warn");
+                    break;
+                }
+                case "addQuickApps":
+                {
+                    string[] paths = null;
+                    object rawPaths;
+                    if (message.TryGetValue("paths", out rawPaths) && rawPaths != null)
+                    {
+                        System.Collections.IEnumerable seq = rawPaths as System.Collections.IEnumerable;
+                        if (seq != null && !(rawPaths is string))
+                        {
+                            List<string> list = new List<string>();
+                            foreach (object o in seq)
+                            {
+                                if (o != null) list.Add(Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture));
+                            }
+                            paths = list.ToArray();
+                        }
+                    }
+                    if (paths == null || paths.Length == 0)
+                    {
+                        PromptAddQuickApps();
+                        return;
+                    }
+                    int added;
+                    ok = _engine.DynamicIsland.AddQuickApps(paths, out added, out msg);
+                    Toast(msg, ok ? "info" : "warn");
+                    break;
+                }
+                case "removeQuickApp":
+                {
+                    ok = _engine.DynamicIsland.RemoveQuickApp(Str(message, "path"), out msg);
+                    Toast(msg, ok ? "info" : "warn");
+                    break;
+                }
+                case "moveQuickApp":
+                {
+                    int delta = (int)Num(message, "delta");
+                    if (delta == 0) delta = -1;
+                    ok = _engine.DynamicIsland.MoveQuickApp(Str(message, "path"), delta, out msg);
+                    Toast(msg, ok ? "info" : "warn");
+                    break;
+                }
+                case "resetQuickApps":
+                {
+                    ok = _engine.DynamicIsland.ResetQuickApps(out msg);
                     Toast(msg, ok ? "info" : "warn");
                     break;
                 }

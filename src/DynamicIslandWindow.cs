@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -35,7 +36,7 @@ namespace PenguinWall
 
     /// <summary>
     /// §3.4B Single pre-allocated transparent GPU window for the top Dynamic Island.
-    /// Hosts three visual shells (Sliver / Compact / Expanded) inside a fixed 592x352 canvas,
+    /// Hosts three visual shells (Sliver / Compact / Expanded) inside a fixed 672x376 canvas,
     /// animating exclusively via RenderTransform and Opacity at 60fps.
     /// </summary>
     internal sealed class DynamicIslandWindow : Window
@@ -55,12 +56,15 @@ namespace PenguinWall
         private readonly ScaleTransform _compactScale;
         private readonly TranslateTransform _compactTranslate;
         private readonly Border _compactCoverBox;
+        private readonly ScaleTransform _compactCoverScale;
         private readonly TextBlock _compactCoverFallback;
         private readonly TextBlock _compactPrimaryText;
         private readonly TextBlock _compactSecondaryText;
         private readonly StackPanel _compactBarsHost;
         private readonly Border[] _compactBars = new Border[4];
         private readonly ScaleTransform[] _compactBarScales = new ScaleTransform[4];
+        private readonly Border _compactNotifyRing;
+        private readonly ScaleTransform _compactNotifyRingScale;
         private readonly Border _compactNotifyDot;
 
         private readonly Grid _expandedHost;
@@ -84,12 +88,18 @@ namespace PenguinWall
         private readonly Button _btnClose;
         private readonly Button _btnIconsToggle;
         private readonly Button _btnPanel;
-        private readonly Border _quickStripBorder;
-        private readonly StackPanel _quickItemsPanel;
-        private readonly Border _quickStripDivider;
+        private readonly Button _btnManageQuick;
+        private readonly Border _quickPanelZone;
+        private readonly TextBlock _quickHeaderText;
+        private readonly Button _btnQuickAdd;
+        private readonly Button _btnQuickEdit;
+        private readonly ScrollViewer _quickScroll;
+        private readonly WrapPanel _quickItemsPanel;
         private readonly Button _btnShelfHub;
 
         private readonly Border _notifyBanner;
+        private readonly ScaleTransform _notifyBannerScale;
+        private readonly TranslateTransform _notifyBannerTranslate;
         private readonly Border _notifyBannerDot;
         private readonly TextBlock _notifyBannerTitle;
         private readonly TextBlock _notifyBannerDetail;
@@ -101,7 +111,7 @@ namespace PenguinWall
         private readonly Button _btnClearStash;
         private readonly Border _stashDropZone;
         private readonly ScrollViewer _stashScroll;
-        private readonly StackPanel _stashRow;
+        private readonly WrapPanel _stashRow;
         private readonly TextBlock _stashEmptyHint;
 
         private readonly DispatcherTimer _hoverExpandTimer;
@@ -131,15 +141,18 @@ namespace PenguinWall
         private IslandNotification _activeNotification;
         private bool _notifyPrivacy = true;
         private bool _notifyPeekActive;
+        private bool _allowNotifyInFullscreen = true;
         private bool _shellHookWanted;
         private bool _shellHookRegistered;
         private uint _shellHookMsg;
 
         private int _animGen;
         private Storyboard _activeStoryboard;
+        private Storyboard _notifyStoryboard;
         private bool _draggingOut;
         private bool _menuOpen;
         private bool _dragOverActive;
+        private bool _quickDragOverActive;
         private bool _tilePressed;
         private bool _dragAllPressed;
         private string _dragTilePath = "";
@@ -150,6 +163,10 @@ namespace PenguinWall
         public event Action<string[]> FilesDropped;
         public event Action<string> RemoveStashRequested;
         public event Action ClearStashRequested;
+        public event Action AddQuickAppsRequested;
+        public event Action<string[]> QuickAppsDropped;
+        public event Action<string> RemoveQuickAppRequested;
+        public event Action<string, int> MoveQuickAppRequested;
         public event Action PlayPauseRequested;
         public event Action PrevTrackRequested;
         public event Action NextTrackRequested;
@@ -210,13 +227,15 @@ namespace PenguinWall
             };
 
             _notifyPeekTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
-            _notifyPeekTimer.Interval = TimeSpan.FromSeconds(6);
+            _notifyPeekTimer.Interval = TimeSpan.FromSeconds(7);
             _notifyPeekTimer.Tick += delegate
             {
                 _notifyPeekTimer.Stop();
                 _notifyPeekActive = false;
+                StopNotificationStoryboard();
+                RefreshVisualTheme();
                 RefreshCompactLabels();
-                if (_visualMode != IslandVisualMode.Expanded && _baseMode != IslandVisualMode.Hidden && _visualMode != _baseMode)
+                if (_visualMode != IslandVisualMode.Expanded && _visualMode != _baseMode)
                 {
                     TransitionTo(_baseMode, !_motion);
                 }
@@ -304,12 +323,15 @@ namespace PenguinWall
             compactGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             compactGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            _compactCoverScale = new ScaleTransform(1.0, 1.0);
             _compactCoverBox = new Border();
             _compactCoverBox.Width = 26;
             _compactCoverBox.Height = 26;
             _compactCoverBox.CornerRadius = new CornerRadius(13);
             _compactCoverBox.BorderThickness = new Thickness(1);
             _compactCoverBox.VerticalAlignment = VerticalAlignment.Center;
+            _compactCoverBox.RenderTransformOrigin = new Point(0.5, 0.5);
+            _compactCoverBox.RenderTransform = _compactCoverScale;
             _compactCoverFallback = new TextBlock
             {
                 Text = "♪",
@@ -344,18 +366,19 @@ namespace PenguinWall
                 Foreground = new SolidColorBrush(Color.FromRgb(205, 216, 228)),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 160
+                MaxWidth = 178
             };
             compactMid.Children.Add(_compactPrimaryText);
             compactMid.Children.Add(_compactSecondaryText);
             Grid.SetColumn(compactMid, 1);
             compactGrid.Children.Add(compactMid);
 
-            Grid compactRight = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            Grid compactRight = new Grid { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Center };
             _compactBarsHost = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 Height = 16
             };
             for (int i = 0; i < 4; i++)
@@ -375,18 +398,37 @@ namespace PenguinWall
                 _compactBars[i] = bar;
                 _compactBarsHost.Children.Add(bar);
             }
+            _compactNotifyRingScale = new ScaleTransform(1.0, 1.0);
+            _compactNotifyRing = new Border
+            {
+                Width = 16,
+                Height = 16,
+                CornerRadius = new CornerRadius(8),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(7, 193, 96)),
+                BorderThickness = new Thickness(1.6),
+                Background = Brushes.Transparent,
+                IsHitTestVisible = false,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = _compactNotifyRingScale,
+                Visibility = Visibility.Collapsed,
+                Opacity = 0.0,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
             _compactNotifyDot = new Border
             {
-                Width = 9,
-                Height = 9,
-                CornerRadius = new CornerRadius(4.5),
+                Width = 10,
+                Height = 10,
+                CornerRadius = new CornerRadius(5),
                 Background = new SolidColorBrush(Color.FromRgb(7, 193, 96)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)),
-                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)),
+                BorderThickness = new Thickness(1.1),
                 Visibility = Visibility.Collapsed,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
             compactRight.Children.Add(_compactBarsHost);
+            compactRight.Children.Add(_compactNotifyRing);
             compactRight.Children.Add(_compactNotifyDot);
             Grid.SetColumn(compactRight, 2);
             compactGrid.Children.Add(compactRight);
@@ -562,24 +604,24 @@ namespace PenguinWall
             Grid.SetRow(topRow, 0);
             expLayout.Children.Add(topRow);
 
-            // Middle Row: [显示图标] [控制面板] | [ 快捷图标1..7 | 总收纳图标(最后位置) ]
-            Grid midRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-            midRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            // Middle Row: [隐藏图标] [控制面板] | 快捷控制提示
+            Grid midRow = new Grid { Margin = new Thickness(0, 0, 0, 9) };
             midRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             midRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            midRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             StackPanel midLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             _btnIconsToggle = MakeChipButton("隐藏图标", "显隐桌面原生图标", delegate
             {
                 if (ToggleIconsRequested != null) ToggleIconsRequested();
             });
-            _btnIconsToggle.Height = 30;
+            _btnIconsToggle.Height = 28;
             _btnIconsToggle.Padding = new Thickness(10, 0, 10, 0);
             _btnPanel = MakeChipButton("控制面板", "打开企鹅壁纸控制面板", delegate
             {
                 if (OpenPanelRequested != null) OpenPanelRequested("panel");
             });
-            _btnPanel.Height = 30;
+            _btnPanel.Height = 28;
             _btnPanel.Padding = new Thickness(10, 0, 10, 0);
             _btnPanel.Margin = new Thickness(6, 0, 0, 0);
             midLeft.Children.Add(_btnIconsToggle);
@@ -587,85 +629,46 @@ namespace PenguinWall
             Grid.SetColumn(midLeft, 0);
             midRow.Children.Add(midLeft);
 
-            Border midDivider = new Border
+            TextBlock midHint = new TextBlock
             {
-                Width = 1,
-                Height = 18,
-                Margin = new Thickness(9, 0, 9, 0),
+                Text = "左侧拖入快捷方式 · 右侧拖入文件暂存",
+                FontSize = 11.0,
+                Foreground = new SolidColorBrush(Color.FromArgb(165, 196, 212, 228)),
                 VerticalAlignment = VerticalAlignment.Center,
-                Background = new SolidColorBrush(Color.FromArgb(62, 255, 255, 255))
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
-            Grid.SetColumn(midDivider, 1);
-            midRow.Children.Add(midDivider);
+            Grid.SetColumn(midHint, 1);
+            midRow.Children.Add(midHint);
 
-            _quickStripBorder = new Border
+            _btnManageQuick = MakeChipButton("灵动岛设置", "在控制面板管理消息提醒与快捷应用", delegate
             {
-                Height = 32,
-                CornerRadius = new CornerRadius(16),
-                BorderThickness = new Thickness(1.1),
-                Padding = new Thickness(7, 2, 5, 2),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            StackPanel stripInner = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _quickItemsPanel = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _quickStripDivider = new Border
-            {
-                Width = 1,
-                Height = 16,
-                Margin = new Thickness(5, 0, 5, 0),
-                Background = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255))
-            };
-            _btnShelfHub = new Button
-            {
-                Width = 26,
-                Height = 26,
-                Padding = new Thickness(0),
-                BorderThickness = new Thickness(1.1),
-                Cursor = Cursors.Hand,
-                ToolTip = "展开桌面玻璃收纳分类扇区",
-                Content = ShelfTheme.BuildHubGlyph(22)
-            };
-            _btnShelfHub.Template = CreateRoundedButtonTemplate(7);
-            _btnShelfHub.Click += delegate(object s, RoutedEventArgs e)
-            {
-                e.Handled = true;
-                Point pt = _btnShelfHub.PointToScreen(new Point(0, 0));
-                PresentationSource ps = PresentationSource.FromVisual(this);
-                if (ps != null && ps.CompositionTarget != null)
-                {
-                    pt = ps.CompositionTarget.TransformFromDevice.Transform(pt);
-                }
-                Rect anchorRect = new Rect(pt.X, pt.Y, _btnShelfHub.ActualWidth > 0 ? _btnShelfHub.ActualWidth : 26, _btnShelfHub.ActualHeight > 0 ? _btnShelfHub.ActualHeight : 26);
-                CollapseNow();
-                if (OpenShelfHubRequested != null) OpenShelfHubRequested(anchorRect);
-            };
-
-            stripInner.Children.Add(_quickItemsPanel);
-            stripInner.Children.Add(_quickStripDivider);
-            stripInner.Children.Add(_btnShelfHub);
-            _quickStripBorder.Child = stripInner;
-            Grid.SetColumn(_quickStripBorder, 2);
-            midRow.Children.Add(_quickStripBorder);
+                if (OpenPanelRequested != null) OpenPanelRequested("island");
+            });
+            _btnManageQuick.Height = 28;
+            _btnManageQuick.Padding = new Thickness(10, 0, 10, 0);
+            _btnManageQuick.Margin = new Thickness(0);
+            Grid.SetColumn(_btnManageQuick, 2);
+            midRow.Children.Add(_btnManageQuick);
 
             Grid.SetRow(midRow, 1);
             expLayout.Children.Add(midRow);
 
-            // Row 2: Collapsible Message Notification Banner (BUG-006)
+            // Row 2: Collapsible Message Notification Banner (BUG-006 / BUG-007)
+            _notifyBannerScale = new ScaleTransform(1.0, 1.0);
+            _notifyBannerTranslate = new TranslateTransform(0.0, 0.0);
+            TransformGroup notifyBannerTg = new TransformGroup();
+            notifyBannerTg.Children.Add(_notifyBannerScale);
+            notifyBannerTg.Children.Add(_notifyBannerTranslate);
+
             _notifyBanner = new Border
             {
                 CornerRadius = new CornerRadius(11),
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(1.2),
                 Padding = new Thickness(10, 6, 8, 6),
                 Margin = new Thickness(0, 0, 0, 8),
+                RenderTransformOrigin = new Point(0.5, 0.0),
+                RenderTransform = notifyBannerTg,
                 Visibility = Visibility.Collapsed
             };
             Grid notifyGrid = new Grid();
@@ -733,12 +736,136 @@ namespace PenguinWall
             Grid.SetRow(_notifyBanner, 2);
             expLayout.Children.Add(_notifyBanner);
 
-            // Row 3: Temporary File Stash Shelf (CF_HDROP drag-in & drag-out)
+            // Row 3: Equal 50% / 50% Split Body (Left: Quick Apps + Shelf Hub | Right: File Stash)
+            Grid splitBody = new Grid();
+            splitBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            splitBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            splitBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            // Left Half (50%): Editable Quick Apps Panel + Master Shelf Hub Icon at End
+            _quickPanelZone = new Border
+            {
+                CornerRadius = new CornerRadius(16),
+                BorderThickness = new Thickness(1.3),
+                Padding = new Thickness(11, 9, 11, 10),
+                AllowDrop = true,
+                UseLayoutRounding = true,
+                SnapsToDevicePixels = true
+            };
+            Grid quickGrid = new Grid();
+            quickGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            quickGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            DockPanel quickBar = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
+            StackPanel quickOps = new StackPanel { Orientation = Orientation.Horizontal };
+            DockPanel.SetDock(quickOps, Dock.Right);
+
+            _btnQuickAdd = MakeChipButton("+ 添加", "添加快捷应用、快捷方式或文件夹", delegate
+            {
+                if (AddQuickAppsRequested != null) AddQuickAppsRequested();
+            });
+            _btnQuickAdd.Height = 24;
+            _btnQuickAdd.Padding = new Thickness(8, 0, 8, 0);
+            _btnQuickAdd.Margin = new Thickness(0, 0, 5, 0);
+
+            _btnQuickEdit = MakeChipButton("编辑", "在控制面板调整快捷应用顺序或恢复自动同步", delegate
+            {
+                if (OpenPanelRequested != null) OpenPanelRequested("island");
+            });
+            _btnQuickEdit.Height = 24;
+            _btnQuickEdit.Padding = new Thickness(8, 0, 8, 0);
+            _btnQuickEdit.Margin = new Thickness(0);
+
+            quickOps.Children.Add(_btnQuickAdd);
+            quickOps.Children.Add(_btnQuickEdit);
+            quickBar.Children.Add(quickOps);
+
+            _quickHeaderText = new TextBlock
+            {
+                Text = "快捷应用 · 0 项",
+                FontSize = 12.0,
+                Foreground = new SolidColorBrush(Color.FromRgb(210, 222, 236)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            quickBar.Children.Add(_quickHeaderText);
+            Grid.SetRow(quickBar, 0);
+            quickGrid.Children.Add(quickBar);
+
+            _quickScroll = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Padding = new Thickness(0, 0, 3, 0)
+            };
+            _quickScroll.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs we)
+            {
+                _quickScroll.ScrollToVerticalOffset(_quickScroll.VerticalOffset - we.Delta * 0.5);
+                we.Handled = true;
+            };
+            _quickItemsPanel = new WrapPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+
+            _btnShelfHub = new Button
+            {
+                Width = 82,
+                Height = 72,
+                Padding = new Thickness(4, 6, 4, 5),
+                Margin = new Thickness(0, 0, 7, 7),
+                BorderThickness = new Thickness(1.1),
+                Cursor = Cursors.Hand,
+                ToolTip = "展开桌面玻璃收纳分类扇区"
+            };
+            StackPanel hubBtnStack = new StackPanel
+            {
+                Orientation = Orientation.Vertical,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            FrameworkElement hubGlyph = ShelfTheme.BuildHubGlyph(28);
+            hubGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+            hubGlyph.Margin = new Thickness(0, 1, 0, 5);
+            TextBlock hubBtnLbl = new TextBlock
+            {
+                Text = "全部分类",
+                FontSize = 10.8,
+                Foreground = new SolidColorBrush(Color.FromRgb(238, 246, 255)),
+                TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            hubBtnStack.Children.Add(hubGlyph);
+            hubBtnStack.Children.Add(hubBtnLbl);
+            _btnShelfHub.Content = hubBtnStack;
+            _btnShelfHub.Template = CreateRoundedButtonTemplate(12);
+            _btnShelfHub.Click += delegate(object s, RoutedEventArgs e)
+            {
+                e.Handled = true;
+                Point pt = _btnShelfHub.PointToScreen(new Point(0, 0));
+                PresentationSource ps = PresentationSource.FromVisual(this);
+                if (ps != null && ps.CompositionTarget != null)
+                {
+                    pt = ps.CompositionTarget.TransformFromDevice.Transform(pt);
+                }
+                Rect anchorRect = new Rect(pt.X, pt.Y, _btnShelfHub.ActualWidth > 0 ? _btnShelfHub.ActualWidth : 82, _btnShelfHub.ActualHeight > 0 ? _btnShelfHub.ActualHeight : 72);
+                CollapseNow();
+                if (OpenShelfHubRequested != null) OpenShelfHubRequested(anchorRect);
+            };
+
+            _quickScroll.Content = _quickItemsPanel;
+            Grid.SetRow(_quickScroll, 1);
+            quickGrid.Children.Add(_quickScroll);
+            _quickPanelZone.Child = quickGrid;
+            Grid.SetColumn(_quickPanelZone, 0);
+            splitBody.Children.Add(_quickPanelZone);
+
+            // Right Half (50%): Temporary File Stash Shelf (CF_HDROP drag-in & drag-out)
             _stashDropZone = new Border
             {
                 CornerRadius = new CornerRadius(16),
                 BorderThickness = new Thickness(1.3),
-                Padding = new Thickness(13, 10, 13, 11),
+                Padding = new Thickness(11, 9, 11, 10),
                 AllowDrop = true,
                 UseLayoutRounding = true,
                 SnapsToDevicePixels = true
@@ -748,24 +875,24 @@ namespace PenguinWall
             stashGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             stashGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            DockPanel stashBar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            DockPanel stashBar = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
             StackPanel stashOps = new StackPanel { Orientation = Orientation.Horizontal };
             DockPanel.SetDock(stashOps, Dock.Right);
 
             _dragAllPill = new Border
             {
-                Height = 26,
-                CornerRadius = new CornerRadius(13),
-                BorderThickness = new Thickness(1.2),
-                Padding = new Thickness(11, 0, 11, 0),
-                Margin = new Thickness(0, 0, 6, 0),
+                Height = 24,
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1.1),
+                Padding = new Thickness(9, 0, 9, 0),
+                Margin = new Thickness(0, 0, 5, 0),
                 Cursor = Cursors.Hand,
                 ToolTip = "按住并拖动到外部软件 / 桌面 / 文件夹，一次性拖出全部暂存文件"
             };
             _dragAllPill.Child = new TextBlock
             {
                 Text = "拖出全部",
-                FontSize = 11.5,
+                FontSize = 11.0,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
                 VerticalAlignment = VerticalAlignment.Center
@@ -776,8 +903,8 @@ namespace PenguinWall
             {
                 if (ClearStashRequested != null) ClearStashRequested();
             });
-            _btnClearStash.Height = 26;
-            _btnClearStash.Padding = new Thickness(10, 0, 10, 0);
+            _btnClearStash.Height = 24;
+            _btnClearStash.Padding = new Thickness(8, 0, 8, 0);
             _btnClearStash.Margin = new Thickness(0);
 
             stashOps.Children.Add(_dragAllPill);
@@ -786,8 +913,8 @@ namespace PenguinWall
 
             _stashHeaderText = new TextBlock
             {
-                Text = "文件中转搁板 · 0 项（仅引用，不删原文件）",
-                FontSize = 12.2,
+                Text = "文件中转 · 0 项",
+                FontSize = 12.0,
                 Foreground = new SolidColorBrush(Color.FromRgb(210, 222, 236)),
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -798,31 +925,31 @@ namespace PenguinWall
             Grid stashBody = new Grid();
             _stashEmptyHint = new TextBlock
             {
-                Text = "把任意文件/文件夹拖到这里临时中转，再直接拖给微信、浏览器、剪映或任意文件夹",
-                FontSize = 12,
+                Text = "把任意文件或文件夹拖到这里临时中转，再直接拖给微信、浏览器或文件夹",
+                FontSize = 11.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(176, 192, 210)),
                 TextWrapping = TextWrapping.Wrap,
                 TextAlignment = TextAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(16, 0, 16, 0)
+                Margin = new Thickness(10, 0, 10, 0)
             };
             _stashScroll = new ScrollViewer
             {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Padding = new Thickness(0, 0, 0, 4),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Padding = new Thickness(0, 0, 3, 0),
                 Visibility = Visibility.Collapsed
             };
             _stashScroll.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs we)
             {
-                _stashScroll.ScrollToHorizontalOffset(_stashScroll.HorizontalOffset - we.Delta * 0.5);
+                _stashScroll.ScrollToVerticalOffset(_stashScroll.VerticalOffset - we.Delta * 0.5);
                 we.Handled = true;
             };
-            _stashRow = new StackPanel
+            _stashRow = new WrapPanel
             {
                 Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Left
             };
             _stashScroll.Content = _stashRow;
             stashBody.Children.Add(_stashEmptyHint);
@@ -831,8 +958,11 @@ namespace PenguinWall
             stashGrid.Children.Add(stashBody);
 
             _stashDropZone.Child = stashGrid;
-            Grid.SetRow(_stashDropZone, 3);
-            expLayout.Children.Add(_stashDropZone);
+            Grid.SetColumn(_stashDropZone, 2);
+            splitBody.Children.Add(_stashDropZone);
+
+            Grid.SetRow(splitBody, 3);
+            expLayout.Children.Add(splitBody);
 
             _expandedShell.Child = expLayout;
             _expandedHost.Children.Add(_expandedShell);
@@ -871,6 +1001,16 @@ namespace PenguinWall
         public bool ExpandedRequested
         {
             get { return _expandedRequested; }
+        }
+
+        public bool NotifyPeekActive
+        {
+            get { return _notifyPeekActive; }
+        }
+
+        public void SetAllowNotifyInFullscreen(bool allow)
+        {
+            _allowNotifyInFullscreen = allow;
         }
 
         public void SyncWorkArea(Rect workArea)
@@ -931,23 +1071,179 @@ namespace PenguinWall
             _notifyBannerDot.Background = new SolidColorBrush(appColor);
             _notifyBannerTitle.Text = headline;
             _notifyBannerDetail.Text = detail;
-            _notifyBanner.Background = new SolidColorBrush(Color.FromArgb(62, appColor.R, appColor.G, appColor.B));
-            _notifyBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(165, appColor.R, appColor.G, appColor.B));
+            _notifyBanner.Background = new SolidColorBrush(Color.FromArgb(72, appColor.R, appColor.G, appColor.B));
+            _notifyBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(200, appColor.R, appColor.G, appColor.B));
             _notifyBanner.Visibility = Visibility.Visible;
+
+            Color alertBg = ShelfTheme.Blend(Color.FromRgb(16, 22, 32), appColor, 0.30);
+            _compactShell.Background = new SolidColorBrush(Color.FromArgb(242, alertBg.R, alertBg.G, alertBg.B));
+            _compactShell.BorderBrush = ShelfTheme.CreateNeonBorderBrush(appColor, 1.0);
+            _compactShell.BorderThickness = new Thickness(1.6);
+
+            DropShadowEffect alertGlow = new DropShadowEffect();
+            alertGlow.Color = appColor;
+            alertGlow.BlurRadius = 26;
+            alertGlow.ShadowDepth = 2;
+            alertGlow.Opacity = 0.78;
+            alertGlow.Freeze();
+            _compactGlow.Effect = alertGlow;
 
             _compactNotifyDot.Background = new SolidColorBrush(appColor);
             _compactNotifyDot.Visibility = Visibility.Visible;
+            _compactNotifyRing.BorderBrush = new SolidColorBrush(appColor);
+            _compactNotifyRing.Visibility = Visibility.Visible;
             _compactBarsHost.Visibility = Visibility.Collapsed;
-            _compactCoverBox.BorderBrush = new SolidColorBrush(Color.FromArgb(220, appColor.R, appColor.G, appColor.B));
+            _compactCoverBox.BorderBrush = new SolidColorBrush(Color.FromArgb(235, appColor.R, appColor.G, appColor.B));
+
             _notifyPeekTimer.Stop();
             _notifyPeekActive = true;
             _notifyPeekTimer.Start();
             RefreshCompactLabels();
 
-            if (_visualMode == IslandVisualMode.Sliver && IsVisible)
+            if (_visualMode == IslandVisualMode.Hidden || !IsVisible)
+            {
+                if (_allowNotifyInFullscreen || _baseMode != IslandVisualMode.Hidden)
+                {
+                    if (!IsVisible) Show();
+                    IntPtr h = new WindowInteropHelper(this).Handle;
+                    if (h != IntPtr.Zero)
+                    {
+                        Native.SetWindowPos(
+                            h,
+                            Native.HWND_TOPMOST,
+                            0, 0, 0, 0,
+                            Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+                    }
+                    TransitionTo(IslandVisualMode.Compact, !_motion);
+                }
+            }
+            else if (_visualMode == IslandVisualMode.Sliver && IsVisible)
             {
                 TransitionTo(IslandVisualMode.Compact, !_motion);
             }
+
+            PlayNotificationAlertAnimation(appColor);
+        }
+
+        private void StopNotificationStoryboard()
+        {
+            if (_notifyStoryboard != null)
+            {
+                try { _notifyStoryboard.Stop(); }
+                catch (Exception) { }
+                _notifyStoryboard = null;
+            }
+            _compactGlow.BeginAnimation(OpacityProperty, null);
+            _compactGlow.Opacity = 1.0;
+            _compactCoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _compactCoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _compactCoverScale.ScaleX = 1.0;
+            _compactCoverScale.ScaleY = 1.0;
+            _compactNotifyRing.BeginAnimation(OpacityProperty, null);
+            _compactNotifyRingScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _compactNotifyRingScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _compactNotifyRingScale.ScaleX = 1.0;
+            _compactNotifyRingScale.ScaleY = 1.0;
+            _compactNotifyRing.Opacity = 0.0;
+            _compactNotifyRing.Visibility = Visibility.Collapsed;
+            _notifyBannerDot.BeginAnimation(OpacityProperty, null);
+            _notifyBannerDot.Opacity = 1.0;
+            _notifyBannerScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _notifyBannerScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _notifyBannerTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            _notifyBannerScale.ScaleX = 1.0;
+            _notifyBannerScale.ScaleY = 1.0;
+            _notifyBannerTranslate.Y = 0.0;
+        }
+
+        private void PlayNotificationAlertAnimation(Color appColor)
+        {
+            StopNotificationStoryboard();
+            if (!_motion) return;
+
+            Storyboard sb = new Storyboard();
+            Timeline.SetDesiredFrameRate(sb, 60);
+
+            if (_visualMode == IslandVisualMode.Expanded)
+            {
+                _notifyBannerScale.ScaleX = 0.90;
+                _notifyBannerScale.ScaleY = 0.90;
+                _notifyBannerTranslate.Y = -10.0;
+                BackEase bannerEase = new BackEase { Amplitude = 0.36, EasingMode = EasingMode.EaseOut };
+                Duration bannerDur = new Duration(TimeSpan.FromMilliseconds(360));
+                AddAnim(sb, _notifyBannerScale, ScaleTransform.ScaleXProperty, 0.90, 1.0, bannerDur, bannerEase, 0);
+                AddAnim(sb, _notifyBannerScale, ScaleTransform.ScaleYProperty, 0.90, 1.0, bannerDur, bannerEase, 0);
+                AddAnim(sb, _notifyBannerTranslate, TranslateTransform.YProperty, -10.0, 0.0, bannerDur, bannerEase, 0);
+
+                DoubleAnimation dotPulse = new DoubleAnimation(1.0, 0.25, new Duration(TimeSpan.FromMilliseconds(380)));
+                dotPulse.AutoReverse = true;
+                dotPulse.RepeatBehavior = new RepeatBehavior(3);
+                Timeline.SetDesiredFrameRate(dotPulse, 60);
+                Storyboard.SetTarget(dotPulse, _notifyBannerDot);
+                Storyboard.SetTargetProperty(dotPulse, new PropertyPath("Opacity"));
+                sb.Children.Add(dotPulse);
+
+                _notifyStoryboard = sb;
+                sb.Begin();
+                return;
+            }
+
+            _compactNotifyRing.Visibility = Visibility.Visible;
+            _compactNotifyRingScale.ScaleX = 0.72;
+            _compactNotifyRingScale.ScaleY = 0.72;
+            _compactNotifyRing.Opacity = 0.95;
+
+            Duration ringDur = new Duration(TimeSpan.FromMilliseconds(750));
+            CubicEase ringEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+            DoubleAnimation ringSx = new DoubleAnimation(0.72, 2.25, ringDur);
+            ringSx.EasingFunction = ringEase;
+            ringSx.RepeatBehavior = new RepeatBehavior(3);
+            Timeline.SetDesiredFrameRate(ringSx, 60);
+            Storyboard.SetTarget(ringSx, _compactNotifyRingScale);
+            Storyboard.SetTargetProperty(ringSx, new PropertyPath(ScaleTransform.ScaleXProperty));
+            sb.Children.Add(ringSx);
+
+            DoubleAnimation ringSy = new DoubleAnimation(0.72, 2.25, ringDur);
+            ringSy.EasingFunction = ringEase;
+            ringSy.RepeatBehavior = new RepeatBehavior(3);
+            Timeline.SetDesiredFrameRate(ringSy, 60);
+            Storyboard.SetTarget(ringSy, _compactNotifyRingScale);
+            Storyboard.SetTargetProperty(ringSy, new PropertyPath(ScaleTransform.ScaleYProperty));
+            sb.Children.Add(ringSy);
+
+            DoubleAnimation ringOp = new DoubleAnimation(0.95, 0.0, ringDur);
+            ringOp.RepeatBehavior = new RepeatBehavior(3);
+            Timeline.SetDesiredFrameRate(ringOp, 60);
+            Storyboard.SetTarget(ringOp, _compactNotifyRing);
+            Storyboard.SetTargetProperty(ringOp, new PropertyPath("Opacity"));
+            sb.Children.Add(ringOp);
+
+            DoubleAnimation glowPulse = new DoubleAnimation(1.0, 0.35, new Duration(TimeSpan.FromMilliseconds(420)));
+            glowPulse.AutoReverse = true;
+            glowPulse.RepeatBehavior = new RepeatBehavior(3);
+            Timeline.SetDesiredFrameRate(glowPulse, 60);
+            Storyboard.SetTarget(glowPulse, _compactGlow);
+            Storyboard.SetTargetProperty(glowPulse, new PropertyPath("Opacity"));
+            sb.Children.Add(glowPulse);
+
+            DoubleAnimation coverSx = new DoubleAnimation(1.0, 1.18, new Duration(TimeSpan.FromMilliseconds(220)));
+            coverSx.AutoReverse = true;
+            coverSx.RepeatBehavior = new RepeatBehavior(2);
+            Timeline.SetDesiredFrameRate(coverSx, 60);
+            Storyboard.SetTarget(coverSx, _compactCoverScale);
+            Storyboard.SetTargetProperty(coverSx, new PropertyPath(ScaleTransform.ScaleXProperty));
+            sb.Children.Add(coverSx);
+
+            DoubleAnimation coverSy = new DoubleAnimation(1.0, 1.18, new Duration(TimeSpan.FromMilliseconds(220)));
+            coverSy.AutoReverse = true;
+            coverSy.RepeatBehavior = new RepeatBehavior(2);
+            Timeline.SetDesiredFrameRate(coverSy, 60);
+            Storyboard.SetTarget(coverSy, _compactCoverScale);
+            Storyboard.SetTargetProperty(coverSy, new PropertyPath(ScaleTransform.ScaleYProperty));
+            sb.Children.Add(coverSy);
+
+            _notifyStoryboard = sb;
+            sb.Begin();
         }
 
         public void ClearNotification()
@@ -955,14 +1251,16 @@ namespace PenguinWall
             _activeNotification = null;
             _notifyPeekActive = false;
             _notifyPeekTimer.Stop();
+            StopNotificationStoryboard();
             _notifyBanner.Visibility = Visibility.Collapsed;
             _compactNotifyDot.Visibility = Visibility.Collapsed;
             _compactBarsHost.Visibility = Visibility.Visible;
-            _compactCoverBox.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.85);
+            _compactShell.BorderThickness = new Thickness(1.2);
+            RefreshVisualTheme();
             RefreshCompactLabels();
-            if (_visualMode == IslandVisualMode.Compact && _baseMode == IslandVisualMode.Sliver && IsVisible)
+            if (_visualMode != IslandVisualMode.Expanded && _visualMode != _baseMode)
             {
-                TransitionTo(IslandVisualMode.Sliver, !_motion);
+                TransitionTo(_baseMode, !_motion);
             }
         }
 
@@ -1036,6 +1334,12 @@ namespace PenguinWall
                 _expandedRequested = false;
                 _pinned = false;
                 UpdatePinVisual();
+                if (_notifyPeekActive && _allowNotifyInFullscreen && _activeNotification != null)
+                {
+                    if (!IsVisible) Show();
+                    TransitionTo(IslandVisualMode.Compact, !_motion);
+                    return;
+                }
                 HideAllImmediate();
                 return;
             }
@@ -1293,6 +1597,61 @@ namespace PenguinWall
             _stashDropZone.DragOver += OnShellDragOver;
             _stashDropZone.DragLeave += OnShellDragLeave;
             _stashDropZone.Drop += OnShellDrop;
+
+            _quickPanelZone.DragEnter += OnQuickDragEnter;
+            _quickPanelZone.DragOver += OnQuickDragOver;
+            _quickPanelZone.DragLeave += OnQuickDragLeave;
+            _quickPanelZone.Drop += OnQuickDrop;
+        }
+
+        private void OnQuickDragEnter(object sender, DragEventArgs e)
+        {
+            if (e.Data == null || !e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+                return;
+            }
+            _quickDragOverActive = true;
+            _collapseDelayTimer.Stop();
+            UpdateDropZoneHighlight(_dragOverActive);
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+
+        private void OnQuickDragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                _quickDragOverActive = true;
+                e.Effects = DragDropEffects.Copy;
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+            }
+            e.Handled = true;
+        }
+
+        private void OnQuickDragLeave(object sender, DragEventArgs e)
+        {
+            _quickDragOverActive = false;
+            UpdateDropZoneHighlight(_dragOverActive);
+        }
+
+        private void OnQuickDrop(object sender, DragEventArgs e)
+        {
+            _quickDragOverActive = false;
+            UpdateDropZoneHighlight(_dragOverActive);
+            if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (paths != null && paths.Length > 0 && QuickAppsDropped != null)
+                {
+                    QuickAppsDropped(paths);
+                }
+            }
+            e.Handled = true;
         }
 
         private void HookCollapsedShell(Border shell)
@@ -1457,12 +1816,14 @@ namespace PenguinWall
             _sliverGlow.Effect = ShelfTheme.CreatePanelGlow(_accent);
             _sliverAccentBar.Background = new SolidColorBrush(Color.FromArgb(225, _accent.R, _accent.G, _accent.B));
 
-            _compactShell.Background = ShelfTheme.CreateGlassBrush(_accent, _opacityPct, 1.08);
-            _compactShell.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.90);
-            _compactGlow.Effect = ShelfTheme.CreatePanelGlow(_accent);
-
-            if (_activeNotification == null)
+            if (_activeNotification == null || !_notifyPeekActive)
+            {
+                _compactShell.Background = ShelfTheme.CreateGlassBrush(_accent, _opacityPct, 1.08);
+                _compactShell.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.90);
+                _compactShell.BorderThickness = new Thickness(1.2);
+                _compactGlow.Effect = ShelfTheme.CreatePanelGlow(_accent);
                 _compactCoverBox.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.85);
+            }
             if (_loadedCoverBrush == null)
                 _compactCoverBox.Background = new SolidColorBrush(Color.FromArgb(72, _accent.R, _accent.G, _accent.B));
 
@@ -1482,20 +1843,21 @@ namespace PenguinWall
             _transportCapsule.Background = new SolidColorBrush(Color.FromArgb(88, 20, 26, 38));
             _transportCapsule.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.86);
 
-            _quickStripBorder.Background = new SolidColorBrush(Color.FromArgb(98, 22, 28, 42));
-            _quickStripBorder.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.82);
-
             _btnShelfHub.Background = ShelfTheme.CreateGlassBrush(_accent, Math.Max(70, _opacityPct), 1.15);
             _btnShelfHub.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.95);
 
             StyleChipButton(_btnClose, false);
             StyleChipButton(_btnIconsToggle, false);
             StyleChipButton(_btnPanel, false);
+            StyleChipButton(_btnManageQuick, false);
+            StyleChipButton(_btnQuickAdd, false);
+            StyleChipButton(_btnQuickEdit, false);
             StyleChipButton(_btnClearStash, false);
             StyleChipButton(_btnNotifyOpen, true);
             StyleChipButton(_btnNotifyDismiss, false);
             UpdatePinVisual();
             UpdateDropZoneHighlight(_dragOverActive);
+            ShelfTheme.ApplyGlassScrollStyle(_quickScroll, _accent);
             ShelfTheme.ApplyGlassScrollStyle(_stashScroll, _accent);
         }
 
@@ -1507,6 +1869,11 @@ namespace PenguinWall
 
         private void UpdateDropZoneHighlight(bool active)
         {
+            _quickPanelZone.Background = _quickDragOverActive
+                ? new SolidColorBrush(Color.FromArgb(72, _accent.R, _accent.G, _accent.B))
+                : new SolidColorBrush(Color.FromArgb(156, 16, 20, 30));
+            _quickPanelZone.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, _quickDragOverActive ? 1.0 : 0.72);
+
             _stashDropZone.Background = active
                 ? new SolidColorBrush(Color.FromArgb(72, _accent.R, _accent.G, _accent.B))
                 : new SolidColorBrush(Color.FromArgb(156, 16, 20, 30));
@@ -1640,52 +2007,155 @@ namespace PenguinWall
         private void RebuildQuickStrip()
         {
             _quickItemsPanel.Children.Clear();
-            int count = _quickItems != null ? Math.Min(7, _quickItems.Count) : 0;
-            _quickStripDivider.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            int rawCount = _quickItems != null ? Math.Min(DynamicIslandStore.MaxQuickApps, _quickItems.Count) : 0;
+            int shown = 0;
 
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < rawCount; i++)
             {
                 string path = _quickItems[i];
                 if (string.IsNullOrEmpty(path)) continue;
-
-                Border slot = new Border
-                {
-                    Width = 26,
-                    Height = 26,
-                    CornerRadius = new CornerRadius(7),
-                    Margin = new Thickness(i == 0 ? 0 : 3, 0, 0, 0),
-                    Background = Brushes.Transparent,
-                    Cursor = Cursors.Hand,
-                    ToolTip = ShelfTheme.ShortLabel(path)
-                };
-                FrameworkElement iconEl = ShelfTheme.BuildItemIcon(path, 20);
-                iconEl.HorizontalAlignment = HorizontalAlignment.Center;
-                iconEl.VerticalAlignment = VerticalAlignment.Center;
-                slot.Child = iconEl;
-
-                slot.MouseEnter += delegate
-                {
-                    slot.Background = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255));
-                };
-                slot.MouseLeave += delegate
-                {
-                    slot.Background = Brushes.Transparent;
-                };
-                slot.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
-                {
-                    Native.OpenPath(path);
-                    if (!_pinned) CollapseNow();
-                    e.Handled = true;
-                };
-                _quickItemsPanel.Children.Add(slot);
+                shown++;
+                _quickItemsPanel.Children.Add(BuildQuickAppTile(path));
             }
+
+            _quickHeaderText.Text = "快捷应用 · " + shown + " 项";
+            _quickItemsPanel.Children.Add(_btnShelfHub);
+        }
+
+        private Border BuildQuickAppTile(string path)
+        {
+            bool exists = File.Exists(path) || Directory.Exists(path);
+            LinearGradientBrush cardBg = new LinearGradientBrush(
+                Color.FromArgb(124, 82, 92, 110),
+                Color.FromArgb(104, 46, 52, 64),
+                new Point(0, 0),
+                new Point(0, 1));
+            cardBg.Freeze();
+
+            Border tile = new Border
+            {
+                Width = 82,
+                Height = 72,
+                Margin = new Thickness(0, 0, 7, 7),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(5, 6, 5, 5),
+                Background = cardBg,
+                BorderBrush = new SolidColorBrush(Color.FromArgb(88, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand,
+                Opacity = exists ? 1.0 : 0.55,
+                UseLayoutRounding = true,
+                SnapsToDevicePixels = true,
+                ToolTip = exists ? (path + "\n点击启动 · 右键可排序或移出") : ("原目标当前不存在：" + path)
+            };
+
+            Brush normalBg = tile.Background;
+            Brush hoverBg = ShelfTheme.CreateTileBrush(_accent);
+
+            Grid inner = new Grid();
+            StackPanel stack = new StackPanel
+            {
+                Orientation = Orientation.Vertical,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            FrameworkElement icon = ShelfTheme.BuildItemIcon(path, 28);
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            icon.Margin = new Thickness(0, 1, 0, 4);
+            stack.Children.Add(icon);
+
+            TextBlock lbl = new TextBlock
+            {
+                Text = ShelfTheme.ShortLabel(path),
+                FontSize = 10.6,
+                Foreground = new SolidColorBrush(Color.FromRgb(244, 248, 252)),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                MaxHeight = 28,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            stack.Children.Add(lbl);
+            inner.Children.Add(stack);
+
+            Button removeBtn = new Button
+            {
+                Content = "×",
+                Width = 17,
+                Height = 17,
+                Padding = new Thickness(0),
+                FontSize = 10,
+                Foreground = Brushes.White,
+                Background = new SolidColorBrush(Color.FromArgb(195, 20, 26, 36)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)),
+                BorderThickness = new Thickness(0.9),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Visibility = Visibility.Collapsed,
+                Cursor = Cursors.Hand,
+                ToolTip = "移出快捷应用（不删原文件）"
+            };
+            removeBtn.Template = CreateRoundedButtonTemplate(8.5);
+            removeBtn.Click += delegate(object s, RoutedEventArgs e)
+            {
+                e.Handled = true;
+                if (RemoveQuickAppRequested != null) RemoveQuickAppRequested(path);
+            };
+            inner.Children.Add(removeBtn);
+            tile.Child = inner;
+
+            tile.MouseEnter += delegate
+            {
+                tile.Background = hoverBg;
+                removeBtn.Visibility = Visibility.Visible;
+            };
+            tile.MouseLeave += delegate
+            {
+                tile.Background = normalBg;
+                removeBtn.Visibility = Visibility.Collapsed;
+            };
+            tile.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (e.OriginalSource == removeBtn || IsDescendantOf(e.OriginalSource as DependencyObject, removeBtn))
+                    return;
+                Native.OpenPath(path);
+                if (!_pinned) CollapseNow();
+                e.Handled = true;
+            };
+
+            ContextMenu menu = new ContextMenu();
+            menu.Opened += delegate { _menuOpen = true; _collapseDelayTimer.Stop(); };
+            menu.Closed += delegate { _menuOpen = false; ScheduleCollapseCheck(); };
+
+            MenuItem openMi = new MenuItem { Header = "打开 / 启动" };
+            openMi.Click += delegate { Native.OpenPath(path); };
+            menu.Items.Add(openMi);
+
+            MenuItem revealMi = new MenuItem { Header = "在资源管理器中定位" };
+            revealMi.Click += delegate { Native.RevealInExplorer(path); };
+            menu.Items.Add(revealMi);
+
+            menu.Items.Add(new Separator());
+
+            MenuItem prevMi = new MenuItem { Header = "向前移动" };
+            prevMi.Click += delegate { if (MoveQuickAppRequested != null) MoveQuickAppRequested(path, -1); };
+            menu.Items.Add(prevMi);
+
+            MenuItem nextMi = new MenuItem { Header = "向后移动" };
+            nextMi.Click += delegate { if (MoveQuickAppRequested != null) MoveQuickAppRequested(path, 1); };
+            menu.Items.Add(nextMi);
+
+            MenuItem removeMi = new MenuItem { Header = "移出快捷应用（不删原文件）" };
+            removeMi.Click += delegate { if (RemoveQuickAppRequested != null) RemoveQuickAppRequested(path); };
+            menu.Items.Add(removeMi);
+
+            tile.ContextMenu = menu;
+            return tile;
         }
 
         private void RebuildStashTiles()
         {
             _stashRow.Children.Clear();
             int count = _stash.Count;
-            _stashHeaderText.Text = "文件中转搁板 · " + count + " 项（仅引用，不删原文件）";
+            _stashHeaderText.Text = "文件中转 · " + count + " 项";
             _dragAllPill.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
             _btnClearStash.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1717,11 +2187,11 @@ namespace PenguinWall
 
             Border tile = new Border
             {
-                Width = 88,
-                Height = 96,
-                Margin = new Thickness(0, 0, 8, 0),
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(6, 8, 6, 6),
+                Width = 82,
+                Height = 76,
+                Margin = new Thickness(0, 0, 7, 7),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(5, 6, 5, 5),
                 Background = cardBg,
                 BorderBrush = new SolidColorBrush(Color.FromArgb(96, 255, 255, 255)),
                 BorderThickness = new Thickness(1),
@@ -1741,19 +2211,19 @@ namespace PenguinWall
                 Orientation = Orientation.Vertical,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            FrameworkElement icon = ShelfTheme.BuildItemIcon(path, 38);
+            FrameworkElement icon = ShelfTheme.BuildItemIcon(path, 30);
             icon.HorizontalAlignment = HorizontalAlignment.Center;
-            icon.Margin = new Thickness(0, 2, 0, 5);
+            icon.Margin = new Thickness(0, 1, 0, 4);
             stack.Children.Add(icon);
 
             TextBlock lbl = new TextBlock
             {
                 Text = ShelfTheme.ShortLabel(path),
-                FontSize = 11,
+                FontSize = 10.6,
                 Foreground = new SolidColorBrush(Color.FromRgb(244, 248, 252)),
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
-                MaxHeight = 30,
+                MaxHeight = 28,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             stack.Children.Add(lbl);

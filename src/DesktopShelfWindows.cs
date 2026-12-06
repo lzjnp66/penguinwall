@@ -363,7 +363,7 @@ namespace PenguinWall
             return badge;
         }
 
-        private static Color Blend(Color a, Color b, double t)
+        public static Color Blend(Color a, Color b, double t)
         {
             return Color.FromArgb(
                 a.A,

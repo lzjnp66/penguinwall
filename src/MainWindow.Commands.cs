@@ -546,6 +546,10 @@ namespace PenguinWall
                     _engine.SetDynamicIslandNotifyScope(Str(message, "value"));
                     break;
 
+                case "dynamicIslandNotifyFullscreen":
+                    _engine.SetDynamicIslandNotifyInFullscreen(Bool(message, "value"));
+                    break;
+
                 case "desktopWidgetsEnabled":
                 {
                     bool on = Bool(message, "value");

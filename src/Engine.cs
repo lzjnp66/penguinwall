@@ -144,7 +144,7 @@ namespace PenguinWall
                 if (DynamicIsland != null)
                 {
                     DynamicIsland.SetShelfGroups(DesktopShelf.GetQuickGroups(4));
-                    DynamicIsland.SetQuickItems(DesktopShelf.GetQuickItems(7));
+                    DynamicIsland.SetQuickItems(DesktopShelf.GetQuickItems(12));
                 }
                 RaiseChanged();
             };
@@ -467,10 +467,11 @@ namespace PenguinWall
             bool islandNotifyEnabled = Config.GetBool("dynamic_island_notify_enabled", false);
             bool islandNotifyPrivacy = Config.GetBool("dynamic_island_notify_privacy", true);
             string islandNotifyScope = IslandNotifyPolicy.NormalizeScope(Config.Get("dynamic_island_notify_scope", "chat"));
+            bool islandNotifyFullscreen = Config.GetBool("dynamic_island_notify_fullscreen", true);
             DynamicIsland.SetMotion(UiMotion);
             DynamicIsland.SetDesktopIconsVisible(DesktopIcons.IconsVisible);
             DynamicIsland.SetShelfGroups(DesktopShelf.GetQuickGroups(4));
-            DynamicIsland.SetQuickItems(DesktopShelf.GetQuickItems(7));
+            DynamicIsland.SetQuickItems(DesktopShelf.GetQuickItems(12));
             DynamicIsland.Configure(
                 islandEnabled,
                 islandMood,
@@ -479,7 +480,8 @@ namespace PenguinWall
                 islandHoverExpand,
                 islandNotifyEnabled,
                 islandNotifyPrivacy,
-                islandNotifyScope);
+                islandNotifyScope,
+                islandNotifyFullscreen);
             if (islandEnabled)
             {
                 DynamicIsland.SetWallpaperColor(SampleWallpaperHex(Current));
@@ -1897,7 +1899,7 @@ namespace PenguinWall
                 {
                     DynamicIsland.SetDesktopIconsVisible(DesktopIcons.IconsVisible);
                     DynamicIsland.SetShelfGroups(DesktopShelf != null ? DesktopShelf.GetQuickGroups(4) : new List<IslandQuickGroup>());
-                    DynamicIsland.SetQuickItems(DesktopShelf != null ? DesktopShelf.GetQuickItems(7) : new List<string>());
+                    DynamicIsland.SetQuickItems(DesktopShelf != null ? DesktopShelf.GetQuickItems(12) : new List<string>());
                     DynamicIsland.SetWallpaperColor(SampleWallpaperHex(Current));
                     DynamicIsland.SetFallbackCoverPath(WallpaperCoverPath(Current));
                 }
@@ -1960,6 +1962,14 @@ namespace PenguinWall
             Config.Set("dynamic_island_notify_scope", norm);
             Config.Save();
             if (DynamicIsland != null) DynamicIsland.SetNotifyScope(norm);
+            Changed();
+        }
+
+        public void SetDynamicIslandNotifyInFullscreen(bool on)
+        {
+            Config.Set("dynamic_island_notify_fullscreen", on);
+            Config.Save();
+            if (DynamicIsland != null) DynamicIsland.SetNotifyInFullscreen(on);
             Changed();
         }
 
@@ -2401,7 +2411,10 @@ namespace PenguinWall
             if (DesktopShelf != null)
                 DesktopShelf.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
             if (DynamicIsland != null)
+            {
+                DynamicIsland.OnScreenLock(state == Native.QUNS_NOT_PRESENT);
                 DynamicIsland.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
+            }
             if (DesktopWidgets != null)
                 DesktopWidgets.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
 
