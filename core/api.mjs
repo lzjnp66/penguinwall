@@ -748,7 +748,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
-        // ---- 官方账号接入：阶段 1 · 网易云音乐扫码登录、歌单（前 30 首）、日推与直链 ----
+        // ---- 官方账号接入：阶段 1 · 网易云音乐扫码登录、歌单（最多 1000 首）、日推与直链 ----
         case '/v1/account/wy/session': {
           if (!wyAccount) { send(res, 503, { ok: false, error: '网易云账号服务未启用' }); return; }
           if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
@@ -799,7 +799,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
         case '/v1/account/wy/playlist': {
           if (!wyAccount) { send(res, 503, { ok: false, error: '网易云账号服务未启用' }); return; }
           const id = url.searchParams.get('id') || '';
-          const limit = url.searchParams.get('limit') || 30;
+          const limit = url.searchParams.get('limit') || 1000;
           const refresh = url.searchParams.get('refresh') === '1';
           const detail = await wyAccount.getPlaylistTracks(id, { limit, refresh });
           send(res, detail.ok ? 200 : (detail.expired ? 401 : 400), detail);
@@ -823,7 +823,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
-        // ---- 官方账号接入：阶段 2 · QQ 音乐扫码登录（QQ/微信）、歌单（前 30 首）、日推与直链 ----
+        // ---- 官方账号接入：阶段 2 · QQ 音乐扫码登录（QQ/微信）、歌单（最多 1000 首）、日推与直链 ----
         case '/v1/account/tx/session': {
           if (!txAccount) { send(res, 503, { ok: false, error: 'QQ 音乐账号服务未启用' }); return; }
           if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
@@ -879,7 +879,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
         case '/v1/account/tx/playlist': {
           if (!txAccount) { send(res, 503, { ok: false, error: 'QQ 音乐账号服务未启用' }); return; }
           const id = url.searchParams.get('id') || '';
-          const limit = url.searchParams.get('limit') || 30;
+          const limit = url.searchParams.get('limit') || 1000;
           const refresh = url.searchParams.get('refresh') === '1';
           const detail = await txAccount.getPlaylistTracks(id, { limit, refresh });
           send(res, detail.ok ? 200 : (detail.expired ? 401 : 400), detail);

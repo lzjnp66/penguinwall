@@ -242,7 +242,7 @@ test('eapi type=3 QR login forwards NMTID/os=pc, survives transient verifyAccoun
   assert.equal(wy.getPublicStatus().loggedIn, true);
 });
 
-test('playlists put liked first, truncate to 30 tracks with single backfill, cache & refresh', async () => {
+test('playlists put liked first, truncate to 1000 tracks with chunked backfill, cache & refresh', async () => {
   let playlistCalls = 0;
   let detailCalls = 0;
   let backfillCalls = 0;
@@ -259,7 +259,7 @@ test('playlists put liked first, truncate to 30 tracks with single backfill, cac
             code: 200,
             playlist: [
               { id: 1001, name: '我的普通歌单', trackCount: 15, coverImgUrl: 'c1', specialType: 0, creator: { nickname: 'me' } },
-              { id: 1000, name: '我喜欢的音乐', trackCount: 80, coverImgUrl: 'c0', specialType: 5, creator: { nickname: 'me' } },
+              { id: 1000, name: '我喜欢的音乐', trackCount: 1200, coverImgUrl: 'c0', specialType: 5, creator: { nickname: 'me' } },
             ],
           }),
         };
@@ -273,23 +273,26 @@ test('playlists put liked first, truncate to 30 tracks with single backfill, cac
           al: { name: 'Album ' + i },
           dt: 200000,
         }));
-        const trackIds = Array.from({ length: 80 }, (_, i) => ({ id: 5000 + i }));
+        const trackIds = Array.from({ length: 1200 }, (_, i) => ({ id: 5000 + i }));
         return {
           statusCode: 200,
           headers: {},
           body: JSON.stringify({
             code: 200,
-            playlist: { id: 1000, name: '我喜欢的音乐', trackCount: 80, tracks, trackIds },
+            playlist: { id: 1000, name: '我喜欢的音乐', trackCount: 1200, tracks, trackIds },
           }),
         };
       }
       if (url.includes('/weapi/v3/song/detail')) {
         backfillCalls++;
-        const songs = Array.from({ length: 20 }, (_, i) => ({
-          id: 5010 + i,
-          name: 'Song ' + (10 + i),
-          ar: [{ name: 'Artist ' + (10 + i) }],
-          al: { name: 'Album ' + (10 + i) },
+        const batchIdx = (backfillCalls - 1) % 5;
+        const offset = 10 + batchIdx * 200;
+        const count = Math.min(200, 1000 - offset);
+        const songs = Array.from({ length: count }, (_, i) => ({
+          id: 5000 + offset + i,
+          name: 'Song ' + (offset + i),
+          ar: [{ name: 'Artist ' + (offset + i) }],
+          al: { name: 'Album ' + (offset + i) },
           dt: 210000,
         }));
         return { statusCode: 200, headers: {}, body: JSON.stringify({ code: 200, songs }) };
@@ -328,19 +331,21 @@ test('playlists put liked first, truncate to 30 tracks with single backfill, cac
   assert.equal(lists2.cached, true);
   assert.equal(playlistCalls, 1);
 
-  const pl1 = await wy.getPlaylistTracks('1000', { limit: 100 }); // clamped to 30
+  const pl1 = await wy.getPlaylistTracks('1000', { limit: 1500 }); // clamped to 1000
   assert.equal(pl1.ok, true);
-  assert.equal(pl1.tracks.length, 30);
-  assert.equal(pl1.playlist.totalCount, 80);
+  assert.equal(pl1.tracks.length, 1000);
+  assert.equal(pl1.tracks[0].id, '5000');
+  assert.equal(pl1.tracks[999].id, '5999');
+  assert.equal(pl1.playlist.totalCount, 1200);
   assert.equal(pl1.playlist.truncated, true);
   assert.equal(detailCalls, 1);
-  assert.equal(backfillCalls, 1);
+  assert.equal(backfillCalls, 5);
 
-  const pl2 = await wy.getPlaylistTracks('1000', { limit: 30 });
+  const pl2 = await wy.getPlaylistTracks('1000');
   assert.equal(pl2.cached, true);
   assert.equal(detailCalls, 1);
 
-  const plRefresh = await wy.getPlaylistTracks('1000', { limit: 30, refresh: true });
+  const plRefresh = await wy.getPlaylistTracks('1000', { refresh: true });
   assert.equal(plRefresh.cached, false);
   assert.equal(detailCalls, 2);
 

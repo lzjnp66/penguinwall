@@ -149,7 +149,7 @@
     var st = stateOf(plat);
     if (!acc.loggedIn) {
       return '<div class="discover-empty ma-wy-prompt">' +
-        "<span>登录后可浏览「我喜欢」、自建/收藏歌单（每单前 30 首）与每日推荐，并用" + label + "账号权限直接播放。</span>" +
+        "<span>登录后可浏览「我喜欢」、自建/收藏歌单（每单最多 1000 首）与每日推荐，并用" + label + "账号权限直接播放。</span>" +
         '<button class="btn tiny primary" data-ma-action="open" data-ma-platform="' + plat + '">扫码登录' + label + "</button>" +
         "</div>";
     }
@@ -158,9 +158,13 @@
     var chips = playlists.length
       ? playlists.map(function (pl) {
           var active = st.activeKind === "playlist" && st.activePlaylistId === pl.id;
+          var plTotal = pl.trackCount || 0;
+          var plTip = plTotal > 1000
+            ? (pl.name + "（加载前 1000 首 / 共 " + plTotal + " 首）")
+            : (pl.name + "（共 " + plTotal + " 首）");
           return '<button class="chipf ma-pl-chip' + (active ? " active" : "") + '" data-ma-pl="' + esc(pl.id) +
             '" data-ma-platform="' + plat +
-            '" title="' + esc(pl.name) + "（加载前 30 首 / 共 " + (pl.trackCount || 0) + ' 首）">' +
+            '" title="' + esc(plTip) + '">' +
             (pl.isLiked ? '<span class="ma-like-ic">♥</span>' : "") +
             esc(pl.name) +
             '<em class="n">' + (pl.trackCount || 0) + "</em>" +
@@ -175,7 +179,7 @@
           (st.dailyBusy ? "读取日推中…" : "每日推荐") + "</button>" +
         '<button class="btn tiny ghost" data-ma-action="refreshPlat" data-ma-platform="' + plat +
           '" title="绕过 8 分钟内存缓存，重新拉取歌单与日推">刷新曲库</button>' +
-        '<span class="mq-note">' + esc(st.note || "只读同步 · 每个歌单拉取前 30 首（仅内存缓存）") + "</span>" +
+        '<span class="mq-note">' + esc(st.note || "只读同步 · 每个歌单最多拉取 1000 首（仅内存缓存）") + "</span>" +
       "</div>" +
       '<div class="ma-wy-chips">' + chips + "</div>" +
     "</div>";
@@ -527,7 +531,9 @@
     st.tracks = message.tracks || [];
     ui.musicListTab = "results";
     var total = (message.playlist && message.playlist.totalCount) || st.tracks.length;
-    st.note = "已加载前 " + st.tracks.length + " / 共 " + total + " 首" + (message.cached ? "（缓存）" : "");
+    st.note = (total > st.tracks.length
+      ? ("已加载前 " + st.tracks.length + " / 共 " + total + " 首")
+      : ("已加载 " + st.tracks.length + " 首")) + (message.cached ? "（缓存）" : "");
     if (ui.view === "music") PW.renderMusic();
   }
 
@@ -642,7 +648,7 @@
       var plPlat = normPlat(target.dataset.maPlatform);
       var pst = stateOf(plPlat);
       pst.activePlaylistId = plId;
-      pst.note = "正在加载歌单前 30 首…";
+      pst.note = "正在加载歌单曲目…";
       PW.renderMusic();
       send({ cmd: "musicAccount", platform: plPlat, action: "playlist", id: plId });
       return true;

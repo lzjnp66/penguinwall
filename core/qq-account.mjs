@@ -2,7 +2,7 @@
  * - Zero-npm QQ (ptqrshow/ptqrlogin + OAuth2) & WeChat QR login channels
  * - Cookie & credential normalization (uin / qm_keyst / qqmusic_key / musicid / musickey)
  * - In-memory cookie/profile session (never written to disk, never logged, never exposed to UI DOM)
- * - Read-only user playlists ("我喜欢" pinned first + created + collected, max 30 tracks per playlist)
+ * - Read-only user playlists ("我喜欢" pinned first + created + collected, max 1000 tracks per playlist)
  *   & daily recommendations with 8-min memory cache
  * - Direct playback URL resolution via musicu.fcg CgiGetVkey with quality fallback & 30s trial detection
  */
@@ -17,6 +17,8 @@ const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const CACHE_TTL_MS = 8 * 60 * 1000;
 const QR_TTL_MS = 5 * 60 * 1000;
 const MAX_PLAYLIST_CACHE = 24;
+const MAX_PLAYLIST_TRACKS = 1000;
+const MAX_PLAYLIST_PAGES = 10;
 const ALLOWED_LEVELS = new Set(['standard', 'exhigh', 'lossless', 'hires']);
 
 const QQ_APPID = '716027609';
@@ -172,7 +174,7 @@ function defaultTransport(urlStr, options = {}, lookup) {
       let size = 0;
       res.on('data', (chunk) => {
         size += chunk.length;
-        if (size > 8 * 1024 * 1024) {
+        if (size > 16 * 1024 * 1024) {
           res.destroy(new Error('response too large'));
           return;
         }
@@ -384,7 +386,8 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
 
   async function postMusicu(modulesObj, overrideCookie, { commExtra = null, useFormContentType = false } = {}) {
     const norm = overrideCookie !== undefined ? normalizeQqCookie(overrideCookie) : session;
-    const comm = Object.assign({
+    const isAuthed = !!(norm.uin && norm.qmKeyst);
+    const baseComm = {
       uin: norm.uin || '0',
       format: 'json',
       inCharset: 'utf-8',
@@ -395,7 +398,14 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
       g_tk: norm.gtk || 5381,
       ct: 24,
       cv: 0,
-    }, commExtra || {});
+    };
+    if (isAuthed) {
+      baseComm.qq = norm.uin;
+      baseComm.authst = norm.qmKeyst;
+      baseComm.tmeAppID = 'qqmusic';
+      baseComm.tmeLoginType = norm.loginType === 'wx' ? 1 : 2;
+    }
+    const comm = Object.assign(baseComm, commExtra || {});
     if (norm.loginType === 'wx' && comm.tmeLoginType === undefined) {
       comm.tmeLoginType = 1;
     }
@@ -890,49 +900,84 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     return { ok: true, cached: false, playlists: merged };
   }
 
-  async function getPlaylistTracks(id, { limit = 30, refresh = false } = {}) {
+  async function getPlaylistTracks(id, { limit = MAX_PLAYLIST_TRACKS, refresh = false } = {}) {
     const pid = String(id || '').trim();
     if (!pid) return { ok: false, error: '缺少歌单 id' };
     if (!session.cookie || !session.qmKeyst) {
       return { ok: false, expired: false, error: '尚未登录 QQ 音乐账号' };
     }
-    const maxCount = Math.max(1, Math.min(30, Number(limit) || 30));
-    const cached = playlistTracksCache.get(pid);
+    const maxCount = Math.max(1, Math.min(MAX_PLAYLIST_TRACKS, Number(limit) || MAX_PLAYLIST_TRACKS));
+    const cacheKey = pid + ':' + maxCount;
+    const cached = playlistTracksCache.get(cacheKey);
     if (!refresh && cached && Date.now() - cached.at < CACHE_TTL_MS) {
       return {
         ok: true,
         cached: true,
         playlist: cached.playlist,
-        tracks: cached.tracks.slice(0, maxCount),
+        tracks: cached.tracks,
       };
     }
 
-    const url = 'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0'
-      + '&disstid=' + encodeURIComponent(pid)
-      + '&format=json&g_tk=' + session.gtk
-      + '&loginUin=' + encodeURIComponent(session.uin || '0')
-      + '&hostUin=0&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0'
-      + '&song_begin=0&song_num=' + maxCount;
-    const { json } = await requestJson(url);
-    if (!json || isExpiredCode(json.code)) {
-      return { ok: false, expired: true, error: 'QQ 音乐登录已过期，请重新扫码' };
-    }
-    const cd = Array.isArray(json.cdlist) ? json.cdlist[0] : null;
-    if (!cd) return { ok: false, error: '未找到该 QQ 音乐歌单' };
+    const tracks = [];
+    const seenIds = new Set();
+    let dissName = '';
+    let totalCount = 0;
+    let offset = 0;
 
-    const rawSongs = Array.isArray(cd.songlist) ? cd.songlist.slice(0, maxCount) : [];
-    const tracks = rawSongs.map(normalizeTrack).filter(Boolean);
+    for (let page = 0; page < MAX_PLAYLIST_PAGES && tracks.length < maxCount; page++) {
+      const remain = maxCount - tracks.length;
+      const url = 'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0'
+        + '&disstid=' + encodeURIComponent(pid)
+        + '&format=json&g_tk=' + session.gtk
+        + '&loginUin=' + encodeURIComponent(session.uin || '0')
+        + '&hostUin=0&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0'
+        + '&song_begin=' + offset + '&song_num=' + remain;
+      const { json } = await requestJson(url);
+      if (!json || isExpiredCode(json.code)) {
+        return { ok: false, expired: true, error: 'QQ 音乐登录已过期，请重新扫码' };
+      }
+      const cd = Array.isArray(json.cdlist) ? json.cdlist[0] : null;
+      if (!cd) {
+        if (page === 0) return { ok: false, error: '未找到该 QQ 音乐歌单' };
+        break;
+      }
+      if (!dissName && cd.dissname) dissName = String(cd.dissname);
+      const reportedTotal = Number(cd.songcount || cd.total_song_num || 0) || 0;
+      if (reportedTotal > totalCount) totalCount = reportedTotal;
+
+      const rawSongs = Array.isArray(cd.songlist) ? cd.songlist : [];
+      if (rawSongs.length === 0) break;
+
+      let added = 0;
+      for (const raw of rawSongs) {
+        const t = normalizeTrack(raw);
+        if (!t || seenIds.has(t.id)) continue;
+        seenIds.add(t.id);
+        tracks.push(t);
+        added++;
+        if (tracks.length >= maxCount) break;
+      }
+      offset += rawSongs.length;
+
+      if (added === 0 || tracks.length >= maxCount || totalCount === 0 || offset >= totalCount) {
+        break;
+      }
+    }
+
+    const finalTotal = Math.max(totalCount, tracks.length);
     const playlistMeta = {
       id: pid,
-      name: String(cd.dissname || ('QQ 歌单 ' + pid)),
-      totalCount: Number(cd.songcount || cd.total_song_num || tracks.length) || tracks.length,
+      name: String(dissName || ('QQ 歌单 ' + pid)),
+      totalCount: finalTotal,
       loadedCount: tracks.length,
+      fetchedCount: tracks.length,
+      truncated: finalTotal > tracks.length,
     };
 
     if (playlistTracksCache.size >= MAX_PLAYLIST_CACHE) {
       playlistTracksCache.delete(playlistTracksCache.keys().next().value);
     }
-    playlistTracksCache.set(pid, { at: Date.now(), playlist: playlistMeta, tracks });
+    playlistTracksCache.set(cacheKey, { at: Date.now(), playlist: playlistMeta, tracks });
     return { ok: true, cached: false, playlist: playlistMeta, tracks };
   }
 
@@ -993,6 +1038,36 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     }
   }
 
+  function inferLevelFromFilename(filename, fallbackLevel) {
+    const fn = String(filename || '');
+    if (/^RS01/i.test(fn)) return 'hires';
+    if (/^F000/i.test(fn)) return 'lossless';
+    if (/^M800/i.test(fn)) return 'exhigh';
+    if (/^(?:M500|C400|O600|O400|C200|RS02)/i.test(fn)) return 'standard';
+    return fallbackLevel;
+  }
+
+  function isTrialPurl(row, purl, filename) {
+    return /^(?:RS02|O400|C200)/i.test(filename) ||
+      /^(?:RS02|O400|C200)/i.test(purl) ||
+      Number(row && row.if_trial) === 1 ||
+      /preview|trial/i.test(purl);
+  }
+
+  function describeVkeyFailure(modCodes, resultCodes) {
+    if (resultCodes.includes(104003)) {
+      return 'QQ 音乐需绿钻/付费权限（104003），当前账号无完整播放权限';
+    }
+    if (resultCodes.includes(104001) || resultCodes.includes(104002)) {
+      const code = resultCodes.includes(104001) ? 104001 : 104002;
+      return 'QQ 音乐该曲目无版权或已下架（' + code + '）';
+    }
+    if (modCodes.length > 0) {
+      return 'QQ 音乐取链接口返回异常（code=' + modCodes[0] + '）';
+    }
+    return 'QQ 音乐未返回可播放直链（可能无版权或需付费）';
+  }
+
   async function getSongUrl(id, level = 'exhigh', providedMediaMid = '') {
     const songmid = String(id || '').trim();
     if (!songmid) return { ok: false, error: '缺少歌曲 songmid' };
@@ -1003,69 +1078,100 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     const profiles = QUALITY_PROFILES[wantLevel] || QUALITY_PROFILES.exhigh;
 
     const mediaMid = String(providedMediaMid || '').trim() || await fetchMediaMid(songmid);
-    const filenames = profiles.map((p) => p.prefix + mediaMid + p.ext);
-    const songmids = profiles.map(() => songmid);
-    const songtypes = profiles.map(() => 0);
+    const attempts = profiles.map((p) => ({
+      filename: p.prefix + mediaMid + p.ext,
+      level: p.level,
+    }));
+    attempts.push({ filename: '', level: 'standard' });
 
-    const { json } = await postMusicu({
-      req_0: {
-        module: 'vkey.GetVkeyServer',
-        method: 'CgiGetVkey',
-        param: {
-          guid: String(Math.floor(1000000000 + Math.random() * 8999999999)),
-          songmid: songmids,
-          songtype: songtypes,
-          filename: filenames,
-          uin: session.uin || '0',
-          loginflag: 1,
-          platform: '20',
+    const guid = String(Math.floor(1000000000 + Math.random() * 8999999999));
+    const modCodes = new Set();
+    const resultCodes = new Set();
+    let firstTrial = null;
+
+    for (const attempt of attempts) {
+      const param = {
+        guid,
+        songmid: [songmid],
+        songtype: [0],
+        uin: session.uin || '0',
+        loginflag: 1,
+        platform: '20',
+      };
+      if (attempt.filename) {
+        param.filename = [attempt.filename];
+      }
+
+      const { json } = await postMusicu({
+        req_0: {
+          module: 'vkey.GetVkeyServer',
+          method: 'CgiGetVkey',
+          param,
         },
-      },
-    });
+      });
 
-    if (!json || isExpiredCode(json.code)) {
-      return { ok: false, expired: true, error: 'QQ 音乐登录已过期，请重新扫码' };
-    }
-    const mod = json.req_0 || {};
-    if (isExpiredCode(mod.code)) {
-      return { ok: false, expired: true, error: 'QQ 音乐登录已过期，请重新扫码' };
-    }
+      if (!json || isExpiredCode(json.code)) {
+        return { ok: false, expired: true, error: 'QQ 音乐登录已过期，请重新扫码' };
+      }
+      const mod = json.req_0 || {};
+      if (isExpiredCode(mod.code)) {
+        return { ok: false, expired: true, error: 'QQ 音乐登录已过期，请重新扫码' };
+      }
+      if (mod.code !== undefined && Number(mod.code) !== 0) {
+        modCodes.add(Number(mod.code));
+      }
 
-    const data = mod.data || {};
-    const sip = (Array.isArray(data.sip) && data.sip.find(Boolean)) || 'https://ws.stream.qqmusic.qq.com/';
-    const base = sip.endsWith('/') ? sip : (sip + '/');
-    const midurlinfo = Array.isArray(data.midurlinfo) ? data.midurlinfo : [];
+      const data = mod.data || {};
+      const sip = (Array.isArray(data.sip) && data.sip.find(Boolean)) || 'https://ws.stream.qqmusic.qq.com/';
+      const base = sip.endsWith('/') ? sip : (sip + '/');
+      const midurlinfo = Array.isArray(data.midurlinfo) ? data.midurlinfo : [];
 
-    let picked = null;
-    let pickedIdx = -1;
-    for (let i = 0; i < midurlinfo.length; i++) {
-      const row = midurlinfo[i];
-      if (row && typeof row.purl === 'string' && row.purl.trim()) {
-        picked = row;
-        pickedIdx = i;
-        break;
+      for (const row of midurlinfo) {
+        if (!row) continue;
+        const purl = typeof row.purl === 'string' ? row.purl.trim() : '';
+        if (!purl) {
+          if (row.result !== undefined && Number(row.result) !== 0) {
+            resultCodes.add(Number(row.result));
+          }
+          continue;
+        }
+        const url = /^https?:\/\//i.test(purl) ? purl : (base + purl.replace(/^\/+/, ''));
+        const filename = String(row.filename || attempt.filename || '');
+        const isTrial = isTrialPurl(row, purl, filename);
+        const actualLevel = inferLevelFromFilename(filename, attempt.level || wantLevel);
+        if (!isTrial) {
+          log('qq-account: url resolved ' + songmid + ' level=' + actualLevel);
+          return {
+            ok: true,
+            url,
+            level: actualLevel,
+            isTrial: false,
+          };
+        }
+        if (!firstTrial) {
+          firstTrial = {
+            ok: true,
+            url,
+            level: actualLevel,
+            isTrial: true,
+          };
+        }
       }
     }
 
-    if (!picked) {
-      return { ok: false, error: 'QQ 音乐未返回可播放直链（可能无版权或需付费）' };
+    if (firstTrial) {
+      log('qq-account: url resolved ' + songmid + ' level=' + firstTrial.level + ' (trial)');
+      return firstTrial;
     }
 
-    const purl = picked.purl.trim();
-    const url = /^https?:\/\//i.test(purl) ? purl : (base + purl.replace(/^\/+/, ''));
-    const filename = String(picked.filename || filenames[pickedIdx] || '');
-    const isTrial = /^(?:RS02|O400|C200)/i.test(filename) ||
-      /^(?:RS02|O400|C200)/i.test(purl) ||
-      Number(picked.if_trial) === 1 ||
-      /preview/i.test(purl);
-    const actualLevel = (profiles[pickedIdx] && profiles[pickedIdx].level) || wantLevel;
-
-    log('qq-account: url resolved ' + songmid + ' level=' + actualLevel + (isTrial ? ' (trial)' : ''));
+    const modList = Array.from(modCodes);
+    const resList = Array.from(resultCodes);
+    const reason = describeVkeyFailure(modList, resList);
+    log('qq-account: url miss ' + songmid + ' modCodes=' + JSON.stringify(modList) + ' results=' + JSON.stringify(resList) + ' reason=' + reason);
     return {
-      ok: true,
-      url,
-      level: actualLevel,
-      isTrial,
+      ok: false,
+      error: reason,
+      vkeyResults: resList,
     };
   }
 

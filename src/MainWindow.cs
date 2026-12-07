@@ -130,6 +130,7 @@ namespace PenguinWall
         {
             _engine = engine;
             _options = options;
+            _json.MaxJsonLength = 16 * 1024 * 1024;
 
             // AI 接口 / 模型 / 密钥（M16）：读 data\llm.json；第一次启动时顺手把老 ini 里的
             // llm_base / llm_model / llm_key 迁进来（key 进 DPAPI 库，ini 里那份删掉）。

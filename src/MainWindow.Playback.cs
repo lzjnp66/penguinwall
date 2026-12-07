@@ -104,7 +104,7 @@ namespace PenguinWall
                       + " in \"" + _queueLabel + "\")");
 
             bool useOfficialAccount = (source == "wy" || source == "tx") && MusicAccountEnabled()
-                && _musicAccounts != null && _musicAccounts.Has(source) && !track.ContainsKey("switchFrom");
+                && _musicAccounts != null && _musicAccounts.Has(source);
             if (useOfficialAccount)
             {
                 string mediaMid = Str(track, "mediaMid") ?? "";
@@ -277,17 +277,48 @@ namespace PenguinWall
             CoreSidecar core = _engine.Core;
             if (core == null) return false;
 
-            string[] order = new string[] { "wy", "kw", "kg", "tx" };
-            string candidate = null;
-            int tried = 0;
-            for (int i = 0; i < order.Length; i++)
+            List<string> order = new List<string>();
+            if (MusicAccountEnabled() && _musicAccounts != null)
             {
-                if (order[i] == failedSource) continue;
-                if (tried++ < attempt) continue;
-                candidate = order[i];
-                break;
+                if (_musicAccounts.Has("wy")) order.Add("wy");
+                if (_musicAccounts.Has("tx")) order.Add("tx");
+            }
+            string[] allSources = new string[] { "wy", "kw", "kg", "tx" };
+            for (int i = 0; i < allSources.Length; i++)
+            {
+                if (!order.Contains(allSources[i])) order.Add(allSources[i]);
+            }
+
+            HashSet<string> triedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrEmpty(failedSource)) triedSet.Add(failedSource);
+            string origSrc = Str(track, "origSource") ?? "";
+            if (origSrc.Length > 0) triedSet.Add(origSrc);
+            string switchFrom = Str(track, "switchFrom") ?? "";
+            if (switchFrom.Length > 0) triedSet.Add(switchFrom);
+            string prevTried = Str(track, "triedSources") ?? "";
+            if (prevTried.Length > 0)
+            {
+                string[] parts = prevTried.Split(',');
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    string part = parts[i].Trim();
+                    if (part.Length > 0) triedSet.Add(part);
+                }
+            }
+
+            string candidate = null;
+            for (int i = 0; i < order.Count; i++)
+            {
+                if (!triedSet.Contains(order[i]))
+                {
+                    candidate = order[i];
+                    break;
+                }
             }
             if (candidate == null) return false;
+
+            triedSet.Add(candidate);
+            string nextTriedJoined = string.Join(",", triedSet);
 
             string query = (name + " " + singer).Trim();
             Log.Write("music: switch source " + failedSource + " -> try " + candidate + " for \"" + query + "\"");
@@ -309,6 +340,8 @@ namespace PenguinWall
                         merged["id"] = Str(hit, "id") ?? "";
                         merged["songmid"] = Str(hit, "id") ?? "";
                         merged["hash"] = Str(hit, "id") ?? "";
+                        string hitMediaMid = Str(hit, "mediaMid") ?? "";
+                        if (hitMediaMid.Length > 0) merged["mediaMid"] = hitMediaMid;
                         merged["name"] = name;
                         merged["singer"] = singer.Length > 0 ? singer : (Str(hit, "singer") ?? "");
                         merged["album"] = Str(hit, "album") ?? "";
@@ -316,6 +349,7 @@ namespace PenguinWall
                         merged["switchFrom"] = failedSource;
                         merged["origSource"] = Str(track, "origSource") ?? failedSource;
                         merged["origId"] = Str(track, "origId") ?? (Str(track, "id") ?? "");
+                        merged["triedSources"] = nextTriedJoined;
                         Log.Write("music: switch source " + failedSource + " -> " + merged["source"] + ":"
                                   + merged["id"] + " (\"" + Str(hit, "name") + "\")");
                         Toast("换了个源：" + failedSource + " 取不到，改用 " + merged["source"], "info");
@@ -328,7 +362,9 @@ namespace PenguinWall
                         else Toast("取不到地址：" + failed, "warn");
                         return;
                     }
-                    if (!TrySwitchSource(track, index, failedSource, failed, attempt + 1, gen, onAllFailed))
+                    Dictionary<string, object> nextTrack = new Dictionary<string, object>(track);
+                    nextTrack["triedSources"] = nextTriedJoined;
+                    if (!TrySwitchSource(nextTrack, index, failedSource, failed, attempt + 1, gen, onAllFailed))
                     {
                         if (onAllFailed != null) onAllFailed();
                         else Toast("取不到地址：" + failed, "warn");
@@ -391,6 +427,8 @@ namespace PenguinWall
                     merged["id"] = Str(hit, "id") ?? "";
                     merged["songmid"] = Str(hit, "id") ?? "";
                     merged["hash"] = Str(hit, "id") ?? "";
+                    string hitMediaMid = Str(hit, "mediaMid") ?? "";
+                    if (hitMediaMid.Length > 0) merged["mediaMid"] = hitMediaMid;
                     merged["name"] = name;
                     merged["singer"] = singer.Length > 0 ? singer : (Str(hit, "singer") ?? "");
                     merged["album"] = Str(hit, "album") ?? "";

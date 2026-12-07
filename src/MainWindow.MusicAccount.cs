@@ -548,7 +548,7 @@ namespace PenguinWall
                     if (id.Length == 0) return;
                     bool refresh = Bool(message, "refresh");
                     string path = "/v1/account/" + platform + "/playlist?id=" + Uri.EscapeDataString(id)
-                        + "&limit=30" + (refresh ? "&refresh=1" : "");
+                        + "&limit=1000" + (refresh ? "&refresh=1" : "");
                     FetchAccountLibraryJson(core, platform, path, "musicAccountPlaylist", id);
                     return;
                 }
@@ -679,7 +679,8 @@ namespace PenguinWall
 
                 int status;
                 string err;
-                Dictionary<string, object> res = core.GetJsonSync(path, 20000, out status, out err);
+                int timeoutMs = replyType == "musicAccountPlaylist" ? 45000 : 20000;
+                Dictionary<string, object> res = core.GetJsonSync(path, timeoutMs, out status, out err);
                 bool expired = (status == 401) || (res != null && Bool(res, "expired"));
                 if (expired)
                 {

@@ -38,7 +38,7 @@ namespace PenguinWall
 
         private readonly Settings _config;
         private readonly Thread _thread;
-        private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
+        private readonly JavaScriptSerializer _json = CreateJson();
 
         private volatile bool _stopping;
         private volatile string _status = "off";
@@ -832,7 +832,7 @@ namespace PenguinWall
             out int status, out string error)
         {
             error = null;
-            JavaScriptSerializer serializer = new JavaScriptSerializer();
+            JavaScriptSerializer serializer = CreateJson();
             string payload = serializer.Serialize(request ?? new Dictionary<string, object>());
             string body;
             status = Post(path, payload, timeoutMs, out body);
@@ -844,12 +844,19 @@ namespace PenguinWall
             return json;
         }
 
+        private static JavaScriptSerializer CreateJson()
+        {
+            JavaScriptSerializer json = new JavaScriptSerializer();
+            json.MaxJsonLength = 16 * 1024 * 1024;
+            return json;
+        }
+
         private static Dictionary<string, object> SafeDeserialize(string text)
         {
             if (string.IsNullOrEmpty(text)) return null;
             try
             {
-                return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
+                return CreateJson().Deserialize<Dictionary<string, object>>(text);
             }
             catch (Exception)
             {

@@ -288,7 +288,7 @@ test('WeChat QR handles 403 cancel and 402 expiry distinctly', async () => {
   assert.equal(rExp.status, 'expired');
 });
 
-test('playlists dedup with liked first, 30-track limit, 8-min memory cache & daily recommend', async () => {
+test('playlists dedup with liked first, 1000-track default & cache key isolation, 8-min memory cache & daily recommend', async () => {
   let plDetailCalls = 0;
   let listCalls = 0;
   const tx = createQqAccount({
@@ -334,6 +334,9 @@ test('playlists dedup with liked first, 30-track limit, 8-min memory cache & dai
       }
       if (urlStr.includes('fcg_ucc_getcdinfo_byids_cp')) {
         plDetailCalls++;
+        const u = new URL(urlStr);
+        const begin = Number(u.searchParams.get('song_begin') || 0);
+        const num = Number(u.searchParams.get('song_num') || 1000);
         const songs = Array.from({ length: 45 }, (_, i) => ({
           songmid: 'mid_' + (i + 1),
           strMediaMid: 'media_' + (i + 1),
@@ -341,7 +344,7 @@ test('playlists dedup with liked first, 30-track limit, 8-min memory cache & dai
           singer: [{ name: '歌手' }],
           albumname: '专辑',
           interval: 210,
-        }));
+        })).slice(begin, begin + num);
         return {
           statusCode: 200,
           headers: {},
@@ -384,18 +387,27 @@ test('playlists dedup with liked first, 30-track limit, 8-min memory cache & dai
   assert.equal(plCached.cached, true);
   assert.equal(listCalls, 1);
 
-  const trRes = await tx.getPlaylistTracks('111', { limit: 30 });
-  assert.equal(trRes.ok, true);
-  assert.equal(trRes.tracks.length, 30);
-  assert.equal(trRes.tracks[0].source, 'tx');
-  assert.equal(trRes.tracks[0].mediaMid, 'media_1');
-
-  const trCached = await tx.getPlaylistTracks('111', { limit: 30 });
-  assert.equal(trCached.cached, true);
+  const trSmall = await tx.getPlaylistTracks('111', { limit: 30 });
+  assert.equal(trSmall.ok, true);
+  assert.equal(trSmall.tracks.length, 30);
+  assert.equal(trSmall.playlist.truncated, true);
   assert.equal(plDetailCalls, 1);
 
-  await tx.getPlaylistTracks('111', { limit: 30, refresh: true });
+  const trRes = await tx.getPlaylistTracks('111');
+  assert.equal(trRes.ok, true);
+  assert.equal(trRes.cached, false);
+  assert.equal(trRes.tracks.length, 45);
+  assert.equal(trRes.playlist.truncated, false);
+  assert.equal(trRes.tracks[0].source, 'tx');
+  assert.equal(trRes.tracks[0].mediaMid, 'media_1');
   assert.equal(plDetailCalls, 2);
+
+  const trCached = await tx.getPlaylistTracks('111');
+  assert.equal(trCached.cached, true);
+  assert.equal(plDetailCalls, 2);
+
+  await tx.getPlaylistTracks('111', { refresh: true });
+  assert.equal(plDetailCalls, 3);
 
   const daily = await tx.getDailyRecommend();
   assert.equal(daily.ok, true);
@@ -403,15 +415,116 @@ test('playlists dedup with liked first, 30-track limit, 8-min memory cache & dai
   assert.equal(daily.tracks[0].id, 'daily_1');
 });
 
-test('getSongUrl handles quality fallback, 30s trial detection, and expired session', async () => {
-  let scenario = 'trial';
+test('QQ playlist pagination reaches 1000-track cap and stops cleanly if upstream repeats page 0', async () => {
+  const seenOffsets = [];
+  let dupCalls = 0;
+
   const tx = createQqAccount({
     transport: async (urlStr) => {
+      if (!urlStr.includes('fcg_ucc_getcdinfo_byids_cp')) {
+        throw new Error('unexpected url: ' + urlStr);
+      }
+      const u = new URL(urlStr);
+      const disstid = u.searchParams.get('disstid');
+      const begin = Number(u.searchParams.get('song_begin') || 0);
+      const num = Number(u.searchParams.get('song_num') || 1000);
+
+      if (disstid === '999') {
+        seenOffsets.push({ begin, num });
+        const pageLen = Math.min(300, num, Math.max(0, 1200 - begin));
+        const songs = Array.from({ length: pageLen }, (_, i) => ({
+          songmid: 'mid_' + (begin + i + 1),
+          strMediaMid: 'media_' + (begin + i + 1),
+          songname: '歌曲 ' + (begin + i + 1),
+          singer: [{ name: '歌手' }],
+          interval: 200,
+        }));
+        return {
+          statusCode: 200,
+          headers: {},
+          body: JSON.stringify({
+            code: 0,
+            cdlist: [{ dissname: '千曲歌单', songcount: 1200, songlist: songs }],
+          }),
+        };
+      }
+
+      if (disstid === '998') {
+        dupCalls++;
+        const songs = Array.from({ length: 300 }, (_, i) => ({
+          songmid: 'dup_' + (i + 1),
+          strMediaMid: 'dmedia_' + (i + 1),
+          songname: '重复页 ' + (i + 1),
+          singer: [{ name: '歌手' }],
+          interval: 200,
+        }));
+        return {
+          statusCode: 200,
+          headers: {},
+          body: JSON.stringify({
+            code: 0,
+            cdlist: [{ dissname: '不分页服务端', songcount: 1200, songlist: songs }],
+          }),
+        };
+      }
+
+      throw new Error('unexpected disstid: ' + disstid);
+    },
+  });
+
+  tx.setSession({ cookie: 'uin=1001; qm_keyst=Q_H_L_abc' });
+
+  const full = await tx.getPlaylistTracks('999', { limit: 1500 });
+  assert.equal(full.ok, true);
+  assert.deepEqual(seenOffsets, [
+    { begin: 0, num: 1000 },
+    { begin: 300, num: 700 },
+    { begin: 600, num: 400 },
+    { begin: 900, num: 100 },
+  ]);
+  assert.equal(full.tracks.length, 1000);
+  assert.equal(full.tracks[0].id, 'mid_1');
+  assert.equal(full.tracks[999].id, 'mid_1000');
+  assert.equal(full.playlist.totalCount, 1200);
+  assert.equal(full.playlist.truncated, true);
+
+  const dup = await tx.getPlaylistTracks('998');
+  assert.equal(dup.ok, true);
+  assert.equal(dupCalls, 2);
+  assert.equal(dup.tracks.length, 300);
+  assert.equal(dup.playlist.totalCount, 1200);
+  assert.equal(dup.playlist.truncated, true);
+});
+
+test('getSongUrl sends auth comm fields, queries single songmid sequentially, handles trial & failure diagnostics', async () => {
+  let scenario = 'trial';
+  const vkeyCalls = [];
+  const logs = [];
+  const tx = createQqAccount({
+    log: (msg) => logs.push(String(msg)),
+    transport: async (urlStr, opts) => {
       assert.ok(urlStr.includes('musicu.fcg'));
+      const payload = JSON.parse(String((opts && opts.body) || '{}'));
+      vkeyCalls.push(payload);
+      const param = (payload.req_0 && payload.req_0.param) || {};
+      assert.equal(Array.isArray(param.songmid), true);
+      assert.equal(param.songmid.length, 1);
+
       if (scenario === 'expired') {
         return { statusCode: 200, headers: {}, body: JSON.stringify({ code: 1000 }) };
       }
       if (scenario === 'trial') {
+        // Explicit quality filenames fail with 104003; final default call (no filename) returns 30s preview
+        if (Array.isArray(param.filename)) {
+          return {
+            statusCode: 200,
+            headers: {},
+            body: JSON.stringify({
+              code: 0,
+              req_0: { code: 0, data: { midurlinfo: [{ purl: '', result: 104003 }] } },
+            }),
+          };
+        }
         return {
           statusCode: 200,
           headers: {},
@@ -427,44 +540,106 @@ test('getSongUrl handles quality fallback, 30s trial detection, and expired sess
           }),
         };
       }
-      return {
-        statusCode: 200,
-        headers: {},
-        body: JSON.stringify({
-          code: 0,
-          req_0: {
+      if (scenario === 'full') {
+        const fn = Array.isArray(param.filename) ? param.filename[0] : '';
+        if (fn.startsWith('F000')) {
+          return {
+            statusCode: 200,
+            headers: {},
+            body: JSON.stringify({
+              code: 0,
+              req_0: { code: 0, data: { midurlinfo: [{ purl: '', filename: fn, result: 104003 }] } },
+            }),
+          };
+        }
+        return {
+          statusCode: 200,
+          headers: {},
+          body: JSON.stringify({
             code: 0,
-            data: {
-              sip: ['https://isure.stream.qqmusic.qq.com/'],
-              midurlinfo: [
-                { purl: '', filename: 'F000001ok.flac' },
-                { purl: 'M800001ok.mp3?vkey=full', filename: 'M800001ok.mp3' },
-              ],
+            req_0: {
+              code: 0,
+              data: {
+                sip: ['https://isure.stream.qqmusic.qq.com/'],
+                midurlinfo: [{ purl: 'M800001ok.mp3?vkey=full', filename: 'M800001ok.mp3' }],
+              },
             },
-          },
-        }),
-      };
+          }),
+        };
+      }
+      if (scenario === 'vip_miss') {
+        return {
+          statusCode: 200,
+          headers: {},
+          body: JSON.stringify({
+            code: 0,
+            req_0: { code: 0, data: { midurlinfo: [{ purl: '', result: 104003 }] } },
+          }),
+        };
+      }
+      if (scenario === 'norights_miss') {
+        return {
+          statusCode: 200,
+          headers: {},
+          body: JSON.stringify({
+            code: 0,
+            req_0: { code: 0, data: { midurlinfo: [{ purl: '', result: 104001 }] } },
+          }),
+        };
+      }
+      throw new Error('unknown scenario');
     },
   });
 
+  // 1) QQ cookie -> tmeLoginType === 2 + authst/qq/tmeAppID
   tx.setSession({ cookie: 'uin=1001; qm_keyst=Q_H_L_ok' });
-
   const trial = await tx.getSongUrl('001mid', 'exhigh', '001media');
   assert.equal(trial.ok, true);
   assert.equal(trial.isTrial, true);
   assert.ok(trial.url.includes('C200001trial.m4a'));
+  assert.equal(vkeyCalls.length, 4); // M800, M500, C400, default (no filename)
+  assert.equal(vkeyCalls[0].comm.qq, '1001');
+  assert.equal(vkeyCalls[0].comm.authst, 'Q_H_L_ok');
+  assert.equal(vkeyCalls[0].comm.tmeAppID, 'qqmusic');
+  assert.equal(vkeyCalls[0].comm.tmeLoginType, 2);
+  assert.equal(vkeyCalls[3].req_0.param.filename, undefined);
 
+  // 2) Full quality fallback: F000 fails 104003 -> M800 succeeds and stops early
   scenario = 'full';
+  vkeyCalls.length = 0;
   const full = await tx.getSongUrl('001mid', 'lossless', '001media');
   assert.equal(full.ok, true);
   assert.equal(full.isTrial, false);
   assert.equal(full.level, 'exhigh');
   assert.equal(full.url, 'https://isure.stream.qqmusic.qq.com/M800001ok.mp3?vkey=full');
+  assert.equal(vkeyCalls.length, 2);
 
+  // 3) WeChat cookie -> tmeLoginType === 1 & diagnostic 104003 / 104001 messages without secret leakage
+  tx.setSession({ cookie: 'uin=2002; wxuin=2002; qm_keyst=W_X_SECRET_KEY' });
+  scenario = 'vip_miss';
+  vkeyCalls.length = 0;
+  const vipMiss = await tx.getSongUrl('002mid', 'exhigh', '002media');
+  assert.equal(vipMiss.ok, false);
+  assert.match(vipMiss.error, /104003/);
+  assert.deepEqual(vipMiss.vkeyResults, [104003]);
+  assert.equal(vkeyCalls[0].comm.tmeLoginType, 1);
+  assert.equal(vkeyCalls[0].comm.authst, 'W_X_SECRET_KEY');
+
+  scenario = 'norights_miss';
+  const noRights = await tx.getSongUrl('003mid', 'standard', '003media');
+  assert.equal(noRights.ok, false);
+  assert.match(noRights.error, /104001/);
+
+  // 4) Expired session check
   scenario = 'expired';
   const exp = await tx.getSongUrl('001mid', 'exhigh', '001media');
   assert.equal(exp.ok, false);
   assert.equal(exp.expired, true);
+
+  // Ensure authst / qm_keyst never leaked to logs
+  const joinedLogs = logs.join('\n');
+  assert.equal(joinedLogs.includes('Q_H_L_ok'), false);
+  assert.equal(joinedLogs.includes('W_X_SECRET_KEY'), false);
 });
 
 test('API router protects /v1/account/tx/* with token and allows /v1/lyric for tx in zero-LX mode', async () => {

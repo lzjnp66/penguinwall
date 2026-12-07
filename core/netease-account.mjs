@@ -2,7 +2,7 @@
  * - Zero-npm weapi (AES-128-CBC + BigInt RSA modPow) and eapi (MD5 + AES-128-ECB) encryption
  * - Local SVG QR login state machine (800/801/802/803)
  * - In-memory cookie/profile session (never written to disk, never logged, never exposed to UI DOM)
- * - Read-only user playlists (first 30 tracks per playlist) & daily recommendations with 8-min memory cache
+ * - Read-only user playlists (up to 1000 tracks per playlist) & daily recommendations with 8-min memory cache
  * - Direct playback URL resolution with trial detection & session expiry detection
  */
 
@@ -33,6 +33,8 @@ const EAPI_CHANNEL = 'netease';
 const QR_TTL_MS = 5 * 60 * 1000;
 const CACHE_TTL_MS = 8 * 60 * 1000;
 const MAX_PLAYLIST_CACHE = 24;
+const MAX_PLAYLIST_TRACKS = 1000;
+const SONG_DETAIL_BATCH_SIZE = 200;
 const ALLOWED_LEVELS = new Set(['standard', 'exhigh', 'lossless', 'hires']);
 
 function makeDeviceId() {
@@ -187,7 +189,7 @@ function defaultTransport(urlStr, options = {}, lookup) {
       let size = 0;
       res.on('data', (chunk) => {
         size += chunk.length;
-        if (size > 8 * 1024 * 1024) {
+        if (size > 16 * 1024 * 1024) {
           res.destroy(new Error('response too large'));
           return;
         }
@@ -618,12 +620,12 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
     return { ok: true, cached: false, playlists };
   }
 
-  async function getPlaylistTracks(playlistId, { limit = 30, refresh = false } = {}) {
+  async function getPlaylistTracks(playlistId, { limit = MAX_PLAYLIST_TRACKS, refresh = false } = {}) {
     const id = String(playlistId || '').trim();
     if (!id) return { ok: false, error: '缺少歌单 id' };
     if (!session.cookie) return { ok: false, error: '尚未登录网易云账号' };
 
-    const cap = Math.max(1, Math.min(30, Number(limit) || 30));
+    const cap = Math.max(1, Math.min(MAX_PLAYLIST_TRACKS, Number(limit) || MAX_PLAYLIST_TRACKS));
     const cacheKey = id + ':' + cap;
     const now = Date.now();
     const cached = playlistTracksCache.get(cacheKey);
@@ -659,18 +661,24 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
       : Array.from(byId.keys()).slice(0, cap);
 
     const missingIds = targetIds.filter((tid) => !byId.has(tid));
-    if (missingIds.length > 0) {
+    for (let i = 0; i < missingIds.length; i += SONG_DETAIL_BATCH_SIZE) {
+      const chunk = missingIds.slice(i, i + SONG_DETAIL_BATCH_SIZE);
       try {
         const detailResp = await postWeapi('https://music.163.com/weapi/v3/song/detail', {
-          c: JSON.stringify(missingIds.map((tid) => ({ id: Number(tid) || tid }))),
+          c: JSON.stringify(chunk.map((tid) => ({ id: Number(tid) || tid }))),
         });
+        if (detailResp && detailResp.json && detailResp.json.code === 301) {
+          clearSession();
+          return { ok: false, expired: true, error: '网易云登录已过期，请重新扫码' };
+        }
         const songs = detailResp && detailResp.json && Array.isArray(detailResp.json.songs) ? detailResp.json.songs : [];
         for (const s of songs) {
           const t = normalizeTrack(s);
           if (t) byId.set(t.id, t);
         }
       } catch (err) {
-        log('wy: song detail backfill failed: ' + ((err && err.message) || err));
+        log('wy: song detail backfill failed at offset ' + i + ': ' + ((err && err.message) || err));
+        break;
       }
     }
 
