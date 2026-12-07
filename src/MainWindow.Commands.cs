@@ -685,16 +685,11 @@ namespace PenguinWall
                     _engine.Config.Save();
                     if (!on)
                     {
-                        lock (_wySyncLock)
-                        {
-                            _wySyncedPid = 0;
-                            _wyVerifiedThisSession = false;
-                            _wyVerifying = false;
-                        }
-                        ClearSidecarWySessionAsync(_engine.Core);
+                        ResetAllAccountSyncStates();
+                        ClearAllSidecarAccountSessionsAsync(_engine.Core);
                     }
                     Log.Write("music-account: enabled -> " + (on ? "1" : "0"));
-                    Toast(on ? "已开启网易云账号直连" : "已关闭网易云账号直连（不发起账号网络请求）", "info");
+                    Toast(on ? "已开启官方账号直连" : "已关闭官方账号直连（不发起账号网络请求）", "info");
                     break;
                 }
 

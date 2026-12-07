@@ -428,7 +428,15 @@ export function encodeQrMatrix(text) {
   };
 }
 
-export function renderQrSvg(text, { quiet = 4 } = {}) {
+function escapeAttr(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export function renderQrSvg(text, { quiet = 4, label = '登录二维码' } = {}) {
   const q = Math.max(2, Math.min(8, Number(quiet) || 4));
   const { size, modules } = encodeQrMatrix(text);
   const total = size + q * 2;
@@ -449,8 +457,8 @@ export function renderQrSvg(text, { quiet = 4 } = {}) {
   }
 
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + total + ' ' + total
-    + '" shape-rendering="crispEdges" role="img" aria-label="网易云登录二维码">'
-    + '<rect width="' + total + '" height="' + total + '" fill="#ffffff"/>'
-    + '<path fill="#000000" d="' + parts.join('') + '"/>'
+    + '" shape-rendering="crispEdges" stroke="none" role="img" aria-label="' + escapeAttr(label) + '">'
+    + '<rect width="' + total + '" height="' + total + '" fill="#ffffff" stroke="none"/>'
+    + '<path fill="#000000" stroke="none" d="' + parts.join('') + '"/>'
     + '</svg>';
 }

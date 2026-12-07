@@ -2606,9 +2606,10 @@ select {
 /* ---- §3.4C 桌面组件插件宿主 ---- */
 .widget-caps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
-/* ---- §3.4.5 网易云官方账号胶囊、扫码模态框与云端曲库 ---- */
+/* ---- §3.4.5 网易云 / QQ 音乐官方账号胶囊、扫码模态框与云端曲库 ---- */
 .mq-top-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.mq-top-head .ma-capsule { margin-left: auto; }
+.mq-top-head .ma-capsule, .mq-top-head .ma-capsules { margin-left: auto; }
+.ma-capsules { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ma-capsule { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: color-mix(in oklab, var(--ink-2) 72%, transparent); color: var(--text); font-size: 12px; font-family: inherit; cursor: pointer; }
 .ma-capsule:hover { border-color: var(--line-strong); color: var(--text-hi); }
 .ma-capsule.on { border-color: color-mix(in oklab, var(--ok) 38%, var(--line)); }
@@ -2635,8 +2636,12 @@ select {
 .ma-dlg-title span { font-size: 12px; color: var(--text-dim); }
 .ma-dlg-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .ma-dlg-body.qr { align-items: center; }
+.ma-dlg-tabs { display: flex; gap: 6px; padding: 10px 16px 0; }
+.ma-qr-tabs { display: inline-flex; gap: 6px; }
 .ma-qr-box { width: 210px; height: 210px; padding: 8px; border-radius: 10px; background: #ffffff; display: grid; place-items: center; }
-.ma-qr-box svg { width: 100%; height: 100%; display: block; }
+.ma-qr-box svg { width: 100%; height: 100%; display: block; fill: none; stroke: none; stroke-width: 0; }
+.ma-qr-box svg rect, .ma-qr-box svg path { stroke: none; stroke-width: 0; }
+.ma-qr-box img { width: 100%; height: 100%; display: block; object-fit: contain; image-rendering: pixelated; }
 .ma-qr-box.loading { background: rgba(255, 255, 255, 0.9); color: #1f2937; font-size: 12px; text-align: center; }
 .ma-qr-status { font-size: 13px; color: var(--text-hi); text-align: center; }
 .ma-qr-status.warn { color: #fbbf24; }

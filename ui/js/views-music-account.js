@@ -1,9 +1,21 @@
-/* 企鹅壁纸 控制面板模块：music-account（§3.4.5 阶段 1 · 网易云音乐官方账号扫码登录与曲库） */
+/* 企鹅壁纸 控制面板模块：music-account（§3.4.5 网易云音乐 + QQ 音乐官方账号扫码登录与只读曲库） */
 (function () {
   "use strict";
 
   var PW = window.PW = window.PW || {};
   var S = PW.S, ui = PW.ui, send = PW.send, log = PW.log, $ = PW.$, esc = PW.esc, toast = PW.toast;
+
+  function normPlat(plat) {
+    return plat === "tx" ? "tx" : "wy";
+  }
+
+  function platName(plat) {
+    return normPlat(plat) === "tx" ? "QQ 音乐" : "网易云";
+  }
+
+  function emptyAcc() {
+    return { loggedIn: false, verified: false, state: "logged_out", nickname: "", uid: "", avatarUrl: "", vipType: 0, vipLabel: "" };
+  }
 
   function cfg() {
     var ma = (S.settings && S.settings.musicAccount) || {};
@@ -11,8 +23,21 @@
       enabled: ma.enabled !== false,
       priority: ma.priority || "account_first",
       quality: ma.quality || "exhigh",
-      wy: ma.wy || { loggedIn: false, verified: false, state: "logged_out", nickname: "", uid: "", avatarUrl: "", vipType: 0, vipLabel: "" }
+      wy: ma.wy || emptyAcc(),
+      tx: ma.tx || emptyAcc()
     };
+  }
+
+  function accOf(c, plat) {
+    return normPlat(plat) === "tx" ? (c.tx || emptyAcc()) : (c.wy || emptyAcc());
+  }
+
+  function stateOf(plat) {
+    return normPlat(plat) === "tx" ? ui.tx : ui.wy;
+  }
+
+  function activeDlgPlat() {
+    return normPlat(ui.wy.dialogPlatform);
   }
 
   function safeSvg(svg) {
@@ -21,23 +46,34 @@
     return s;
   }
 
+  function safeQrImage(url) {
+    var s = String(url || "").trim();
+    return /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(s) ? s : "";
+  }
+
   function stopQrPoll() {
     if (ui.wy.qrTimer) {
       clearInterval(ui.wy.qrTimer);
       ui.wy.qrTimer = null;
     }
+    if (ui.tx.qrTimer) {
+      clearInterval(ui.tx.qrTimer);
+      ui.tx.qrTimer = null;
+    }
   }
 
-  function startQrPoll() {
+  function startQrPoll(plat) {
+    plat = normPlat(plat);
+    var st = stateOf(plat);
     stopQrPoll();
-    if (!ui.wy.qrKey) return;
-    ui.wy.qrTimer = setInterval(function () {
+    if (!st.qrKey) return;
+    st.qrTimer = setInterval(function () {
       var dlg = $("musicAccountDialog");
-      if (!dlg || !dlg.open || !ui.wy.qrKey) {
+      if (!dlg || !dlg.open || !st.qrKey || activeDlgPlat() !== plat) {
         stopQrPoll();
         return;
       }
-      send({ cmd: "musicAccount", action: "qrCheck", key: ui.wy.qrKey });
+      send({ cmd: "musicAccount", platform: plat, action: "qrCheck", key: st.qrKey });
     }, 2000);
   }
 
@@ -45,69 +81,112 @@
     if (ui.wy.lazyAsked) return;
     if (!cfg().enabled) return;
     ui.wy.lazyAsked = true;
+    ui.tx.lazyAsked = true;
     send({ cmd: "musicAccount", action: "lazyVerify" });
+  }
+
+  function singleCapsuleHtml(c, plat) {
+    plat = normPlat(plat);
+    var label = platName(plat);
+    var acc = accOf(c, plat);
+    if (!acc.loggedIn) {
+      return '<button class="ma-capsule" data-ma-action="open" data-ma-platform="' + plat +
+        '" title="扫码登录' + label + '，支持账号直链播放与只读歌单/日推">' +
+        '<span class="ma-dot"></span>' +
+        "<span>" + label + "登录</span>" +
+        "</button>";
+    }
+    var name = acc.nickname || acc.uid || (label + "用户");
+    var initial = name ? name.charAt(0).toUpperCase() : label.charAt(0);
+    var avatar = acc.avatarUrl
+      ? '<img class="ma-av" src="' + esc(acc.avatarUrl) + '" alt="">'
+      : '<span class="ma-av ph">' + esc(initial) + "</span>";
+    var vip = acc.vipType > 0 && acc.vipLabel
+      ? '<span class="ma-vip">' + esc(acc.vipLabel) + "</span>"
+      : "";
+    return '<button class="ma-capsule on" data-ma-action="open" data-ma-platform="' + plat +
+      '" title="管理' + label + '账号、音质与直链优先级">' +
+      '<span class="ma-dot on"></span>' +
+      avatar +
+      '<span class="ma-name">' + esc(label) + " · " + esc(name) + "</span>" +
+      vip +
+      "</button>";
   }
 
   function musicAccountCapsuleHtml() {
     var c = cfg();
     if (!c.enabled) return "";
-    var wy = c.wy;
-    if (!wy.loggedIn) {
-      return '<button class="ma-capsule" data-ma-action="open" title="扫码登录网易云音乐，支持账号直链播放与个人歌单/日推">' +
-        '<span class="ma-dot"></span>' +
-        '<span>网易云登录</span>' +
-        "</button>";
-    }
-    var name = wy.nickname || wy.uid || "网易云用户";
-    var initial = name ? name.charAt(0).toUpperCase() : "云";
-    var avatar = wy.avatarUrl
-      ? '<img class="ma-av" src="' + esc(wy.avatarUrl) + '" alt="">'
-      : '<span class="ma-av ph">' + esc(initial) + "</span>";
-    var vip = wy.vipType > 0 && wy.vipLabel
-      ? '<span class="ma-vip">' + esc(wy.vipLabel) + "</span>"
-      : "";
-    return '<button class="ma-capsule on" data-ma-action="open" title="管理网易云音乐账号、音质与直链优先级">' +
-      '<span class="ma-dot on"></span>' +
-      avatar +
-      '<span class="ma-name">' + esc(name) + "</span>" +
-      vip +
-      "</button>";
+    return '<div class="ma-capsules">' +
+      singleCapsuleHtml(c, "wy") +
+      singleCapsuleHtml(c, "tx") +
+      "</div>";
   }
 
-  function renderWyLibraryDiscoverHtml() {
+  function renderCloudLibraryDiscoverHtml(plat) {
+    plat = normPlat(plat);
     var c = cfg();
     if (!c.enabled) return "";
-    var wy = c.wy;
-    if (!wy.loggedIn) {
+    var label = platName(plat);
+    var acc = accOf(c, plat);
+    var st = stateOf(plat);
+    if (!acc.loggedIn) {
       return '<div class="discover-empty ma-wy-prompt">' +
-        '<span>登录后可浏览「我喜欢的音乐」、自建/收藏歌单（每单前 30 首）与每日推荐，并用账号权限直接播放。</span>' +
-        '<button class="btn tiny primary" data-ma-action="open">扫码登录网易云</button>' +
+        "<span>登录后可浏览「我喜欢」、自建/收藏歌单（每单前 30 首）与每日推荐，并用" + label + "账号权限直接播放。</span>" +
+        '<button class="btn tiny primary" data-ma-action="open" data-ma-platform="' + plat + '">扫码登录' + label + "</button>" +
         "</div>";
     }
 
-    var playlists = ui.wy.playlists || [];
+    var playlists = st.playlists || [];
     var chips = playlists.length
       ? playlists.map(function (pl) {
-          var active = ui.wy.activeKind === "playlist" && ui.wy.activePlaylistId === pl.id;
+          var active = st.activeKind === "playlist" && st.activePlaylistId === pl.id;
           return '<button class="chipf ma-pl-chip' + (active ? " active" : "") + '" data-ma-pl="' + esc(pl.id) +
-            '" title="' + esc(pl.name) + '（加载前 30 首 / 共 ' + (pl.trackCount || 0) + ' 首）">' +
+            '" data-ma-platform="' + plat +
+            '" title="' + esc(pl.name) + "（加载前 30 首 / 共 " + (pl.trackCount || 0) + ' 首）">' +
             (pl.isLiked ? '<span class="ma-like-ic">♥</span>' : "") +
             esc(pl.name) +
             '<em class="n">' + (pl.trackCount || 0) + "</em>" +
             "</button>";
         }).join("")
-      : '<span class="mq-note">' + esc(ui.wy.playlistsBusy ? "正在读取云端歌单…" : (ui.wy.note || "暂无歌单，点右侧刷新试试")) + "</span>";
+      : '<span class="mq-note">' + esc(st.playlistsBusy ? "正在读取云端歌单…" : (st.note || "暂无歌单，点右侧刷新试试")) + "</span>";
 
     return '<div class="ma-wy-discover">' +
       '<div class="ma-wy-bar">' +
-        '<button class="chipf' + (ui.wy.activeKind === "daily" ? " active" : "") + '" data-ma-action="daily"' +
-          (ui.wy.dailyBusy ? " disabled" : "") + ">" +
-          (ui.wy.dailyBusy ? "读取日推中…" : "每日推荐") + "</button>" +
-        '<button class="btn tiny ghost" data-ma-action="refreshWy" title="绕过 8 分钟内存缓存，重新拉取歌单与日推">刷新曲库</button>' +
-        '<span class="mq-note">' + esc(ui.wy.note || "只读同步 · 每个歌单拉取前 30 首（仅内存缓存）") + "</span>" +
+        '<button class="chipf' + (st.activeKind === "daily" ? " active" : "") +
+          '" data-ma-action="daily" data-ma-platform="' + plat + '"' + (st.dailyBusy ? " disabled" : "") + ">" +
+          (st.dailyBusy ? "读取日推中…" : "每日推荐") + "</button>" +
+        '<button class="btn tiny ghost" data-ma-action="refreshPlat" data-ma-platform="' + plat +
+          '" title="绕过 8 分钟内存缓存，重新拉取歌单与日推">刷新曲库</button>' +
+        '<span class="mq-note">' + esc(st.note || "只读同步 · 每个歌单拉取前 30 首（仅内存缓存）") + "</span>" +
       "</div>" +
       '<div class="ma-wy-chips">' + chips + "</div>" +
     "</div>";
+  }
+
+  function renderWyLibraryDiscoverHtml() {
+    return renderCloudLibraryDiscoverHtml("wy");
+  }
+
+  function renderTxLibraryDiscoverHtml() {
+    return renderCloudLibraryDiscoverHtml("tx");
+  }
+
+  function requestQrForActiveDialog() {
+    var plat = activeDlgPlat();
+    var st = stateOf(plat);
+    st.qrKey = "";
+    st.qrSvg = "";
+    st.qrImg = "";
+    st.qrStatus = "正在生成登录二维码…";
+    st.qrStatusCode = 0;
+    st.qrNick = "";
+    renderMusicAccountDialog();
+    send({
+      cmd: "musicAccount",
+      platform: plat,
+      action: "qrCreate",
+      loginType: plat === "tx" ? (ui.wy.qrLoginType === "wx" ? "wx" : "qq") : ""
+    });
   }
 
   function renderMusicAccountDialog() {
@@ -120,53 +199,80 @@
     var draftCookie = cookieInputPrev ? cookieInputPrev.value : "";
 
     var c = cfg();
-    var wy = c.wy;
+    var plat = activeDlgPlat();
+    var label = platName(plat);
+    var acc = accOf(c, plat);
+    var st = stateOf(plat);
+
     var body = '<div class="ma-dlg-head">' +
-      '<div class="ma-dlg-title"><b>网易云音乐账号</b><span>DPAPI 本机加密保存 · 仅用于在线播放与只读曲库</span></div>' +
+      '<div class="ma-dlg-title"><b>官方账号直连</b><span>DPAPI 本机加密保存 · 仅用于在线播放与只读曲库</span></div>' +
       '<button class="btn ghost icon tiny-ctl" data-ma-action="close" title="关闭" aria-label="关闭">×</button>' +
+      "</div>" +
+      '<div class="ma-dlg-tabs">' +
+        '<button class="chipf' + (plat === "wy" ? " active" : "") + '" data-ma-action="switchPlat" data-ma-platform="wy">网易云音乐' +
+          (c.wy.loggedIn ? " · 已登录" : "") + "</button>" +
+        '<button class="chipf' + (plat === "tx" ? " active" : "") + '" data-ma-action="switchPlat" data-ma-platform="tx">QQ 音乐' +
+          (c.tx.loggedIn ? " · 已登录" : "") + "</button>" +
       "</div>";
 
-    if (!wy.loggedIn) {
-      var svgHtml = safeSvg(ui.wy.qrSvg);
-      var statusText = ui.wy.qrStatus || (svgHtml ? "请使用网易云音乐 App 扫码" : "正在获取登录二维码…");
-      if (ui.wy.qrStatusCode === 802 && ui.wy.qrNick) {
-        statusText = "已扫码（" + ui.wy.qrNick + "），请在手机上确认登录";
+    if (!acc.loggedIn) {
+      var imgHtml = safeQrImage(st.qrImg);
+      var svgHtml = safeSvg(st.qrSvg);
+      var qrInner = imgHtml
+        ? '<img src="' + imgHtml + '" alt="' + esc(label) + '登录二维码">'
+        : (svgHtml || "");
+      var scanApp = plat === "tx"
+        ? (ui.wy.qrLoginType === "wx" ? "微信" : "手机 QQ")
+        : "网易云音乐 App";
+      var statusText = st.qrStatus || (qrInner ? ("请使用" + scanApp + "扫码") : "正在获取登录二维码…");
+      if (st.qrStatusCode === 802 && st.qrNick) {
+        statusText = "已扫码（" + st.qrNick + "），请在手机上确认登录";
       }
-      var qrBox = svgHtml
-        ? '<div class="ma-qr-box">' + svgHtml + "</div>"
-        : '<div class="ma-qr-box loading"><span>' + esc(ui.wy.qrStatus || "生成中…") + "</span></div>";
+      var qrBox = qrInner
+        ? '<div class="ma-qr-box">' + qrInner + "</div>"
+        : '<div class="ma-qr-box loading"><span>' + esc(st.qrStatus || "生成中…") + "</span></div>";
+      var qrChannelHtml = plat === "tx"
+        ? '<div class="ma-qr-tabs">' +
+            '<button class="chipf' + (ui.wy.qrLoginType !== "wx" ? " active" : "") + '" data-ma-action="qrType" data-ma-qr-type="qq">QQ 扫码</button>' +
+            '<button class="chipf' + (ui.wy.qrLoginType === "wx" ? " active" : "") + '" data-ma-action="qrType" data-ma-qr-type="wx">微信扫码</button>' +
+          "</div>"
+        : "";
+      var cookiePlaceholder = plat === "tx"
+        ? "粘贴包含 uin=...; qm_keyst=... 的 QQ 音乐 Cookie"
+        : "粘贴包含 MUSIC_U=... 的网易云 Cookie";
 
       body += '<div class="ma-dlg-body qr">' +
+        qrChannelHtml +
         qrBox +
-        '<div class="ma-qr-status' + (ui.wy.qrStatusCode === 800 ? " warn" : "") + '">' + esc(statusText) + "</div>" +
+        '<div class="ma-qr-status' + (st.qrStatusCode === 800 ? " warn" : "") + '">' + esc(statusText) + "</div>" +
         '<div class="ma-qr-ops">' +
           '<button class="btn tiny ghost" data-ma-action="qrRefresh">刷新二维码</button>' +
         "</div>" +
         '<details class="ma-adv"' + (advOpen ? " open" : "") + ">" +
-          '<summary>高级：手动粘贴 Cookie（应急）</summary>' +
+          "<summary>高级：手动粘贴 Cookie（应急）</summary>" +
           '<div class="ma-cookie-form">' +
-            '<input id="maCookieInput" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴包含 MUSIC_U=... 的 Cookie">' +
+            '<input id="maCookieInput" type="password" autocomplete="off" spellcheck="false" placeholder="' + cookiePlaceholder + '">' +
             '<button class="btn tiny primary" data-ma-action="cookieSubmit">验证并保存</button>' +
           "</div>" +
           '<p class="ma-adv-hint">凭证由当前 Windows 用户 DPAPI 加密存于 data/music-accounts.dat，绝不明文落盘或写入日志。</p>' +
         "</details>" +
       "</div>";
     } else {
-      var name = wy.nickname || wy.uid || "网易云用户";
-      var initial = name ? name.charAt(0).toUpperCase() : "云";
-      var avatar = wy.avatarUrl
-        ? '<img class="ma-card-av" src="' + esc(wy.avatarUrl) + '" alt="">'
+      var name = acc.nickname || acc.uid || (label + "用户");
+      var initial = name ? name.charAt(0).toUpperCase() : label.charAt(0);
+      var avatar = acc.avatarUrl
+        ? '<img class="ma-card-av" src="' + esc(acc.avatarUrl) + '" alt="">'
         : '<div class="ma-card-av ph">' + esc(initial) + "</div>";
-      var vipBadge = wy.vipType > 0 && wy.vipLabel
-        ? '<span class="ma-vip">' + esc(wy.vipLabel) + "</span>"
+      var vipBadge = acc.vipType > 0 && acc.vipLabel
+        ? '<span class="ma-vip">' + esc(acc.vipLabel) + "</span>"
         : '<span class="ma-vip free">普通账号</span>';
-      var verifyLabel = wy.state === "verifying" ? "正在校验…"
-        : (wy.verified ? "在线状态正常" : "已保存凭证（点击播放或刷新时验证）");
-      var optPrio = function (val, label) {
-        return '<option value="' + val + '"' + (c.priority === val ? " selected" : "") + ">" + label + "</option>";
+      var verifyLabel = acc.state === "verifying" ? "正在校验…"
+        : (acc.verified ? "在线状态正常" : "已保存凭证（点击播放或刷新时验证）");
+      var optPrio = function (val, text) {
+        return '<option value="' + val + '"' + (c.priority === val ? " selected" : "") + ">" + text + "</option>";
       };
-      var optQual = function (val, label) {
-        return '<option value="' + val + '"' + (c.quality === val ? " selected" : "") + ">" + label + "</option>";
+      var optQual = function (val, text) {
+        return '<option value="' + val + '"' + (c.quality === val ? " selected" : "") + ">" + text + "</option>";
       };
 
       body += '<div class="ma-dlg-body account">' +
@@ -174,18 +280,18 @@
           avatar +
           '<div class="ma-profile-meta">' +
             '<div class="ma-profile-name"><b>' + esc(name) + "</b>" + vipBadge + "</div>" +
-            '<div class="ma-profile-sub">UID ' + esc(wy.uid || "—") + " · " + esc(verifyLabel) + "</div>" +
+            '<div class="ma-profile-sub">' + esc(label) + " · UID " + esc(acc.uid || "—") + " · " + esc(verifyLabel) + "</div>" +
           "</div>" +
         "</div>" +
         '<div class="ma-dlg-grid">' +
-          '<label class="ma-field"><span>播放优先策略</span>' +
+          '<label class="ma-field"><span>播放优先策略（全平台通用）</span>' +
             '<select id="maDlgPriority">' +
               optPrio("account_first", "官方账号优先（失败/30s试听自动回退 LX）") +
               optPrio("lx_first", "LX 音源优先（失败回退官方账号）") +
               optPrio("account_only", "仅官方账号直链（严格不走 LX）") +
             "</select>" +
           "</label>" +
-          '<label class="ma-field"><span>在线播放音质上限</span>' +
+          '<label class="ma-field"><span>在线播放音质上限（全平台通用）</span>' +
             '<select id="maDlgQuality">' +
               optQual("standard", "标准 128k") +
               optQual("exhigh", "极高 320k（推荐）") +
@@ -221,7 +327,7 @@
     }
   }
 
-  function openMusicAccountDialog() {
+  function openMusicAccountDialog(plat) {
     var dlg = $("musicAccountDialog");
     if (!dlg) return;
     if (!dlg.dataset.bound) {
@@ -230,20 +336,16 @@
         stopQrPoll();
       });
     }
+    if (plat) ui.wy.dialogPlatform = normPlat(plat);
+    var activePlat = activeDlgPlat();
     var c = cfg();
     renderMusicAccountDialog();
     if (!dlg.open) {
       try { dlg.showModal(); }
       catch (err) { dlg.setAttribute("open", ""); }
     }
-    if (!c.wy.loggedIn) {
-      ui.wy.qrKey = "";
-      ui.wy.qrSvg = "";
-      ui.wy.qrStatus = "正在生成登录二维码…";
-      ui.wy.qrStatusCode = 0;
-      ui.wy.qrNick = "";
-      renderMusicAccountDialog();
-      send({ cmd: "musicAccount", action: "qrCreate" });
+    if (!accOf(c, activePlat).loggedIn) {
+      requestQrForActiveDialog();
     }
   }
 
@@ -257,24 +359,36 @@
     ui.wy.activeKind = "";
     ui.wy.activePlaylistId = "";
     ui.wy.activePlaylistMeta = null;
+    ui.tx.activeKind = "";
+    ui.tx.activePlaylistId = "";
+    ui.tx.activePlaylistMeta = null;
+  }
+
+  function syncLogoutState(c, plat) {
+    var st = stateOf(plat);
+    if (!accOf(c, plat).loggedIn) {
+      st.playlists = [];
+      st.playlistsAsked = false;
+      st.dailyTracks = [];
+      if (st.activeKind) {
+        st.activeKind = "";
+        st.activePlaylistId = "";
+        st.activePlaylistMeta = null;
+        st.tracks = [];
+      }
+    }
   }
 
   function applyMusicAccountState(message) {
     if (!S.settings) S.settings = {};
     if (message && message.account) S.settings.musicAccount = message.account;
     var c = cfg();
-    if (!c.wy.loggedIn) {
-      ui.wy.playlists = [];
-      ui.wy.playlistsAsked = false;
-      ui.wy.dailyTracks = [];
-      if (ui.wy.activeKind) {
-        clearWyList();
-        ui.wy.tracks = [];
-      }
-    }
+    syncLogoutState(c, "wy");
+    syncLogoutState(c, "tx");
+
     var dlg = $("musicAccountDialog");
     if (dlg && dlg.open) {
-      if (c.wy.loggedIn) stopQrPoll();
+      if (accOf(c, activeDlgPlat()).loggedIn) stopQrPoll();
       renderMusicAccountDialog();
     }
     if (ui.view === "music" || ui.view === "settings") PW.renderContent();
@@ -282,20 +396,26 @@
 
   function applyMusicAccountQr(message) {
     if (!message) return;
+    var plat = normPlat(message.platform);
+    var st = stateOf(plat);
     if (message.action === "created") {
       if (!message.ok) {
-        ui.wy.qrKey = "";
-        ui.wy.qrSvg = "";
-        ui.wy.qrStatus = message.error || "生成二维码失败";
-        ui.wy.qrStatusCode = 0;
+        st.qrKey = "";
+        st.qrSvg = "";
+        st.qrImg = "";
+        st.qrStatus = message.error || "生成二维码失败";
+        st.qrStatusCode = 0;
         stopQrPoll();
       } else {
-        ui.wy.qrKey = message.key || "";
-        ui.wy.qrSvg = message.svg || "";
-        ui.wy.qrStatus = "请使用网易云音乐 App 扫码";
-        ui.wy.qrStatusCode = 801;
-        ui.wy.qrNick = "";
-        startQrPoll();
+        st.qrKey = message.key || "";
+        st.qrSvg = message.svg || "";
+        st.qrImg = message.imageDataUrl || "";
+        st.qrStatus = plat === "tx"
+          ? (message.loginType === "wx" ? "请使用微信扫码" : "请使用手机 QQ 扫码")
+          : "请使用网易云音乐 App 扫码";
+        st.qrStatusCode = 801;
+        st.qrNick = "";
+        if (activeDlgPlat() === plat) startQrPoll(plat);
       }
       renderMusicAccountDialog();
       return;
@@ -303,11 +423,11 @@
 
     if (message.action === "check") {
       var code = Number(message.code || 0);
-      ui.wy.qrStatusCode = code;
+      st.qrStatusCode = code;
       if (code === 803) {
         stopQrPoll();
-        ui.wy.qrKey = "";
-        ui.wy.qrStatus = "登录成功";
+        st.qrKey = "";
+        st.qrStatus = "登录成功";
         if (message.account) {
           if (!S.settings) S.settings = {};
           S.settings.musicAccount = message.account;
@@ -315,10 +435,12 @@
         renderMusicAccountDialog();
         setTimeout(function () {
           closeMusicAccountDialog();
-          if (ui.view === "music" && ui.musicDiscoverTab === "wy") {
-            ui.wy.playlistsAsked = true;
-            ui.wy.playlistsBusy = true;
-            send({ cmd: "musicAccount", action: "playlists" });
+          if (ui.view === "music" && (ui.musicDiscoverTab === "wy" || ui.musicDiscoverTab === "tx")) {
+            var p = ui.musicDiscoverTab;
+            var pst = stateOf(p);
+            pst.playlistsAsked = true;
+            pst.playlistsBusy = true;
+            send({ cmd: "musicAccount", platform: p, action: "playlists" });
           }
           if (ui.view === "music" || ui.view === "settings") PW.renderContent();
         }, 400);
@@ -326,70 +448,78 @@
       }
       if (code === 800) {
         stopQrPoll();
-        ui.wy.qrStatus = "二维码已过期，请点击下方「刷新二维码」";
+        st.qrStatus = "二维码已过期，请点击下方「刷新二维码」";
       } else if (code === 802) {
-        ui.wy.qrNick = message.nickname || "";
-        ui.wy.qrStatus = ui.wy.qrNick ? ("已扫码（" + ui.wy.qrNick + "），请在手机上确认") : "已扫码，请在手机上确认";
+        st.qrNick = message.nickname || "";
+        st.qrStatus = st.qrNick ? ("已扫码（" + st.qrNick + "），请在手机上确认") : "已扫码，请在手机上确认";
       } else if (code === 801) {
-        ui.wy.qrStatus = "等待扫码…";
+        st.qrStatus = "等待扫码…";
       } else if (!message.ok && message.error) {
-        ui.wy.qrStatus = message.error;
+        st.qrStatus = message.error;
       }
       var dlg = $("musicAccountDialog");
-      if (dlg && dlg.open) renderMusicAccountDialog();
+      if (dlg && dlg.open && activeDlgPlat() === plat) renderMusicAccountDialog();
     }
   }
 
   function applyMusicAccountPlaylists(message) {
-    ui.wy.playlistsBusy = false;
+    var plat = normPlat(message && message.platform);
+    var st = stateOf(plat);
+    st.playlistsBusy = false;
     if (!message || !message.ok) {
-      ui.wy.note = (message && message.error) || "获取网易云歌单失败";
+      st.note = (message && message.error) || ("获取" + platName(plat) + "歌单失败");
       if (ui.view === "music") PW.renderMusic();
       return;
     }
-    ui.wy.playlists = message.playlists || [];
-    ui.wy.note = "已同步 " + ui.wy.playlists.length + " 个歌单" + (message.cached ? "（内存缓存）" : "");
-    log("ui: wy playlists " + ui.wy.playlists.length);
+    st.playlists = message.playlists || [];
+    st.note = "已同步 " + st.playlists.length + " 个歌单" + (message.cached ? "（内存缓存）" : "");
+    log("ui: " + plat + " playlists " + st.playlists.length);
     if (ui.view === "music") PW.renderMusic();
   }
 
   function applyMusicAccountPlaylist(message) {
-    ui.wy.playlistsBusy = false;
+    var plat = normPlat(message && message.platform);
+    var st = stateOf(plat);
+    st.playlistsBusy = false;
     if (!message || !message.ok) {
       var err = (message && message.error) || "加载歌单失败";
-      ui.wy.note = err;
+      st.note = err;
       toast(err, "warn");
       if (ui.view === "music") PW.renderMusic();
       return;
     }
     ui.openPlaylist = null;
-    ui.wy.activeKind = "playlist";
-    ui.wy.activePlaylistMeta = message.playlist || null;
-    ui.wy.activePlaylistId = (message.playlist && message.playlist.id) || message.playlistId || "";
-    ui.wy.tracks = message.tracks || [];
+    clearWyList();
+    st.activeKind = "playlist";
+    st.activePlaylistMeta = message.playlist || null;
+    st.activePlaylistId = (message.playlist && message.playlist.id) || message.playlistId || "";
+    st.tracks = message.tracks || [];
     ui.musicListTab = "results";
-    var total = (message.playlist && message.playlist.totalCount) || ui.wy.tracks.length;
-    ui.wy.note = "已加载前 " + ui.wy.tracks.length + " / 共 " + total + " 首" + (message.cached ? "（缓存）" : "");
+    var total = (message.playlist && message.playlist.totalCount) || st.tracks.length;
+    st.note = "已加载前 " + st.tracks.length + " / 共 " + total + " 首" + (message.cached ? "（缓存）" : "");
     if (ui.view === "music") PW.renderMusic();
   }
 
   function applyMusicAccountDaily(message) {
-    ui.wy.dailyBusy = false;
+    var plat = normPlat(message && message.platform);
+    var st = stateOf(plat);
+    st.dailyBusy = false;
     if (!message || !message.ok) {
       var err = (message && message.error) || "获取每日推荐失败";
-      ui.wy.note = err;
+      st.note = err;
       toast(err, "warn");
       if (ui.view === "music") PW.renderMusic();
       return;
     }
     ui.openPlaylist = null;
-    ui.wy.activeKind = "daily";
-    ui.wy.activePlaylistId = "";
-    ui.wy.activePlaylistMeta = null;
-    ui.wy.dailyTracks = message.tracks || [];
-    ui.wy.tracks = ui.wy.dailyTracks;
+    clearWyList();
+    st.activeKind = "daily";
+    st.activePlaylistId = "";
+    st.activePlaylistMeta = null;
+    st.dailyTracks = message.tracks || [];
+    st.tracks = st.dailyTracks;
     ui.musicListTab = "results";
-    ui.wy.note = "每日推荐 · " + ui.wy.tracks.length + " 首" + (message.cached ? "（缓存）" : "");
+    st.note = "每日推荐 · " + st.tracks.length + " 首" + (message.cached ? "（缓存）" : "");
     if (ui.view === "music") PW.renderMusic();
   }
 
@@ -407,52 +537,62 @@
     if (!target) return false;
     var action = target.dataset.maAction;
     if (action) {
-      if (action === "open") { openMusicAccountDialog(); return true; }
+      var plat = normPlat(target.dataset.maPlatform || activeDlgPlat());
+      if (action === "open") { openMusicAccountDialog(plat); return true; }
       if (action === "close") { closeMusicAccountDialog(); return true; }
-      if (action === "qrRefresh") {
-        ui.wy.qrKey = "";
-        ui.wy.qrSvg = "";
-        ui.wy.qrStatus = "正在刷新二维码…";
-        ui.wy.qrStatusCode = 0;
+      if (action === "switchPlat") {
+        stopQrPoll();
+        ui.wy.dialogPlatform = plat;
         renderMusicAccountDialog();
-        send({ cmd: "musicAccount", action: "qrCreate" });
+        if (!accOf(cfg(), plat).loggedIn) requestQrForActiveDialog();
+        return true;
+      }
+      if (action === "qrType") {
+        ui.wy.qrLoginType = target.dataset.maQrType === "wx" ? "wx" : "qq";
+        requestQrForActiveDialog();
+        return true;
+      }
+      if (action === "qrRefresh") {
+        requestQrForActiveDialog();
         return true;
       }
       if (action === "cookieSubmit") {
         var input = $("maCookieInput");
         var raw = input ? input.value.trim() : "";
-        if (!raw) { toast("请先粘贴网易云 Cookie", "warn"); return true; }
+        if (!raw) { toast("请先粘贴" + platName(activeDlgPlat()) + " Cookie", "warn"); return true; }
         if (input) input.value = "";
-        send({ cmd: "musicAccount", action: "cookieLogin", cookie: raw });
+        send({ cmd: "musicAccount", platform: activeDlgPlat(), action: "cookieLogin", cookie: raw });
         return true;
       }
       if (action === "verify") {
-        send({ cmd: "musicAccount", action: "status", verify: true });
+        send({ cmd: "musicAccount", platform: activeDlgPlat(), action: "status", verify: true });
         return true;
       }
       if (action === "logout") {
         stopQrPoll();
-        send({ cmd: "musicAccount", action: "logout" });
+        send({ cmd: "musicAccount", platform: activeDlgPlat(), action: "logout" });
         closeMusicAccountDialog();
         return true;
       }
       if (action === "daily") {
-        ui.wy.dailyBusy = true;
-        ui.wy.note = "正在读取每日推荐…";
+        var dst = stateOf(plat);
+        dst.dailyBusy = true;
+        dst.note = "正在读取每日推荐…";
         PW.renderMusic();
-        send({ cmd: "musicAccount", action: "daily" });
+        send({ cmd: "musicAccount", platform: plat, action: "daily" });
         return true;
       }
-      if (action === "refreshWy") {
-        ui.wy.playlistsAsked = true;
-        ui.wy.playlistsBusy = true;
-        ui.wy.note = "正在刷新云端曲库…";
-        send({ cmd: "musicAccount", action: "playlists", refresh: true });
-        if (ui.wy.activeKind === "daily") {
-          ui.wy.dailyBusy = true;
-          send({ cmd: "musicAccount", action: "daily", refresh: true });
-        } else if (ui.wy.activeKind === "playlist" && ui.wy.activePlaylistId) {
-          send({ cmd: "musicAccount", action: "playlist", id: ui.wy.activePlaylistId, refresh: true });
+      if (action === "refreshWy" || action === "refreshPlat") {
+        var rst = stateOf(plat);
+        rst.playlistsAsked = true;
+        rst.playlistsBusy = true;
+        rst.note = "正在刷新云端曲库…";
+        send({ cmd: "musicAccount", platform: plat, action: "playlists", refresh: true });
+        if (rst.activeKind === "daily") {
+          rst.dailyBusy = true;
+          send({ cmd: "musicAccount", platform: plat, action: "daily", refresh: true });
+        } else if (rst.activeKind === "playlist" && rst.activePlaylistId) {
+          send({ cmd: "musicAccount", platform: plat, action: "playlist", id: rst.activePlaylistId, refresh: true });
         }
         PW.renderMusic();
         return true;
@@ -460,6 +600,7 @@
       if (action === "closeList") {
         clearWyList();
         ui.wy.tracks = [];
+        ui.tx.tracks = [];
         PW.renderMusic();
         return true;
       }
@@ -467,10 +608,12 @@
 
     var plId = target.dataset.maPl;
     if (plId) {
-      ui.wy.activePlaylistId = plId;
-      ui.wy.note = "正在加载歌单前 30 首…";
+      var plPlat = normPlat(target.dataset.maPlatform);
+      var pst = stateOf(plPlat);
+      pst.activePlaylistId = plId;
+      pst.note = "正在加载歌单前 30 首…";
       PW.renderMusic();
-      send({ cmd: "musicAccount", action: "playlist", id: plId });
+      send({ cmd: "musicAccount", platform: plPlat, action: "playlist", id: plId });
       return true;
     }
 
@@ -480,6 +623,7 @@
   PW.musicAccountCfg = cfg;
   PW.musicAccountCapsuleHtml = musicAccountCapsuleHtml;
   PW.renderWyLibraryDiscoverHtml = renderWyLibraryDiscoverHtml;
+  PW.renderTxLibraryDiscoverHtml = renderTxLibraryDiscoverHtml;
   PW.openMusicAccountDialog = openMusicAccountDialog;
   PW.closeMusicAccountDialog = closeMusicAccountDialog;
   PW.clearWyList = clearWyList;

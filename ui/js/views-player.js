@@ -39,6 +39,7 @@
     var srcLabel = (track && track.source) ? PW.platformLabel(track.source) : "";
     if (srcLabel) tags += '<span class="tagf">' + esc(srcLabel) + "</span>";
     if (track && track.resolvedBy === "wy_account") tags += '<span class="tagf">网易云直链</span>';
+    if (track && track.resolvedBy === "tx_account") tags += '<span class="tagf">QQ 音乐直链</span>';
     if (track && track.trial) tags += '<span class="tagf warn">30s 试听</span>';
     if (music.queueLabel) {
       tags += '<span class="tagf">按「' + esc(music.queueLabel) + "」播放" +

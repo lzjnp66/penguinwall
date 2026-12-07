@@ -77,7 +77,7 @@ test('core/qr.mjs encodes matrix with 3 finders and renders white-padded SVG', (
   const svg = renderQrSvg(url, { quiet: 4 });
   assert.ok(svg.startsWith('<svg '));
   assert.ok(svg.includes('fill="#ffffff"'));
-  assert.ok(svg.includes('<path fill="#000000" d="M'));
+  assert.ok(svg.includes('<path fill="#000000" stroke="none" d="M'));
 
   assert.throws(() => encodeQrMatrix('a'.repeat(300)), /too long/i);
 });
@@ -411,4 +411,17 @@ test('zero-LX mode: createLx fails immediately without pending=true, and /v1/lyr
   } finally {
     fs.rmSync(emptyDir, { recursive: true, force: true });
   }
+});
+
+test('QR SVG disables inherited stroke and ui/style.css explicitly zeroes .ma-qr-box svg stroke', () => {
+  const svg = renderQrSvg('https://example.com/qr?x=1', { label: 'QQ 登录二维码' });
+  assert.ok(svg.includes('stroke="none"'));
+  assert.ok(svg.includes('aria-label="QQ 登录二维码"'));
+  assert.ok(svg.includes('<rect width="'));
+  assert.ok(svg.includes('fill="#ffffff" stroke="none"/>'));
+  assert.ok(svg.includes('<path fill="#000000" stroke="none" d="M'));
+
+  const css = fs.readFileSync(new URL('../../ui/style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.ma-qr-box svg\s*\{[^}]*stroke:\s*none;[^}]*stroke-width:\s*0;/);
+  assert.match(css, /\.ma-qr-box svg rect,\s*\.ma-qr-box svg path\s*\{[^}]*stroke:\s*none;[^}]*stroke-width:\s*0;/);
 });

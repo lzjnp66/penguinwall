@@ -103,25 +103,28 @@ namespace PenguinWall
                       + (singer.Length > 0 ? " - " + singer : "") + " (index " + index
                       + " in \"" + _queueLabel + "\")");
 
-            bool useWyAccount = source == "wy" && MusicAccountEnabled()
-                && _musicAccounts != null && _musicAccounts.Has("wy") && !track.ContainsKey("switchFrom");
-            if (useWyAccount)
+            bool useOfficialAccount = (source == "wy" || source == "tx") && MusicAccountEnabled()
+                && _musicAccounts != null && _musicAccounts.Has(source) && !track.ContainsKey("switchFrom");
+            if (useOfficialAccount)
             {
+                string mediaMid = Str(track, "mediaMid") ?? "";
+                string accTag = source + "_account";
+                string accTrialTag = source + "_account_trial";
                 string priority = MusicAccountPriority();
                 if (priority == "account_only")
                 {
-                    ResolveWyAccountUrl(core, id, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
+                    ResolveAccountUrl(core, source, id, mediaMid, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
                     {
                         Dispatcher.BeginInvoke((Action)delegate
                         {
                             if (gen != _playGen) return;
                             if (!string.IsNullOrEmpty(accUrl))
                             {
-                                Log.Write("music: wy account (" + level + (isTrial ? ", trial" : "") + ") " + source + ":" + id);
-                                FinishOpenTrack(track, source, id, accUrl, isTrial, isTrial ? "wy_account_trial" : "wy_account");
+                                Log.Write("music: " + source + " account (" + level + (isTrial ? ", trial" : "") + ") " + source + ":" + id);
+                                FinishOpenTrack(track, source, id, accUrl, isTrial, isTrial ? accTrialTag : accTag);
                                 return;
                             }
-                            Log.Write("music: wy account-only " + source + ":" + id + " failed: " + (accErr ?? "无权限"));
+                            Log.Write("music: " + source + " account-only " + source + ":" + id + " failed: " + (accErr ?? "无权限"));
                             Toast("取不到地址：" + (accErr ?? "账号无播放权限"), "warn");
                         });
                     });
@@ -141,16 +144,16 @@ namespace PenguinWall
                                 FinishOpenTrack(track, source, id, lxUrl, false, "lx");
                                 return;
                             }
-                            Log.Write("music: lx failed (" + (lxError ?? "空") + "), trying wy account for " + source + ":" + id);
-                            ResolveWyAccountUrl(core, id, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
+                            Log.Write("music: lx failed (" + (lxError ?? "空") + "), trying " + source + " account for " + source + ":" + id);
+                            ResolveAccountUrl(core, source, id, mediaMid, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
                             {
                                 Dispatcher.BeginInvoke((Action)delegate
                                 {
                                     if (gen != _playGen) return;
                                     if (!string.IsNullOrEmpty(accUrl) && !isTrial)
                                     {
-                                        Log.Write("music: wy account fallback (" + level + ") " + source + ":" + id);
-                                        FinishOpenTrack(track, source, id, accUrl, false, "wy_account");
+                                        Log.Write("music: " + source + " account fallback (" + level + ") " + source + ":" + id);
+                                        FinishOpenTrack(track, source, id, accUrl, false, accTag);
                                         return;
                                     }
                                     if (!string.IsNullOrEmpty(accUrl) && isTrial)
@@ -158,7 +161,7 @@ namespace PenguinWall
                                         Action playTrial = delegate
                                         {
                                             if (gen != _playGen) return;
-                                            FinishOpenTrack(track, source, id, accUrl, true, "wy_account_trial");
+                                            FinishOpenTrack(track, source, id, accUrl, true, accTrialTag);
                                         };
                                         if (!TrySwitchSource(track, index, source, lxError ?? "仅 30s 试听", attempt, gen, playTrial))
                                             playTrial();
@@ -174,20 +177,20 @@ namespace PenguinWall
                     return;
                 }
 
-                // 默认 account_first：先走网易云官方账号直链；30s 试听或失败自动回退 LX / 跨平台换源；全无完整版则播 30s 试听并提示
-                ResolveWyAccountUrl(core, id, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
+                // 默认 account_first：先走官方账号直链；30s 试听或失败自动回退 LX / 跨平台换源；全无完整版则播 30s 试听并提示
+                ResolveAccountUrl(core, source, id, mediaMid, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
                 {
                     Dispatcher.BeginInvoke((Action)delegate
                     {
                         if (gen != _playGen) return;
                         if (!string.IsNullOrEmpty(accUrl) && !isTrial)
                         {
-                            Log.Write("music: wy account (" + level + ") " + source + ":" + id);
-                            FinishOpenTrack(track, source, id, accUrl, false, "wy_account");
+                            Log.Write("music: " + source + " account (" + level + ") " + source + ":" + id);
+                            FinishOpenTrack(track, source, id, accUrl, false, accTag);
                             return;
                         }
                         string reason = isTrial ? "30s 试听片段" : (accErr ?? "无完整版权");
-                        Log.Write("music: wy account " + source + ":" + id + " (" + reason + "), trying lx fallback");
+                        Log.Write("music: " + source + " account " + source + ":" + id + " (" + reason + "), trying lx fallback");
                         ResolveViaLxOrSwitch(core, track, index, source, id, attempt, gen,
                             !string.IsNullOrEmpty(accUrl) && isTrial ? accUrl : null);
                     });
@@ -215,7 +218,7 @@ namespace PenguinWall
                             onAllFailed = delegate
                             {
                                 if (gen != _playGen) return;
-                                FinishOpenTrack(track, source, id, trialUrl, true, "wy_account_trial");
+                                FinishOpenTrack(track, source, id, trialUrl, true, source + "_account_trial");
                             };
                         }
                         if (!TrySwitchSource(track, index, source, error ?? "取址失败", attempt, gen, onAllFailed))

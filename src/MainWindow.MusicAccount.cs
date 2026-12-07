@@ -6,17 +6,31 @@ using System.Threading;
 namespace PenguinWall
 {
     /// <summary>
-    /// §3.4.5 音乐平台官方账号接入（阶段 1 · 网易云音乐闭环）：
+    /// §3.4.5 音乐平台官方账号接入（网易云音乐 + QQ 音乐双平台闭环）：
     /// DPAPI 凭证加解密、边车进程重建自愈同步、懒验证、扫码状态机、只读歌单(前30首)/日推、播放直链解析。
     /// 严禁明文落盘、严禁日志打印 Cookie、严禁下发 Cookie 到前端 DOM。
     /// </summary>
     internal sealed partial class MainWindow
     {
+        private static readonly string[] AccountPlatforms = new string[] { "wy", "tx" };
+
         private MusicAccountVault _musicAccounts;
-        private readonly object _wySyncLock = new object();
-        private int _wySyncedPid;
-        private bool _wyVerifiedThisSession;
-        private bool _wyVerifying;
+        private readonly object _accountSyncLock = new object();
+        private readonly Dictionary<string, int> _accountSyncedPid = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, bool> _accountVerified = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, bool> _accountVerifying = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        private static string NormalizeAccountPlatform(string raw)
+        {
+            string s = (raw ?? "").Trim().ToLowerInvariant();
+            if (s == "tx") return "tx";
+            return "wy";
+        }
+
+        private static string PlatformDisplayName(string platform)
+        {
+            return NormalizeAccountPlatform(platform) == "tx" ? "QQ 音乐" : "网易云";
+        }
 
         private bool MusicAccountEnabled()
         {
@@ -45,25 +59,36 @@ namespace PenguinWall
             payload["priority"] = MusicAccountPriority();
             payload["quality"] = MusicAccountQuality();
 
-            if (!enabled || _musicAccounts == null)
+            for (int i = 0; i < AccountPlatforms.Length; i++)
             {
-                Dictionary<string, object> off = new Dictionary<string, object>();
-                off["loggedIn"] = false;
-                off["verified"] = false;
-                off["state"] = enabled ? "logged_out" : "disabled";
-                off["needsReentry"] = false;
-                off["uid"] = "";
-                off["nickname"] = "";
-                off["avatarUrl"] = "";
-                off["vipType"] = 0;
-                off["vipLabel"] = "";
-                off["updatedAt"] = 0L;
-                payload["wy"] = off;
-            }
-            else
-            {
-                string label = _wyVerifying ? "verifying" : null;
-                payload["wy"] = _musicAccounts.PublicPayload("wy", _wyVerifiedThisSession, label);
+                string plat = AccountPlatforms[i];
+                if (!enabled || _musicAccounts == null)
+                {
+                    Dictionary<string, object> off = new Dictionary<string, object>();
+                    off["loggedIn"] = false;
+                    off["verified"] = false;
+                    off["state"] = enabled ? "logged_out" : "disabled";
+                    off["needsReentry"] = false;
+                    off["uid"] = "";
+                    off["nickname"] = "";
+                    off["avatarUrl"] = "";
+                    off["vipType"] = 0;
+                    off["vipLabel"] = "";
+                    off["updatedAt"] = 0L;
+                    payload[plat] = off;
+                }
+                else
+                {
+                    bool verified;
+                    bool verifying;
+                    lock (_accountSyncLock)
+                    {
+                        _accountVerified.TryGetValue(plat, out verified);
+                        _accountVerifying.TryGetValue(plat, out verifying);
+                    }
+                    string label = verifying ? "verifying" : null;
+                    payload[plat] = _musicAccounts.PublicPayload(plat, verified, label);
+                }
             }
             return payload;
         }
@@ -77,12 +102,33 @@ namespace PenguinWall
             Send(msg);
         }
 
-        private bool EnsureWySessionSyncedSync(CoreSidecar core, out string error)
+        private void ResetAllAccountSyncStates()
         {
+            lock (_accountSyncLock)
+            {
+                _accountSyncedPid.Clear();
+                _accountVerified.Clear();
+                _accountVerifying.Clear();
+            }
+        }
+
+        private void ClearAllSidecarAccountSessionsAsync(CoreSidecar core)
+        {
+            if (core == null) return;
+            for (int i = 0; i < AccountPlatforms.Length; i++)
+            {
+                ClearSidecarAccountSessionAsync(core, AccountPlatforms[i]);
+            }
+        }
+
+        private bool EnsureAccountSessionSyncedSync(CoreSidecar core, string platform, out string error)
+        {
+            platform = NormalizeAccountPlatform(platform);
+            string displayName = PlatformDisplayName(platform);
             error = null;
             if (!MusicAccountEnabled())
             {
-                error = "网易云账号功能已关闭";
+                error = displayName + "账号功能已关闭";
                 return false;
             }
             if (_musicAccounts == null)
@@ -90,10 +136,10 @@ namespace PenguinWall
                 error = "账号凭证库未初始化";
                 return false;
             }
-            string cookie = _musicAccounts.GetCookie("wy");
+            string cookie = _musicAccounts.GetCookie(platform);
             if (string.IsNullOrEmpty(cookie))
             {
-                error = "尚未登录网易云账号";
+                error = "尚未登录" + displayName + "账号";
                 return false;
             }
             if (core == null || !core.Ready)
@@ -102,12 +148,15 @@ namespace PenguinWall
                 return false;
             }
 
-            lock (_wySyncLock)
+            lock (_accountSyncLock)
             {
-                if (core.Pid > 0 && _wySyncedPid == core.Pid) return true;
+                int syncedPid;
+                if (core.Pid > 0 && _accountSyncedPid.TryGetValue(platform, out syncedPid) && syncedPid == core.Pid)
+                    return true;
+
                 Dictionary<string, object> req = new Dictionary<string, object>();
                 req["cookie"] = cookie;
-                MusicAccountRecord rec = _musicAccounts.GetRecord("wy");
+                MusicAccountRecord rec = _musicAccounts.GetRecord(platform);
                 if (rec != null && !string.IsNullOrEmpty(rec.Uid))
                 {
                     Dictionary<string, object> prof = new Dictionary<string, object>();
@@ -121,44 +170,48 @@ namespace PenguinWall
 
                 int status;
                 string postErr;
-                Dictionary<string, object> res = core.PostJsonSync("/v1/account/wy/session", req, 5000, out status, out postErr);
+                string path = "/v1/account/" + platform + "/session";
+                Dictionary<string, object> res = core.PostJsonSync(path, req, 5000, out status, out postErr);
                 if (res == null || status != 200 || !Bool(res, "ok"))
                 {
                     error = postErr ?? "边车会话同步失败";
                     return false;
                 }
-                _wySyncedPid = core.Pid;
+                _accountSyncedPid[platform] = core.Pid;
                 return true;
             }
         }
 
-        private void ClearSidecarWySessionAsync(CoreSidecar core)
+        private void ClearSidecarAccountSessionAsync(CoreSidecar core, string platform)
         {
             if (core == null) return;
+            string plat = NormalizeAccountPlatform(platform);
             ThreadPool.QueueUserWorkItem(delegate
             {
                 Dictionary<string, object> req = new Dictionary<string, object>();
                 req["clear"] = true;
                 int status;
                 string err;
-                core.PostJsonSync("/v1/account/wy/session", req, 3000, out status, out err);
+                core.PostJsonSync("/v1/account/" + plat + "/session", req, 3000, out status, out err);
             });
         }
 
-        private void HandleWyAccountExpired(CoreSidecar core, string reason)
+        private void HandleAccountExpired(CoreSidecar core, string platform, string reason)
         {
-            lock (_wySyncLock)
+            platform = NormalizeAccountPlatform(platform);
+            string displayName = PlatformDisplayName(platform);
+            lock (_accountSyncLock)
             {
-                _wySyncedPid = 0;
-                _wyVerifiedThisSession = false;
-                _wyVerifying = false;
-                if (_musicAccounts != null) _musicAccounts.Clear("wy");
+                _accountSyncedPid.Remove(platform);
+                _accountVerified[platform] = false;
+                _accountVerifying[platform] = false;
+                if (_musicAccounts != null) _musicAccounts.Clear(platform);
             }
-            ClearSidecarWySessionAsync(core);
-            Log.Write("music-account: wy session expired (" + (reason ?? "301") + ")");
+            ClearSidecarAccountSessionAsync(core, platform);
+            Log.Write("music-account: " + platform + " session expired (" + (reason ?? "expired") + ")");
             Dispatcher.BeginInvoke((Action)delegate
             {
-                Toast("网易云登录已过期，已自动回退到音源脚本，请重新扫码", "warn");
+                Toast(displayName + "登录已过期，已自动回退到音源脚本，请重新扫码", "warn");
                 SendMusicAccountState();
                 SendSettingsPatch();
             });
@@ -167,19 +220,43 @@ namespace PenguinWall
         private void MusicAccountCommand(Dictionary<string, object> message)
         {
             string action = (Str(message, "action") ?? "").Trim();
+            string rawPlatform = Str(message, "platform");
+            string platform = NormalizeAccountPlatform(rawPlatform);
+            string displayName = PlatformDisplayName(platform);
             CoreSidecar core = _engine.Core;
 
             switch (action)
             {
                 case "lazyVerify":
                 {
-                    if (!MusicAccountEnabled() || _musicAccounts == null || !_musicAccounts.Has("wy"))
-                        return; // 未登录零外部网络请求
-                    if (_wyVerifiedThisSession || _wyVerifying)
+                    if (!MusicAccountEnabled() || _musicAccounts == null || core == null || !core.Ready)
                         return;
-                    if (core == null || !core.Ready)
+                    if (!string.IsNullOrEmpty(rawPlatform))
+                    {
+                        if (!_musicAccounts.Has(platform)) return;
+                        bool verified;
+                        bool verifying;
+                        lock (_accountSyncLock)
+                        {
+                            _accountVerified.TryGetValue(platform, out verified);
+                            _accountVerifying.TryGetValue(platform, out verifying);
+                        }
+                        if (!verified && !verifying) VerifyAccountAsync(core, platform, true);
                         return;
-                    VerifyWyAccountAsync(core, true);
+                    }
+                    for (int i = 0; i < AccountPlatforms.Length; i++)
+                    {
+                        string plat = AccountPlatforms[i];
+                        if (!_musicAccounts.Has(plat)) continue; // 未登录零外部网络请求
+                        bool verified;
+                        bool verifying;
+                        lock (_accountSyncLock)
+                        {
+                            _accountVerified.TryGetValue(plat, out verified);
+                            _accountVerifying.TryGetValue(plat, out verifying);
+                        }
+                        if (!verified && !verifying) VerifyAccountAsync(core, plat, true);
+                    }
                     return;
                 }
 
@@ -191,7 +268,7 @@ namespace PenguinWall
                         return;
                     }
                     bool verify = Bool(message, "verify");
-                    if (verify && _musicAccounts != null && _musicAccounts.Has("wy"))
+                    if (verify && _musicAccounts != null && _musicAccounts.Has(platform))
                     {
                         if (core == null || !core.Ready)
                         {
@@ -199,7 +276,7 @@ namespace PenguinWall
                             SendMusicAccountState();
                             return;
                         }
-                        VerifyWyAccountAsync(core, false);
+                        VerifyAccountAsync(core, platform, false);
                     }
                     else
                     {
@@ -210,31 +287,42 @@ namespace PenguinWall
 
                 case "qrCreate":
                 {
+                    string loginType = (Str(message, "loginType") ?? "").Trim().ToLowerInvariant();
+                    if (loginType != "wx") loginType = "qq";
                     if (!MusicAccountEnabled())
                     {
-                        SendQrError("created", "网易云账号功能已关闭");
+                        SendQrError(platform, "created", displayName + "账号功能已关闭");
                         return;
                     }
                     if (core == null || !core.Ready)
                     {
-                        SendQrError("created", "边车服务尚未就绪");
+                        SendQrError(platform, "created", "边车服务尚未就绪");
                         return;
                     }
                     ThreadPool.QueueUserWorkItem(delegate
                     {
                         int status;
                         string err;
-                        Dictionary<string, object> res = core.PostJsonSync("/v1/account/wy/qr/create", null, 15000, out status, out err);
+                        Dictionary<string, object> reqBody = null;
+                        if (platform == "tx")
+                        {
+                            reqBody = new Dictionary<string, object>();
+                            reqBody["type"] = loginType;
+                        }
+                        Dictionary<string, object> res = core.PostJsonSync("/v1/account/" + platform + "/qr/create", reqBody, 15000, out status, out err);
                         Dispatcher.BeginInvoke((Action)delegate
                         {
                             Dictionary<string, object> reply = new Dictionary<string, object>();
                             reply["type"] = "musicAccountQr";
+                            reply["platform"] = platform;
                             reply["action"] = "created";
                             if (res != null && Bool(res, "ok"))
                             {
                                 reply["ok"] = true;
                                 reply["key"] = Str(res, "key") ?? "";
                                 reply["svg"] = Str(res, "svg") ?? "";
+                                reply["imageDataUrl"] = Str(res, "imageDataUrl") ?? "";
+                                reply["loginType"] = Str(res, "loginType") ?? (platform == "tx" ? loginType : "");
                             }
                             else
                             {
@@ -256,7 +344,7 @@ namespace PenguinWall
                         int status;
                         string err;
                         Dictionary<string, object> res = core.GetJsonSync(
-                            "/v1/account/wy/qr/check?key=" + Uri.EscapeDataString(key), 15000, out status, out err);
+                            "/v1/account/" + platform + "/qr/check?key=" + Uri.EscapeDataString(key), 15000, out status, out err);
                         int code = res != null ? Int(res, "code") : 0;
                         if (res != null && Bool(res, "ok") && code == 803)
                         {
@@ -265,23 +353,24 @@ namespace PenguinWall
                             Dictionary<string, object> profile = MapOf(res, "profile");
                             if (!string.IsNullOrEmpty(cookie) && _musicAccounts != null)
                             {
-                                _musicAccounts.Save("wy", cookie,
+                                _musicAccounts.Save(platform, cookie,
                                     Str(profile, "uid") ?? "",
                                     Str(profile, "nickname") ?? "",
                                     Str(profile, "avatarUrl") ?? "",
                                     profile != null ? Int(profile, "vipType") : 0,
                                     Str(profile, "vipLabel") ?? "");
-                                lock (_wySyncLock)
+                                lock (_accountSyncLock)
                                 {
-                                    _wySyncedPid = core.Pid;
-                                    _wyVerifiedThisSession = true;
-                                    _wyVerifying = false;
+                                    _accountSyncedPid[platform] = core.Pid;
+                                    _accountVerified[platform] = true;
+                                    _accountVerifying[platform] = false;
                                 }
                             }
                             Dispatcher.BeginInvoke((Action)delegate
                             {
                                 Dictionary<string, object> reply = new Dictionary<string, object>();
                                 reply["type"] = "musicAccountQr";
+                                reply["platform"] = platform;
                                 reply["action"] = "check";
                                 reply["ok"] = true;
                                 reply["code"] = 803;
@@ -290,7 +379,7 @@ namespace PenguinWall
                                 Send(reply);
                                 SendMusicAccountState();
                                 SendSettingsPatch();
-                                Toast("网易云账号登录成功", "info");
+                                Toast(displayName + "账号登录成功", "info");
                             });
                             return;
                         }
@@ -299,6 +388,7 @@ namespace PenguinWall
                         {
                             Dictionary<string, object> reply = new Dictionary<string, object>();
                             reply["type"] = "musicAccountQr";
+                            reply["platform"] = platform;
                             reply["action"] = "check";
                             reply["ok"] = res != null && Bool(res, "ok");
                             reply["code"] = code;
@@ -322,7 +412,9 @@ namespace PenguinWall
                     string rawCookie = (Str(message, "cookie") ?? "").Trim();
                     if (rawCookie.Length == 0)
                     {
-                        Toast("请先粘贴网易云 Cookie（含 MUSIC_U）", "warn");
+                        Toast(platform == "tx"
+                            ? "请先粘贴 QQ 音乐 Cookie（含 uin 与 qm_keyst）"
+                            : "请先粘贴网易云 Cookie（含 MUSIC_U）", "warn");
                         return;
                     }
                     if (core == null || !core.Ready)
@@ -336,7 +428,7 @@ namespace PenguinWall
                         req["cookie"] = rawCookie;
                         int s1;
                         string e1;
-                        Dictionary<string, object> setRes = core.PostJsonSync("/v1/account/wy/session", req, 5000, out s1, out e1);
+                        Dictionary<string, object> setRes = core.PostJsonSync("/v1/account/" + platform + "/session", req, 5000, out s1, out e1);
                         if (setRes == null || s1 != 200 || !Bool(setRes, "hasCookie"))
                         {
                             Dispatcher.BeginInvoke((Action)delegate { Toast("Cookie 格式无效", "warn"); });
@@ -345,10 +437,10 @@ namespace PenguinWall
 
                         int s2;
                         string e2;
-                        Dictionary<string, object> st = core.GetJsonSync("/v1/account/wy/status?verify=1", 15000, out s2, out e2);
+                        Dictionary<string, object> st = core.GetJsonSync("/v1/account/" + platform + "/status?verify=1", 15000, out s2, out e2);
                         if (st == null || s2 != 200 || !Bool(st, "ok"))
                         {
-                            ClearSidecarWySessionAsync(core);
+                            ClearSidecarAccountSessionAsync(core, platform);
                             string msg = e2 ?? (st != null ? Str(st, "error") : null) ?? "Cookie 已失效或校验失败";
                             Dispatcher.BeginInvoke((Action)delegate { Toast("登录失败：" + msg, "warn"); });
                             return;
@@ -357,24 +449,24 @@ namespace PenguinWall
                         Dictionary<string, object> profile = MapOf(st, "profile");
                         if (_musicAccounts != null)
                         {
-                            _musicAccounts.Save("wy", rawCookie,
+                            _musicAccounts.Save(platform, rawCookie,
                                 Str(profile, "uid") ?? "",
                                 Str(profile, "nickname") ?? "",
                                 Str(profile, "avatarUrl") ?? "",
                                 profile != null ? Int(profile, "vipType") : 0,
                                 Str(profile, "vipLabel") ?? "");
                         }
-                        lock (_wySyncLock)
+                        lock (_accountSyncLock)
                         {
-                            _wySyncedPid = core.Pid;
-                            _wyVerifiedThisSession = true;
-                            _wyVerifying = false;
+                            _accountSyncedPid[platform] = core.Pid;
+                            _accountVerified[platform] = true;
+                            _accountVerifying[platform] = false;
                         }
                         Dispatcher.BeginInvoke((Action)delegate
                         {
                             SendMusicAccountState();
                             SendSettingsPatch();
-                            Toast("网易云 Cookie 验证成功，已加密保存", "info");
+                            Toast(displayName + " Cookie 验证成功，已加密保存", "info");
                         });
                     });
                     return;
@@ -382,15 +474,15 @@ namespace PenguinWall
 
                 case "logout":
                 {
-                    lock (_wySyncLock)
+                    lock (_accountSyncLock)
                     {
-                        _wySyncedPid = 0;
-                        _wyVerifiedThisSession = false;
-                        _wyVerifying = false;
-                        if (_musicAccounts != null) _musicAccounts.Clear("wy");
+                        _accountSyncedPid.Remove(platform);
+                        _accountVerified[platform] = false;
+                        _accountVerifying[platform] = false;
+                        if (_musicAccounts != null) _musicAccounts.Clear(platform);
                     }
-                    ClearSidecarWySessionAsync(core);
-                    Toast("已退出网易云账号", "info");
+                    ClearSidecarAccountSessionAsync(core, platform);
+                    Toast("已退出" + displayName + "账号", "info");
                     SendMusicAccountState();
                     SendSettingsPatch();
                     return;
@@ -399,7 +491,8 @@ namespace PenguinWall
                 case "playlists":
                 {
                     bool refresh = Bool(message, "refresh");
-                    FetchWyLibraryJson(core, "/v1/account/wy/playlists" + (refresh ? "?refresh=1" : ""),
+                    FetchAccountLibraryJson(core, platform,
+                        "/v1/account/" + platform + "/playlists" + (refresh ? "?refresh=1" : ""),
                         "musicAccountPlaylists", null);
                     return;
                 }
@@ -409,47 +502,52 @@ namespace PenguinWall
                     string id = (Str(message, "id") ?? "").Trim();
                     if (id.Length == 0) return;
                     bool refresh = Bool(message, "refresh");
-                    string path = "/v1/account/wy/playlist?id=" + Uri.EscapeDataString(id)
+                    string path = "/v1/account/" + platform + "/playlist?id=" + Uri.EscapeDataString(id)
                         + "&limit=30" + (refresh ? "&refresh=1" : "");
-                    FetchWyLibraryJson(core, path, "musicAccountPlaylist", id);
+                    FetchAccountLibraryJson(core, platform, path, "musicAccountPlaylist", id);
                     return;
                 }
 
                 case "daily":
                 {
                     bool refresh = Bool(message, "refresh");
-                    FetchWyLibraryJson(core, "/v1/account/wy/daily" + (refresh ? "?refresh=1" : ""),
+                    FetchAccountLibraryJson(core, platform,
+                        "/v1/account/" + platform + "/daily" + (refresh ? "?refresh=1" : ""),
                         "musicAccountDaily", null);
                     return;
                 }
             }
         }
 
-        private void SendQrError(string action, string error)
+        private void SendQrError(string platform, string action, string error)
         {
             Dictionary<string, object> reply = new Dictionary<string, object>();
             reply["type"] = "musicAccountQr";
+            reply["platform"] = NormalizeAccountPlatform(platform);
             reply["action"] = action;
             reply["ok"] = false;
             reply["error"] = error;
             Send(reply);
         }
 
-        private void VerifyWyAccountAsync(CoreSidecar core, bool silent)
+        private void VerifyAccountAsync(CoreSidecar core, string platform, bool silent)
         {
-            lock (_wySyncLock)
+            platform = NormalizeAccountPlatform(platform);
+            string displayName = PlatformDisplayName(platform);
+            lock (_accountSyncLock)
             {
-                if (_wyVerifying) return;
-                _wyVerifying = true;
+                bool already;
+                if (_accountVerifying.TryGetValue(platform, out already) && already) return;
+                _accountVerifying[platform] = true;
             }
             if (!silent) SendMusicAccountState();
 
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string syncErr;
-                if (!EnsureWySessionSyncedSync(core, out syncErr))
+                if (!EnsureAccountSessionSyncedSync(core, platform, out syncErr))
                 {
-                    lock (_wySyncLock) { _wyVerifying = false; }
+                    lock (_accountSyncLock) { _accountVerifying[platform] = false; }
                     Dispatcher.BeginInvoke((Action)delegate
                     {
                         if (!silent) Toast("账号同步失败：" + (syncErr ?? "边车未就绪"), "warn");
@@ -460,13 +558,13 @@ namespace PenguinWall
 
                 int status;
                 string err;
-                Dictionary<string, object> res = core.GetJsonSync("/v1/account/wy/status?verify=1", 15000, out status, out err);
-                lock (_wySyncLock) { _wyVerifying = false; }
+                Dictionary<string, object> res = core.GetJsonSync("/v1/account/" + platform + "/status?verify=1", 15000, out status, out err);
+                lock (_accountSyncLock) { _accountVerifying[platform] = false; }
 
                 bool expired = (status == 401) || (res != null && Bool(res, "expired"));
                 if (expired)
                 {
-                    HandleWyAccountExpired(core, err);
+                    HandleAccountExpired(core, platform, err);
                     return;
                 }
 
@@ -475,19 +573,19 @@ namespace PenguinWall
                     Dictionary<string, object> profile = MapOf(res, "profile");
                     if (_musicAccounts != null && profile != null)
                     {
-                        _musicAccounts.UpdateProfile("wy",
+                        _musicAccounts.UpdateProfile(platform,
                             Str(profile, "uid") ?? "",
                             Str(profile, "nickname") ?? "",
                             Str(profile, "avatarUrl") ?? "",
                             Int(profile, "vipType"),
                             Str(profile, "vipLabel") ?? "");
                     }
-                    lock (_wySyncLock) { _wyVerifiedThisSession = true; }
+                    lock (_accountSyncLock) { _accountVerified[platform] = true; }
                     Dispatcher.BeginInvoke((Action)delegate
                     {
                         SendMusicAccountState();
                         SendSettingsPatch();
-                        if (!silent) Toast("网易云账号状态正常", "info");
+                        if (!silent) Toast(displayName + "账号状态正常", "info");
                     });
                     return;
                 }
@@ -500,12 +598,15 @@ namespace PenguinWall
             });
         }
 
-        private void FetchWyLibraryJson(CoreSidecar core, string path, string replyType, string playlistId)
+        private void FetchAccountLibraryJson(CoreSidecar core, string platform, string path, string replyType, string playlistId)
         {
+            platform = NormalizeAccountPlatform(platform);
+            string displayName = PlatformDisplayName(platform);
             if (core == null || !core.Ready)
             {
                 Dictionary<string, object> fail = new Dictionary<string, object>();
                 fail["type"] = replyType;
+                fail["platform"] = platform;
                 fail["ok"] = false;
                 if (playlistId != null) fail["playlistId"] = playlistId;
                 fail["error"] = "边车服务尚未就绪";
@@ -516,15 +617,16 @@ namespace PenguinWall
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string syncErr;
-                if (!EnsureWySessionSyncedSync(core, out syncErr))
+                if (!EnsureAccountSessionSyncedSync(core, platform, out syncErr))
                 {
                     Dispatcher.BeginInvoke((Action)delegate
                     {
                         Dictionary<string, object> fail = new Dictionary<string, object>();
                         fail["type"] = replyType;
+                        fail["platform"] = platform;
                         fail["ok"] = false;
                         if (playlistId != null) fail["playlistId"] = playlistId;
-                        fail["error"] = syncErr ?? "请先登录网易云账号";
+                        fail["error"] = syncErr ?? ("请先登录" + displayName + "账号");
                         Send(fail);
                     });
                     return;
@@ -536,11 +638,12 @@ namespace PenguinWall
                 bool expired = (status == 401) || (res != null && Bool(res, "expired"));
                 if (expired)
                 {
-                    HandleWyAccountExpired(core, err);
+                    HandleAccountExpired(core, platform, err);
                     Dispatcher.BeginInvoke((Action)delegate
                     {
                         Dictionary<string, object> fail = new Dictionary<string, object>();
                         fail["type"] = replyType;
+                        fail["platform"] = platform;
                         fail["ok"] = false;
                         if (playlistId != null) fail["playlistId"] = playlistId;
                         fail["error"] = "登录已过期，请重新扫码";
@@ -555,26 +658,29 @@ namespace PenguinWall
                         ? new Dictionary<string, object>(res)
                         : new Dictionary<string, object>();
                     reply["type"] = replyType;
+                    reply["platform"] = platform;
                     if (playlistId != null && !reply.ContainsKey("playlistId")) reply["playlistId"] = playlistId;
                     if (status != 200 || !Bool(reply, "ok"))
                     {
                         reply["ok"] = false;
                         if (!reply.ContainsKey("error") || reply["error"] == null)
-                            reply["error"] = err ?? "获取网易云数据失败";
+                            reply["error"] = err ?? ("获取" + displayName + "数据失败");
                     }
                     Send(reply);
                 });
             });
         }
 
-        private void ResolveWyAccountUrl(CoreSidecar core, string songId,
+        private void ResolveAccountUrl(CoreSidecar core, string platform, string songId, string mediaMid,
             Action<string, bool, bool, string, string> done)
         {
+            platform = NormalizeAccountPlatform(platform);
+            string displayName = PlatformDisplayName(platform);
             string level = MusicAccountQuality();
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string syncErr;
-                if (!EnsureWySessionSyncedSync(core, out syncErr))
+                if (!EnsureAccountSessionSyncedSync(core, platform, out syncErr))
                 {
                     if (done != null) done(null, false, false, level, syncErr ?? "账号未登录");
                     return;
@@ -582,13 +688,16 @@ namespace PenguinWall
 
                 int status;
                 string err;
-                string path = "/v1/account/wy/url?id=" + Uri.EscapeDataString(songId)
+                string path = "/v1/account/" + platform + "/url?id=" + Uri.EscapeDataString(songId)
                     + "&level=" + Uri.EscapeDataString(level);
+                if (platform == "tx" && !string.IsNullOrEmpty(mediaMid))
+                    path += "&mediaMid=" + Uri.EscapeDataString(mediaMid);
+
                 Dictionary<string, object> res = core.GetJsonSync(path, 15000, out status, out err);
                 bool expired = (status == 401) || (res != null && Bool(res, "expired"));
                 if (expired)
                 {
-                    HandleWyAccountExpired(core, err);
+                    HandleAccountExpired(core, platform, err);
                     if (done != null) done(null, false, true, level, err ?? "登录已过期");
                     return;
                 }
@@ -605,7 +714,7 @@ namespace PenguinWall
                     }
                 }
 
-                string failMsg = err ?? (res != null ? Str(res, "error") : null) ?? "网易云直链不可用";
+                string failMsg = err ?? (res != null ? Str(res, "error") : null) ?? (displayName + "直链不可用");
                 if (done != null) done(null, false, false, level, failMsg);
             });
         }

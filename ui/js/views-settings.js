@@ -222,33 +222,37 @@
       "</div></div></div>" +
       "</div>";
 
-    var ma = s.musicAccount || { enabled: true, priority: "account_first", quality: "exhigh", wy: { loggedIn: false } };
+    var ma = s.musicAccount || { enabled: true, priority: "account_first", quality: "exhigh", wy: { loggedIn: false }, tx: { loggedIn: false } };
     var maOn = ma.enabled !== false;
     var wyAcc = ma.wy || {};
+    var txAcc = ma.tx || {};
+    var accStatusLine = function (acc) {
+      if (!acc.loggedIn) return "未登录（关闭期间不发起任何账号请求）";
+      return esc(acc.nickname || acc.uid || "已登录") +
+        (acc.vipType > 0 && acc.vipLabel ? "（" + esc(acc.vipLabel) + "）" : "") +
+        (acc.verified ? " · 在线状态正常" : " · 已加密保存");
+    };
     var maOptPrio = function (val, label) {
       return '<option value="' + val + '"' + ((ma.priority || "account_first") === val ? " selected" : "") + ">" + label + "</option>";
     };
     var maOptQual = function (val, label) {
       return '<option value="' + val + '"' + ((ma.quality || "exhigh") === val ? " selected" : "") + ">" + label + "</option>";
     };
-    var maBlock = '<div class="row"><div class="info"><label for="setMusicAccountEnabled"><b>网易云官方账号直连</b>' +
-      "<span>扫码登录网易云后，可直接播放账号权限曲目并浏览只读歌单/每日推荐（关闭后隐藏入口且零请求）</span></label></div>" +
+    var maBlock = '<div class="row"><div class="info"><label for="setMusicAccountEnabled"><b>官方账号直连（网易云 / QQ 音乐）</b>' +
+      "<span>扫码登录网易云或 QQ 音乐后，可直接播放账号权限曲目并浏览只读歌单/每日推荐（关闭后隐藏入口且零请求）</span></label></div>" +
       '<div class="ctl">' + switchHtml("setMusicAccountEnabled", maOn, true) + "</div></div>";
     if (maOn) {
-      maBlock += '<div class="row"><div class="info"><b>当前网易云账号</b><span>' +
-        (wyAcc.loggedIn
-          ? esc(wyAcc.nickname || wyAcc.uid || "已登录") + (wyAcc.vipType > 0 && wyAcc.vipLabel ? "（" + esc(wyAcc.vipLabel) + "）" : "") +
-            (wyAcc.verified ? " · 在线状态正常" : " · 已加密保存")
-          : "未登录（关闭期间不发起任何账号请求）") +
-        "</span></div>" +
-        '<div class="ctl"><button class="btn" data-ma-action="open">' + (wyAcc.loggedIn ? "管理账号…" : "扫码登录…") + "</button></div></div>" +
-        '<div class="row"><div class="info"><label for="setMusicAccountPriority"><b>网易云曲目取址优先级</b><span>未安装 LX 脚本时，仅账号直链也能直接播放</span></label></div>' +
+      maBlock += '<div class="row"><div class="info"><b>当前网易云账号</b><span>' + accStatusLine(wyAcc) + "</span></div>" +
+        '<div class="ctl"><button class="btn" data-ma-action="open" data-ma-platform="wy">' + (wyAcc.loggedIn ? "管理账号…" : "扫码登录…") + "</button></div></div>" +
+        '<div class="row"><div class="info"><b>当前 QQ 音乐账号</b><span>' + accStatusLine(txAcc) + "</span></div>" +
+        '<div class="ctl"><button class="btn" data-ma-action="open" data-ma-platform="tx">' + (txAcc.loggedIn ? "管理账号…" : "扫码登录…") + "</button></div></div>" +
+        '<div class="row"><div class="info"><label for="setMusicAccountPriority"><b>账号曲目取址优先级</b><span>未安装 LX 脚本时，仅账号直链也能直接播放</span></label></div>' +
         '<div class="ctl"><select id="setMusicAccountPriority">' +
           maOptPrio("account_first", "官方账号优先（试听/无权限自动回退 LX）") +
           maOptPrio("lx_first", "LX 音源优先（失败回退官方账号）") +
           maOptPrio("account_only", "仅官方账号直链") +
         "</select></div></div>" +
-        '<div class="row"><div class="info"><label for="setMusicAccountQuality"><b>网易云账号播放音质上限</b><span>超出账号权限时平台自动向下匹配</span></label></div>' +
+        '<div class="row"><div class="info"><label for="setMusicAccountQuality"><b>账号播放音质上限</b><span>超出账号权限时平台自动向下匹配</span></label></div>' +
         '<div class="ctl"><select id="setMusicAccountQuality">' +
           maOptQual("standard", "标准 128k") +
           maOptQual("exhigh", "极高 320k（默认）") +

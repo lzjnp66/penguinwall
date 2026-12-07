@@ -113,24 +113,25 @@
      - **`widgets/` 热插拔体系**：`build.cmd` 同步拷贝 `widgets\`，以 `widget.json` 声明尺寸与能力，内核按需宿住透明 WebView2 并推送音乐/情绪色/动效开关；
      - **首批测试组件 `widgets/vinyl-record/`**：黑胶唱片玻璃卡（旋转黑胶 + 专辑封面 + 唱针动画 + 切歌/暂停 + 情绪色霓虹微光，暂停/全屏零绘制）。
 
-### 3.4.5 §3.4.5 音乐平台官方账号扫码登录与直链接入（🟢 阶段 1 网易云已编码待真机验收 · 阶段 2 待定）
+### 3.4.5 §3.4.5 音乐平台官方账号扫码登录与直链接入（🟢 阶段 1 网易云 + 阶段 2 QQ 音乐均已编码待真机验收）
 
 > **核心思路**：在 `core/` 边车内直接实现音乐平台的扫码登录、账号态管理与音频直链获取，经现有 `core/proxy.mjs` 无缝喂给 `MusicEngine`（`src/Music.cs`），**100% 复用现有高精度逐字歌词时钟、`Audio.cs` 音频律动/自动风格与面板播放队列**，不另起播放器内核。
 
-- **阶段 1 · 网易云音乐闭环已拍板并编码实现的 10 项规格**：
-  1. **阶段边界**：阶段 1 仅做网易云音乐全闭环；QQ 音乐延后至真机验证通过后再按需扩展。
+- **阶段 1 · 网易云音乐闭环 + 二维码渲染修复（已编码待真机验收）**：
+  1. **二维码灰块渲染 Bug 修复**：定位 `ui/style.css` 全局 `svg { stroke: currentColor; stroke-width: 1.7 }` 被 41×41 `viewBox` 的 `.ma-qr-box svg` 继承导致黑色模块被粗灰描边糊住；已在 `core/qr.mjs` 输出 `stroke="none"` 且在 `.ma-qr-box svg` 显式清零 `stroke`/`stroke-width`。
   2. **取址优先级与 30s 试听兜底**：默认 `account_first`（可配 `account_first` / `lx_first` / `account_only`）；无完整版权或返回 30s 试听片段时自动回退 LX 音源与跨平台 `TrySwitchSource`；全无完整版则播放 30s 试听并弹 Toast + 正在播放页「30s 试听」徽标。
-  3. **只读曲库边界**：仅同步用户歌单（含「我喜欢的音乐」置顶心标）与每日推荐；不拉云盘、不做反向写回网易云（收藏仍存本地 SQLite）。
+  3. **只读曲库边界**：仅同步用户歌单（含「我喜欢的音乐」置顶心标）与每日推荐；不拉云盘、不做反向写回平台（收藏仍存本地 SQLite）。
   4. **下载路径隔离**：账号直链仅服务在线播放，`src/MainWindow.Download.cs` 单曲下载保持只走 LX 音源不变。
   5. **默认音质**：在线播放默认 `exhigh`（320k），设置与账号弹窗支持切换 `standard` / `exhigh` / `lossless` / `hires`（按权益向下匹配，不支持容器自动走既有 ffmpeg `fallback`）。
-  6. **UI 布局**：音乐页顶部右侧状态胶囊（点击打开原生 `<dialog>` 扫码/账号弹窗），发现区新增「网易云曲库」子标签（每日推荐 + 刷新 + 云端歌单芯片），与本地 SQLite「我的歌单」分离。
-  7. **零 LX 纯账号闭环**：无 LX 脚本时 `lx.ask()` 不再挂 `pending: true` 阻塞 20s，`/v1/lyric` 放行零脚本直落平台官方 `yrc` 逐字歌词，实现零音源脚本纯账号听歌+逐字歌词。
-  8. **懒验证与开关零开销**：`music_account_enabled` 默认 `1`（关闭后隐藏全部入口且零请求）；已登录状态在首次进音乐页或首次播放 `wy` 曲目时懒注入并校验，冷启动零外部账号请求；Cookie 过期（`301`）自动清凭证、弹 Toast 并回退 LX。
+  6. **UI 布局**：音乐页顶部右侧展示网易云与 QQ 音乐双平台状态胶囊（点击打开原生 `<dialog>` 多平台切换扫码/账号弹窗），发现区提供「网易云曲库」「QQ 曲库」子标签（每日推荐 + 刷新 + 云端歌单芯片），与本地 SQLite「我的歌单」分离。
+  7. **零 LX 纯账号闭环**：无 LX 脚本时 `lx.ask()` 不再挂 `pending: true` 阻塞 20s，`/v1/lyric` 放行零脚本直落平台官方 `yrc`/平台歌词，实现零音源脚本纯账号听歌+歌词。
+  8. **懒验证与开关零开销**：`music_account_enabled` 默认 `1`（关闭后隐藏全部入口且零请求）；已登录状态在首次进音乐页或首次播放 `wy`/`tx` 曲目时懒注入并校验，冷启动零外部账号请求；登录过期自动清对应平台凭证、弹 Toast 并回退 LX。
   9. **前 30 首截断与内存缓存**：单个云端歌单**仅拉取前 30 首**保证秒开；歌单列表/歌单前 30 首/日推仅内存缓存 8 分钟，不入 SQLite，配手动刷新按钮穿透缓存。
-  10. **凭证安全与本地二维码**：Cookie 由 C# 端 Windows DPAPI (`CurrentUser`) 加密存于 `data\music-accounts.dat`（绝不明文落盘、不打日志、不下发前端 DOM）；二维码由 `core/qr.mjs` 本地纯 JS 生成白底 SVG（绝不把 `codekey` 发往外部图床），弹窗底部含折叠「高级：手动粘贴 Cookie（密码框）」应急入口。
+  10. **凭证安全与本地二维码**：双平台 Cookie 由 C# 端 Windows DPAPI (`CurrentUser`) 加密存于 `data\music-accounts.dat`（绝不明文落盘、不打日志、不下发前端 DOM）；网易云/微信兜底二维码由 `core/qr.mjs` 本地纯 JS 生成白底 SVG，QQ/微信扫码图片转内存 `data:image/png;base64`，弹窗底部含折叠「高级：手动粘贴 Cookie（密码框）」应急入口。
 
-- **阶段 2 · QQ 音乐等平台扩展（待阶段 1 真机验证后按需推进）**：
-  - 复用同一套前端账号入口与 `MusicEngine` 接入规范，在 `core/` 扩展 QQ 音乐扫码登录（QQ/微信扫码）、个人歌单/收藏同步及权限内直链解析，并处理登录态过期提醒与一键重扫。
+- **阶段 2 · QQ 音乐双通道闭环（已编码待真机验收）**：
+  - **边车服务（`core/qq-account.mjs` + `/v1/account/tx/*`）**：零 npm 实现 QQ 扫码（`ptqrshow` / `ptqrlogin` `hash33` + `OAuth2 authorize` + `QQConnectLogin.LoginServer`）与微信扫码（`wx48db31d50e334801` + `lp.open.weixin.qq.com` + `music.login.LoginServer`）双通道；支持 `fcg_get_profile_homepage` 校验、`我喜欢`（置顶）+ 自建 + 收藏歌单（前 30 首截断 + 8 分钟内存缓存）、`music.recommend.TrackRelationServer` 每日推荐、`vkey.GetVkeyServer/CgiGetVkey` 直链解析（`RS01`/`F000`/`M800`/`M500`/`C400` 音质降级与 `RS02`/`O400`/`C200`/`if_trial` 30s 试听识别）。
+  - **内核与面板集成**：`src/MainWindow.MusicAccount.cs`、`src/MainWindow.Playback.cs`、`src/MainWindow.Commands.cs` 与 `ui/js/views-music-account.js` 已按平台泛化支持 `"wy"` / `"tx"`；`ui/js/views-player.js` 展示「QQ 音乐直链」徽标。
 
 ### 3.5 §3.5 影视播放器栏目（🎬 第二优先 · 已完成 `/grill-me` 对齐，V1 开工前 `/plan`）
 

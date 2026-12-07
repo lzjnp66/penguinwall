@@ -64,6 +64,7 @@
     if (name === "queue") return S.music.queue || [];
     if (name === "playlist") return (ui.openPlaylist && ui.openPlaylist.tracks) || [];
     if (name === "wy") return ui.wy.tracks || [];
+    if (name === "tx") return ui.tx.tracks || [];
     if (name === "favs") return ui.favorites;
     return ui.musicResults;
   }
@@ -244,9 +245,9 @@
     }
 
     var html = musicSubTabsHtml("music") + '<div class="music">';
-    var maCfg = PW.musicAccountCfg ? PW.musicAccountCfg() : { enabled: false, wy: {} };
+    var maCfg = PW.musicAccountCfg ? PW.musicAccountCfg() : { enabled: false, wy: {}, tx: {} };
     var maOn = !!maCfg.enabled;
-    if (!maOn && ui.musicDiscoverTab === "wy") ui.musicDiscoverTab = "charts";
+    if (!maOn && (ui.musicDiscoverTab === "wy" || ui.musicDiscoverTab === "tx")) ui.musicDiscoverTab = "charts";
 
     // 1. 顶部搜索与平台条
     html += '<div class="mq-top">';
@@ -313,9 +314,16 @@
       if (maCfg.wy && maCfg.wy.loggedIn && !ui.wy.playlistsAsked && !ui.wy.playlistsBusy && S.music.core) {
         ui.wy.playlistsAsked = true;
         ui.wy.playlistsBusy = true;
-        send({ cmd: "musicAccount", action: "playlists" });
+        send({ cmd: "musicAccount", platform: "wy", action: "playlists" });
       }
       discoverBody = PW.renderWyLibraryDiscoverHtml ? PW.renderWyLibraryDiscoverHtml() : "";
+    } else if (ui.musicDiscoverTab === "tx" && maOn) {
+      if (maCfg.tx && maCfg.tx.loggedIn && !ui.tx.playlistsAsked && !ui.tx.playlistsBusy && S.music.core) {
+        ui.tx.playlistsAsked = true;
+        ui.tx.playlistsBusy = true;
+        send({ cmd: "musicAccount", platform: "tx", action: "playlists" });
+      }
+      discoverBody = PW.renderTxLibraryDiscoverHtml ? PW.renderTxLibraryDiscoverHtml() : "";
     } else {
       discoverBody = '<div class="pl-bar">' +
         '<label class="pl-input"><svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1.3 1.3"/>' +
@@ -337,40 +345,44 @@
           (ui.savedPlaylists.length ? " " + ui.savedPlaylists.length : "") + "</button>" +
         '<button class="chipf' + (ui.musicDiscoverTab === "import" ? " active" : "") + '" data-music-discover="import">导入歌单</button>' +
         (maOn ? '<button class="chipf' + (ui.musicDiscoverTab === "wy" ? " active" : "") + '" data-music-discover="wy">网易云曲库</button>' : "") +
+        (maOn ? '<button class="chipf' + (ui.musicDiscoverTab === "tx" ? " active" : "") + '" data-music-discover="tx">QQ 曲库</button>' : "") +
         (ui.chartNote && ui.musicDiscoverTab !== "charts" ? '<span class="mq-note">' + esc(ui.chartNote) + "</span>" : "") +
       "</div>" +
       '<div class="discover-body">' + discoverBody + "</div>" +
       "</section>";
 
     // 3. 7:5 主列表 + 右侧歌词情绪控制卡
+    var cloudPlat = (maOn && !ui.openPlaylist)
+      ? (ui.tx.activeKind ? "tx" : (ui.wy.activeKind ? "wy" : ""))
+      : "";
+    var cloudSt = cloudPlat ? ui[cloudPlat] : null;
     var activeTab = ui.musicListTab;
     if (!activeTab) {
-      if (ui.openPlaylist || (maOn && ui.wy.activeKind) || ui.musicResults.length) activeTab = "results";
+      if (ui.openPlaylist || cloudPlat || ui.musicResults.length) activeTab = "results";
       else if (music.queue.length) activeTab = "queue";
       else if (ui.favorites.length) activeTab = "favs";
       else activeTab = "results";
     }
 
-    var wyActive = maOn && !ui.openPlaylist && !!ui.wy.activeKind;
     var resultRows = ui.openPlaylist ? (ui.openPlaylist.tracks || [])
-      : (wyActive ? (ui.wy.tracks || []) : ui.musicResults);
-    var resultList = ui.openPlaylist ? "playlist" : (wyActive ? "wy" : "results");
+      : (cloudSt ? (cloudSt.tracks || []) : ui.musicResults);
+    var resultList = ui.openPlaylist ? "playlist" : (cloudPlat || "results");
     var resultTitle = "搜索结果";
     if (ui.openPlaylist) {
       resultTitle = ui.openPlaylist.name || "歌单";
-    } else if (wyActive) {
-      if (ui.wy.activeKind === "daily") {
-        resultTitle = "每日推荐";
+    } else if (cloudSt) {
+      if (cloudSt.activeKind === "daily") {
+        resultTitle = (cloudPlat === "tx" ? "QQ 每日推荐" : "网易云每日推荐");
       } else {
-        var wyMeta = ui.wy.activePlaylistMeta;
-        var wyName = (wyMeta && wyMeta.name) || "网易云歌单";
-        resultTitle = (wyMeta && wyMeta.totalCount > resultRows.length)
-          ? (wyName + "（前" + resultRows.length + "/共" + wyMeta.totalCount + "首）")
-          : wyName;
+        var cMeta = cloudSt.activePlaylistMeta;
+        var cName = (cMeta && cMeta.name) || (cloudPlat === "tx" ? "QQ 音乐歌单" : "网易云歌单");
+        resultTitle = (cMeta && cMeta.totalCount > resultRows.length)
+          ? (cName + "（前" + resultRows.length + "/共" + cMeta.totalCount + "首）")
+          : cName;
       }
     }
     var resultEmpty = ui.openPlaylist ? "这个歌单里没有歌"
-      : (wyActive ? "这个网易云列表里暂无可播放曲目"
+      : (cloudPlat ? ("这个" + (cloudPlat === "tx" ? "QQ 音乐" : "网易云") + "列表里暂无可播放曲目")
         : "还没有结果。搜「海阔天空」试试，或点上方排行榜 / 歌单。");
 
     var listHtml = "";
@@ -409,7 +421,7 @@
           '<button class="chipf' + (activeTab === "favs" ? " active" : "") + '" data-music-tab="favs">' +
             "我的喜欢" + (ui.favorites.length ? " " + ui.favorites.length : "") + "</button>" +
           (ui.openPlaylist ? '<button class="mcol-x" data-pl-close="1" title="收起这个歌单">收起歌单</button>' : "") +
-          (!ui.openPlaylist && wyActive ? '<button class="mcol-x" data-ma-action="closeList" title="回到搜索结果">收起曲库</button>' : "") +
+          (!ui.openPlaylist && cloudPlat ? '<button class="mcol-x" data-ma-action="closeList" title="回到搜索结果">收起曲库</button>' : "") +
           (activeTab === "queue" && music.queueLabel ? '<span class="mq-note">来自 ' + esc(music.queueLabel) + "</span>" : "") +
         "</div>" +
         listHtml +

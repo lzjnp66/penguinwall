@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, lyricManualIo = true, lyricKgKrc = true }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo = true, lyricKgKrc = true }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -819,6 +819,87 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           const id = url.searchParams.get('id') || '';
           const level = url.searchParams.get('level') || 'exhigh';
           const resolved = await wyAccount.getSongUrl(id, level);
+          send(res, resolved.ok ? 200 : (resolved.expired ? 401 : 404), resolved);
+          return;
+        }
+
+        // ---- 官方账号接入：阶段 2 · QQ 音乐扫码登录（QQ/微信）、歌单（前 30 首）、日推与直链 ----
+        case '/v1/account/tx/session': {
+          if (!txAccount) { send(res, 503, { ok: false, error: 'QQ 音乐账号服务未启用' }); return; }
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          const body = await readJson(req, 128 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          if (body.clear) {
+            send(res, 200, txAccount.clearSession());
+            return;
+          }
+          send(res, 200, txAccount.setSession({ cookie: body.cookie || '', profile: body.profile || null }));
+          return;
+        }
+
+        case '/v1/account/tx/status': {
+          if (!txAccount) { send(res, 503, { ok: false, error: 'QQ 音乐账号服务未启用' }); return; }
+          if (url.searchParams.get('verify') === '1') {
+            const verified = await txAccount.verifyAccount();
+            send(res, verified.ok ? 200 : (verified.expired ? 401 : 400), Object.assign({}, verified, txAccount.getPublicStatus()));
+            return;
+          }
+          send(res, 200, Object.assign({ ok: true }, txAccount.getPublicStatus()));
+          return;
+        }
+
+        case '/v1/account/tx/qr/create': {
+          if (!txAccount) { send(res, 503, { ok: false, error: 'QQ 音乐账号服务未启用' }); return; }
+          let loginType = url.searchParams.get('type') || '';
+          if (req.method === 'POST') {
+            const body = await readJson(req, 16 * 1024);
+            if (body && body.type) loginType = String(body.type);
+          }
+          const created = await txAccount.createQr({ type: loginType || 'qq' });
+          send(res, created.ok ? 200 : 502, created);
+          return;
+        }
+
+        case '/v1/account/tx/qr/check': {
+          if (!txAccount) { send(res, 503, { ok: false, error: 'QQ 音乐账号服务未启用' }); return; }
+          const key = url.searchParams.get('key') || '';
+          const checked = await txAccount.checkQr(key);
+          send(res, checked.ok ? 200 : 400, checked);
+          return;
+        }
+
+        case '/v1/account/tx/playlists': {
+          if (!txAccount) { send(res, 503, { ok: false, error: 'QQ 音乐账号服务未启用' }); return; }
+          const refresh = url.searchParams.get('refresh') === '1';
+          const listed = await txAccount.getUserPlaylists({ refresh });
+          send(res, listed.ok ? 200 : (listed.expired ? 401 : 400), listed);
+          return;
+        }
+
+        case '/v1/account/tx/playlist': {
+          if (!txAccount) { send(res, 503, { ok: false, error: 'QQ 音乐账号服务未启用' }); return; }
+          const id = url.searchParams.get('id') || '';
+          const limit = url.searchParams.get('limit') || 30;
+          const refresh = url.searchParams.get('refresh') === '1';
+          const detail = await txAccount.getPlaylistTracks(id, { limit, refresh });
+          send(res, detail.ok ? 200 : (detail.expired ? 401 : 400), detail);
+          return;
+        }
+
+        case '/v1/account/tx/daily': {
+          if (!txAccount) { send(res, 503, { ok: false, error: 'QQ 音乐账号服务未启用' }); return; }
+          const refresh = url.searchParams.get('refresh') === '1';
+          const daily = await txAccount.getDailyRecommend({ refresh });
+          send(res, daily.ok ? 200 : (daily.expired ? 401 : 400), daily);
+          return;
+        }
+
+        case '/v1/account/tx/url': {
+          if (!txAccount) { send(res, 503, { ok: false, error: 'QQ 音乐账号服务未启用' }); return; }
+          const id = url.searchParams.get('id') || '';
+          const level = url.searchParams.get('level') || 'exhigh';
+          const mediaMid = url.searchParams.get('mediaMid') || '';
+          const resolved = await txAccount.getSongUrl(id, level, mediaMid);
           send(res, resolved.ok ? 200 : (resolved.expired ? 401 : 404), resolved);
           return;
         }

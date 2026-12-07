@@ -28,6 +28,7 @@ import { createMoodTemplate } from './mood-template.mjs';
 import { createPlaylists } from './playlists.mjs';
 import { createAudio, audioSettings } from './audio.mjs';
 import { createNeteaseAccount } from './netease-account.mjs';
+import { createQqAccount } from './qq-account.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -101,7 +102,8 @@ const moodTemplate = createMoodTemplate({ log, audio });
 const playlists = createPlaylists({ store, lookup: resolver.lookup, log });
 const lyricManualIo = !args['no-lyric-manual-io'];
 const wyAccount = createNeteaseAccount({ lookup: resolver.lookup, log });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, lyricManualIo, lyricKgKrc });
+const txAccount = createQqAccount({ lookup: resolver.lookup, log });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }
