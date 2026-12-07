@@ -52,29 +52,47 @@
   }
 
   function stopQrPoll() {
-    if (ui.wy.qrTimer) {
-      clearInterval(ui.wy.qrTimer);
-      ui.wy.qrTimer = null;
+    [ui.wy, ui.tx].forEach(function (st) {
+      if (st.qrTimer) {
+        clearTimeout(st.qrTimer);
+        st.qrTimer = null;
+      }
+      st.qrInFlight = false;
+      st.qrSeq = (st.qrSeq || 0) + 1;
+    });
+  }
+
+  function pollDelayFor(plat) {
+    return (plat === "tx" && ui.wy.qrLoginType === "wx") ? 400 : 1800;
+  }
+
+  function scheduleQrPoll(plat, delayMs) {
+    plat = normPlat(plat);
+    var st = stateOf(plat);
+    if (st.qrTimer) {
+      clearTimeout(st.qrTimer);
+      st.qrTimer = null;
     }
-    if (ui.tx.qrTimer) {
-      clearInterval(ui.tx.qrTimer);
-      ui.tx.qrTimer = null;
+    var dlg = $("musicAccountDialog");
+    if (!dlg || !dlg.open || !st.qrKey || activeDlgPlat() !== plat || st.qrInFlight) {
+      return;
     }
+    var seq = st.qrSeq || 0;
+    var wait = typeof delayMs === "number" ? delayMs : pollDelayFor(plat);
+    st.qrTimer = setTimeout(function () {
+      st.qrTimer = null;
+      var curDlg = $("musicAccountDialog");
+      if (!curDlg || !curDlg.open || !st.qrKey || activeDlgPlat() !== plat || (st.qrSeq || 0) !== seq || st.qrInFlight) {
+        return;
+      }
+      st.qrInFlight = true;
+      send({ cmd: "musicAccount", platform: plat, action: "qrCheck", key: st.qrKey });
+    }, wait);
   }
 
   function startQrPoll(plat) {
-    plat = normPlat(plat);
-    var st = stateOf(plat);
     stopQrPoll();
-    if (!st.qrKey) return;
-    st.qrTimer = setInterval(function () {
-      var dlg = $("musicAccountDialog");
-      if (!dlg || !dlg.open || !st.qrKey || activeDlgPlat() !== plat) {
-        stopQrPoll();
-        return;
-      }
-      send({ cmd: "musicAccount", platform: plat, action: "qrCheck", key: st.qrKey });
-    }, 2000);
+    scheduleQrPoll(plat, pollDelayFor(normPlat(plat)));
   }
 
   function ensureWyLazyInit() {
@@ -172,6 +190,7 @@
   }
 
   function requestQrForActiveDialog() {
+    stopQrPoll();
     var plat = activeDlgPlat();
     var st = stateOf(plat);
     st.qrKey = "";
@@ -180,6 +199,7 @@
     st.qrStatus = "正在生成登录二维码…";
     st.qrStatusCode = 0;
     st.qrNick = "";
+    st.qrInFlight = false;
     renderMusicAccountDialog();
     send({
       cmd: "musicAccount",
@@ -244,7 +264,7 @@
       body += '<div class="ma-dlg-body qr">' +
         qrChannelHtml +
         qrBox +
-        '<div class="ma-qr-status' + (st.qrStatusCode === 800 ? " warn" : "") + '">' + esc(statusText) + "</div>" +
+        '<div class="ma-qr-status' + (st.qrStatusCode === 800 || st.qrStatusCode === -1 ? " warn" : "") + '">' + esc(statusText) + "</div>" +
         '<div class="ma-qr-ops">' +
           '<button class="btn tiny ghost" data-ma-action="qrRefresh">刷新二维码</button>' +
         "</div>" +
@@ -422,9 +442,13 @@
     }
 
     if (message.action === "check") {
+      if (message.key && st.qrKey && message.key !== st.qrKey) {
+        return;
+      }
+      st.qrInFlight = false;
       var code = Number(message.code || 0);
       st.qrStatusCode = code;
-      if (code === 803) {
+      if (code === 803 && message.ok) {
         stopQrPoll();
         st.qrKey = "";
         st.qrStatus = "登录成功";
@@ -448,17 +472,24 @@
       }
       if (code === 800) {
         stopQrPoll();
-        st.qrStatus = "二维码已过期，请点击下方「刷新二维码」";
+        st.qrStatus = message.message || "二维码已过期，请点击下方「刷新二维码」";
+      } else if (!message.ok) {
+        stopQrPoll();
+        st.qrStatusCode = -1;
+        st.qrStatus = message.error || message.message || "扫码登录失败，请点击下方「刷新二维码」重试";
       } else if (code === 802) {
         st.qrNick = message.nickname || "";
         st.qrStatus = st.qrNick ? ("已扫码（" + st.qrNick + "），请在手机上确认") : "已扫码，请在手机上确认";
       } else if (code === 801) {
-        st.qrStatus = "等待扫码…";
-      } else if (!message.ok && message.error) {
-        st.qrStatus = message.error;
+        st.qrStatus = message.message || "等待扫码…";
       }
       var dlg = $("musicAccountDialog");
-      if (dlg && dlg.open && activeDlgPlat() === plat) renderMusicAccountDialog();
+      if (dlg && dlg.open && activeDlgPlat() === plat) {
+        renderMusicAccountDialog();
+        if (message.ok && (code === 801 || code === 802)) {
+          scheduleQrPoll(plat, pollDelayFor(plat));
+        }
+      }
     }
   }
 

@@ -97,7 +97,7 @@ test('weapiEncrypt and eapiEncrypt produce expected ciphertext formats without O
   assert.equal(norm.csrf, 'csrf_456');
 });
 
-test('QR login lifecycle (create -> 801 -> 802 -> 800 -> 803) and cookie secrecy', async () => {
+test('QR login lifecycle (weapi fallback: create -> 801 -> 802 -> 803, plus 800 expiry) and cookie secrecy', async () => {
   let checkSeq = 0;
   const wy = createNeteaseAccount({
     transport: async (url) => {
@@ -114,17 +114,19 @@ test('QR login lifecycle (create -> 801 -> 802 -> 800 -> 803) and cookie secrecy
             body: JSON.stringify({ code: 802, nickname: '企鹅测试号', avatarUrl: 'https://img/a.jpg' }),
           };
         }
-        if (checkSeq === 3) return { statusCode: 200, headers: {}, body: JSON.stringify({ code: 800 }) };
-        return {
-          statusCode: 200,
-          headers: {
-            'set-cookie': [
-              'MUSIC_U=TOP_SECRET_MUSIC_U_VALUE; Path=/; HttpOnly',
-              '__csrf=CSRF_XYZ_111; Path=/',
-            ],
-          },
-          body: JSON.stringify({ code: 803 }),
-        };
+        if (checkSeq === 3) {
+          return {
+            statusCode: 200,
+            headers: {
+              'set-cookie': [
+                'MUSIC_U=TOP_SECRET_MUSIC_U_VALUE; Path=/; HttpOnly',
+                '__csrf=CSRF_XYZ_111; Path=/',
+              ],
+            },
+            body: JSON.stringify({ code: 803 }),
+          };
+        }
+        return { statusCode: 200, headers: {}, body: JSON.stringify({ code: 800 }) };
       }
       if (url.includes('/weapi/nuser/account/get')) {
         return {
@@ -154,22 +156,90 @@ test('QR login lifecycle (create -> 801 -> 802 -> 800 -> 803) and cookie secrecy
   assert.equal(s2.nickname, '企鹅测试号');
 
   const s3 = await wy.checkQr(qr.key);
-  assert.equal(s3.code, 800);
-  assert.equal(s3.status, 'expired');
+  assert.equal(s3.ok, true);
+  assert.equal(s3.code, 803);
+  assert.equal(s3.status, 'authorized');
+  assert.match(s3.cookie, /MUSIC_U=TOP_SECRET_MUSIC_U_VALUE/);
+  assert.equal(s3.profile.uid, '424242');
+  assert.equal(s3.profile.vipLabel, '黑胶VIP');
 
-  const s4 = await wy.checkQr(qr.key);
-  assert.equal(s4.ok, true);
-  assert.equal(s4.code, 803);
-  assert.equal(s4.status, 'authorized');
-  assert.match(s4.cookie, /MUSIC_U=TOP_SECRET_MUSIC_U_VALUE/);
-  assert.equal(s4.profile.uid, '424242');
-  assert.equal(s4.profile.vipLabel, '黑胶VIP');
+  // Repeat check after 803 returns cached authorized state instead of 800
+  const sRepeat = await wy.checkQr(qr.key);
+  assert.equal(sRepeat.ok, true);
+  assert.equal(sRepeat.code, 803);
+
+  // Separate unikey hitting 800 returns expired
+  const qrExp = await wy.createQr();
+  const sExp = await wy.checkQr(qrExp.key);
+  assert.equal(sExp.code, 800);
+  assert.equal(sExp.status, 'expired');
 
   const pub = wy.getPublicStatus();
   assert.equal(pub.loggedIn, true);
   assert.equal(pub.profile.nickname, '企鹅黑胶用户');
   assert.equal('cookie' in pub, false);
   assert.equal(JSON.stringify(pub).includes('TOP_SECRET_MUSIC_U_VALUE'), false);
+});
+
+test('eapi type=3 QR login forwards NMTID/os=pc, survives transient verifyAccount failure, and dedupes concurrent checks', async () => {
+  let checkCalls = 0;
+  let releaseVerify;
+  const verifyGate = new Promise((resolve) => { releaseVerify = resolve; });
+
+  const wy = createNeteaseAccount({
+    transport: async (url, opts) => {
+      const ck = String((opts && opts.headers && opts.headers.cookie) || '');
+      assert.ok(ck.includes('os=pc'));
+      assert.ok(ck.includes('appver='));
+
+      if (url.includes('/eapi/login/qrcode/unikey')) {
+        return {
+          statusCode: 200,
+          headers: { 'set-cookie': ['NMTID=TEST_NMTID_123; Path=/; Domain=.music.163.com'] },
+          body: JSON.stringify({ code: 200, unikey: 'eapi_uk_1' }),
+        };
+      }
+      if (url.includes('/eapi/login/qrcode/client/login')) {
+        checkCalls++;
+        assert.ok(ck.includes('NMTID=TEST_NMTID_123'));
+        if (checkCalls === 1) {
+          return { statusCode: 200, headers: {}, body: JSON.stringify({ code: 802, nickname: '网易测试', avatarUrl: 'https://img/n.jpg' }) };
+        }
+        return {
+          statusCode: 200,
+          headers: { 'set-cookie': ['MUSIC_U=EAPI_SECRET_U; Path=/; HttpOnly', '__csrf=EAPI_CSRF'] },
+          body: JSON.stringify({ code: 803 }),
+        };
+      }
+      if (url.includes('/nuser/account/get')) {
+        await verifyGate;
+        // Simulate transient -460 risk response after 803
+        return { statusCode: 200, headers: {}, body: JSON.stringify({ code: -460, message: 'risk' }) };
+      }
+      throw new Error('unexpected url: ' + url);
+    },
+  });
+
+  const qr = await wy.createQr();
+  assert.equal(qr.ok, true);
+  assert.equal(qr.key, 'eapi_uk_1');
+
+  const s802 = await wy.checkQr(qr.key);
+  assert.equal(s802.code, 802);
+
+  // Fire two concurrent checkQr calls while verifyAccount is still pending
+  const p1 = wy.checkQr(qr.key);
+  const p2 = wy.checkQr(qr.key);
+  releaseVerify();
+  const [r1, r2] = await Promise.all([p1, p2]);
+
+  assert.equal(checkCalls, 2);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.code, 803);
+  assert.match(r1.cookie, /MUSIC_U=EAPI_SECRET_U/);
+  assert.equal(r1.profile.nickname, '网易测试');
+  assert.equal(r2.code, 803);
+  assert.equal(wy.getPublicStatus().loggedIn, true);
 });
 
 test('playlists put liked first, truncate to 30 tracks with single backfill, cache & refresh', async () => {

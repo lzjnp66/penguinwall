@@ -326,8 +326,10 @@ namespace PenguinWall
                             }
                             else
                             {
+                                string failMsg = err ?? Str(res, "error") ?? "生成登录二维码失败";
                                 reply["ok"] = false;
-                                reply["error"] = err ?? Str(res, "error") ?? "生成登录二维码失败";
+                                reply["error"] = failMsg;
+                                Log.Write("music-account: " + platform + " qrCreate failed (http=" + status + "): " + failMsg);
                             }
                             Send(reply);
                         });
@@ -338,20 +340,52 @@ namespace PenguinWall
                 case "qrCheck":
                 {
                     string key = (Str(message, "key") ?? "").Trim();
-                    if (key.Length == 0 || core == null || !core.Ready) return;
+                    if (key.Length == 0) return;
+                    if (core == null || !core.Ready)
+                    {
+                        Dictionary<string, object> notReady = new Dictionary<string, object>();
+                        notReady["type"] = "musicAccountQr";
+                        notReady["platform"] = platform;
+                        notReady["action"] = "check";
+                        notReady["key"] = key;
+                        notReady["ok"] = false;
+                        notReady["code"] = 0;
+                        notReady["status"] = "error";
+                        notReady["error"] = "边车服务尚未就绪";
+                        Send(notReady);
+                        return;
+                    }
                     ThreadPool.QueueUserWorkItem(delegate
                     {
                         int status;
                         string err;
                         Dictionary<string, object> res = core.GetJsonSync(
-                            "/v1/account/" + platform + "/qr/check?key=" + Uri.EscapeDataString(key), 15000, out status, out err);
+                            "/v1/account/" + platform + "/qr/check?key=" + Uri.EscapeDataString(key), 25000, out status, out err);
                         int code = res != null ? Int(res, "code") : 0;
                         if (res != null && Bool(res, "ok") && code == 803)
                         {
                             // C# 内核拦截 cookie 写入 DPAPI，绝不转发到前端 DOM
                             string cookie = Str(res, "cookie") ?? "";
                             Dictionary<string, object> profile = MapOf(res, "profile");
-                            if (!string.IsNullOrEmpty(cookie) && _musicAccounts != null)
+                            if (string.IsNullOrEmpty(cookie))
+                            {
+                                Log.Write("music-account: " + platform + " qrCheck 803 empty cookie (http=" + status + ")");
+                                Dispatcher.BeginInvoke((Action)delegate
+                                {
+                                    Dictionary<string, object> failReply = new Dictionary<string, object>();
+                                    failReply["type"] = "musicAccountQr";
+                                    failReply["platform"] = platform;
+                                    failReply["action"] = "check";
+                                    failReply["key"] = key;
+                                    failReply["ok"] = false;
+                                    failReply["code"] = 803;
+                                    failReply["status"] = "error";
+                                    failReply["error"] = "扫码已确认但未收到有效登录凭证";
+                                    Send(failReply);
+                                });
+                                return;
+                            }
+                            if (_musicAccounts != null)
                             {
                                 _musicAccounts.Save(platform, cookie,
                                     Str(profile, "uid") ?? "",
@@ -366,12 +400,14 @@ namespace PenguinWall
                                     _accountVerifying[platform] = false;
                                 }
                             }
+                            Log.Write("music-account: " + platform + " qrCheck authorized (uid=" + (Str(profile, "uid") ?? "") + ")");
                             Dispatcher.BeginInvoke((Action)delegate
                             {
                                 Dictionary<string, object> reply = new Dictionary<string, object>();
                                 reply["type"] = "musicAccountQr";
                                 reply["platform"] = platform;
                                 reply["action"] = "check";
+                                reply["key"] = key;
                                 reply["ok"] = true;
                                 reply["code"] = 803;
                                 reply["status"] = "authorized";
@@ -384,23 +420,32 @@ namespace PenguinWall
                             return;
                         }
 
+                        bool ok = res != null && Bool(res, "ok");
+                        string replyStatus = res != null ? (Str(res, "status") ?? "") : "error";
+                        string replyErr = !ok ? (err ?? (res != null ? Str(res, "error") : null) ?? "检查扫码状态失败") : null;
+                        if (code == 800 || !ok)
+                        {
+                            Log.Write("music-account: " + platform + " qrCheck http=" + status + " code=" + code
+                                + " ok=" + ok + (string.IsNullOrEmpty(replyErr) ? "" : " err=" + replyErr));
+                        }
                         Dispatcher.BeginInvoke((Action)delegate
                         {
                             Dictionary<string, object> reply = new Dictionary<string, object>();
                             reply["type"] = "musicAccountQr";
                             reply["platform"] = platform;
                             reply["action"] = "check";
-                            reply["ok"] = res != null && Bool(res, "ok");
+                            reply["key"] = key;
+                            reply["ok"] = ok;
                             reply["code"] = code;
-                            reply["status"] = res != null ? (Str(res, "status") ?? "") : "error";
+                            reply["status"] = replyStatus;
                             reply["message"] = res != null ? (Str(res, "message") ?? "") : "";
                             if (code == 802 && res != null)
                             {
                                 reply["nickname"] = Str(res, "nickname") ?? "";
                                 reply["avatarUrl"] = Str(res, "avatarUrl") ?? "";
                             }
-                            if (!Bool(reply, "ok"))
-                                reply["error"] = err ?? (res != null ? Str(res, "error") : null) ?? "检查扫码状态失败";
+                            if (!ok)
+                                reply["error"] = replyErr;
                             Send(reply);
                         });
                     });

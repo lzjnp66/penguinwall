@@ -82,6 +82,10 @@ test('QQ QR login lifecycle (801 -> 802 -> 803 + OAuth2 exchange) and expired (8
     "ptuiCB('0','0','https://ssl.ptlogin2.graph.qq.com/check_sig?sig=ok','0','登录成功！','企鹅用户');",
   ];
 
+  let releaseExchange;
+  const exchangeGate = new Promise((resolve) => { releaseExchange = resolve; });
+  let ptqrloginCalls = 0;
+
   const tx = createQqAccount({
     transport: async (urlStr, opts) => {
       if (urlStr.includes('/ptqrshow')) {
@@ -93,10 +97,20 @@ test('QQ QR login lifecycle (801 -> 802 -> 803 + OAuth2 exchange) and expired (8
         };
       }
       if (urlStr.includes('/ptqrlogin')) {
+        ptqrloginCalls++;
         assert.ok(String(opts.headers.cookie || '').includes('qrsig=SECRET_QRSIG_VALUE'));
-        return { statusCode: 200, headers: {}, body: checks.shift() };
+        const next = checks.shift();
+        if (next && next.includes('check_sig')) {
+          return {
+            statusCode: 200,
+            headers: { 'set-cookie': ['pt_login_cookie=FROM_PTQRLOGIN; Path=/'] },
+            body: next,
+          };
+        }
+        return { statusCode: 200, headers: {}, body: next };
       }
       if (urlStr.includes('check_sig')) {
+        assert.ok(String(opts.headers.cookie || '').includes('pt_login_cookie=FROM_PTQRLOGIN'));
         return {
           statusCode: 302,
           headers: { 'set-cookie': ['p_skey=PSK_123; Path=/', 'uin=o55667788; Path=/'] },
@@ -104,6 +118,13 @@ test('QQ QR login lifecycle (801 -> 802 -> 803 + OAuth2 exchange) and expired (8
         };
       }
       if (urlStr.includes('oauth2.0/authorize')) {
+        const params = new URLSearchParams(opts.body);
+        assert.equal(params.get('from_ptlogin'), '1');
+        assert.equal(params.get('src'), '1');
+        assert.equal(params.get('update_auth'), '1');
+        assert.equal(params.get('openapi'), '1010');
+        assert.ok(params.get('g_tk'));
+        await exchangeGate;
         return {
           statusCode: 302,
           headers: { location: 'https://y.qq.com/portal/wx_redirect.html?login_type=1&code=QQ_OAUTH_CODE_1' },
@@ -112,6 +133,7 @@ test('QQ QR login lifecycle (801 -> 802 -> 803 + OAuth2 exchange) and expired (8
       }
       if (urlStr.includes('musicu.fcg')) {
         const body = JSON.parse(opts.body);
+        assert.equal(body.comm.platform, 'yqq');
         assert.equal(body.req_0.module, 'QQConnectLogin.LoginServer');
         assert.equal(body.req_0.param.code, 'QQ_OAUTH_CODE_1');
         return {
@@ -153,21 +175,29 @@ test('QQ QR login lifecycle (801 -> 802 -> 803 + OAuth2 exchange) and expired (8
   assert.equal(s802.code, 802);
   assert.equal(s802.nickname, '企鹅用户');
 
-  const s803 = await tx.checkQr(created.key);
+  // Overlapping checkQr calls while OAuth2 exchange is in-flight must dedupe and never return 800
+  const pA = tx.checkQr(created.key);
+  const pB = tx.checkQr(created.key);
+  releaseExchange();
+  const [s803, s803Dup] = await Promise.all([pA, pB]);
+  assert.equal(ptqrloginCalls, 3);
   assert.equal(s803.code, 803);
+  assert.equal(s803Dup.code, 803);
   assert.ok(s803.cookie.includes('qm_keyst=Q_H_L_6REALKEY'));
   assert.equal(s803.profile.uid, '55667788');
   assert.equal(s803.profile.vipType, 11);
   assert.equal(s803.profile.vipLabel, '绿钻豪华版');
+  assert.equal((await tx.checkQr(created.key)).code, 803);
   assert.equal(tx.getPublicStatus().loggedIn, true);
 });
 
-test('WeChat QR login lifecycle and expired handling', async () => {
+test('WeChat QR login lifecycle sends tmeLoginType=1, last=404, and Set-Cookie fallback works', async () => {
   const lpResponses = [
     "window.wx_errcode=408;window.wx_code='';",
     "window.wx_errcode=404;window.wx_code='';",
     "window.wx_errcode=405;window.wx_code='WX_AUTH_CODE_99';",
   ];
+  const pollUrls = [];
   const tx = createQqAccount({
     transport: async (urlStr, opts) => {
       if (urlStr.includes('/connect/qrconnect')) {
@@ -181,18 +211,22 @@ test('WeChat QR login lifecycle and expired handling', async () => {
         return { statusCode: 200, headers: {}, body: Buffer.from('fake-png-bytes') };
       }
       if (urlStr.includes('lp.open.weixin.qq.com')) {
+        pollUrls.push(urlStr);
         return { statusCode: 200, headers: {}, body: lpResponses.shift() };
       }
       if (urlStr.includes('musicu.fcg')) {
         const body = JSON.parse(opts.body);
+        assert.equal(body.comm.tmeLoginType, '1');
+        assert.equal(body.comm.tmeAppID, 'qqmusic');
+        assert.equal(body.comm.platform, 'yqq');
         assert.equal(body.req_0.module, 'music.login.LoginServer');
         assert.equal(body.req_0.param.code, 'WX_AUTH_CODE_99');
         return {
           statusCode: 200,
-          headers: {},
+          headers: { 'set-cookie': ['uin=334455; Path=/', 'qm_keyst=W_X_SECRETKEY; Path=/'] },
           body: JSON.stringify({
             code: 0,
-            req_0: { code: 0, data: { musicid: '334455', musickey: 'W_X_SECRETKEY' } },
+            req_0: { code: 0, data: { musicid: '334455', musickey: '' } },
           }),
         };
       }
@@ -216,9 +250,42 @@ test('WeChat QR login lifecycle and expired handling', async () => {
   assert.equal((await tx.checkQr(created.key)).code, 801);
   assert.equal((await tx.checkQr(created.key)).code, 802);
   const done = await tx.checkQr(created.key);
+  assert.equal(pollUrls[0].includes('last=404'), false);
+  assert.equal(pollUrls[1].includes('last=404'), false);
+  assert.equal(pollUrls[2].includes('last=404'), true);
   assert.equal(done.code, 803);
   assert.ok(done.cookie.includes('qm_keyst=W_X_SECRETKEY'));
   assert.equal(done.profile.vipLabel, '超级会员');
+});
+
+test('WeChat QR handles 403 cancel and 402 expiry distinctly', async () => {
+  const codes = [403, 402];
+  const tx = createQqAccount({
+    transport: async (urlStr) => {
+      if (urlStr.includes('/connect/qrconnect')) {
+        return { statusCode: 200, headers: {}, body: '<img src="/connect/qrcode/wx_id_' + codes.length + '" />' };
+      }
+      if (urlStr.includes('/connect/qrcode/')) {
+        return { statusCode: 200, headers: {}, body: Buffer.from('png') };
+      }
+      if (urlStr.includes('lp.open.weixin.qq.com')) {
+        return { statusCode: 200, headers: {}, body: 'window.wx_errcode=' + codes.shift() + ";window.wx_code='';" };
+      }
+      throw new Error('unexpected url: ' + urlStr);
+    },
+  });
+
+  const qCancel = await tx.createQr({ type: 'wx' });
+  const rCancel = await tx.checkQr(qCancel.key);
+  assert.equal(rCancel.ok, false);
+  assert.equal(rCancel.code, 403);
+  assert.match(rCancel.error, /取消/);
+
+  const qExp = await tx.createQr({ type: 'wx' });
+  const rExp = await tx.checkQr(qExp.key);
+  assert.equal(rExp.ok, true);
+  assert.equal(rExp.code, 800);
+  assert.equal(rExp.status, 'expired');
 });
 
 test('playlists dedup with liked first, 30-track limit, 8-min memory cache & daily recommend', async () => {

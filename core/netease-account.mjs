@@ -27,9 +27,26 @@ const RSA_MODULUS = BigInt(
 const RSA_EXP = 0x10001n;
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
+const EAPI_OS = 'pc';
+const EAPI_APPVER = '3.0.18.203152';
+const EAPI_CHANNEL = 'netease';
+const QR_TTL_MS = 5 * 60 * 1000;
 const CACHE_TTL_MS = 8 * 60 * 1000;
 const MAX_PLAYLIST_CACHE = 24;
 const ALLOWED_LEVELS = new Set(['standard', 'exhigh', 'lossless', 'hires']);
+
+function makeDeviceId() {
+  return crypto.randomBytes(26).toString('hex');
+}
+
+function buildEapiHeader(deviceId) {
+  return JSON.stringify({
+    os: EAPI_OS,
+    appver: EAPI_APPVER,
+    channel: EAPI_CHANNEL,
+    deviceId: deviceId || makeDeviceId(),
+  });
+}
 
 function modPow(base, exp, mod) {
   let result = 1n;
@@ -91,7 +108,11 @@ function parseCookiePairs(rawCookie) {
       if (idx <= 0) continue;
       const name = seg.slice(0, idx).trim();
       const low = name.toLowerCase();
-      if (low === 'path' || low === 'domain' || low === 'expires' || low === 'max-age' || low === 'samesite' || low === 'priority') {
+      if (
+        low === 'path' || low === 'domain' || low === 'expires' ||
+        low === 'max-age' || low === 'samesite' || low === 'priority' ||
+        low === 'httponly' || low === 'secure' || low === 'version'
+      ) {
         continue;
       }
       const val = seg.slice(idx + 1).trim();
@@ -122,7 +143,30 @@ export function normalizeCookie(rawCookie) {
   if (csrf) parts.push('__csrf=' + csrf);
   const os = map.get('os');
   if (os) parts.push('os=' + os);
+  const nmtid = map.get('NMTID');
+  if (nmtid) parts.push('NMTID=' + nmtid);
   return { cookie: parts.join('; '), csrf };
+}
+
+function withClientCookie(cookieStr) {
+  const map = parseCookiePairs(cookieStr || '');
+  if (!map.has('os')) map.set('os', EAPI_OS);
+  if (!map.has('appver')) map.set('appver', EAPI_APPVER);
+  const parts = [];
+  for (const [k, v] of map.entries()) parts.push(k + '=' + v);
+  return parts.join('; ');
+}
+
+function absorbCookieJar(jar, rawCookie) {
+  if (!rawCookie) return;
+  const parsed = parseCookiePairs(rawCookie);
+  for (const [k, v] of parsed.entries()) jar.set(k, v);
+}
+
+function cookieJarToString(jar) {
+  const parts = [];
+  for (const [k, v] of jar.entries()) parts.push(k + '=' + v);
+  return parts.join('; ');
 }
 
 function defaultTransport(urlStr, options = {}, lookup) {
@@ -214,6 +258,9 @@ function normalizeProfile(raw) {
 export function createNeteaseAccount({ lookup, log = () => {}, transport } = {}) {
   const sendHttp = transport || ((urlStr, opts) => defaultTransport(urlStr, opts, lookup));
 
+  const instanceDeviceId = makeDeviceId();
+  const pendingQrs = new Map(); // key -> { cookieJar, deviceId, apiMode, type, createdAt, nickname, avatarUrl, inFlight, settledResult }
+
   const session = {
     cookie: '',
     csrf: '',
@@ -224,6 +271,16 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
   let playlistsCache = null; // { at, playlists }
   let dailyCache = null; // { at, tracks }
   const playlistTracksCache = new Map(); // id -> { at, playlist, tracks }
+
+  function prunePendingQrs() {
+    const now = Date.now();
+    for (const [k, v] of pendingQrs.entries()) {
+      if (!v || now - v.createdAt > QR_TTL_MS) pendingQrs.delete(k);
+    }
+    while (pendingQrs.size >= 20) {
+      pendingQrs.delete(pendingQrs.keys().next().value);
+    }
+  }
 
   function clearCache() {
     playlistsCache = null;
@@ -278,8 +335,8 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
       'content-type': 'application/x-www-form-urlencoded',
       'referer': 'https://music.163.com/',
       'origin': 'https://music.163.com',
+      'cookie': withClientCookie(useCookie),
     };
-    if (useCookie) headers.cookie = useCookie;
 
     const resp = await sendHttp(fullUrl, { method: 'POST', headers, body: form, timeout: 15000 });
     let json = null;
@@ -297,8 +354,8 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
     const headers = {
       'content-type': 'application/x-www-form-urlencoded',
       'referer': 'https://music.163.com/',
+      'cookie': withClientCookie(useCookie),
     };
-    if (useCookie) headers.cookie = useCookie;
 
     const resp = await sendHttp(urlStr, { method: 'POST', headers, body: form, timeout: 15000 });
     let json = null;
@@ -315,24 +372,79 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
   }
 
   async function createQr() {
-    const { json } = await postWeapi('https://music.163.com/weapi/login/qrcode/unikey', { type: 1 }, '');
+    prunePendingQrs();
+    const deviceId = makeDeviceId();
+    const cookieJar = new Map();
+    let apiMode = 'eapi';
+    let qrType = 3;
+    let resp = null;
+
+    try {
+      resp = await postEapi(
+        'https://interface3.music.163.com/eapi/login/qrcode/unikey',
+        '/api/login/qrcode/unikey',
+        { type: 3, header: buildEapiHeader(deviceId) },
+        ''
+      );
+    } catch (err) {
+      log('wy: eapi unikey failed, fallback to weapi (' + ((err && err.message) || err) + ')');
+      resp = null;
+    }
+
+    if (!resp || !resp.json || resp.json.code !== 200 || !resp.json.unikey) {
+      apiMode = 'weapi';
+      qrType = 1;
+      resp = await postWeapi('https://music.163.com/weapi/login/qrcode/unikey', { type: 1 }, '');
+    }
+
+    const { headers, json } = resp || {};
     if (!json || json.code !== 200 || !json.unikey) {
       return { ok: false, error: (json && json.message) || '获取二维码 key 失败' };
     }
+    absorbCookieJar(cookieJar, headers && (headers['set-cookie'] || headers['Set-Cookie']));
+
     const key = String(json.unikey);
+    pendingQrs.set(key, {
+      cookieJar,
+      deviceId,
+      apiMode,
+      type: qrType,
+      createdAt: Date.now(),
+      nickname: '',
+      avatarUrl: '',
+      inFlight: null,
+      settledResult: null,
+    });
     const qrUrl = 'https://music.163.com/login?codekey=' + encodeURIComponent(key);
     const svg = renderQrSvg(qrUrl, { quiet: 4 });
     return { ok: true, key, qrUrl, svg };
   }
 
-  async function verifyAccount(overrideCookie) {
+  async function verifyAccount(overrideCookie, { clearOnFail = true } = {}) {
     const useCookie = overrideCookie !== undefined ? overrideCookie : session.cookie;
     if (!useCookie) {
       return { ok: false, expired: false, error: '尚未登录网易云账号' };
     }
-    const { json } = await postWeapi('https://music.163.com/weapi/nuser/account/get', {}, useCookie);
+    let json = null;
+    try {
+      const eapiResp = await postEapi(
+        'https://interface3.music.163.com/eapi/nuser/account/get',
+        '/api/nuser/account/get',
+        { header: buildEapiHeader(instanceDeviceId) },
+        useCookie
+      );
+      json = eapiResp && eapiResp.json;
+    } catch (err) {
+      log('wy: eapi account/get fallback to weapi (' + ((err && err.message) || err) + ')');
+    }
+
+    if (!json || (json.code !== 301 && (json.code !== 200 || !json.profile))) {
+      const weapiResp = await postWeapi('https://music.163.com/weapi/nuser/account/get', {}, useCookie);
+      json = weapiResp && weapiResp.json;
+    }
+
     if (isExpiredCode(json)) {
-      if (overrideCookie === undefined) clearSession();
+      if (clearOnFail && overrideCookie === undefined) clearSession();
       return { ok: false, expired: true, error: '网易云登录已过期，请重新扫码' };
     }
     if (json.code !== 200 || !json.profile) {
@@ -352,44 +464,113 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
   async function checkQr(key) {
     const cleanKey = String(key || '').trim();
     if (!cleanKey) return { ok: false, error: '缺少二维码 key' };
-    const { headers, json } = await postWeapi('https://music.163.com/weapi/login/qrcode/client/login', {
-      type: 1,
-      key: cleanKey,
-    }, '');
-    const code = Number(json && json.code);
-    if (code === 800) return { ok: true, code: 800, status: 'expired', message: '二维码已过期，请刷新' };
-    if (code === 801) return { ok: true, code: 801, status: 'waiting', message: '等待扫码' };
-    if (code === 802) {
-      return {
-        ok: true,
-        code: 802,
-        status: 'confirming',
-        nickname: String(json.nickname || ''),
-        avatarUrl: String(json.avatarUrl || ''),
-        message: '已扫码，请在手机端确认登录',
-      };
-    }
-    if (code === 803) {
-      const setCookies = headers['set-cookie'] || headers['Set-Cookie'] || json.cookie || '';
-      const pairs = parseCookiePairs(setCookies);
-      const raw = [];
-      if (pairs.get('MUSIC_U')) raw.push('MUSIC_U=' + pairs.get('MUSIC_U'));
-      if (pairs.get('__csrf')) raw.push('__csrf=' + pairs.get('__csrf'));
-      const cookie = raw.length ? raw.join('; ') : normalizeCookie(typeof setCookies === 'string' ? setCookies : '').cookie;
-      if (!cookie) {
-        return { ok: false, error: '扫码已确认但未收到有效登录凭证' };
+    prunePendingQrs();
+
+    const pending = pendingQrs.get(cleanKey);
+    if (pending && pending.settledResult) return pending.settledResult;
+    if (pending && pending.inFlight) return pending.inFlight;
+
+    const runCheck = async () => {
+      const jar = (pending && pending.cookieJar) || new Map();
+      const deviceId = (pending && pending.deviceId) || instanceDeviceId;
+      const mode = (pending && pending.apiMode) || 'weapi';
+      const qrType = (pending && pending.type) || 1;
+      const reqCookie = cookieJarToString(jar);
+
+      let resp;
+      if (mode === 'eapi') {
+        try {
+          resp = await postEapi(
+            'https://interface3.music.163.com/eapi/login/qrcode/client/login',
+            '/api/login/qrcode/client/login',
+            { key: cleanKey, type: qrType, header: buildEapiHeader(deviceId) },
+            reqCookie
+          );
+        } catch (err) {
+          log('wy: eapi checkQr fallback to weapi (' + ((err && err.message) || err) + ')');
+          resp = await postWeapi('https://music.163.com/weapi/login/qrcode/client/login', {
+            type: 1,
+            key: cleanKey,
+          }, reqCookie);
+        }
+      } else {
+        resp = await postWeapi('https://music.163.com/weapi/login/qrcode/client/login', {
+          type: qrType,
+          key: cleanKey,
+        }, reqCookie);
       }
-      setSession({ cookie });
-      const verified = await verifyAccount();
-      return {
-        ok: true,
-        code: 803,
-        status: 'authorized',
-        cookie: session.cookie,
-        profile: verified.ok ? verified.profile : null,
-      };
-    }
-    return { ok: false, code: code || 0, error: (json && json.message) || ('扫码状态异常（' + code + '）') };
+
+      const { headers, json } = resp;
+      absorbCookieJar(jar, headers && (headers['set-cookie'] || headers['Set-Cookie']));
+      const code = Number(json && json.code);
+      if (code === 800) {
+        const res = { ok: true, code: 800, status: 'expired', message: '二维码已过期，请刷新' };
+        if (pending) pending.settledResult = res;
+        return res;
+      }
+      if (code === 801) return { ok: true, code: 801, status: 'waiting', message: '等待扫码' };
+      if (code === 802) {
+        const nickname = String((json && json.nickname) || '');
+        const avatarUrl = String((json && json.avatarUrl) || '');
+        if (pending) {
+          if (nickname) pending.nickname = nickname;
+          if (avatarUrl) pending.avatarUrl = avatarUrl;
+        }
+        return {
+          ok: true,
+          code: 802,
+          status: 'confirming',
+          nickname,
+          avatarUrl,
+          message: '已扫码，请在手机端确认登录',
+        };
+      }
+      if (code === 803) {
+        const mergedJar = new Map(jar);
+        absorbCookieJar(mergedJar, headers && (headers['set-cookie'] || headers['Set-Cookie']));
+        if (json && typeof json.cookie === 'string' && json.cookie.trim()) {
+          absorbCookieJar(mergedJar, json.cookie);
+        }
+        const musicU = mergedJar.get('MUSIC_U') || '';
+        if (!musicU) {
+          log('wy: qr 803 missing MUSIC_U, received cookie keys=[' + Array.from(mergedJar.keys()).join(',') + ']');
+          const fail = { ok: false, code: 803, error: '扫码已确认但未收到有效登录凭证' };
+          if (pending) pending.settledResult = fail;
+          return fail;
+        }
+        const parts = ['MUSIC_U=' + musicU];
+        if (mergedJar.get('__csrf')) parts.push('__csrf=' + mergedJar.get('__csrf'));
+        if (mergedJar.get('NMTID')) parts.push('NMTID=' + mergedJar.get('NMTID'));
+        const cookie = parts.join('; ');
+
+        const fallbackProfile = pending && pending.nickname
+          ? { uid: '', nickname: pending.nickname, avatarUrl: pending.avatarUrl || '', vipType: 0, vipLabel: '普通' }
+          : null;
+        setSession({ cookie });
+        let verified = { ok: false };
+        try {
+          verified = await verifyAccount(session.cookie, { clearOnFail: false });
+        } catch (err) {
+          log('wy: qr 803 verifyAccount error (' + ((err && err.message) || err) + ')');
+        }
+        const result = {
+          ok: true,
+          code: 803,
+          status: 'authorized',
+          cookie: session.cookie,
+          profile: (verified && verified.ok && verified.profile) || fallbackProfile,
+        };
+        if (pending) pending.settledResult = result;
+        return result;
+      }
+      return { ok: false, code: code || 0, error: (json && json.message) || ('扫码状态异常（' + code + '）') };
+    };
+
+    if (!pending) return runCheck();
+    pending.inFlight = runCheck().finally(() => {
+      pending.inFlight = null;
+    });
+    return pending.inFlight;
   }
 
   async function ensureLoggedInUid() {

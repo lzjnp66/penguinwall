@@ -382,25 +382,29 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     return { statusCode: resp.statusCode, headers: resp.headers || {}, json };
   }
 
-  async function postMusicu(modulesObj, overrideCookie) {
+  async function postMusicu(modulesObj, overrideCookie, { commExtra = null, useFormContentType = false } = {}) {
     const norm = overrideCookie !== undefined ? normalizeQqCookie(overrideCookie) : session;
-    const payload = Object.assign({
-      comm: {
-        uin: norm.uin || '0',
-        format: 'json',
-        inCharset: 'utf-8',
-        outCharset: 'utf-8',
-        notice: 0,
-        platform: 'yqq.json',
-        needNewCode: 1,
-        g_tk: norm.gtk || 5381,
-        ct: 24,
-        cv: 0,
-      },
-    }, modulesObj || {});
+    const comm = Object.assign({
+      uin: norm.uin || '0',
+      format: 'json',
+      inCharset: 'utf-8',
+      outCharset: 'utf-8',
+      notice: 0,
+      platform: 'yqq.json',
+      needNewCode: 1,
+      g_tk: norm.gtk || 5381,
+      ct: 24,
+      cv: 0,
+    }, commExtra || {});
+    if (norm.loginType === 'wx' && comm.tmeLoginType === undefined) {
+      comm.tmeLoginType = 1;
+    }
+    const payload = Object.assign({ comm }, modulesObj || {});
+    const headers = useFormContentType ? { 'content-type': 'application/x-www-form-urlencoded' } : {};
     return requestJson('https://u.y.qq.com/cgi-bin/musicu.fcg', {
       method: 'POST',
       bodyObj: payload,
+      headers,
       overrideCookie,
     });
   }
@@ -474,10 +478,12 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     };
   }
 
-  async function exchangeQqJumpUrl(jumpUrl) {
+  async function exchangeQqJumpUrl(jumpUrl, initialHeaders = null) {
     const cookieJar = new Map();
     const absorbCookies = (hdrs) => {
-      const parsed = parseCookiePairs(hdrs && hdrs['set-cookie']);
+      if (!hdrs) return;
+      const sc = hdrs['set-cookie'] || hdrs['Set-Cookie'];
+      const parsed = parseCookiePairs(sc);
       for (const [k, v] of parsed.entries()) cookieJar.set(k, v);
     };
     const jarHeader = () => {
@@ -486,23 +492,44 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
       return parts.join('; ');
     };
 
-    const jumpResp = await sendHttp(jumpUrl, {
-      method: 'GET',
-      headers: { referer: 'https://xui.ptlogin2.qq.com/' },
-      followRedirect: false,
-      timeout: 15000,
-    });
-    absorbCookies(jumpResp.headers);
+    absorbCookies(initialHeaders);
+
+    let nextUrl = jumpUrl;
+    for (let hop = 0; hop < 4 && nextUrl; hop++) {
+      const jumpResp = await sendHttp(nextUrl, {
+        method: 'GET',
+        headers: {
+          referer: 'https://xui.ptlogin2.qq.com/',
+          ...(cookieJar.size ? { cookie: jarHeader() } : {}),
+        },
+        followRedirect: false,
+        timeout: 15000,
+      });
+      absorbCookies(jumpResp.headers);
+      const loc = String((jumpResp.headers && (jumpResp.headers.location || jumpResp.headers.Location)) || '').trim();
+      if ((jumpResp.statusCode === 301 || jumpResp.statusCode === 302) && loc && /^https?:\/\/[^/]*(?:ptlogin2|graph\.qq\.com)/i.test(loc) && !/y\.qq\.com/i.test(loc)) {
+        nextUrl = loc;
+      } else {
+        nextUrl = '';
+      }
+    }
 
     const gtk = calcGtk(cookieJar.get('p_skey') || cookieJar.get('skey') || '');
+    const showReferer = 'https://graph.qq.com/oauth2.0/show?which=Login&display=pc&response_type=code'
+      + '&client_id=' + QQ_CLIENT_ID
+      + '&redirect_uri=' + encodeURIComponent(QQ_REDIRECT_URI)
+      + '&state=state&scope=get_user_info';
     const formBody = new URLSearchParams({
       response_type: 'code',
       client_id: QQ_CLIENT_ID,
       redirect_uri: QQ_REDIRECT_URI,
       scope: 'get_user_info',
-      state: 'test',
+      state: 'state',
       switch: '',
-      form_submit: '1',
+      from_ptlogin: '1',
+      src: '1',
+      update_auth: '1',
+      openapi: '1010',
       g_tk: String(gtk),
       auth_time: String(Date.now()),
       ui: crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(16).toString('hex'),
@@ -512,7 +539,7 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
-        referer: 'https://graph.qq.com/',
+        referer: showReferer,
         origin: 'https://graph.qq.com',
         cookie: jarHeader(),
       },
@@ -522,39 +549,62 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     });
     absorbCookies(authResp.headers);
 
-    const loc = String((authResp.headers && authResp.headers.location) || '');
-    const codeMatch = /[?&]code=([^&]+)/.exec(loc);
+    const loc = String((authResp.headers && (authResp.headers.location || authResp.headers.Location)) || '');
+    let codeMatch = /[?&]code=([^&"'#\s]+)/.exec(loc);
+    if (!codeMatch && authResp.body) {
+      codeMatch = /[?&]code=([^&"'#\s]+)/.exec(String(authResp.body));
+    }
     const code = codeMatch ? decodeURIComponent(codeMatch[1]) : '';
-    if (!code) throw new Error('QQ 授权未返回 code');
+    if (!code) {
+      log('qq-account: oauth2 authorize missing code status=' + authResp.statusCode + ' hasLoc=' + !!loc + ' cookieKeys=[' + Array.from(cookieJar.keys()).join(',') + ']');
+      throw new Error('QQ 授权未返回 code（HTTP ' + authResp.statusCode + '）');
+    }
+
+    const extractFromMusicu = (resObj) => {
+      const d = (resObj && resObj.json && ((resObj.json.req_0 && resObj.json.req_0.data) || (resObj.json.req && resObj.json.req.data) || resObj.json.data)) || {};
+      const sc = parseCookiePairs(resObj && resObj.headers && (resObj.headers['set-cookie'] || resObj.headers['Set-Cookie']));
+      const u = cleanUin(d.musicid || d.str_musicid || d.uin || sc.get('uin') || sc.get('musicid') || cookieJar.get('uin') || '');
+      const k = String(d.musickey || d.key || sc.get('qm_keyst') || sc.get('qqmusic_key') || '');
+      const e = String(d.euin || d.encryptUin || sc.get('euin') || '');
+      return { data: d, uin: u, musickey: k, euin: e };
+    };
 
     let res = await postMusicu({
       req_0: { module: 'QQConnectLogin.LoginServer', method: 'QQLogin', param: { code } },
-    }, '');
-    let data = res.json && ((res.json.req_0 && res.json.req_0.data) || res.json.data || {});
-    if (!data || (!data.musickey && !data.key)) {
+    }, '', { commExtra: { platform: 'yqq', g_tk: 5381, ct: 24, cv: 0 }, useFormContentType: true });
+    let extracted = extractFromMusicu(res);
+    if (!extracted.uin || !extracted.musickey) {
       res = await postMusicu({
         req_0: { module: 'music.login.LoginServer', method: 'Login', param: { code, appid: Number(QQ_CLIENT_ID), login_type: 2 } },
-      }, '');
-      data = res.json && ((res.json.req_0 && res.json.req_0.data) || res.json.data || {});
+      }, '', { commExtra: { tmeAppID: 'qqmusic', tmeLoginType: '2', platform: 'yqq', g_tk: 5381, ct: 24, cv: 0 }, useFormContentType: true });
+      extracted = extractFromMusicu(res);
     }
 
-    const uin = cleanUin(data.musicid || data.str_musicid || data.uin || cookieJar.get('uin') || '');
-    const musickey = String(data.musickey || data.key || '');
-    if (!uin || !musickey) throw new Error('QQ 音乐登录票据置换失败');
+    const { data, uin, musickey, euin } = extracted;
+    if (!uin || !musickey) {
+      const modCode = res && res.json && res.json.req_0 && res.json.req_0.code;
+      log('qq-account: qq ticket exchange failed modCode=' + modCode);
+      throw new Error('QQ 音乐登录票据置换失败');
+    }
 
     const cookie = 'uin=' + uin + '; qm_keyst=' + musickey + '; qqmusic_key=' + musickey
-      + (data.euin ? '; euin=' + data.euin : '');
+      + (euin ? '; euin=' + euin : '');
     setSession({
       cookie,
-      profile: { uid: uin, nick: data.nick || data.nickname || uin, headpic: data.headurl || '' },
+      profile: { uid: uin, nick: data.nick || data.nickname || uin, headpic: data.logo || data.headurl || '' },
     });
-    const verified = await verifyAccount();
+    let verified = null;
+    try {
+      verified = await verifyAccount();
+    } catch (err) {
+      log('qq-account: qq verifyAccount error (' + ((err && err.message) || err) + ')');
+    }
     return {
       ok: true,
       code: 803,
       status: 'authorized',
       cookie: session.cookie,
-      profile: (verified && verified.profile) || publicProfile(),
+      profile: (verified && verified.ok && verified.profile) || publicProfile(),
     };
   }
 
@@ -565,25 +615,39 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
         method: 'Login',
         param: { code: wxCode, strAppid: WX_APPID },
       },
-    }, '');
-    const data = res.json && ((res.json.req_0 && res.json.req_0.data) || res.json.data || {});
-    const uin = cleanUin(data.musicid || data.str_musicid || data.uin || '');
-    const musickey = String(data.musickey || data.key || '');
-    if (!uin || !musickey) throw new Error('微信登录 QQ 音乐票据置换失败');
+    }, '', {
+      commExtra: { tmeAppID: 'qqmusic', tmeLoginType: '1', platform: 'yqq', g_tk: 5381, ct: 24, cv: 0 },
+      useFormContentType: true,
+    });
+    const data = (res.json && ((res.json.req_0 && res.json.req_0.data) || (res.json.req && res.json.req.data) || res.json.data)) || {};
+    const sc = parseCookiePairs(res.headers && (res.headers['set-cookie'] || res.headers['Set-Cookie']));
+    const uin = cleanUin(data.musicid || data.str_musicid || data.uin || sc.get('uin') || sc.get('wxuin') || sc.get('musicid') || '');
+    const musickey = String(data.musickey || data.key || sc.get('qm_keyst') || sc.get('qqmusic_key') || '');
+    const euin = String(data.euin || data.encryptUin || sc.get('euin') || '');
+    if (!uin || !musickey) {
+      const modCode = res && res.json && res.json.req_0 && res.json.req_0.code;
+      log('qq-account: wx ticket exchange failed modCode=' + modCode);
+      throw new Error('微信登录 QQ 音乐票据置换失败');
+    }
 
     const cookie = 'uin=' + uin + '; wxuin=' + uin + '; qm_keyst=' + musickey + '; qqmusic_key=' + musickey
-      + (data.euin ? '; euin=' + data.euin : '');
+      + (euin ? '; euin=' + euin : '');
     setSession({
       cookie,
-      profile: { uid: uin, nick: data.nick || data.nickname || uin, headpic: data.headurl || '' },
+      profile: { uid: uin, nick: data.nick || data.nickname || uin, headpic: data.logo || data.headurl || '' },
     });
-    const verified = await verifyAccount();
+    let verified = null;
+    try {
+      verified = await verifyAccount();
+    } catch (err) {
+      log('qq-account: wx verifyAccount error (' + ((err && err.message) || err) + ')');
+    }
     return {
       ok: true,
       code: 803,
       status: 'authorized',
       cookie: session.cookie,
-      profile: (verified && verified.profile) || publicProfile(),
+      profile: (verified && verified.ok && verified.profile) || publicProfile(),
     };
   }
 
@@ -591,82 +655,128 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     const k = String(key || '').trim();
     if (!k) return { ok: false, error: '缺少二维码 key' };
     const pending = pendingQrs.get(k);
-    if (!pending || Date.now() - pending.createdAt > QR_TTL_MS) {
+    if (!pending) {
+      return { ok: true, code: 800, status: 'expired', message: '二维码已过期，请刷新' };
+    }
+    if (pending.settledResult) {
+      return pending.settledResult;
+    }
+    if (pending.inFlight) {
+      return pending.inFlight;
+    }
+    if (Date.now() - pending.createdAt > QR_TTL_MS) {
       pendingQrs.delete(k);
       return { ok: true, code: 800, status: 'expired', message: '二维码已过期，请刷新' };
     }
 
-    if (pending.type === 'wx') {
-      let resp;
-      try {
-        resp = await sendHttp('https://lp.open.weixin.qq.com/connect/l/qrconnect?uuid=' + encodeURIComponent(pending.uuid) + '&_=' + Date.now(), {
-          method: 'GET',
-          headers: { referer: 'https://open.weixin.qq.com/' },
-          timeout: 8000,
-        });
-      } catch (err) {
-        if (/timeout/i.test(String(err && err.message))) {
-          return { ok: true, code: 801, status: 'waiting', message: '请使用微信扫码' };
+    const runCheck = async () => {
+      if (pending.type === 'wx') {
+        const lastParam = pending.lastErrCode === 404 ? '&last=404' : '';
+        let resp;
+        try {
+          resp = await sendHttp('https://lp.open.weixin.qq.com/connect/l/qrconnect?uuid=' + encodeURIComponent(pending.uuid) + lastParam + '&_=' + Date.now(), {
+            method: 'GET',
+            headers: { referer: 'https://open.weixin.qq.com/' },
+            timeout: 8000,
+          });
+        } catch (err) {
+          if (/timeout/i.test(String(err && err.message))) {
+            return { ok: true, code: 801, status: 'waiting', message: '请使用微信扫码' };
+          }
+          return { ok: false, error: String((err && err.message) || err) };
         }
-        return { ok: false, error: String((err && err.message) || err) };
-      }
-      const body = String(resp.body || '');
-      const errMatch = /wx_errcode\s*=\s*(\d+)/.exec(body);
-      const codeMatch = /wx_code\s*=\s*['"]([^'"]*)['"]/.exec(body);
-      const wxErr = errMatch ? Number(errMatch[1]) : 408;
-      const wxCode = codeMatch ? codeMatch[1] : '';
+        const body = String(resp.body || '');
+        const errMatch = /wx_errcode\s*=\s*(\d+)/.exec(body);
+        const codeMatch = /wx_code\s*=\s*['"]([^'"]*)['"]/.exec(body);
+        const wxErr = errMatch ? Number(errMatch[1]) : 408;
+        const wxCode = codeMatch ? codeMatch[1] : '';
 
-      if (wxErr === 408) return { ok: true, code: 801, status: 'waiting', message: '请使用微信扫码' };
-      if (wxErr === 404) return { ok: true, code: 802, status: 'confirming', nickname: '', message: '已扫码，请在微信上确认登录' };
-      if (wxErr === 402 || wxErr === 403) {
-        pendingQrs.delete(k);
-        return { ok: true, code: 800, status: 'expired', message: '二维码已过期，请刷新' };
+        if (wxErr === 408) return { ok: true, code: 801, status: 'waiting', message: '请使用微信扫码' };
+        if (wxErr === 404) {
+          pending.lastErrCode = 404;
+          return { ok: true, code: 802, status: 'confirming', nickname: '', message: '已扫码，请在微信上确认登录' };
+        }
+        if (wxErr === 402) {
+          const res = { ok: true, code: 800, status: 'expired', message: '二维码已过期，请刷新' };
+          pending.settledResult = res;
+          return res;
+        }
+        if (wxErr === 403) {
+          const res = { ok: false, code: 403, status: 'error', error: '已在手机端取消微信登录，请刷新二维码重试', message: '已在手机端取消微信登录' };
+          pending.settledResult = res;
+          return res;
+        }
+        if (wxErr === 405 && wxCode) {
+          try {
+            const res = await exchangeWxCode(wxCode);
+            pending.settledResult = res;
+            return res;
+          } catch (err) {
+            const fail = { ok: false, status: 'error', error: String((err && err.message) || err) };
+            pending.settledResult = fail;
+            return fail;
+          }
+        }
+        const errMsg = '微信扫码状态异常（' + wxErr + '）';
+        const fail = { ok: false, code: wxErr, status: 'error', error: errMsg, message: errMsg };
+        pending.settledResult = fail;
+        return fail;
       }
-      if (wxErr === 405 && wxCode) {
-        pendingQrs.delete(k);
-        return exchangeWxCode(wxCode);
-      }
-      return { ok: false, code: wxErr, status: 'error', message: '微信扫码状态异常（' + wxErr + '）' };
-    }
 
-    const ptqrtoken = hash33(pending.qrsig);
-    const pollUrl = 'https://ssl.ptlogin2.qq.com/ptqrlogin?u1=' + encodeURIComponent('https://graph.qq.com/oauth2.0/login_jump')
-      + '&ptqrtoken=' + ptqrtoken
-      + '&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=0-0-' + Date.now()
-      + '&js_ver=23111510&js_type=1&login_sig=&pt_uistyle=40&aid=' + QQ_APPID
-      + '&daid=' + QQ_DAID + '&pt_3rd_aid=' + QQ_CLIENT_ID + '&';
-    const resp = await sendHttp(pollUrl, {
-      method: 'GET',
-      headers: {
-        referer: 'https://xui.ptlogin2.qq.com/',
-        cookie: 'qrsig=' + pending.qrsig,
-      },
-      timeout: 15000,
+      const ptqrtoken = hash33(pending.qrsig);
+      const pollUrl = 'https://ssl.ptlogin2.qq.com/ptqrlogin?u1=' + encodeURIComponent('https://graph.qq.com/oauth2.0/login_jump')
+        + '&ptqrtoken=' + ptqrtoken
+        + '&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=0-0-' + Date.now()
+        + '&js_ver=23111510&js_type=1&login_sig=&pt_uistyle=40&aid=' + QQ_APPID
+        + '&daid=' + QQ_DAID + '&pt_3rd_aid=' + QQ_CLIENT_ID + '&';
+      const resp = await sendHttp(pollUrl, {
+        method: 'GET',
+        headers: {
+          referer: 'https://xui.ptlogin2.qq.com/',
+          cookie: 'qrsig=' + pending.qrsig,
+        },
+        timeout: 15000,
+      });
+      const args = parsePtuiCb(resp.body);
+      if (!args || args.length < 5) {
+        return { ok: false, error: 'QQ 扫码接口响应格式异常' };
+      }
+      const statusCode = args[0];
+      const jumpUrl = args[2] || '';
+      const msg = args[4] || '';
+      const nick = args[5] || '';
+
+      if (statusCode === '66') {
+        return { ok: true, code: 801, status: 'waiting', message: '请使用手机 QQ 扫码' };
+      }
+      if (statusCode === '67') {
+        return { ok: true, code: 802, status: 'confirming', nickname: nick, message: msg || '已扫码，请在手机 QQ 上确认登录' };
+      }
+      if (statusCode === '65' || statusCode === '68') {
+        const res = { ok: true, code: 800, status: 'expired', message: msg || '二维码已过期，请刷新' };
+        pending.settledResult = res;
+        return res;
+      }
+      if (statusCode === '0') {
+        try {
+          const res = await exchangeQqJumpUrl(jumpUrl, resp.headers);
+          pending.settledResult = res;
+          return res;
+        } catch (err) {
+          const fail = { ok: false, status: 'error', error: String((err && err.message) || err) };
+          pending.settledResult = fail;
+          return fail;
+        }
+      }
+      const fail = { ok: false, error: msg || ('QQ 扫码失败（' + statusCode + '）') };
+      pending.settledResult = fail;
+      return fail;
+    };
+
+    pending.inFlight = runCheck().finally(() => {
+      pending.inFlight = null;
     });
-    const args = parsePtuiCb(resp.body);
-    if (!args || args.length < 5) {
-      return { ok: false, error: 'QQ 扫码接口响应格式异常' };
-    }
-    const statusCode = args[0];
-    const jumpUrl = args[2] || '';
-    const msg = args[4] || '';
-    const nick = args[5] || '';
-
-    if (statusCode === '66') {
-      return { ok: true, code: 801, status: 'waiting', message: '请使用手机 QQ 扫码' };
-    }
-    if (statusCode === '67') {
-      return { ok: true, code: 802, status: 'confirming', nickname: nick, message: msg || '已扫码，请在手机 QQ 上确认登录' };
-    }
-    if (statusCode === '65' || statusCode === '68') {
-      pendingQrs.delete(k);
-      return { ok: true, code: 800, status: 'expired', message: msg || '二维码已过期，请刷新' };
-    }
-    if (statusCode === '0') {
-      pendingQrs.delete(k);
-      return exchangeQqJumpUrl(jumpUrl);
-    }
-    return { ok: false, error: msg || ('QQ 扫码失败（' + statusCode + '）') };
+    return pending.inFlight;
   }
 
   async function verifyAccount() {
