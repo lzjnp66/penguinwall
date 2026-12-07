@@ -63,6 +63,7 @@
   function listOf(name) {
     if (name === "queue") return S.music.queue || [];
     if (name === "playlist") return (ui.openPlaylist && ui.openPlaylist.tracks) || [];
+    if (name === "wy") return ui.wy.tracks || [];
     if (name === "favs") return ui.favorites;
     return ui.musicResults;
   }
@@ -232,6 +233,7 @@
   function renderMusic() {
     var music = S.music;
     var track = music.track;
+    if (PW.ensureWyLazyInit) PW.ensureWyLazyInit();
 
     // 这一页有输入框，而状态推送会重画整页：记住当前聚焦输入框与光标，插完 HTML 再恢复。
     var focused = document.activeElement;
@@ -242,14 +244,23 @@
     }
 
     var html = musicSubTabsHtml("music") + '<div class="music">';
+    var maCfg = PW.musicAccountCfg ? PW.musicAccountCfg() : { enabled: false, wy: {} };
+    var maOn = !!maCfg.enabled;
+    if (!maOn && ui.musicDiscoverTab === "wy") ui.musicDiscoverTab = "charts";
 
     // 1. 顶部搜索与平台条
     html += '<div class="mq-top">';
-    if (ui.musicPlatforms.length > 1) {
-      html += '<div class="mq-src">' + ui.musicPlatforms.map(function (platform) {
-        return '<button class="chipf' + (platform.source === ui.musicSource ? " active" : "") +
-          '" data-music-source="' + esc(platform.source) + '">' + esc(platform.label) + "</button>";
-      }).join("") + "</div>";
+    var capHtml = maOn && PW.musicAccountCapsuleHtml ? PW.musicAccountCapsuleHtml() : "";
+    if (ui.musicPlatforms.length > 1 || capHtml) {
+      html += '<div class="mq-top-head">';
+      if (ui.musicPlatforms.length > 1) {
+        html += '<div class="mq-src">' + ui.musicPlatforms.map(function (platform) {
+          return '<button class="chipf' + (platform.source === ui.musicSource ? " active" : "") +
+            '" data-music-source="' + esc(platform.source) + '">' + esc(platform.label) + "</button>";
+        }).join("") + "</div>";
+      }
+      if (capHtml) html += capHtml;
+      html += "</div>";
     }
     html += '<div class="mq">' +
       '<label class="search wide"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>' +
@@ -298,6 +309,13 @@
             }).join("") +
           "</div>"
         : '<div class="discover-empty">还没有保存的歌单，切到「导入歌单」粘链接或导入 .lxmc。</div>';
+    } else if (ui.musicDiscoverTab === "wy" && maOn) {
+      if (maCfg.wy && maCfg.wy.loggedIn && !ui.wy.playlistsAsked && !ui.wy.playlistsBusy && S.music.core) {
+        ui.wy.playlistsAsked = true;
+        ui.wy.playlistsBusy = true;
+        send({ cmd: "musicAccount", action: "playlists" });
+      }
+      discoverBody = PW.renderWyLibraryDiscoverHtml ? PW.renderWyLibraryDiscoverHtml() : "";
     } else {
       discoverBody = '<div class="pl-bar">' +
         '<label class="pl-input"><svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1.3 1.3"/>' +
@@ -318,6 +336,7 @@
         '<button class="chipf' + (ui.musicDiscoverTab === "playlists" ? " active" : "") + '" data-music-discover="playlists">我的歌单' +
           (ui.savedPlaylists.length ? " " + ui.savedPlaylists.length : "") + "</button>" +
         '<button class="chipf' + (ui.musicDiscoverTab === "import" ? " active" : "") + '" data-music-discover="import">导入歌单</button>' +
+        (maOn ? '<button class="chipf' + (ui.musicDiscoverTab === "wy" ? " active" : "") + '" data-music-discover="wy">网易云曲库</button>' : "") +
         (ui.chartNote && ui.musicDiscoverTab !== "charts" ? '<span class="mq-note">' + esc(ui.chartNote) + "</span>" : "") +
       "</div>" +
       '<div class="discover-body">' + discoverBody + "</div>" +
@@ -326,18 +345,33 @@
     // 3. 7:5 主列表 + 右侧歌词情绪控制卡
     var activeTab = ui.musicListTab;
     if (!activeTab) {
-      if (ui.openPlaylist || ui.musicResults.length) activeTab = "results";
+      if (ui.openPlaylist || (maOn && ui.wy.activeKind) || ui.musicResults.length) activeTab = "results";
       else if (music.queue.length) activeTab = "queue";
       else if (ui.favorites.length) activeTab = "favs";
       else activeTab = "results";
     }
 
-    var resultRows = ui.openPlaylist ? (ui.openPlaylist.tracks || []) : ui.musicResults;
-    var resultList = ui.openPlaylist ? "playlist" : "results";
-    var resultTitle = ui.openPlaylist ? (ui.openPlaylist.name || "歌单") : "搜索结果";
-    var resultEmpty = ui.openPlaylist
-      ? "这个歌单里没有歌"
-      : "还没有结果。搜「海阔天空」试试，或点上方排行榜 / 歌单。";
+    var wyActive = maOn && !ui.openPlaylist && !!ui.wy.activeKind;
+    var resultRows = ui.openPlaylist ? (ui.openPlaylist.tracks || [])
+      : (wyActive ? (ui.wy.tracks || []) : ui.musicResults);
+    var resultList = ui.openPlaylist ? "playlist" : (wyActive ? "wy" : "results");
+    var resultTitle = "搜索结果";
+    if (ui.openPlaylist) {
+      resultTitle = ui.openPlaylist.name || "歌单";
+    } else if (wyActive) {
+      if (ui.wy.activeKind === "daily") {
+        resultTitle = "每日推荐";
+      } else {
+        var wyMeta = ui.wy.activePlaylistMeta;
+        var wyName = (wyMeta && wyMeta.name) || "网易云歌单";
+        resultTitle = (wyMeta && wyMeta.totalCount > resultRows.length)
+          ? (wyName + "（前" + resultRows.length + "/共" + wyMeta.totalCount + "首）")
+          : wyName;
+      }
+    }
+    var resultEmpty = ui.openPlaylist ? "这个歌单里没有歌"
+      : (wyActive ? "这个网易云列表里暂无可播放曲目"
+        : "还没有结果。搜「海阔天空」试试，或点上方排行榜 / 歌单。");
 
     var listHtml = "";
     if (activeTab === "queue") {
@@ -375,6 +409,7 @@
           '<button class="chipf' + (activeTab === "favs" ? " active" : "") + '" data-music-tab="favs">' +
             "我的喜欢" + (ui.favorites.length ? " " + ui.favorites.length : "") + "</button>" +
           (ui.openPlaylist ? '<button class="mcol-x" data-pl-close="1" title="收起这个歌单">收起歌单</button>' : "") +
+          (!ui.openPlaylist && wyActive ? '<button class="mcol-x" data-ma-action="closeList" title="回到搜索结果">收起曲库</button>' : "") +
           (activeTab === "queue" && music.queueLabel ? '<span class="mq-note">来自 ' + esc(music.queueLabel) + "</span>" : "") +
         "</div>" +
         listHtml +
@@ -484,6 +519,7 @@
     ui.musicSearching = true;
     ui.musicNote = "搜索中…";
     ui.openPlaylist = null;          // 搜了就看搜索结果，歌单还留在「我的歌单」里
+    if (PW.clearWyList) PW.clearWyList();
     ui.musicListTab = "results";
     renderMusic();
     log("ui: music search " + text + " via " + ui.musicSource);
@@ -533,6 +569,7 @@
     if (listName === "queue") return S.music.queueLabel || "队列";
     if (listName === "favs") return "我的喜欢";
     if (listName === "playlist") return (ui.openPlaylist && ui.openPlaylist.name) || "歌单";
+    if (listName === "wy") return ui.wy.activeKind === "daily" ? "网易云每日推荐" : ((ui.wy.activePlaylistMeta && ui.wy.activePlaylistMeta.name) || "网易云歌单");
     return "搜索结果";
   }
 

@@ -185,6 +185,10 @@ namespace PenguinWall
                     MusicCommand(message);
                     break;
 
+                case "musicAccount":
+                    MusicAccountCommand(message);
+                    break;
+
                 case "addFolder":
                     AddFolder();
                     break;
@@ -671,6 +675,46 @@ namespace PenguinWall
                     _engine.Config.Set("panel_bg_video", on);
                     _engine.Config.Save();
                     Log.Write("ui: panel_bg_video -> " + (on ? "1" : "0"));
+                    break;
+                }
+
+                case "musicAccountEnabled":
+                {
+                    bool on = Bool(message, "value");
+                    _engine.Config.Set("music_account_enabled", on);
+                    _engine.Config.Save();
+                    if (!on)
+                    {
+                        lock (_wySyncLock)
+                        {
+                            _wySyncedPid = 0;
+                            _wyVerifiedThisSession = false;
+                            _wyVerifying = false;
+                        }
+                        ClearSidecarWySessionAsync(_engine.Core);
+                    }
+                    Log.Write("music-account: enabled -> " + (on ? "1" : "0"));
+                    Toast(on ? "已开启网易云账号直连" : "已关闭网易云账号直连（不发起账号网络请求）", "info");
+                    break;
+                }
+
+                case "musicAccountPriority":
+                {
+                    string mode = (Str(message, "value") ?? "account_first").Trim().ToLowerInvariant();
+                    if (mode != "lx_first" && mode != "account_only") mode = "account_first";
+                    _engine.Config.Set("music_account_priority", mode);
+                    _engine.Config.Save();
+                    Log.Write("music-account: priority -> " + mode);
+                    break;
+                }
+
+                case "musicAccountQuality":
+                {
+                    string level = (Str(message, "value") ?? "exhigh").Trim().ToLowerInvariant();
+                    if (level != "standard" && level != "lossless" && level != "hires") level = "exhigh";
+                    _engine.Config.Set("music_account_quality", level);
+                    _engine.Config.Save();
+                    Log.Write("music-account: quality -> " + level);
                     break;
                 }
             }

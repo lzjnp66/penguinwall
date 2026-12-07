@@ -87,6 +87,7 @@ test('D2: ui/app.js 按域拆分为 ui/js/*.js，交叉引用零缺失且 8 视�
     'js/views-library.js',
     'js/views-desktop-ai.js',
     'js/views-settings.js',
+    'js/views-music-account.js',
     'js/views-music.js',
     'js/views-player.js',
     'js/views-lyrics.js',

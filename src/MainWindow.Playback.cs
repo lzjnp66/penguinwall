@@ -46,6 +46,11 @@ namespace PenguinWall
         private void PlayTrack(Dictionary<string, object> track, int index, int attempt)
         {
             int gen = ++_playGen;
+            if (track != null)
+            {
+                track.Remove("trial");
+                track.Remove("resolvedBy");
+            }
             _now = track;
             _lyricQs = null;                        // 换歌 = 换源选择作废
             _panelLyric = Engine.EmptyLyric();      // 上一首的词先撤掉，面板别停在旧歌上
@@ -98,29 +103,151 @@ namespace PenguinWall
                       + (singer.Length > 0 ? " - " + singer : "") + " (index " + index
                       + " in \"" + _queueLabel + "\")");
 
+            bool useWyAccount = source == "wy" && MusicAccountEnabled()
+                && _musicAccounts != null && _musicAccounts.Has("wy") && !track.ContainsKey("switchFrom");
+            if (useWyAccount)
+            {
+                string priority = MusicAccountPriority();
+                if (priority == "account_only")
+                {
+                    ResolveWyAccountUrl(core, id, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
+                    {
+                        Dispatcher.BeginInvoke((Action)delegate
+                        {
+                            if (gen != _playGen) return;
+                            if (!string.IsNullOrEmpty(accUrl))
+                            {
+                                Log.Write("music: wy account (" + level + (isTrial ? ", trial" : "") + ") " + source + ":" + id);
+                                FinishOpenTrack(track, source, id, accUrl, isTrial, isTrial ? "wy_account_trial" : "wy_account");
+                                return;
+                            }
+                            Log.Write("music: wy account-only " + source + ":" + id + " failed: " + (accErr ?? "无权限"));
+                            Toast("取不到地址：" + (accErr ?? "账号无播放权限"), "warn");
+                        });
+                    });
+                    return;
+                }
+
+                if (priority == "lx_first")
+                {
+                    core.ResolveLx(source, id, "320k", delegate(string lxUrl, string lxError)
+                    {
+                        Dispatcher.BeginInvoke((Action)delegate
+                        {
+                            if (gen != _playGen) return;
+                            if (lxError == null && !string.IsNullOrEmpty(lxUrl))
+                            {
+                                Log.Write("music: lx " + source + ":" + id + " -> " + lxUrl);
+                                FinishOpenTrack(track, source, id, lxUrl, false, "lx");
+                                return;
+                            }
+                            Log.Write("music: lx failed (" + (lxError ?? "空") + "), trying wy account for " + source + ":" + id);
+                            ResolveWyAccountUrl(core, id, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
+                            {
+                                Dispatcher.BeginInvoke((Action)delegate
+                                {
+                                    if (gen != _playGen) return;
+                                    if (!string.IsNullOrEmpty(accUrl) && !isTrial)
+                                    {
+                                        Log.Write("music: wy account fallback (" + level + ") " + source + ":" + id);
+                                        FinishOpenTrack(track, source, id, accUrl, false, "wy_account");
+                                        return;
+                                    }
+                                    if (!string.IsNullOrEmpty(accUrl) && isTrial)
+                                    {
+                                        Action playTrial = delegate
+                                        {
+                                            if (gen != _playGen) return;
+                                            FinishOpenTrack(track, source, id, accUrl, true, "wy_account_trial");
+                                        };
+                                        if (!TrySwitchSource(track, index, source, lxError ?? "仅 30s 试听", attempt, gen, playTrial))
+                                            playTrial();
+                                        return;
+                                    }
+                                    string finalErr = lxError ?? accErr ?? "取址失败";
+                                    if (!TrySwitchSource(track, index, source, finalErr, attempt, gen, null))
+                                        Toast("取不到地址：" + finalErr, "warn");
+                                });
+                            });
+                        });
+                    }, track);
+                    return;
+                }
+
+                // 默认 account_first：先走网易云官方账号直链；30s 试听或失败自动回退 LX / 跨平台换源；全无完整版则播 30s 试听并提示
+                ResolveWyAccountUrl(core, id, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
+                {
+                    Dispatcher.BeginInvoke((Action)delegate
+                    {
+                        if (gen != _playGen) return;
+                        if (!string.IsNullOrEmpty(accUrl) && !isTrial)
+                        {
+                            Log.Write("music: wy account (" + level + ") " + source + ":" + id);
+                            FinishOpenTrack(track, source, id, accUrl, false, "wy_account");
+                            return;
+                        }
+                        string reason = isTrial ? "30s 试听片段" : (accErr ?? "无完整版权");
+                        Log.Write("music: wy account " + source + ":" + id + " (" + reason + "), trying lx fallback");
+                        ResolveViaLxOrSwitch(core, track, index, source, id, attempt, gen,
+                            !string.IsNullOrEmpty(accUrl) && isTrial ? accUrl : null);
+                    });
+                });
+                return;
+            }
+
+            ResolveViaLxOrSwitch(core, track, index, source, id, attempt, gen, null);
+        }
+
+        private void ResolveViaLxOrSwitch(CoreSidecar core, Dictionary<string, object> track, int index,
+            string source, string id, int attempt, int gen, string trialUrl)
+        {
             core.ResolveLx(source, id, "320k", delegate(string url, string error)
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
                     if (gen != _playGen) return;
-                    if (error != null)
+                    if (error != null || string.IsNullOrEmpty(url))
                     {
-                        Log.Write("music: panel play " + source + ":" + id + " failed: " + error);
-                        if (TrySwitchSource(track, index, source, error, attempt, gen)) return;
-                        Toast("取不到地址：" + error, "warn");
+                        Log.Write("music: panel play " + source + ":" + id + " lx failed: " + (error ?? "空"));
+                        Action onAllFailed = null;
+                        if (!string.IsNullOrEmpty(trialUrl))
+                        {
+                            onAllFailed = delegate
+                            {
+                                if (gen != _playGen) return;
+                                FinishOpenTrack(track, source, id, trialUrl, true, "wy_account_trial");
+                            };
+                        }
+                        if (!TrySwitchSource(track, index, source, error ?? "取址失败", attempt, gen, onAllFailed))
+                        {
+                            if (onAllFailed != null) onAllFailed();
+                            else Toast("取不到地址：" + (error ?? "取址失败"), "warn");
+                        }
                         return;
                     }
                     Log.Write("music: lx " + source + ":" + id + " -> " + url);
-                    _engine.Music.Open(url, true);
-                    // M22: the sidecar analyses the original remote url through its own proxy.
-                    _engine.Audio.Request(SongKey.TrackKey(source, id), url, Num(track, "durationMs"));
-                    SendMusicState();
-
-                    // The desktop's lyric layer follows whatever the panel plays.
-                    // 桌面歌词关着也照取：面板的「正在播放」页要显示，桌面那层由 ResolveLyrics 里决定推不推。
-                    ResolveLyrics(source, id);
+                    FinishOpenTrack(track, source, id, url, false, "lx");
                 });
             }, track);
+        }
+
+        private void FinishOpenTrack(Dictionary<string, object> track, string source, string id,
+            string url, bool isTrial, string resolvedBy)
+        {
+            if (track != null)
+            {
+                track["trial"] = isTrial;
+                track["resolvedBy"] = resolvedBy ?? "lx";
+            }
+            _engine.Music.Open(url, true);
+            // M22: the sidecar analyses the original remote url through its own proxy.
+            _engine.Audio.Request(SongKey.TrackKey(source, id), url, Num(track, "durationMs"));
+            SendMusicState();
+
+            // The desktop's lyric layer follows whatever the panel plays.
+            // 桌面歌词关着也照取：面板的「正在播放」页要显示，桌面那层由 ResolveLyrics 里决定推不推。
+            ResolveLyrics(source, id);
+            if (isTrial) Toast("当前歌曲仅支持 30s 试听（无完整版权/备用音源）", "warn");
         }
 
         /// <summary>
@@ -130,6 +257,12 @@ namespace PenguinWall
         /// </summary>
         private bool TrySwitchSource(Dictionary<string, object> track, int index, string failedSource,
                                      string failed, int attempt, int gen)
+        {
+            return TrySwitchSource(track, index, failedSource, failed, attempt, gen, null);
+        }
+
+        private bool TrySwitchSource(Dictionary<string, object> track, int index, string failedSource,
+                                     string failed, int attempt, int gen, Action onAllFailed)
         {
             if (gen != _playGen) return false;
             if (!_engine.Config.GetBool("auto_switch_source", true)) return false;
@@ -188,11 +321,15 @@ namespace PenguinWall
                     }
                     if (attempt + 1 >= 2)
                     {
-                        Toast("取不到地址：" + failed, "warn");
+                        if (onAllFailed != null) onAllFailed();
+                        else Toast("取不到地址：" + failed, "warn");
                         return;
                     }
-                    if (!TrySwitchSource(track, index, failedSource, failed, attempt + 1, gen))
-                        Toast("取不到地址：" + failed, "warn");
+                    if (!TrySwitchSource(track, index, failedSource, failed, attempt + 1, gen, onAllFailed))
+                    {
+                        if (onAllFailed != null) onAllFailed();
+                        else Toast("取不到地址：" + failed, "warn");
+                    }
                 });
             });
             return true;

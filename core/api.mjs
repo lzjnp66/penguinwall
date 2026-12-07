@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, lyricManualIo = true, lyricKgKrc = true }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, lyricManualIo = true, lyricKgKrc = true }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -98,7 +98,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           const info = action === 'musicUrl'
             ? { type: url.searchParams.get('quality') || '320k', musicInfo }
             : { musicInfo };
-          if (!lx) { send(res, 503, { ok: false, error: 'lx 音源未启用' }); return; }
+          if (!lx && !lyricApi) { send(res, 503, { ok: false, error: 'lx 音源未启用' }); return; }
           try {
             const value = await lx.ask(source, action, info);
             send(res, 200, { ok: true, result: value === undefined ? null : value });
@@ -171,7 +171,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             send(res, 200, { ok: true, doc: null, reason: '本地文件暂无手工歌词' });
             return;
           }
-          if (!lx) { send(res, 503, { ok: false, error: 'lx 音源未启用' }); return; }
+          if (!lx && !lyricApi) { send(res, 503, { ok: false, error: 'lx 音源未启用' }); return; }
 
           let cached = null;
           if (!url.searchParams.get('refresh') && qsParam === null) {
@@ -211,28 +211,31 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
 
           let raw = null;
           let askError = null;
-          try {
-            raw = await lx.ask(source, 'lyric', { musicInfo });
-          } catch (error) {
-            // 为了逐字去重问一次，问失败不该把已经有的词弄丢 —— 有旧的就用旧的。
-            if (cached) { send(res, 200, { ok: true, doc: cached, cached: true, stale: true }); return; }
-            if (error && error.pending) {
-              send(res, 404, {
-                ok: false,
-                pending: true,
-                error: String(error.message || error),
-              });
-              return;
+          const hasLxScripts = !!(lx && (typeof lx.sources !== 'function' || lx.sources().length > 0));
+          if (hasLxScripts) {
+            try {
+              raw = await lx.ask(source, 'lyric', { musicInfo });
+            } catch (error) {
+              // 为了逐字去重问一次，问失败不该把已经有的词弄丢 —— 有旧的就用旧的。
+              if (cached) { send(res, 200, { ok: true, doc: cached, cached: true, stale: true }); return; }
+              if (error && error.pending) {
+                send(res, 404, {
+                  ok: false,
+                  pending: true,
+                  error: String(error.message || error),
+                });
+                return;
+              }
+              if (!lyricApi) {
+                send(res, 502, {
+                  ok: false,
+                  pending: false,
+                  error: String((error && error.message) || error),
+                });
+                return;
+              }
+              askError = error;
             }
-            if (!lyricApi) {
-              send(res, 502, {
-                ok: false,
-                pending: false,
-                error: String((error && error.message) || error),
-              });
-              return;
-            }
-            askError = error;
           }
 
           // Scripts answer with { lyric, tlyric, rlyric, lxlyric } - or, rarely, a bare string.
@@ -742,6 +745,81 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             return;
           }
           send(res, 200, { ok: true, favorites: store.favorites() });
+          return;
+        }
+
+        // ---- 官方账号接入：阶段 1 · 网易云音乐扫码登录、歌单（前 30 首）、日推与直链 ----
+        case '/v1/account/wy/session': {
+          if (!wyAccount) { send(res, 503, { ok: false, error: '网易云账号服务未启用' }); return; }
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          const body = await readJson(req, 128 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          if (body.clear) {
+            send(res, 200, wyAccount.clearSession());
+            return;
+          }
+          send(res, 200, wyAccount.setSession({ cookie: body.cookie || '', profile: body.profile || null }));
+          return;
+        }
+
+        case '/v1/account/wy/status': {
+          if (!wyAccount) { send(res, 503, { ok: false, error: '网易云账号服务未启用' }); return; }
+          if (url.searchParams.get('verify') === '1') {
+            const verified = await wyAccount.verifyAccount();
+            send(res, verified.ok ? 200 : (verified.expired ? 401 : 400), Object.assign({}, verified, wyAccount.getPublicStatus()));
+            return;
+          }
+          send(res, 200, Object.assign({ ok: true }, wyAccount.getPublicStatus()));
+          return;
+        }
+
+        case '/v1/account/wy/qr/create': {
+          if (!wyAccount) { send(res, 503, { ok: false, error: '网易云账号服务未启用' }); return; }
+          const created = await wyAccount.createQr();
+          send(res, created.ok ? 200 : 502, created);
+          return;
+        }
+
+        case '/v1/account/wy/qr/check': {
+          if (!wyAccount) { send(res, 503, { ok: false, error: '网易云账号服务未启用' }); return; }
+          const key = url.searchParams.get('key') || '';
+          const checked = await wyAccount.checkQr(key);
+          send(res, checked.ok ? 200 : 400, checked);
+          return;
+        }
+
+        case '/v1/account/wy/playlists': {
+          if (!wyAccount) { send(res, 503, { ok: false, error: '网易云账号服务未启用' }); return; }
+          const refresh = url.searchParams.get('refresh') === '1';
+          const listed = await wyAccount.getUserPlaylists({ refresh });
+          send(res, listed.ok ? 200 : (listed.expired ? 401 : 400), listed);
+          return;
+        }
+
+        case '/v1/account/wy/playlist': {
+          if (!wyAccount) { send(res, 503, { ok: false, error: '网易云账号服务未启用' }); return; }
+          const id = url.searchParams.get('id') || '';
+          const limit = url.searchParams.get('limit') || 30;
+          const refresh = url.searchParams.get('refresh') === '1';
+          const detail = await wyAccount.getPlaylistTracks(id, { limit, refresh });
+          send(res, detail.ok ? 200 : (detail.expired ? 401 : 400), detail);
+          return;
+        }
+
+        case '/v1/account/wy/daily': {
+          if (!wyAccount) { send(res, 503, { ok: false, error: '网易云账号服务未启用' }); return; }
+          const refresh = url.searchParams.get('refresh') === '1';
+          const daily = await wyAccount.getDailyRecommend({ refresh });
+          send(res, daily.ok ? 200 : (daily.expired ? 401 : 400), daily);
+          return;
+        }
+
+        case '/v1/account/wy/url': {
+          if (!wyAccount) { send(res, 503, { ok: false, error: '网易云账号服务未启用' }); return; }
+          const id = url.searchParams.get('id') || '';
+          const level = url.searchParams.get('level') || 'exhigh';
+          const resolved = await wyAccount.getSongUrl(id, level);
+          send(res, resolved.ok ? 200 : (resolved.expired ? 401 : 404), resolved);
           return;
         }
 

@@ -40,6 +40,7 @@
                 desktopShelf: { enabled: false, locked: false, moodAccent: true, opacity: 72, hidIcons: false, activeGroupId: "", groups: [] },
                 dynamicIsland: { enabled: false, moodAccent: true, opacity: 78, autoSliver: true, hoverExpand: true, notifyEnabled: false, notifyPrivacy: true, notifyScope: "chat", notifyInFullscreen: true, quickAppsCustomized: false, quickAppsCount: 0, quickApps: [], mode: "hidden", stashCount: 0, stash: [] },
                 desktopWidgets: { enabled: false, locked: false, moodAccent: true, opacity: 78, widgetsDir: "", activeCount: 0, totalCount: 0, widgets: [] },
+                musicAccount: { enabled: true, priority: "account_first", quality: "exhigh", wy: { loggedIn: false, verified: false, state: "logged_out", needsReentry: false, uid: "", nickname: "", avatarUrl: "", vipType: 0, vipLabel: "", updatedAt: 0 } },
                 lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false,
                          ai: { base: "", model: "", keySet: false, hint: "", busy: false, status: "" } } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
@@ -126,11 +127,10 @@
       bytes: 0, total: 0, percent: -1, status: "", lastPath: "", lastName: ""
     },
     lyricSrcPick: null,
+    wy: { lazyAsked: false, qrKey: "", qrSvg: "", qrStatus: "", qrStatusCode: 0, qrNick: "", qrTimer: null, playlists: [], playlistsAsked: false, playlistsBusy: false, dailyTracks: [], dailyBusy: false, activeKind: "", activePlaylistId: "", activePlaylistMeta: null, tracks: [], note: "" },
     tbDragStart: null,
     dragDepth: 0
   };
-
-
   // ------------------------------------------------------------------ motion (M34)
   // 动效无障碍两条轴，任何一条说停就停（motion 指南 + WCAG 2.2.2）：
   //   ① 系统 prefers-reduced-motion（matchMedia，实时读）；
@@ -140,7 +140,7 @@
   // 更新（位置是必要信息，不是装饰），焦点与选中指示不受影响。
   var motionMql = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 
-  function uiMotionOn() { return S.settings.uiMotion !== false; }   // 老内核没这字段 = 默认开
+  function uiMotionOn() { return S.settings.uiMotion !== false; }
   function motionAllowed() { return uiMotionOn() && !(motionMql && motionMql.matches); }
 
   /** 把两条轴的合成结果落到 DOM：根类名给 CSS 用，按钮文案给用户看。

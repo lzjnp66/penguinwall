@@ -181,10 +181,10 @@
   };
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-island-quick-up],[data-island-quick-down],[data-island-quick-remove],[data-widget-action],[data-widget-toggle],[data-widget-pin],[data-widget-reload],[data-widget-reset],[data-ai-preset],[data-ai-open-lyric]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-island-quick-up],[data-island-quick-down],[data-island-quick-remove],[data-widget-action],[data-widget-toggle],[data-widget-pin],[data-widget-reload],[data-widget-reset],[data-ai-preset],[data-ai-open-lyric],[data-ma-action],[data-ma-pl]");
     if (!target) return;
 
-    if (PW.handleShelfClick(target)) return;
+    if ((PW.handleMusicAccountClick && PW.handleMusicAccountClick(target)) || PW.handleShelfClick(target)) return;
 
     if (target.dataset.aiPreset) {
       var preset = target.dataset.aiPreset;
@@ -277,7 +277,7 @@
       ui.view = target.dataset.view;
       renderAll();
       if (ui.view === "music" && !ui.musicPlatforms.length) PW.askPlatforms();
-      if (ui.view === "music") PW.askLists();
+      if (ui.view === "music") { PW.askLists(); if (PW.ensureWyLazyInit) PW.ensureWyLazyInit(); }
       if (ui.view === "settings") send({ cmd: "lx", action: "list" });
       return;
     }
@@ -528,6 +528,7 @@
 
     if (target.dataset.spOpen) {
       ui.openPlaylist = null;
+      if (PW.clearWyList) PW.clearWyList();
       ui.musicListTab = "results";
       ui.playlistNote = "正在打开…";
       PW.renderMusic();
@@ -771,6 +772,7 @@
       else if (message.type === "musicChart") PW.applyMusicChart(message);
       else if (message.type === "lyricDoc") PW.applyLyricDoc(message);
       else if (message.type === "downloadState") PW.applyDownloadState(message);
+      else if (PW.handleMusicAccountMessage && PW.handleMusicAccountMessage(message)) { /* handled */ }
       else if (message.type === "probe") applyProbe(message);
       else if (message.type === "lxState") PW.applyLxState(message);
       else if (message.type === "panelFocus") PW.setPanelFocused(!!message.active);
@@ -781,7 +783,7 @@
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });
-    if (ui.view === "music") PW.askPlatforms();
+    if (ui.view === "music") { PW.askPlatforms(); if (PW.ensureWyLazyInit) PW.ensureWyLazyInit(); }
   } else {
     // Opened outside the app (design check in a browser): show sample data.
     applyState(mockState());
@@ -826,23 +828,10 @@
         ] }
       },
       status: { attached: true, surfaces: 1, render: "运行中", error: "ok", title: "Gargantua 卡冈图雅黑洞", paused: false, fps: 30 },
-      folders: [
-        { path: "E:\\penguin-wall2\\wallpapers", origin: "本地" },
-        { path: "D:\\steam\\steamapps\\workshop\\content\\431960", origin: "WE 工坊" }
-      ]
+      folders: [{ path: "E:\\penguin-wall2\\wallpapers", origin: "本地" }, { path: "D:\\steam\\steamapps\\workshop\\content\\431960", origin: "WE 工坊" }]
     };
   }
-
-  PW.SIMPLE_CMDS = SIMPLE_CMDS;
-  PW.applyProbe = applyProbe;
-  PW.applyState = applyState;
-  PW.applyStatePatch = applyStatePatch;
-  PW.applyStatus = applyStatus;
-  PW.applyThumb = applyThumb;
-  PW.hasDraggedFiles = hasDraggedFiles;
-  PW.mockState = mockState;
-  PW.renderAll = renderAll;
-  PW.renderContent = renderContent;
-  PW.setDropOverlay = setDropOverlay;
-  PW.titlebar = titlebar;
+  PW.SIMPLE_CMDS = SIMPLE_CMDS; PW.applyProbe = applyProbe; PW.applyState = applyState; PW.applyStatePatch = applyStatePatch;
+  PW.applyStatus = applyStatus; PW.applyThumb = applyThumb; PW.hasDraggedFiles = hasDraggedFiles; PW.mockState = mockState;
+  PW.renderAll = renderAll; PW.renderContent = renderContent; PW.setDropOverlay = setDropOverlay; PW.titlebar = titlebar;
 })();

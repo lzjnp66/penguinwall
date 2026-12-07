@@ -215,6 +215,7 @@ namespace PenguinWall
             settings["videoThumbs"] = _engine.VideoThumbsEnabled;
             settings["libraryWatch"] = _engine.LibraryWatchEnabled;
             settings["dragDropImport"] = _engine.Config.GetBool("drag_drop_import", true);
+            settings["musicAccount"] = MusicAccountPayload();
             return settings;
         }
 

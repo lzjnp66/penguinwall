@@ -81,8 +81,18 @@ export function createLx({ folder, log, lookup }) {
 
   /** Asks whichever script provides `source` for one of its actions. */
   function ask(source, action, info) {
+    if (scripts.length === 0) {
+      const error = new Error('未安装音源脚本');
+      error.pending = false;
+      error.noScripts = true;
+      return Promise.reject(error);
+    }
     const state = scripts.find((item) => item.sources && item.sources[source]);
-    if (!state) return Promise.reject(pending('没有能处理 ' + source + ' 的音源脚本'));
+    if (!state) {
+      const starting = scripts.some((item) => !item.sources && item.child);
+      if (starting) return Promise.reject(pending('没有能处理 ' + source + ' 的音源脚本'));
+      return Promise.reject(new Error('没有能处理 ' + source + ' 的音源脚本'));
+    }
     if (!state.child) {
       spawn(state);   // it died earlier: give it one more go
       return Promise.reject(pending(state.name + ' 正在重启，请稍后再试'));

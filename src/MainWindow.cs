@@ -134,6 +134,7 @@ namespace PenguinWall
             // AI 接口 / 模型 / 密钥（M16）：读 data\llm.json；第一次启动时顺手把老 ini 里的
             // llm_base / llm_model / llm_key 迁进来（key 进 DPAPI 库，ini 里那份删掉）。
             _llm = LlmConfig.Load(_engine.Config);
+            _musicAccounts = new MusicAccountVault(CoreSidecar.Folder());
 
             Title = "企鹅壁纸";
             MinWidth = 1080;

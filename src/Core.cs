@@ -813,6 +813,50 @@ namespace PenguinWall
             return null;
         }
 
+        /// <summary>Synchronous JSON GET for background workers; always returns parsed JSON (if any) plus HTTP status.</summary>
+        public Dictionary<string, object> GetJsonSync(string path, int timeoutMs, out int status, out string error)
+        {
+            error = null;
+            string body;
+            status = Get(path, timeoutMs, out body);
+            Dictionary<string, object> json = SafeDeserialize(body);
+            if (status != 200)
+                error = Field(json, "error") ?? (status == 0 ? "边车没有响应（" + _status + "）" : "边车返回 " + status);
+            else if (json == null)
+                error = "边车回来的不是 JSON";
+            return json;
+        }
+
+        /// <summary>Synchronous JSON POST for background workers; thread-safe serializer.</summary>
+        public Dictionary<string, object> PostJsonSync(string path, Dictionary<string, object> request, int timeoutMs,
+            out int status, out string error)
+        {
+            error = null;
+            JavaScriptSerializer serializer = new JavaScriptSerializer();
+            string payload = serializer.Serialize(request ?? new Dictionary<string, object>());
+            string body;
+            status = Post(path, payload, timeoutMs, out body);
+            Dictionary<string, object> json = SafeDeserialize(body);
+            if (status != 200)
+                error = Field(json, "error") ?? (status == 0 ? "边车没有响应（" + _status + "）" : "边车返回 " + status);
+            else if (json == null)
+                error = "边车回来的不是 JSON";
+            return json;
+        }
+
+        private static Dictionary<string, object> SafeDeserialize(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            try
+            {
+                return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
         private Dictionary<string, object> Json(string text)
         {
             if (string.IsNullOrEmpty(text)) return null;

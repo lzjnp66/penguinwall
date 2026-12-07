@@ -222,6 +222,41 @@
       "</div></div></div>" +
       "</div>";
 
+    var ma = s.musicAccount || { enabled: true, priority: "account_first", quality: "exhigh", wy: { loggedIn: false } };
+    var maOn = ma.enabled !== false;
+    var wyAcc = ma.wy || {};
+    var maOptPrio = function (val, label) {
+      return '<option value="' + val + '"' + ((ma.priority || "account_first") === val ? " selected" : "") + ">" + label + "</option>";
+    };
+    var maOptQual = function (val, label) {
+      return '<option value="' + val + '"' + ((ma.quality || "exhigh") === val ? " selected" : "") + ">" + label + "</option>";
+    };
+    var maBlock = '<div class="row"><div class="info"><label for="setMusicAccountEnabled"><b>网易云官方账号直连</b>' +
+      "<span>扫码登录网易云后，可直接播放账号权限曲目并浏览只读歌单/每日推荐（关闭后隐藏入口且零请求）</span></label></div>" +
+      '<div class="ctl">' + switchHtml("setMusicAccountEnabled", maOn, true) + "</div></div>";
+    if (maOn) {
+      maBlock += '<div class="row"><div class="info"><b>当前网易云账号</b><span>' +
+        (wyAcc.loggedIn
+          ? esc(wyAcc.nickname || wyAcc.uid || "已登录") + (wyAcc.vipType > 0 && wyAcc.vipLabel ? "（" + esc(wyAcc.vipLabel) + "）" : "") +
+            (wyAcc.verified ? " · 在线状态正常" : " · 已加密保存")
+          : "未登录（关闭期间不发起任何账号请求）") +
+        "</span></div>" +
+        '<div class="ctl"><button class="btn" data-ma-action="open">' + (wyAcc.loggedIn ? "管理账号…" : "扫码登录…") + "</button></div></div>" +
+        '<div class="row"><div class="info"><label for="setMusicAccountPriority"><b>网易云曲目取址优先级</b><span>未安装 LX 脚本时，仅账号直链也能直接播放</span></label></div>' +
+        '<div class="ctl"><select id="setMusicAccountPriority">' +
+          maOptPrio("account_first", "官方账号优先（试听/无权限自动回退 LX）") +
+          maOptPrio("lx_first", "LX 音源优先（失败回退官方账号）") +
+          maOptPrio("account_only", "仅官方账号直链") +
+        "</select></div></div>" +
+        '<div class="row"><div class="info"><label for="setMusicAccountQuality"><b>网易云账号播放音质上限</b><span>超出账号权限时平台自动向下匹配</span></label></div>' +
+        '<div class="ctl"><select id="setMusicAccountQuality">' +
+          maOptQual("standard", "标准 128k") +
+          maOptQual("exhigh", "极高 320k（默认）") +
+          maOptQual("lossless", "无损 FLAC") +
+          maOptQual("hires", "Hi-Res") +
+        "</select></div></div>";
+    }
+
     html += '<div class="section">' + sectionHead("音乐") +
       '<div class="row"><div class="info"><b>媒体键控制音乐</b>' +
         moreHtml("这几个键是独占的：打开时网易云、Spotify 之类就拿不到它们了，冲突的话关掉这一项。") +
@@ -231,6 +266,7 @@
         (S.music.track ? esc(S.music.track.name + (S.music.track.singer ? " - " + S.music.track.singer : "")) : "还没有在放") +
         " · 队列 " + S.music.queue.length + " 首</span></div>" +
       '<div class="ctl"><button class="btn" data-view="music">去音乐页</button></div></div>' +
+      maBlock +
       lyricSourceBlock() +
       "</div>";
 
@@ -349,6 +385,12 @@
     if (autostart) autostart.onchange = function () { send({ cmd: "setting", key: "autostart", value: autostart.checked }); };
     var mediaKeys = $("setMediaKeys");
     if (mediaKeys) mediaKeys.onchange = function () { send({ cmd: "setting", key: "mediaKeys", value: mediaKeys.checked }); };
+    var maEnabled = $("setMusicAccountEnabled");
+    if (maEnabled) maEnabled.onchange = function () { send({ cmd: "setting", key: "musicAccountEnabled", value: maEnabled.checked }); };
+    var maPriority = $("setMusicAccountPriority");
+    if (maPriority) maPriority.onchange = function () { send({ cmd: "setting", key: "musicAccountPriority", value: maPriority.value }); };
+    var maQuality = $("setMusicAccountQuality");
+    if (maQuality) maQuality.onchange = function () { send({ cmd: "setting", key: "musicAccountQuality", value: maQuality.value }); };
     var lyricTopmost = $("setLyricTopmost");
     if (lyricTopmost) lyricTopmost.onchange = function () { send({ cmd: "setting", key: "lyricTopmost", value: lyricTopmost.checked }); };
     var lyricRenderer = $("setLyricRenderer");

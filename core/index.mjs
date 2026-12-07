@@ -27,6 +27,7 @@ import { createMood } from './mood.mjs';
 import { createMoodTemplate } from './mood-template.mjs';
 import { createPlaylists } from './playlists.mjs';
 import { createAudio, audioSettings } from './audio.mjs';
+import { createNeteaseAccount } from './netease-account.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -99,7 +100,8 @@ const moodTemplate = createMoodTemplate({ log, audio });
 // 歌单：链接解析 / .lxmc 导入 / 我的喜欢。存进同一个 sqlite。
 const playlists = createPlaylists({ store, lookup: resolver.lookup, log });
 const lyricManualIo = !args['no-lyric-manual-io'];
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, lyricManualIo, lyricKgKrc });
+const wyAccount = createNeteaseAccount({ lookup: resolver.lookup, log });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, lyricManualIo, lyricKgKrc });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }
