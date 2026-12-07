@@ -1,6 +1,6 @@
 # 企鹅壁纸 2 · 影视播放器栏目设计规格（V1–V4）
 
-> 本文档为 [upgrade-plan.md](upgrade-plan.md) §3.5「影视播放器栏目（🔥 最高优先）」的权威设计规格与影视源 JSON 规范草案（2026-12-06 经 `/grill-me` 14 项拍板定稿；共享规则底座同时服务 §3.6 阅读栏目，见 [reader-plan.md](reader-plan.md)）。
+> 本文档为 [upgrade-plan.md](upgrade-plan.md) §3.5「影视播放器栏目（🎬 第二优先，排在 §3.4.5 音乐平台扫码直连之后）」的权威设计规格与影视源 JSON 规范草案（2026-12-06 经 `/grill-me` 14 项拍板定稿；共享规则底座同时服务 §3.6 阅读栏目，见 [reader-plan.md](reader-plan.md)）。
 
 ---
 

@@ -1,6 +1,6 @@
 # 企鹅壁纸 2 · 阅读栏目设计规格（R1–R4）
 
-> 本文档为 [upgrade-plan.md](upgrade-plan.md) §3.6「阅读栏目（📖 第二优先）」的权威设计规格与企鹅书源 JSON / Legado 转换规范草案（2026-12-06 经 `/grill-me` 与 `/plan` 拍板定稿；复用 §3.5 影视 V1 建成的共享规则底座，见 [video-player-plan.md](video-player-plan.md)）。
+> 本文档为 [upgrade-plan.md](upgrade-plan.md) §3.6「阅读栏目（📖 第三优先）」的权威设计规格与企鹅书源 JSON / Legado 转换规范草案（2026-12-06 经 `/grill-me` 与 `/plan` 拍板定稿；复用 §3.5 影视 V1 建成的共享规则底座，见 [video-player-plan.md](video-player-plan.md)）。
 
 ---
 
