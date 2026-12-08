@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo = true, lyricKgKrc = true }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo = true, lyricKgKrc = true, video = null, videoProxy = null, videoEnabled = true }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -904,6 +904,281 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        // ---- 影视播放器栏目（§3.5 V1）：源管理、发现、聚合搜索、详情、代理播放、历史/收藏 ----
+        case '/v1/video/status': {
+          const on = !!(videoEnabled && video && (!video.isEnabled || video.isEnabled()));
+          send(res, 200, { ok: true, enabled: on });
+          return;
+        }
+
+        case '/v1/video/sources': {
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          try {
+            send(res, 200, {
+              ok: true,
+              sources: video.listSources(),
+              subscriptions: video.listSubscriptions(),
+            });
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/sources/export': {
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          try {
+            const rawIds = url.searchParams.get('ids') || '';
+            const ids = rawIds ? rawIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+            send(res, 200, { ok: true, sources: video.exportSources(ids) });
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/sources/import': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 4 * 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const payload = body.content !== undefined ? body.content : (body.sources !== undefined ? body.sources : body.source);
+            const result = video.importSources(payload !== undefined ? payload : body);
+            send(res, result.ok ? 200 : 400, result);
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/sources/subscribe': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.url) { send(res, 400, { ok: false, error: '缺少订阅 url' }); return; }
+          try {
+            const result = await video.subscribeUrl(body.url, body.name || '');
+            send(res, 200, result);
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/sources/sub-refresh': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.id) { send(res, 400, { ok: false, error: '缺少订阅 id' }); return; }
+          try {
+            const result = await video.refreshSubscription(body.id);
+            send(res, 200, result);
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/sources/sub-remove': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.id) { send(res, 400, { ok: false, error: '缺少订阅 id' }); return; }
+          try {
+            send(res, 200, video.removeSubscription(body.id));
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/sources/toggle': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.id) { send(res, 400, { ok: false, error: '缺少源 id' }); return; }
+          try {
+            send(res, 200, video.toggleSource(body.id, body.enabled));
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/sources/delete': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.id) { send(res, 400, { ok: false, error: '缺少源 id' }); return; }
+          try {
+            send(res, 200, video.deleteSource(body.id));
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/sources/ping': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.id) { send(res, 400, { ok: false, error: '缺少源 id' }); return; }
+          try {
+            send(res, 200, await video.pingSource(body.id));
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/explore': {
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          try {
+            const result = await video.explore({
+              sourceId: url.searchParams.get('sourceId') || '',
+              categoryId: url.searchParams.get('categoryId') || '',
+              page: Number(url.searchParams.get('page')) || 1,
+            });
+            send(res, 200, result);
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/search': {
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          try {
+            const rawIds = url.searchParams.get('sourceIds') || '';
+            const sourceIds = rawIds ? rawIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+            const result = await video.search({
+              query: url.searchParams.get('q') || '',
+              sourceIds,
+              page: Number(url.searchParams.get('page')) || 1,
+            });
+            send(res, 200, result);
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/detail': {
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          try {
+            const result = await video.detail({
+              sourceId: url.searchParams.get('sourceId') || '',
+              detailId: url.searchParams.get('detailId') || '',
+            });
+            send(res, 200, result);
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/play': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 128 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const result = await video.play({
+              sourceId: body.sourceId || '',
+              detailId: body.detailId || '',
+              lineIndex: body.lineIndex || 0,
+              epIndex: body.epIndex || 0,
+              episodeUrl: body.episodeUrl || '',
+            });
+            send(res, 200, result);
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/session': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          const vp = videoProxy || (video && video.proxy);
+          if (!checkVideoReady(res, videoEnabled, vp)) return;
+          const body = await readJson(req, 128 * 1024);
+          if (!body || !body.url) { send(res, 400, { ok: false, error: '缺少 url' }); return; }
+          try {
+            let allowedHosts = body.allowedHosts;
+            let headers = body.headers || {};
+            let adFilter = body.adFilter || null;
+            if ((!allowedHosts || !allowedHosts.length) && body.sourceId && video) {
+              const found = video.listSources().find((s) => s.id === body.sourceId);
+              if (found) {
+                allowedHosts = found.allowedHosts;
+                if (!body.headers) headers = found.headers;
+                if (!body.adFilter) adFilter = found.adFilter;
+              }
+            }
+            const sess = vp.createSession({
+              sourceId: body.sourceId || '',
+              url: body.url,
+              headers,
+              allowedHosts: allowedHosts || [],
+              adFilter,
+            });
+            send(res, 200, { ok: true, ...sess });
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/hls': {
+          const vp = videoProxy || (video && video.proxy);
+          if (!checkVideoReady(res, videoEnabled, vp)) return;
+          await vp.handle(req, res, url, token);
+          return;
+        }
+
+        case '/v1/video/history': {
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          try {
+            if (req.method === 'POST') {
+              const body = await readJson(req, 256 * 1024);
+              if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+              if (body.action === 'remove') {
+                send(res, 200, video.removeHistory(body.key || ''));
+                return;
+              }
+              if (body.action === 'clear') {
+                send(res, 200, video.clearHistory());
+                return;
+              }
+              send(res, 200, video.saveHistory(body));
+              return;
+            }
+            send(res, 200, { ok: true, history: video.listHistory() });
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/favorites': {
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          try {
+            if (req.method === 'POST') {
+              const body = await readJson(req, 256 * 1024);
+              if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+              const item = body.item || body;
+              const remove = body.action === 'remove' || body.remove === true;
+              send(res, 200, video.toggleFavorite(item, remove));
+              return;
+            }
+            send(res, 200, { ok: true, favorites: video.listFavorites() });
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
         default:
           send(res, 404, { ok: false, error: 'not found', path: url.pathname });
       }
@@ -1041,4 +1316,33 @@ function pickSameTitleHit(hits, name, singer) {
     if (singerHit) return singerHit;
   }
   return matched[0];
+}
+
+function checkVideoReady(res, videoEnabled, service) {
+  if (!videoEnabled || !service || (typeof service.isEnabled === 'function' && !service.isEnabled())) {
+    send(res, 503, { ok: false, disabled: true, error: '影视功能已关闭（video_enabled=0）' });
+    return false;
+  }
+  return true;
+}
+
+function sendVideoError(res, err) {
+  if (err && err.code === 'HOST_BLOCKED') {
+    send(res, 403, {
+      ok: false,
+      error: err.message,
+      blockedHost: err.blockedHost || '',
+      sourceId: err.sourceId || '',
+    });
+    return;
+  }
+  if (err && err.code === 'VIDEO_DISABLED') {
+    send(res, 503, { ok: false, disabled: true, error: err.message });
+    return;
+  }
+  if (err && err.code === 'SOURCE_NOT_FOUND') {
+    send(res, 404, { ok: false, error: err.message });
+    return;
+  }
+  send(res, 400, { ok: false, error: String((err && err.message) || err) });
 }

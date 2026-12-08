@@ -189,6 +189,10 @@ namespace PenguinWall
                     MusicAccountCommand(message);
                     break;
 
+                case "video":
+                    VideoCommand(message);
+                    break;
+
                 case "addFolder":
                     AddFolder();
                     break;
@@ -397,6 +401,7 @@ namespace PenguinWall
                     break;
 
                 case "close":
+                    NotifyTrayHideForVideo();
                     Hide();
                     Log.Write("ui: panel hidden to tray; music and wallpaper keep running");
                     Toast("窗口已收进托盘，壁纸继续在桌面上运行。要完全退出请右键托盘图标。", "info");
@@ -712,6 +717,20 @@ namespace PenguinWall
                     Log.Write("music-account: quality -> " + level);
                     break;
                 }
+
+                case "videoEnabled":
+                case "videoSniff":
+                case "videoAdFilter":
+                case "videoPauseMusic":
+                case "videoTrayPause":
+                case "videoCastEnabled":
+                case "videoExternalPlayer":
+                case "videoDanmakuApi":
+                case "videoAiAssist":
+                case "navOrder":
+                case "navHidden":
+                    ApplyVideoOrNavSetting(key, message);
+                    break;
             }
             SendSettingsPatch();
         }

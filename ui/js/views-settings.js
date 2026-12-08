@@ -305,6 +305,8 @@
       "</div></div>" +
       "</div>";
 
+    html += navCustomSection(s) + videoSettingsSection(s);
+
     html += '<div class="section">' + sectionHead("系统") +
       '<div class="row"><div class="info"><b>任务栏透明与桌面图标</b><span>任务栏透明/磨砂、双击或热键显隐桌面图标与坐标快照</span></div>' +
       '<div class="ctl"><button class="btn" data-view="desktop">去桌面页 ›</button></div></div>' +
@@ -395,6 +397,12 @@
     if (maPriority) maPriority.onchange = function () { send({ cmd: "setting", key: "musicAccountPriority", value: maPriority.value }); };
     var maQuality = $("setMusicAccountQuality");
     if (maQuality) maQuality.onchange = function () { send({ cmd: "setting", key: "musicAccountQuality", value: maQuality.value }); };
+    var vidEnabled = $("setVideoEnabled");
+    if (vidEnabled) vidEnabled.onchange = function () { send({ cmd: "setting", key: "videoEnabled", value: vidEnabled.checked }); };
+    var vidAdFilter = $("setVideoAdFilter");
+    if (vidAdFilter) vidAdFilter.onchange = function () { send({ cmd: "setting", key: "videoAdFilter", value: vidAdFilter.checked }); };
+    var vidTrayPause = $("setVideoTrayPause");
+    if (vidTrayPause) vidTrayPause.onchange = function () { send({ cmd: "setting", key: "videoTrayPause", value: vidTrayPause.checked }); };
     var lyricTopmost = $("setLyricTopmost");
     if (lyricTopmost) lyricTopmost.onchange = function () { send({ cmd: "setting", key: "lyricTopmost", value: lyricTopmost.checked }); };
     var lyricRenderer = $("setLyricRenderer");
@@ -638,7 +646,110 @@
       "</select></div></div>";
   }
 
+  var NAV_LABELS = {
+    library: "壁纸",
+    music: "音乐",
+    video: "影视",
+    reader: "阅读",
+    desktop: "桌面",
+    ai: "AI 工作台"
+  };
+
+  function navCustomSection(s) {
+    var order = PW.normalizedNavOrder ? PW.normalizedNavOrder() : ["library", "music", "video", "reader", "desktop", "ai"];
+    var hidden = PW.normalizedNavHidden ? PW.normalizedNavHidden() : [];
+    var visibleCount = order.length - hidden.length;
+    var rows = order.map(function (id, idx) {
+      var vis = hidden.indexOf(id) < 0;
+      var disableHide = vis && visibleCount <= 1;
+      return '<div class="nav-custom-row">' +
+        '<span><b>' + esc(NAV_LABELS[id] || id) + "</b></span>" +
+        '<div class="nav-custom-actions">' +
+          '<button class="btn tiny ghost" data-nav-move="-1" data-nav-id="' + id + '"' + (idx === 0 ? " disabled" : "") + ' title="上移">↑</button>' +
+          '<button class="btn tiny ghost" data-nav-move="1" data-nav-id="' + id + '"' + (idx === order.length - 1 ? " disabled" : "") + ' title="下移">↓</button>' +
+          switchHtml("navVis_" + id, vis, true, 'data-nav-toggle="' + id + '"' + (disableHide ? " disabled" : "")) +
+        "</div></div>";
+    }).join("");
+    return '<div class="section">' + sectionHead("侧边栏栏目", "自定义 6 个一级栏目的显示与排序（至少保留 1 栏可见，设置入口常驻左下角）") +
+      '<div class="row"><div class="nav-custom-list">' + rows + "</div></div>" +
+      '<div class="row"><div class="info"><b>恢复默认排列</b></div>' +
+      '<div class="ctl"><button class="btn ghost" data-nav-reset="1">恢复默认顺序与显示</button></div></div>' +
+      "</div>";
+  }
+
+  function videoSettingsSection(s) {
+    var vidOn = s.videoEnabled !== false;
+    var adOn = s.videoAdFilter !== false;
+    var trayPause = s.videoTrayPause !== false;
+    return '<div class="section">' + sectionHead("影视播放器", "本地/订阅影视源聚合观看（关闭即零后台进程、零数据库建表）") +
+      '<div class="row"><div class="info"><label for="setVideoEnabled"><b>启用影视引擎</b><span>关闭后不扫描 video\\sources，隐藏并停用全部影视接口</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setVideoEnabled", vidOn, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setVideoAdFilter"><b>HLS 去插播广告</b><span>过滤 m3u8 中基于 DISCONTINUITY 与规则匹配的广告切片</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setVideoAdFilter", adOn, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setVideoTrayPause"><b>隐藏到托盘时自动暂停</b><span>未投屏/未小窗时收起面板自动暂停视频释放解码</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setVideoTrayPause", trayPause, true) + "</div></div>" +
+      '<div class="row"><div class="info"><b>打开影视与源管理</b></div>' +
+      '<div class="ctl">' +
+        '<button class="btn" data-view="video">去影视页 ›</button>' +
+        '<button class="btn ghost" data-video-action="openFolder">打开源目录</button>' +
+      "</div></div></div>";
+  }
+
+  function handleSettingsNavClick(target) {
+    if (target.dataset.navReset) {
+      var defOrder = ["library", "music", "video", "reader", "desktop", "ai"];
+      S.settings.navOrder = defOrder.slice();
+      S.settings.navHidden = [];
+      PW.renderRail();
+      PW.renderContent();
+      send({ cmd: "setting", key: "navOrder", value: defOrder });
+      send({ cmd: "setting", key: "navHidden", value: [] });
+      return true;
+    }
+    if (target.dataset.navMove) {
+      var id = target.dataset.navId || "";
+      var delta = parseInt(target.dataset.navMove, 10) || 0;
+      var order = PW.normalizedNavOrder ? PW.normalizedNavOrder() : [];
+      var idx = order.indexOf(id);
+      var swap = idx + delta;
+      if (idx < 0 || swap < 0 || swap >= order.length) return true;
+      var tmp = order[idx];
+      order[idx] = order[swap];
+      order[swap] = tmp;
+      S.settings.navOrder = order;
+      PW.renderRail();
+      PW.renderContent();
+      send({ cmd: "setting", key: "navOrder", value: order });
+      return true;
+    }
+    return false;
+  }
+
+  function handleSettingsNavChange(target) {
+    if (!target.dataset || !target.dataset.navToggle) return false;
+    var id = target.dataset.navToggle;
+    var hidden = PW.normalizedNavHidden ? PW.normalizedNavHidden() : [];
+    var order = PW.normalizedNavOrder ? PW.normalizedNavOrder() : [];
+    if (target.checked) {
+      hidden = hidden.filter(function (x) { return x !== id; });
+    } else {
+      if (order.length - hidden.length <= 1) {
+        target.checked = true;
+        toast("至少保留 1 个可见栏目", "warn");
+        return true;
+      }
+      if (hidden.indexOf(id) < 0) hidden.push(id);
+    }
+    S.settings.navHidden = hidden;
+    PW.renderRail();
+    PW.renderContent();
+    send({ cmd: "setting", key: "navHidden", value: hidden });
+    return true;
+  }
+
   PW.applyLxState = applyLxState;
+  PW.handleSettingsNavChange = handleSettingsNavChange;
+  PW.handleSettingsNavClick = handleSettingsNavClick;
   PW.lxPoll = lxPoll;
   PW.lxRowHtml = lxRowHtml;
   PW.lxRuntime = lxRuntime;

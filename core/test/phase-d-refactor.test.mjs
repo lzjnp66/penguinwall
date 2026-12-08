@@ -79,10 +79,11 @@ test('D1: MainWindow.cs 已按域拆分为 C# 5 partial class 且接入增量状
   assert.ok(stateCs.includes('patch["type"] = "statePatch"'));
 });
 
-test('D2: ui/app.js 按域拆分为 ui/js/*.js，交叉引用零缺失且 8 视图沙盒遍历零异常', () => {
+test('D2: ui/app.js 按域拆分为 ui/js/*.js，交叉引用零缺失且全视图沙盒遍历零异常', () => {
   const indexHtml = read('ui/index.html');
   const scriptRefs = Array.from(indexHtml.matchAll(/<script\s+src="([^"]+)"><\/script>/g)).map((m) => m[1]);
   assert.deepEqual(scriptRefs, [
+    'vendor/hls.min.js',
     'js/core.js',
     'js/views-library.js',
     'js/views-desktop-ai.js',
@@ -91,6 +92,8 @@ test('D2: ui/app.js 按域拆分为 ui/js/*.js，交叉引用零缺失且 8 视�
     'js/views-music.js',
     'js/views-player.js',
     'js/views-lyrics.js',
+    'js/views-video-player.js',
+    'js/views-video.js',
     'app.js',
   ]);
 
@@ -100,6 +103,7 @@ test('D2: ui/app.js 按域拆分为 ui/js/*.js，交叉引用零缺失且 8 视�
     const uiRel = 'ui/' + rel;
     const text = read(uiRel);
     texts[uiRel] = text;
+    if (rel.startsWith('vendor/')) continue;
     const lines = text.split(/\r?\n/).length;
     assert.ok(lines <= 850, uiRel + ' exceeded 850 lines (' + lines + ')');
     for (const m of text.matchAll(/\bPW\.([A-Za-z_$]\w*)\s*=/g)) {
@@ -111,6 +115,7 @@ test('D2: ui/app.js 按域拆分为 ui/js/*.js，交叉引用零缺失且 8 视�
   const uiKeys = new Set(Array.from(coreText.matchAll(/^\s{4}([A-Za-z_]\w*):/gm)).map((m) => m[1]));
 
   for (const [uiRel, text] of Object.entries(texts)) {
+    if (uiRel.startsWith('ui/vendor/')) continue;
     const code = text
       .replace(/\/\/.*$/gm, '')
       .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -237,7 +242,7 @@ test('D2: ui/app.js 按域拆分为 ui/js/*.js，交叉引用零缺失且 8 视�
   const sample = sandbox.PW.mockState();
   hostListener({ data: Object.assign({ type: 'state' }, sample) });
 
-  for (const v of ['library', 'playlist', 'music', 'player', 'lyrics', 'desktop', 'ai', 'settings']) {
+  for (const v of ['library', 'playlist', 'music', 'video', 'reader', 'player', 'lyrics', 'desktop', 'ai', 'settings']) {
     sandbox.PW.ui.view = v;
     sandbox.PW.renderAll();
     const html = getEl('content').innerHTML;

@@ -86,6 +86,48 @@ create table if not exists lyric_manual (
   updated_at integer not null
 );`;
 
+// 懒建表：首次使用影视栏目写入操作时才建 4 张表；未用/关闭时 core.db 保持零变化。
+const VIDEO_DDL = `
+create table if not exists video_history (
+  key          text primary key,
+  source_id    text not null,
+  detail_id    text not null,
+  name         text not null default '',
+  cover        text not null default '',
+  line_index   integer not null default 0,
+  ep_index     integer not null default 0,
+  ep_name      text not null default '',
+  position_sec real not null default 0,
+  duration_sec real not null default 0,
+  updated_at   integer not null
+);
+
+create table if not exists video_favorite (
+  key        text primary key,
+  source_id  text not null,
+  detail_id  text not null,
+  name       text not null default '',
+  cover      text not null default '',
+  remark     text not null default '',
+  added_at   integer not null
+);
+
+create table if not exists video_subscription (
+  id         text primary key,
+  url        text not null,
+  name       text not null default '',
+  source_ids text not null default '[]',
+  updated_at integer not null,
+  last_error text not null default ''
+);
+
+create table if not exists video_skip (
+  key        text primary key,
+  intro_sec  real not null default 0,
+  outro_sec  real not null default 0,
+  updated_at integer not null
+);`;
+
 export function openStore(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -105,6 +147,19 @@ export function openStore(file) {
     if (manualTableReady) return;
     db.exec(MANUAL_LYRIC_DDL);
     manualTableReady = true;
+  }
+
+  let videoTablesReady = false;
+  function hasVideoTables() {
+    if (videoTablesReady) return true;
+    const row = db.prepare("select 1 from sqlite_master where type = 'table' and name = 'video_history'").get();
+    if (row) { videoTablesReady = true; return true; }
+    return false;
+  }
+  function ensureVideoTables() {
+    if (videoTablesReady) return;
+    db.exec(VIDEO_DDL);
+    videoTablesReady = true;
   }
 
   return {
@@ -226,6 +281,143 @@ export function openStore(file) {
     removeFavorite(id) {
       const info = db.prepare('delete from favorite where id = ?').run(String(id || ''));
       return Number(info.changes) > 0;
+    },
+
+    // ---------------------------------------------------------------- 影视懒建表 CRUD
+
+    listVideoHistory(limit = 100) {
+      if (!hasVideoTables()) return [];
+      return db.prepare('select key, source_id as sourceId, detail_id as detailId, name, cover, '
+                      + 'line_index as lineIndex, ep_index as epIndex, ep_name as epName, '
+                      + 'position_sec as positionSec, duration_sec as durationSec, updated_at as updatedAt '
+                      + 'from video_history order by updated_at desc limit ?').all(limit);
+    },
+
+    getVideoHistory(key) {
+      if (!hasVideoTables()) return null;
+      return db.prepare('select key, source_id as sourceId, detail_id as detailId, name, cover, '
+                      + 'line_index as lineIndex, ep_index as epIndex, ep_name as epName, '
+                      + 'position_sec as positionSec, duration_sec as durationSec, updated_at as updatedAt '
+                      + 'from video_history where key = ?').get(String(key || '')) || null;
+    },
+
+    putVideoHistory(entry) {
+      ensureVideoTables();
+      const key = String(entry.key || `${entry.sourceId || ''}:${entry.detailId || ''}`);
+      const now = Number(entry.updatedAt) || Date.now();
+      db.prepare('insert into video_history(key, source_id, detail_id, name, cover, line_index, ep_index, ep_name, position_sec, duration_sec, updated_at) '
+               + 'values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict(key) do update set '
+               + 'name = excluded.name, cover = excluded.cover, line_index = excluded.line_index, '
+               + 'ep_index = excluded.ep_index, ep_name = excluded.ep_name, position_sec = excluded.position_sec, '
+               + 'duration_sec = excluded.duration_sec, updated_at = excluded.updated_at')
+        .run(
+          key,
+          String(entry.sourceId || ''),
+          String(entry.detailId || ''),
+          String(entry.name || ''),
+          String(entry.cover || ''),
+          Number(entry.lineIndex) || 0,
+          Number(entry.epIndex) || 0,
+          String(entry.epName || ''),
+          Number(entry.positionSec) || 0,
+          Number(entry.durationSec) || 0,
+          now
+        );
+      return key;
+    },
+
+    removeVideoHistory(key) {
+      if (!hasVideoTables()) return false;
+      const info = db.prepare('delete from video_history where key = ?').run(String(key || ''));
+      return Number(info.changes) > 0;
+    },
+
+    clearVideoHistory() {
+      if (!hasVideoTables()) return 0;
+      const info = db.prepare('delete from video_history').run();
+      return Number(info.changes) || 0;
+    },
+
+    listVideoFavorites() {
+      if (!hasVideoTables()) return [];
+      return db.prepare('select key, source_id as sourceId, detail_id as detailId, name, cover, remark, added_at as addedAt '
+                      + 'from video_favorite order by added_at desc').all();
+    },
+
+    isVideoFavorite(key) {
+      if (!hasVideoTables()) return false;
+      return !!db.prepare('select 1 from video_favorite where key = ?').get(String(key || ''));
+    },
+
+    putVideoFavorite(item) {
+      ensureVideoTables();
+      const key = String(item.key || `${item.sourceId || ''}:${item.detailId || ''}`);
+      db.prepare('insert into video_favorite(key, source_id, detail_id, name, cover, remark, added_at) '
+               + 'values(?, ?, ?, ?, ?, ?, ?) on conflict(key) do update set '
+               + 'name = excluded.name, cover = excluded.cover, remark = excluded.remark')
+        .run(
+          key,
+          String(item.sourceId || ''),
+          String(item.detailId || ''),
+          String(item.name || ''),
+          String(item.cover || ''),
+          String(item.remark || ''),
+          Number(item.addedAt) || Date.now()
+        );
+      return key;
+    },
+
+    removeVideoFavorite(key) {
+      if (!hasVideoTables()) return false;
+      const info = db.prepare('delete from video_favorite where key = ?').run(String(key || ''));
+      return Number(info.changes) > 0;
+    },
+
+    listVideoSubscriptions() {
+      if (!hasVideoTables()) return [];
+      return db.prepare('select id, url, name, source_ids as sourceIds, updated_at as updatedAt, last_error as lastError '
+                      + 'from video_subscription order by updated_at desc').all()
+        .map((row) => {
+          let ids = [];
+          try { ids = JSON.parse(row.sourceIds); } catch { ids = []; }
+          return { ...row, sourceIds: Array.isArray(ids) ? ids : [] };
+        });
+    },
+
+    putVideoSubscription(sub) {
+      ensureVideoTables();
+      db.prepare('insert into video_subscription(id, url, name, source_ids, updated_at, last_error) '
+               + 'values(?, ?, ?, ?, ?, ?) on conflict(id) do update set '
+               + 'url = excluded.url, name = excluded.name, source_ids = excluded.source_ids, '
+               + 'updated_at = excluded.updated_at, last_error = excluded.last_error')
+        .run(
+          String(sub.id),
+          String(sub.url || ''),
+          String(sub.name || ''),
+          JSON.stringify(sub.sourceIds || []),
+          Number(sub.updatedAt) || Date.now(),
+          String(sub.lastError || '')
+        );
+    },
+
+    removeVideoSubscription(id) {
+      if (!hasVideoTables()) return false;
+      const info = db.prepare('delete from video_subscription where id = ?').run(String(id || ''));
+      return Number(info.changes) > 0;
+    },
+
+    getVideoSkip(key) {
+      if (!hasVideoTables()) return null;
+      return db.prepare('select key, intro_sec as introSec, outro_sec as outroSec, updated_at as updatedAt '
+                      + 'from video_skip where key = ?').get(String(key || '')) || null;
+    },
+
+    putVideoSkip(key, introSec = 0, outroSec = 0) {
+      ensureVideoTables();
+      db.prepare('insert into video_skip(key, intro_sec, outro_sec, updated_at) values(?, ?, ?, ?) '
+               + 'on conflict(key) do update set intro_sec = excluded.intro_sec, '
+               + 'outro_sec = excluded.outro_sec, updated_at = excluded.updated_at')
+        .run(String(key), Number(introSec) || 0, Number(outroSec) || 0, Date.now());
     },
   };
 }

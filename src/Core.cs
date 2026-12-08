@@ -71,6 +71,14 @@ namespace PenguinWall
         /// <summary>ini lyric_kg_krc（默认开）：酷狗歌曲经官方接口直取并解密 KRC 逐字歌词。</summary>
         public bool LyricKgKrc = true;
 
+        /// <summary>ini video_enabled（默认开）：影视引擎总闸，关闭时不挂载影视服务与子进程。</summary>
+        public bool VideoEnabled = true;
+
+        /// <summary>ini video_ad_filter（默认开）：m3u8 插播广告切片过滤。</summary>
+        public bool VideoAdFilter = true;
+
+        public event Action ReadyChanged;
+
         public CoreSidecar(Settings config)
         {
             _config = config;
@@ -117,6 +125,12 @@ namespace PenguinWall
         public static string LyricFolder
         {
             get { return System.IO.Path.Combine(Root, "lyric"); }
+        }
+
+        /// <summary>User video source JSON files: &lt;exe&gt;\video\sources\*.json.</summary>
+        public static string VideoSourcesFolder
+        {
+            get { return System.IO.Path.Combine(Root, "video", "sources"); }
         }
 
         /// <summary>Scratch pages (the flattened panel, the generated media page); emptied on exit.</summary>
@@ -1024,12 +1038,15 @@ namespace PenguinWall
                              + " --db " + Quote(DatabaseFile)
                              + " --cache " + Quote(AudioCacheFolder)
                              + " --lx-folder " + Quote(LxFolder)
+                             + " --video-dir " + Quote(VideoSourcesFolder)
                              + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg))
                              + (_doh == null ? "" : " --doh " + Quote(_doh))
                              + (NoAudio ? " --no-audio" : "")
                              + (LyricQs ? " --lyric-qs" : "")
                              + (LyricManualIo ? "" : " --no-lyric-manual-io")
-                             + (LyricKgKrc ? "" : " --no-lyric-kg-krc");
+                             + (LyricKgKrc ? "" : " --no-lyric-kg-krc")
+                             + (VideoEnabled ? "" : " --no-video")
+                             + (VideoAdFilter ? "" : " --no-video-ad-filter");
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardInput = true;   // kept open: EOF is how node learns we died
@@ -1076,6 +1093,7 @@ namespace PenguinWall
             _pid = 0;
             _healthy = false;
             _status = "restarting";
+            RaiseReadyChanged();
             if (process != null)
             {
                 Kill(process);
@@ -1128,6 +1146,7 @@ namespace PenguinWall
                     _healthyAt = DateTime.UtcNow;
                     _status = "ready";
                     Log.Write("core: ready " + body.Trim());
+                    RaiseReadyChanged();
                 }
                 else if (_restarts > 0 && (DateTime.UtcNow - _healthyAt).TotalSeconds > 30)
                 {
@@ -1141,6 +1160,7 @@ namespace PenguinWall
                 _healthy = false;
                 _status = "unhealthy";
                 Log.Write("core: health check failed: " + _lastProbeError);
+                RaiseReadyChanged();
             }
         }
 
@@ -1165,7 +1185,18 @@ namespace PenguinWall
             _restarts++;
             if (_stopping) return;
             Log.Write("core: exited (code=" + code + ") restarting in " + delay + "s");
+            RaiseReadyChanged();
             Sleep(delay * 1000);
+        }
+
+        private void RaiseReadyChanged()
+        {
+            Action handler = ReadyChanged;
+            if (handler != null)
+            {
+                try { handler(); }
+                catch (Exception ex) { Log.Write("core: ready callback failed: " + ex.Message); }
+            }
         }
 
         /// <summary>1, 2, 4, 8, 16, then 30 s - a crash loop must not spin the CPU.</summary>

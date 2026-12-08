@@ -29,6 +29,7 @@ import { createPlaylists } from './playlists.mjs';
 import { createAudio, audioSettings } from './audio.mjs';
 import { createNeteaseAccount } from './netease-account.mjs';
 import { createQqAccount } from './qq-account.mjs';
+import { createVideo } from './video.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -103,7 +104,17 @@ const playlists = createPlaylists({ store, lookup: resolver.lookup, log });
 const lyricManualIo = !args['no-lyric-manual-io'];
 const wyAccount = createNeteaseAccount({ lookup: resolver.lookup, log });
 const txAccount = createQqAccount({ lookup: resolver.lookup, log });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc });
+const videoEnabled = !args['no-video'];
+const videoAdFilter = !args['no-video-ad-filter'];
+const video = createVideo({
+  store,
+  sourcesDir: args['video-dir'] || path.join(defaultFolder(), 'video', 'sources'),
+  enabled: videoEnabled,
+  adFilterEnabled: videoAdFilter,
+  lookup: resolver.lookup,
+  log,
+});
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc, video, videoProxy: video.proxy, videoEnabled });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }
@@ -138,6 +149,7 @@ function writeConnection(payload) {
 function shutdown(signal) {
   console.log(signal + ', shutting down');
   try { lx.stop(); } catch { /* scripts already gone */ }
+  try { video.close(); } catch { /* video runner already gone */ }
   try { audio.close(); } catch { /* no job running */ }
   try { server.close(); } catch { /* not listening */ }
   try { if (fs.existsSync(connectionFile)) fs.unlinkSync(connectionFile); } catch { /* fine */ }

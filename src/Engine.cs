@@ -553,6 +553,8 @@ namespace PenguinWall
                 Core.LyricQs = Config.GetBool("lyric_qs", false);   // 默认关：多一次网络换行内分布
                 Core.LyricManualIo = Config.GetBool("lyric_manual_io", true);
                 Core.LyricKgKrc = Config.GetBool("lyric_kg_krc", true);
+                Core.VideoEnabled = Config.GetBool("video_enabled", true);
+                Core.VideoAdFilter = Config.GetBool("video_ad_filter", true);
                 Core.Start();
             }
             Audio.Attach(Core);

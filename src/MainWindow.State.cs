@@ -50,6 +50,7 @@ namespace PenguinWall
             patch["paused"] = _engine.UserPaused;
             patch["settings"] = BuildSettings();
             patch["status"] = BuildStatus();
+            patch["core"] = CorePayload();
             Send(patch);
         }
 
@@ -216,6 +217,17 @@ namespace PenguinWall
             settings["libraryWatch"] = _engine.LibraryWatchEnabled;
             settings["dragDropImport"] = _engine.Config.GetBool("drag_drop_import", true);
             settings["musicAccount"] = MusicAccountPayload();
+            settings["videoEnabled"] = _engine.Config.GetBool("video_enabled", true);
+            settings["videoSniff"] = _engine.Config.GetBool("video_sniff", true);
+            settings["videoAdFilter"] = _engine.Config.GetBool("video_ad_filter", true);
+            settings["videoPauseMusic"] = _engine.Config.GetBool("video_pause_music", true);
+            settings["videoTrayPause"] = _engine.Config.GetBool("video_tray_pause", true);
+            settings["videoCastEnabled"] = _engine.Config.GetBool("video_cast_enabled", true);
+            settings["videoExternalPlayer"] = _engine.Config.Get("video_external_player", "") ?? "";
+            settings["videoDanmakuApi"] = _engine.Config.Get("video_danmaku_api", "") ?? "";
+            settings["videoAiAssist"] = _engine.Config.GetBool("video_ai_assist", true);
+            settings["navOrder"] = NormalizedNavOrder(_engine.Config.Get("nav_order", ""));
+            settings["navHidden"] = NormalizedNavHidden(_engine.Config.Get("nav_hidden", ""));
             return settings;
         }
 
@@ -265,7 +277,28 @@ namespace PenguinWall
             state["music"] = MusicPayload();
             state["properties"] = PropertiesPayload();
             state["lx"] = LxPayload();
+            state["core"] = CorePayload();
             return state;
+        }
+
+        private Dictionary<string, object> CorePayload()
+        {
+            Dictionary<string, object> info = new Dictionary<string, object>();
+            CoreSidecar core = _engine.Core;
+            info["ready"] = core != null && core.Ready;
+            info["baseUrl"] = core != null ? (core.BaseUrl ?? "") : "";
+            info["token"] = core != null ? (core.Token ?? "") : "";
+            info["videoSourcesFolder"] = CoreSidecar.VideoSourcesFolder;
+            return info;
+        }
+
+        private void SendCoreInfo()
+        {
+            if (!_uiReady || _panelDormant) return;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "coreInfo";
+            msg["core"] = CorePayload();
+            Send(msg);
         }
 
         private static string PathToUri(string path)

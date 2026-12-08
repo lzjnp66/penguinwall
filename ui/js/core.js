@@ -41,12 +41,17 @@
                 dynamicIsland: { enabled: false, moodAccent: true, opacity: 78, autoSliver: true, hoverExpand: true, notifyEnabled: false, notifyPrivacy: true, notifyScope: "chat", notifyInFullscreen: true, quickAppsCustomized: false, quickAppsCount: 0, quickApps: [], mode: "hidden", stashCount: 0, stash: [] },
                 desktopWidgets: { enabled: false, locked: false, moodAccent: true, opacity: 78, widgetsDir: "", activeCount: 0, totalCount: 0, widgets: [] },
                 musicAccount: { enabled: true, priority: "account_first", quality: "exhigh", wy: { loggedIn: false, verified: false, state: "logged_out", needsReentry: false, uid: "", nickname: "", avatarUrl: "", vipType: 0, vipLabel: "", updatedAt: 0 }, tx: { loggedIn: false, verified: false, state: "logged_out", needsReentry: false, uid: "", nickname: "", avatarUrl: "", vipType: 0, vipLabel: "", updatedAt: 0 } },
+                videoEnabled: true, videoSniff: true, videoAdFilter: true, videoPauseMusic: true, videoTrayPause: true,
+                videoCastEnabled: true, videoExternalPlayer: "", videoDanmakuApi: "", videoAiAssist: true,
+                navOrder: ["library", "music", "video", "reader", "desktop", "ai"],
+                navHidden: [],
                 lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false,
                          ai: { base: "", model: "", keySet: false, hint: "", busy: false, status: "" } } },
     status: { attached: false, surfaces: 0, render: "未知", error: "", title: null },
     folders: [],
     properties: { id: null, items: [], values: {} },
     lx: { folder: "", parked: "", scripts: [], core: false },
+    core: { ready: false, baseUrl: "", token: "", videoSourcesFolder: "" },
     music: { playing: false, paused: false, open: false, positionMs: 0, durationMs: 0,
              volume: 80, track: null, queue: [], index: -1, core: false, queueLabel: "" }
   };
@@ -129,24 +134,15 @@
     lyricSrcPick: null,
     wy: { lazyAsked: false, dialogPlatform: "wy", qrLoginType: "qq", qrKey: "", qrSvg: "", qrImg: "", qrStatus: "", qrStatusCode: 0, qrNick: "", qrTimer: null, playlists: [], playlistsAsked: false, playlistsBusy: false, dailyTracks: [], dailyBusy: false, activeKind: "", activePlaylistId: "", activePlaylistMeta: null, tracks: [], note: "" },
     tx: { lazyAsked: false, qrKey: "", qrSvg: "", qrImg: "", qrStatus: "", qrStatusCode: 0, qrNick: "", qrTimer: null, playlists: [], playlistsAsked: false, playlistsBusy: false, dailyTracks: [], dailyBusy: false, activeKind: "", activePlaylistId: "", activePlaylistMeta: null, tracks: [], note: "" },
+    video: { initialized: false, subTab: "discover", sources: [], subscriptions: [], sourceGroup: "all", exploreSourceId: "", exploreCategories: [], exploreCategoryId: "", explorePage: 1, exploreItems: [], exploreLoading: false, exploreError: "", exploreBlockedHost: "", searchQuery: "", searchResults: [], searchStatus: [], searchLoading: false, detail: null, lineIndex: 0, epIndex: 0, history: [], favorites: [], playing: false, paused: true, currentTime: 0, duration: 0, rate: 1, aspect: "contain", autoNext: true, volume: 80, muted: false, sessionId: "", proxyUrl: "", isHls: false, playerError: "", blockedHost: "", pendingSeekSec: 0, lastProgressSaveAt: 0, importText: "", subUrl: "", subName: "", switchResults: [], switchBusy: false, dialogMode: "" },
     tbDragStart: null,
     dragDepth: 0
   };
   // ------------------------------------------------------------------ motion (M34)
-  // 动效无障碍两条轴，任何一条说停就停（motion 指南 + WCAG 2.2.2）：
-  //   ① 系统 prefers-reduced-motion（matchMedia，实时读）；
-  //   ② 用户「暂停动画」按钮（ini ui_motion，内核随 state 推 uiMotion）。
-  // 停的是装饰动效（状态点脉冲、卡片悬浮位移、按钮按压缩放、toast 上浮、播放条 60fps
-  // 插值、桌面歌词层的粒子柱/呼吸/beat）；色彩/背景过渡保留，播放条位置退到 tick 级
-  // 更新（位置是必要信息，不是装饰），焦点与选中指示不受影响。
   var motionMql = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-
   function uiMotionOn() { return S.settings.uiMotion !== false; }
   function motionAllowed() { return uiMotionOn() && !(motionMql && motionMql.matches); }
 
-  /** 把两条轴的合成结果落到 DOM：根类名给 CSS 用，按钮文案给用户看。
-      按钮文案在「暂停动画/播放动画」之间变——按 motion 指南，文案变的按钮不再加
-      aria-pressed（否则读屏会念出「已按下 的 播放按钮」这种怪话）。 */
   function applyMotion() {
     document.documentElement.classList.toggle("motion-off", !motionAllowed());
     var btn = $("btnMotion");
@@ -160,7 +156,6 @@
         : "恢复装饰动效（系统「减弱动态效果」开着时仍然保持静止）";
     }
     if (!motionAllowed() && ui.rafId) {
-      // 暂停时停在终态：把当前位置画一次再收掉 rAF，不留半截动画。
       cancelAnimationFrame(ui.rafId);
       ui.rafId = 0;
       if (!ui.musicDragging && PW.paintPosition && PW.interpPos) PW.paintPosition(PW.interpPos());
@@ -171,8 +166,6 @@
   }
 
   // ------------------------------------------------------------------ mood accent (M35/M38)
-  // 当前歌曲画像 palette[1] 作为 --accent；对 --ink-1 (#14181d) 对比度不足 4.5 时
-  // 用 color-mix(in oklab, raw, white N%) 逐级提亮（严禁 in oklch 与直接改 oklch L）。
   var ACCENT_INK1 = { r: 20, g: 24, b: 29 };
   var ACCENT_DARK = { r: 13, g: 16, b: 20 };
   var ACCENT_LIGHT = { r: 240, g: 244, b: 247 };
@@ -687,6 +680,8 @@
     library: ["库", ""],
     playlist: ["播放列表", ""],
     music: ["音乐", ""],
+    video: ["影视", ""],
+    reader: ["阅读", ""],
     lyrics: ["动画库", ""],
     player: ["正在播放", ""],
     desktop: ["桌面美化与整理", ""],
@@ -745,13 +740,49 @@
     }
   }
 
+  var DEFAULT_NAV_ORDER = ["library", "music", "video", "reader", "desktop", "ai"];
+
+  function normalizedNavOrder() {
+    var raw = (S.settings && Array.isArray(S.settings.navOrder)) ? S.settings.navOrder : DEFAULT_NAV_ORDER;
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var id = String(raw[i] || "");
+      if (DEFAULT_NAV_ORDER.indexOf(id) >= 0 && out.indexOf(id) < 0) out.push(id);
+    }
+    for (var j = 0; j < DEFAULT_NAV_ORDER.length; j++) {
+      if (out.indexOf(DEFAULT_NAV_ORDER[j]) < 0) out.push(DEFAULT_NAV_ORDER[j]);
+    }
+    return out;
+  }
+
+  function normalizedNavHidden() {
+    var raw = (S.settings && Array.isArray(S.settings.navHidden)) ? S.settings.navHidden : [];
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var id = String(raw[i] || "");
+      if (DEFAULT_NAV_ORDER.indexOf(id) >= 0 && out.indexOf(id) < 0) out.push(id);
+    }
+    while (out.length >= DEFAULT_NAV_ORDER.length) out.pop();
+    return out;
+  }
+
   function renderRail() {
-    // 4 个一级导航：壁纸(library/playlist)、音乐(music/player/lyrics)、桌面(desktop)、AI 工作台(ai)；设置缩在左下角。
+    var order = normalizedNavOrder();
+    var hidden = normalizedNavHidden();
     var navView = (ui.view === "playlist") ? "library"
       : (ui.view === "player" || ui.view === "lyrics") ? "music"
       : ui.view;
+    if (navView !== "settings" && hidden.indexOf(navView) >= 0) {
+      for (var k = 0; k < order.length; k++) {
+        if (hidden.indexOf(order[k]) < 0) { ui.view = order[k]; navView = order[k]; break; }
+      }
+    }
     document.querySelectorAll(".nav").forEach(function (button) {
-      button.classList.toggle("active", button.dataset.view === navView);
+      var viewId = button.dataset.view || "";
+      var ordIdx = order.indexOf(viewId);
+      button.style.order = String(ordIdx >= 0 ? ordIdx : 99);
+      button.hidden = hidden.indexOf(viewId) >= 0;
+      button.classList.toggle("active", viewId === navView);
     });
     var setBtn = document.querySelector(".rail-settings");
     if (setBtn) setBtn.classList.toggle("active", ui.view === "settings");
@@ -797,53 +828,20 @@
   PW.ACCENT_LIGHT = ACCENT_LIGHT;
   PW.S = S;
   PW.VIEW_META = VIEW_META;
-  PW.accentEntry = accentEntry;
-  PW.analyzeSamplePixels = analyzeSamplePixels;
-  PW.applyMoodAccent = applyMoodAccent;
-  PW.applyMotion = applyMotion;
-  PW.applyPanelTextShadow = applyPanelTextShadow;
-  PW.applyWindowTransparency = applyWindowTransparency;
-  PW.clamp01 = clamp01;
-  PW.contrastOf = contrastOf;
-  PW.esc = esc;
-  PW.fallbackBgLum = fallbackBgLum;
-  PW.fitNeonHex = fitNeonHex;
-  PW.host = host;
-  PW.hslToHex = hslToHex;
-  PW.hslToRgb = hslToRgb;
-  PW.hue = hue;
-  PW.hue2rgb = hue2rgb;
-  PW.itemById = itemById;
-  PW.kindsOf = kindsOf;
-  PW.log = log;
-  PW.luminanceOf = luminanceOf;
-  PW.midEllipsis = midEllipsis;
-  PW.mixWhiteApprox = mixWhiteApprox;
-  PW.mock = mock;
-  PW.moreHtml = moreHtml;
-  PW.motionAllowed = motionAllowed;
-  PW.motionMql = motionMql;
-  PW.musicSubTabsHtml = musicSubTabsHtml;
-  PW.paintShadowLum = paintShadowLum;
-  PW.parseHexColor = parseHexColor;
-  PW.placeholder = placeholder;
-  PW.placeholderGlyph = placeholderGlyph;
-  PW.placeholderStyle = placeholderStyle;
-  PW.renderHeader = renderHeader;
-  PW.renderRail = renderRail;
-  PW.renderWindowState = renderWindowState;
-  PW.reportMiniGeometry = reportMiniGeometry;
-  PW.resLabel = resLabel;
-  PW.rgbToHsl = rgbToHsl;
-  PW.sampleWallpaperThumb = sampleWallpaperThumb;
-  PW.sectionHead = sectionHead;
-  PW.selectedItem = selectedItem;
-  PW.send = send;
-  PW.sizeLabel = sizeLabel;
-  PW.switchHtml = switchHtml;
-  PW.toast = toast;
-  PW.uiMotionOn = uiMotionOn;
-  PW.updateAmbientBackdrop = updateAmbientBackdrop;
-  PW.visibleItems = visibleItems;
+  PW.accentEntry = accentEntry; PW.analyzeSamplePixels = analyzeSamplePixels; PW.applyMoodAccent = applyMoodAccent;
+  PW.applyMotion = applyMotion; PW.applyPanelTextShadow = applyPanelTextShadow; PW.applyWindowTransparency = applyWindowTransparency;
+  PW.clamp01 = clamp01; PW.contrastOf = contrastOf; PW.esc = esc; PW.fallbackBgLum = fallbackBgLum;
+  PW.fitNeonHex = fitNeonHex; PW.host = host; PW.hslToHex = hslToHex; PW.hslToRgb = hslToRgb;
+  PW.hue = hue; PW.hue2rgb = hue2rgb; PW.itemById = itemById; PW.kindsOf = kindsOf;
+  PW.log = log; PW.luminanceOf = luminanceOf; PW.midEllipsis = midEllipsis; PW.mixWhiteApprox = mixWhiteApprox;
+  PW.mock = mock; PW.moreHtml = moreHtml; PW.motionAllowed = motionAllowed; PW.motionMql = motionMql;
+  PW.musicSubTabsHtml = musicSubTabsHtml; PW.normalizedNavHidden = normalizedNavHidden; PW.normalizedNavOrder = normalizedNavOrder;
+  PW.paintShadowLum = paintShadowLum; PW.parseHexColor = parseHexColor; PW.placeholder = placeholder;
+  PW.placeholderGlyph = placeholderGlyph; PW.placeholderStyle = placeholderStyle; PW.renderHeader = renderHeader;
+  PW.renderRail = renderRail; PW.renderWindowState = renderWindowState; PW.reportMiniGeometry = reportMiniGeometry;
+  PW.resLabel = resLabel; PW.rgbToHsl = rgbToHsl; PW.sampleWallpaperThumb = sampleWallpaperThumb;
+  PW.sectionHead = sectionHead; PW.selectedItem = selectedItem; PW.send = send;
+  PW.sizeLabel = sizeLabel; PW.switchHtml = switchHtml; PW.toast = toast;
+  PW.uiMotionOn = uiMotionOn; PW.updateAmbientBackdrop = updateAmbientBackdrop; PW.visibleItems = visibleItems;
   PW.wallpaperSubTabsHtml = wallpaperSubTabsHtml;
 })();

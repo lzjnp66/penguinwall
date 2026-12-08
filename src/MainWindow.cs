@@ -359,6 +359,7 @@ namespace PenguinWall
             HookDesktopShelfEvents();
             HookDynamicIslandEvents();
             HookDesktopWidgetEvents();
+            HookVideoCoreEvents();
 
             // A finished track advances the queue even when nobody is looking at the panel.
             _engine.Music.Ended += delegate { AdvanceQueue(1, true); };
@@ -401,6 +402,7 @@ namespace PenguinWall
             // Closing the panel keeps the wallpaper alive in the tray - same as WE.
             e.Cancel = true;
             SaveBounds();
+            NotifyTrayHideForVideo();
             Hide();
             _engine.SetPanelActive(false);
             SyncPanelActivity();
@@ -1077,13 +1079,25 @@ namespace PenguinWall
             return fallback;
         }
 
-        /// <summary>Inlines style.css and all local scripts declared in index.html into the panel document.</summary>
+        /// <summary>Inlines all local stylesheets and scripts declared in index.html into the panel document.</summary>
         private static string Flatten(string index)
         {
             string folder = Path.GetDirectoryName(index);
             string html = File.ReadAllText(index);
-            html = html.Replace("<link rel=\"stylesheet\" href=\"style.css\">",
-                "<style>" + File.ReadAllText(Path.Combine(folder, "style.css")) + "</style>");
+            html = Regex.Replace(
+                html,
+                "<link\\s+rel=\"stylesheet\"\\s+href=\"([^\"]+)\">",
+                delegate(Match match)
+                {
+                    string rel = match.Groups[1].Value;
+                    if (rel.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                        || rel.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                        || rel.StartsWith("//", StringComparison.Ordinal))
+                        return match.Value;
+                    string cssPath = Path.Combine(folder, rel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(cssPath)) return match.Value;
+                    return "<style>" + File.ReadAllText(cssPath) + "</style>";
+                });
             html = Regex.Replace(
                 html,
                 "<script\\s+src=\"([^\"]+)\"></script>",
@@ -1096,7 +1110,8 @@ namespace PenguinWall
                         return match.Value;
                     string scriptPath = Path.Combine(folder, rel.Replace('/', Path.DirectorySeparatorChar));
                     if (!File.Exists(scriptPath)) return match.Value;
-                    return "<script>" + File.ReadAllText(scriptPath) + "</script>";
+                    string scriptText = Regex.Replace(File.ReadAllText(scriptPath), "</script", "<\\/script", RegexOptions.IgnoreCase);
+                    return "<script>" + scriptText + "</script>";
                 });
             return html;
         }

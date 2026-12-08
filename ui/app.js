@@ -17,6 +17,8 @@
     if (ui.view === "library") PW.renderLibrary();
     else if (ui.view === "playlist") PW.renderPlaylist();
     else if (ui.view === "music") PW.renderMusic();
+    else if (ui.view === "video") PW.renderVideo();
+    else if (ui.view === "reader") PW.renderReaderPlaceholder();
     else if (ui.view === "player") PW.renderPlayer();
     else if (ui.view === "lyrics") PW.renderLyrics();
     else if (ui.view === "desktop") PW.renderDesktop();
@@ -56,6 +58,7 @@
     }
     if (state.properties) S.properties = state.properties;
     if (state.lx) S.lx = state.lx;
+    if (state.core) S.core = state.core;
 
     if (!ui.selectedId && S.current) ui.selectedId = S.current;
     if (ui.selectedId && !itemById(ui.selectedId)) ui.selectedId = S.current;
@@ -82,6 +85,7 @@
     if (patch.status) S.status = patch.status;
     if (patch.properties) S.properties = patch.properties;
     if (patch.lx) S.lx = patch.lx;
+    if (patch.core) S.core = patch.core;
     if (patch.music) {
       S.music = patch.music;
       ui.seekHold = null;
@@ -181,10 +185,13 @@
   };
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-island-quick-up],[data-island-quick-down],[data-island-quick-remove],[data-widget-action],[data-widget-toggle],[data-widget-pin],[data-widget-reload],[data-widget-reset],[data-ai-preset],[data-ai-open-lyric],[data-ma-action],[data-ma-pl]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-island-quick-up],[data-island-quick-down],[data-island-quick-remove],[data-widget-action],[data-widget-toggle],[data-widget-pin],[data-widget-reload],[data-widget-reset],[data-ai-preset],[data-ai-open-lyric],[data-ma-action],[data-ma-pl],[data-video-player],[data-video-tab],[data-video-cat],[data-video-page],[data-video-open],[data-video-line-idx],[data-video-ep-idx],[data-video-switch-pick],[data-video-group],[data-video-ping],[data-video-src-del],[data-video-sub-refresh],[data-video-sub-del],[data-video-fav-del],[data-video-action],[data-nav-move],[data-nav-reset]");
     if (!target) return;
 
-    if ((PW.handleMusicAccountClick && PW.handleMusicAccountClick(target)) || PW.handleShelfClick(target)) return;
+    if ((PW.handleMusicAccountClick && PW.handleMusicAccountClick(target)) ||
+        (PW.handleVideoClick && PW.handleVideoClick(target)) ||
+        (PW.handleSettingsNavClick && PW.handleSettingsNavClick(target)) ||
+        PW.handleShelfClick(target)) return;
 
     if (target.dataset.aiPreset) {
       var preset = target.dataset.aiPreset;
@@ -278,6 +285,7 @@
       renderAll();
       if (ui.view === "music" && !ui.musicPlatforms.length) PW.askPlatforms();
       if (ui.view === "music") { PW.askLists(); if (PW.ensureWyLazyInit) PW.ensureWyLazyInit(); }
+      if (ui.view === "video" && PW.ensureVideoInit) PW.ensureVideoInit();
       if (ui.view === "settings") send({ cmd: "lx", action: "list" });
       return;
     }
@@ -595,6 +603,8 @@
 
   // 音源脚本的启用开关：勾一下就改名重启，走 change 而不是 click（click 会先冒泡一次）。
   document.addEventListener("change", function (event) {
+    if (PW.handleVideoChange && PW.handleVideoChange(event.target)) return;
+    if (PW.handleSettingsNavChange && PW.handleSettingsNavChange(event.target)) return;
     var box = event.target.closest("[data-lx-toggle]");
     if (!box) return;
     send({ cmd: "lx", action: "toggle", file: box.dataset.lxToggle, value: box.checked });
@@ -603,6 +613,7 @@
 
   // 改名格里的字要记住：状态推送会重渲染整页，不然打到一半就没了。
   document.addEventListener("input", function (event) {
+    if (PW.handleVideoInput && PW.handleVideoInput(event.target)) return;
     if (event.target && event.target.id === "lybRename") ui.lyricRename = event.target.value;
   });
 
@@ -632,6 +643,7 @@
 
   document.addEventListener("keydown", function (event) {
     if (PW.handleDeskTabKeydown(event)) return;
+    if (PW.handleVideoKeydown && PW.handleVideoKeydown(event)) return;
     if (event.key === "Escape") {
       ui.selectedId = S.current;
       renderAll();
@@ -773,6 +785,9 @@
       else if (message.type === "lyricDoc") PW.applyLyricDoc(message);
       else if (message.type === "downloadState") PW.applyDownloadState(message);
       else if (PW.handleMusicAccountMessage && PW.handleMusicAccountMessage(message)) { /* handled */ }
+      else if (PW.handleVideoMessage && PW.handleVideoMessage(message)) { /* handled */ }
+      else if (message.type === "coreInfo") { if (message.core) S.core = message.core; if (ui.view === "video" && PW.ensureVideoInit) PW.ensureVideoInit(); }
+      else if (message.type === "panelTrayHide") { if (PW.videoOnTrayHide) PW.videoOnTrayHide(!!message.videoTrayPause); }
       else if (message.type === "probe") applyProbe(message);
       else if (message.type === "lxState") PW.applyLxState(message);
       else if (message.type === "panelFocus") PW.setPanelFocused(!!message.active);
@@ -784,6 +799,7 @@
     });
     send({ cmd: "ready" });
     if (ui.view === "music") { PW.askPlatforms(); if (PW.ensureWyLazyInit) PW.ensureWyLazyInit(); }
+    if (ui.view === "video" && PW.ensureVideoInit) PW.ensureVideoInit();
   } else {
     // Opened outside the app (design check in a browser): show sample data.
     applyState(mockState());
@@ -792,41 +808,13 @@
 
   function mockState() {
     function item(title, kind, origin, w, h) {
-      return {
-        id: "C:\\demo\\" + title, title: title, kind: kind,
-        kindLabel: kind === "video" ? "视频" : kind === "web" ? "网页" : "图片",
-        ext: kind === "video" ? "MP4" : kind === "web" ? "HTML" : "JPG",
-        origin: origin, w: w || 0, h: h || 0, size: 12.4, thumb: null,
-        src: null, folder: "C:\\demo\\" + title
-      };
+      return { id: "C:\\demo\\" + title, title: title, kind: kind, kindLabel: kind === "video" ? "视频" : kind === "web" ? "网页" : "图片", ext: kind === "video" ? "MP4" : kind === "web" ? "HTML" : "JPG", origin: origin, w: w || 0, h: h || 0, size: 12.4, thumb: null, src: null, folder: "C:\\demo\\" + title };
     }
     return {
-      items: [
-        item("Gargantua 卡冈图雅黑洞", "video", "WE 工坊", 1920, 1080),
-        item("极光雪原", "web", "本地"),
-        item("深海光带", "web", "本地"),
-        item("雨窗城市", "web", "本地"),
-        item("夜空延时摄影", "video", "WE 工坊", 3840, 2160),
-        item("雪山晨光", "image", "本地", 5760, 3840),
-        item("Neon Drive", "video", "WE 工程", 1920, 1080),
-        item("湖面倒影", "image", "本地", 3840, 2160)
-      ],
-      current: "C:\\demo\\Gargantua 卡冈图雅黑洞",
-      paused: false,
+      items: [item("Gargantua 卡冈图雅黑洞", "video", "WE 工坊", 1920, 1080), item("极光雪原", "web", "本地"), item("深海光带", "web", "本地"), item("雨窗城市", "web", "本地"), item("夜空延时摄影", "video", "WE 工坊", 3840, 2160), item("雪山晨光", "image", "本地", 5760, 3840), item("Neon Drive", "video", "WE 工程", 1920, 1080), item("湖面倒影", "image", "本地", 3840, 2160)],
+      current: "C:\\demo\\Gargantua 卡冈图雅黑洞", paused: false,
       playlist: { enabled: true, shuffle: false, interval: 600, ids: ["C:\\demo\\极光雪原", "C:\\demo\\雨窗城市"] },
-      settings: {
-        fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: true,
-        desktopShelf: { enabled: false, locked: false, moodAccent: true, opacity: 72, hidIcons: false, groups: [
-          { id: "auto-apps", name: "应用", kind: "group", animation: "radial", count: 6, pinned: false, autoGroup: true, sampleNames: ["Edge", "Code", "Steam", "OBS"] },
-          { id: "dir-demo", name: "工作资料", kind: "folder", folderPath: "E:\\Work", animation: "strip", count: 8, pinned: false, autoGroup: false, sampleNames: ["方案.docx", "素材"] }
-        ] },
-        dynamicIsland: { enabled: false, moodAccent: true, opacity: 78, autoSliver: true, hoverExpand: true, mode: "compact", stashCount: 1, stash: [
-          { path: "C:\\demo\\素材包.zip", name: "素材包.zip", isDir: false, exists: true }
-        ] },
-        desktopWidgets: { enabled: false, locked: false, moodAccent: true, opacity: 78, widgetsDir: "E:\\penguin-wall2\\widgets", activeCount: 0, totalCount: 1, widgets: [
-          { id: "vinyl-record", name: "黑胶唱片", version: "1.0.0", author: "Penguin Wall", description: "旋转黑胶玻璃唱片卡：同步专辑封面、唱针起落、切歌暂停与情绪色霓虹微光", width: 316, height: 176, capabilities: ["audio", "mood", "motion", "music", "musiccontrol"], enabled: true, running: false, scale: 100, pinned: false, x: 1180, y: 640 }
-        ] }
-      },
+      settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: true },
       status: { attached: true, surfaces: 1, render: "运行中", error: "ok", title: "Gargantua 卡冈图雅黑洞", paused: false, fps: 30 },
       folders: [{ path: "E:\\penguin-wall2\\wallpapers", origin: "本地" }, { path: "D:\\steam\\steamapps\\workshop\\content\\431960", origin: "WE 工坊" }]
     };

@@ -1,0 +1,46 @@
+{
+  "schema": "penguin.video.source/1",
+  "id": "example-cms",
+  "name": "示例采集站",
+  "group": "采集站",
+  "enabled": true,
+  "baseUrl": "https://api.example.com",
+  "allowedHosts": ["api.example.com", "*.cdn.example.com"],
+  "headers": {
+    "Referer": "https://www.example.com/"
+  },
+  "explore": {
+    "url": "{{baseUrl}}/api.php/provide/vod/?ac=list",
+    "categories": "$.class[*]",
+    "categoryName": "$.type_name",
+    "categoryId": "$.type_id",
+    "listUrl": "{{baseUrl}}/api.php/provide/vod/?ac=detail&t={{categoryId}}&pg={{page}}",
+    "list": "$.list[*]",
+    "name": "$.vod_name",
+    "cover": "$.vod_pic",
+    "remark": "$.vod_remarks",
+    "detailId": "$.vod_id"
+  },
+  "search": {
+    "url": "{{baseUrl}}/api.php/provide/vod/?ac=detail&wd={{key}}&pg={{page}}",
+    "list": "$.list[*]",
+    "name": "$.vod_name",
+    "cover": "$.vod_pic",
+    "remark": "$.vod_remarks",
+    "detailId": "$.vod_id"
+  },
+  "detail": {
+    "url": "{{baseUrl}}/api.php/provide/vod/?ac=detail&ids={{detailId}}",
+    "intro": "$.list[0].vod_content##<[^>]+>##",
+    "lines": "@js: result.list[0].vod_play_from.split('$$$')",
+    "episodes": "@js: result.list[0].vod_play_url.split('$$$').map(l => l.split('#').map(e => { const [n, u] = e.split('$'); return { name: n, url: u }; }))"
+  },
+  "play": {
+    "mode": "direct"
+  },
+  "adFilter": {
+    "discontinuity": true,
+    "patterns": []
+  },
+  "danmaku": null
+}
