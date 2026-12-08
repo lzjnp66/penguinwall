@@ -1179,6 +1179,73 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        case '/v1/video/subtitle': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.sourceId || !body.url) {
+            send(res, 400, { ok: false, error: '缺少 sourceId 或字幕 url' });
+            return;
+          }
+          try {
+            send(res, 200, await video.fetchSubtitle({ sourceId: body.sourceId, url: body.url }));
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/danmaku': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 128 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            send(res, 200, await video.fetchDanmaku({
+              sourceId: body.sourceId || '',
+              detailId: body.detailId || '',
+              episodeUrl: body.episodeUrl || '',
+              title: body.title || '',
+              episodeName: body.episodeName || '',
+              epIndex: body.epIndex || 0,
+              danmakuApiOverride: body.danmakuApi,
+            }));
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/skip': {
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          try {
+            if (req.method === 'POST') {
+              const body = await readJson(req, 64 * 1024);
+              if (!body || !body.key) { send(res, 400, { ok: false, error: '缺少剧集标识 key' }); return; }
+              send(res, 200, video.setSkip(body.key, body.introSec, body.outroSec));
+              return;
+            }
+            const key = url.searchParams.get('key') || '';
+            if (!key) { send(res, 400, { ok: false, error: '缺少剧集标识 key' }); return; }
+            send(res, 200, video.getSkip(key));
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/external-info': {
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          try {
+            const sid = url.searchParams.get('sid') || '';
+            if (!sid) { send(res, 400, { ok: false, error: '缺少代理会话 sid' }); return; }
+            send(res, 200, video.getExternalInfo(sid));
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
         default:
           send(res, 404, { ok: false, error: 'not found', path: url.pathname });
       }
@@ -1340,7 +1407,11 @@ function sendVideoError(res, err) {
     send(res, 503, { ok: false, disabled: true, error: err.message });
     return;
   }
-  if (err && err.code === 'SOURCE_NOT_FOUND') {
+  if (err && err.code === 'SNIFF_DISABLED') {
+    send(res, 403, { ok: false, sniffDisabled: true, error: err.message });
+    return;
+  }
+  if (err && (err.code === 'SOURCE_NOT_FOUND' || err.status === 404)) {
     send(res, 404, { ok: false, error: err.message });
     return;
   }

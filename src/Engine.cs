@@ -555,6 +555,8 @@ namespace PenguinWall
                 Core.LyricKgKrc = Config.GetBool("lyric_kg_krc", true);
                 Core.VideoEnabled = Config.GetBool("video_enabled", true);
                 Core.VideoAdFilter = Config.GetBool("video_ad_filter", true);
+                Core.VideoSniff = Config.GetBool("video_sniff", true);
+                Core.VideoDanmakuApi = (Config.Get("video_danmaku_api", "") ?? "").Trim();
                 Core.Start();
             }
             Audio.Attach(Core);

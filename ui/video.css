@@ -523,3 +523,76 @@
     transition: none;
   }
 }
+
+/* ---- V2 字幕 / 弹幕 / 跳过 / 嗅探状态 ---- */
+.vid-dm-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.vid-sub-overlay {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: 18px;
+  display: none;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.vid-sub-line {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 6px;
+  background: rgba(8, 10, 14, 0.72);
+  color: #f8fafc;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  line-height: 1.4;
+}
+
+.vid-v2-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--ink-0);
+}
+
+.vid-v2-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.vid-mini-num {
+  width: 64px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--ink-1);
+  color: var(--text-hi);
+  font: inherit;
+  font-size: 12px;
+}
+
+.vid-sniff-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  border-top: 1px solid color-mix(in oklab, var(--accent) 35%, transparent);
+  color: var(--text-hi);
+  font-size: 12px;
+}

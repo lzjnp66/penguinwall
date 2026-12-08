@@ -106,11 +106,15 @@ const wyAccount = createNeteaseAccount({ lookup: resolver.lookup, log });
 const txAccount = createQqAccount({ lookup: resolver.lookup, log });
 const videoEnabled = !args['no-video'];
 const videoAdFilter = !args['no-video-ad-filter'];
+const videoSniff = !args['no-video-sniff'];
+const videoDanmakuApi = typeof args['video-danmaku-api'] === 'string' ? args['video-danmaku-api'] : '';
 const video = createVideo({
   store,
   sourcesDir: args['video-dir'] || path.join(defaultFolder(), 'video', 'sources'),
   enabled: videoEnabled,
   adFilterEnabled: videoAdFilter,
+  sniffEnabled: videoSniff,
+  danmakuApi: videoDanmakuApi,
   lookup: resolver.lookup,
   log,
 });

@@ -139,6 +139,8 @@
       if (epIdx >= eps.length) epIdx = 0;
       st.lineIndex = lineIdx;
       st.epIndex = epIdx;
+      if (PW.videoApplySkipMeta) PW.videoApplySkipMeta(res.skip || null);
+      if (PW.videoLoadSourceSubtitles) PW.videoLoadSourceSubtitles(res.subtitles || []);
       if (eps.length) {
         PW.videoPlayEpisode(epIdx, { lineIndex: lineIdx, seekToSec: seekSec });
       } else if (ui.view === "video") {
@@ -490,6 +492,7 @@
 
   function handleVideoClick(target) {
     if (PW.handleVideoPlayerClick(target)) return true;
+    if (PW.handleVideoOverlayClick && PW.handleVideoOverlayClick(target)) return true;
     var st = vs();
 
     if (target.dataset.videoTab) {
@@ -681,6 +684,7 @@
 
   function handleVideoChange(target) {
     if (PW.handleVideoPlayerChange(target)) return true;
+    if (PW.handleVideoOverlayChange && PW.handleVideoOverlayChange(target)) return true;
     var st = vs();
     if (target.id === "vidExploreSource") {
       fetchExplore(target.value, "", 1);
@@ -700,6 +704,7 @@
 
   function handleVideoInput(target) {
     if (PW.handleVideoPlayerInput(target)) return true;
+    if (PW.handleVideoOverlayInput && PW.handleVideoOverlayInput(target)) return true;
     var st = vs();
     if (target.id === "vidQuickSearch" || target.id === "vidSearchInput") { st.searchQuery = target.value; return true; }
     if (target.id === "vidImportArea") { st.importText = target.value; return true; }
@@ -719,6 +724,10 @@
     if (message.type === "videoSample") {
       st.importText = message.content || "";
       openVideoDialog("import");
+      return true;
+    }
+    if (message.type === "videoSniffResult") {
+      if (PW.handleVideoSniffResult) PW.handleVideoSniffResult(message);
       return true;
     }
     return false;

@@ -75,10 +75,14 @@
     }
     boundProxyUrl = "";
     var st = vs();
+    if (st.sniffing) send({ cmd: "video", action: "cancelSniff" });
     st.playing = false;
     st.paused = true;
+    st.sniffing = false;
+    st.sniffReqId = "";
     st.sessionId = "";
     st.proxyUrl = "";
+    if (PW.videoOverlayReset) PW.videoOverlayReset();
   }
 
   function videoSaveProgressNow(force) {
@@ -157,7 +161,26 @@
         return;
       }
       if (res.mode === "sniff") {
-        st.playerError = res.note || "该源需要嗅探（将在 V2 支持）";
+        if (S.settings && S.settings.videoSniff === false) {
+          st.playerError = "已关闭网页嗅探（video_sniff=0）";
+          if (PW.renderVideo) PW.renderVideo();
+          return;
+        }
+        var reqId = "sniff_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+        st.sniffing = true;
+        st.sniffReqId = reqId;
+        st.playerError = "";
+        st.blockedHost = "";
+        send({
+          cmd: "videoSniff",
+          reqId: reqId,
+          sourceId: res.sourceId || (st.detail ? st.detail.sourceId : ""),
+          pageUrl: res.pageUrl,
+          match: res.match || "",
+          timeoutMs: res.timeoutMs || 15000,
+          allowedHosts: res.allowedHosts || [],
+          headers: res.headers || {},
+        });
         if (PW.renderVideo) PW.renderVideo();
         return;
       }
@@ -169,6 +192,45 @@
       st.playerError = "";
       st.blockedHost = "";
       log("video: play " + st.detail.sourceId + ":" + st.detail.detailId + " ep=" + (st.epIndex + 1));
+      if (PW.videoLoadDanmaku) PW.videoLoadDanmaku();
+      if (PW.renderVideo) PW.renderVideo();
+    });
+  }
+
+  function handleVideoSniffResult(msg) {
+    var st = vs();
+    if (!msg || !st.sniffReqId || msg.reqId !== st.sniffReqId) return;
+    st.sniffing = false;
+    st.sniffReqId = "";
+    if (!msg.ok || !msg.url) {
+      st.blockedHost = msg.blockedHost || "";
+      st.playerError = msg.error || "网页嗅探未捕获到媒体流";
+      if (PW.renderVideo) PW.renderVideo();
+      return;
+    }
+    videoApi("/v1/video/session", {
+      method: "POST",
+      body: {
+        sourceId: st.detail ? st.detail.sourceId : "",
+        url: msg.url,
+        headers: msg.headers || {},
+      },
+    }).then(function (sess) {
+      if (!sess || !sess.ok || !sess.proxyPath) {
+        st.blockedHost = (sess && sess.blockedHost) || "";
+        st.playerError = (sess && sess.error) || "注册代理会话失败";
+        if (PW.renderVideo) PW.renderVideo();
+        return;
+      }
+      var base = String(S.core.baseUrl).replace(/\/$/, "");
+      var sep = sess.proxyPath.indexOf("?") >= 0 ? "&" : "?";
+      st.sessionId = sess.sessionId || "";
+      st.isHls = !!sess.isHls;
+      st.proxyUrl = base + sess.proxyPath + sep + "token=" + encodeURIComponent(S.core.token);
+      st.playerError = "";
+      st.blockedHost = "";
+      log("video: sniff play -> " + st.sessionId);
+      if (PW.videoLoadDanmaku) PW.videoLoadDanmaku();
       if (PW.renderVideo) PW.renderVideo();
     });
   }
@@ -218,17 +280,21 @@
       st.currentTime = Number(vid.currentTime) || 0;
       st.duration = isFinite(vid.duration) ? vid.duration : st.duration;
       syncPlayerDomControls();
+      if (PW.videoRenderSubtitle) PW.videoRenderSubtitle(st.currentTime);
+      if (PW.videoCheckSkipOnTime) PW.videoCheckSkipOnTime(vid);
       videoSaveProgressNow(false);
     };
     vid.onplay = function () {
       st.playing = true;
       st.paused = false;
       syncPlayerDomControls();
+      if (PW.videoDanmakuSyncState) PW.videoDanmakuSyncState(true);
     };
     vid.onpause = function () {
       st.playing = false;
       st.paused = true;
       syncPlayerDomControls();
+      if (PW.videoDanmakuSyncState) PW.videoDanmakuSyncState(false);
       videoSaveProgressNow(true);
     };
     vid.onvolumechange = function () {
@@ -335,10 +401,22 @@
         "</code> 未写入当前影视源 allowedHosts（如需放行请手动编辑源 JSON）</span></div>"
       : (st.playerError ? '<div class="vid-blocked-banner"><span>' + esc(st.playerError) + "</span></div>" : "");
 
+    var sniffBanner = st.sniffing
+      ? '<div class="vid-sniff-banner"><span>正在通过隐藏浏览器窗口嗅探真实视频流…</span>' +
+        '<button class="btn tiny ghost" data-video-player="cancelSniff">取消</button></div>'
+      : "";
+
+    var extBtn = (S.settings && S.settings.videoExternalPlayer)
+      ? '<button class="btn tiny ghost" data-video-player="external" title="用配置的 PotPlayer/MPV 打开">外部播放器</button>'
+      : "";
+
     return '<div class="vid-player-card" id="vidPlayerCard">' +
       '<div class="vid-stage ' + aspectClass + '" id="vidStage">' +
         '<video id="vidVideo" playsinline></video>' +
+        '<canvas id="vidDanmakuCanvas" class="vid-dm-canvas"></canvas>' +
+        '<div id="vidSubOverlay" class="vid-sub-overlay"></div>' +
       "</div>" +
+      sniffBanner +
       blockedBanner +
       '<div class="vid-controls">' +
         '<div class="vid-seek-row">' +
@@ -354,6 +432,8 @@
             '<input type="range" class="vid-vol" id="vidVol" min="0" max="100" step="2" value="' + (st.volume != null ? st.volume : 80) + '" title="音量">' +
           "</div>" +
           '<div class="vid-ctrl-group">' +
+            '<button class="btn tiny ' + (st.v2BarOpen ? "primary" : "ghost") + '" data-video-overlay="toggleBar">字幕/弹幕/跳过</button>' +
+            extBtn +
             '<select class="vid-select" id="vidRate" title="倍速">' +
               rates.map(function (r) {
                 return '<option value="' + r + '"' + (Number(st.rate) === r ? " selected" : "") + ">" + r + "x</option>";
@@ -371,6 +451,7 @@
           "</div>" +
         "</div>" +
       "</div>" +
+      (PW.videoOverlayToolbarHtml ? PW.videoOverlayToolbarHtml() : "") +
     "</div>";
   }
 
@@ -405,6 +486,18 @@
       else toast(act === "next" ? "已经是最后一集" : "已经是第一集");
       return true;
     }
+    if (act === "cancelSniff") {
+      st.sniffing = false;
+      st.sniffReqId = "";
+      send({ cmd: "video", action: "cancelSniff" });
+      if (PW.renderVideo) PW.renderVideo();
+      return true;
+    }
+    if (act === "external") {
+      if (!st.sessionId) { toast("请先开始播放后再用外部播放器打开", "warn"); return true; }
+      send({ cmd: "video", action: "openExternalPlayer", sessionId: st.sessionId });
+      return true;
+    }
     if (act === "fullscreen") {
       var card = $("vidPlayerCard") || $("vidStage");
       if (!card) return true;
@@ -425,6 +518,8 @@
       var val = Number(target.value) || 0;
       st.currentTime = val;
       if (vid && isFinite(vid.duration)) vid.currentTime = val;
+      if (PW.videoDanmakuSeek) PW.videoDanmakuSeek(val);
+      if (PW.videoRenderSubtitle) PW.videoRenderSubtitle(val);
       syncPlayerDomControls();
       return true;
     }
@@ -515,6 +610,7 @@
   PW.handleVideoPlayerChange = handleVideoPlayerChange;
   PW.handleVideoPlayerClick = handleVideoPlayerClick;
   PW.handleVideoPlayerInput = handleVideoPlayerInput;
+  PW.handleVideoSniffResult = handleVideoSniffResult;
   PW.videoApi = videoApi;
   PW.videoDestroyPlayer = videoDestroyPlayer;
   PW.videoMountPlayer = videoMountPlayer;

@@ -280,6 +280,7 @@ namespace PenguinWall
                 if (_panelSuspendTimer != null) _panelSuspendTimer.Stop();
                 if (_musicTimer != null) _musicTimer.Stop();
                 if (_preview != null) _preview.Dispose();
+                DisposeVideoSniffer();
                 if (_hotkeys != null) _hotkeys.Dispose();
                 if (_sessionSwitchHandler != null)
                 {

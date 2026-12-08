@@ -186,7 +186,8 @@
     var lyric = s.lyric || { custom: false, template: false, commandLine: null, builtIn: "", folder: "" };
     // 状态推送会重渲染整页：先记住输入框焦点和光标，插完 HTML 再放回去。
     var focused = document.activeElement;
-    var focusId = focused && focused.id === "lxUrlInput" ? focused.id : null;
+    var focusId = focused && (focused.id === "lxUrlInput" || focused.id === "setVideoExternalPlayer" || focused.id === "setVideoDanmakuApi")
+      ? focused.id : null;
     var caret = 0;
     if (focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
     var html = "";
@@ -399,10 +400,16 @@
     if (maQuality) maQuality.onchange = function () { send({ cmd: "setting", key: "musicAccountQuality", value: maQuality.value }); };
     var vidEnabled = $("setVideoEnabled");
     if (vidEnabled) vidEnabled.onchange = function () { send({ cmd: "setting", key: "videoEnabled", value: vidEnabled.checked }); };
+    var vidSniff = $("setVideoSniff");
+    if (vidSniff) vidSniff.onchange = function () { send({ cmd: "setting", key: "videoSniff", value: vidSniff.checked }); };
     var vidAdFilter = $("setVideoAdFilter");
     if (vidAdFilter) vidAdFilter.onchange = function () { send({ cmd: "setting", key: "videoAdFilter", value: vidAdFilter.checked }); };
     var vidTrayPause = $("setVideoTrayPause");
     if (vidTrayPause) vidTrayPause.onchange = function () { send({ cmd: "setting", key: "videoTrayPause", value: vidTrayPause.checked }); };
+    var vidExtInput = $("setVideoExternalPlayer");
+    if (vidExtInput) vidExtInput.onchange = function () { send({ cmd: "setting", key: "videoExternalPlayer", value: vidExtInput.value }); };
+    var vidDmInput = $("setVideoDanmakuApi");
+    if (vidDmInput) vidDmInput.onchange = function () { send({ cmd: "setting", key: "videoDanmakuApi", value: vidDmInput.value }); };
     var lyricTopmost = $("setLyricTopmost");
     if (lyricTopmost) lyricTopmost.onchange = function () { send({ cmd: "setting", key: "lyricTopmost", value: lyricTopmost.checked }); };
     var lyricRenderer = $("setLyricRenderer");
@@ -679,15 +686,31 @@
 
   function videoSettingsSection(s) {
     var vidOn = s.videoEnabled !== false;
+    var sniffOn = s.videoSniff !== false;
     var adOn = s.videoAdFilter !== false;
     var trayPause = s.videoTrayPause !== false;
+    var extPath = s.videoExternalPlayer || "";
+    var dmApi = s.videoDanmakuApi || "";
     return '<div class="section">' + sectionHead("影视播放器", "本地/订阅影视源聚合观看（关闭即零后台进程、零数据库建表）") +
       '<div class="row"><div class="info"><label for="setVideoEnabled"><b>启用影视引擎</b><span>关闭后不扫描 video\\sources，隐藏并停用全部影视接口</span></label></div>' +
       '<div class="ctl">' + switchHtml("setVideoEnabled", vidOn, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setVideoSniff"><b>网页隐藏嗅探（V2）</b><span>源标记 sniff 时拉起受控隐藏 WebView2 捕获真实流（越界严格拦截）</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setVideoSniff", sniffOn, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setVideoAdFilter"><b>HLS 去插播广告</b><span>过滤 m3u8 中基于 DISCONTINUITY 与规则匹配的广告切片</span></label></div>' +
       '<div class="ctl">' + switchHtml("setVideoAdFilter", adOn, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setVideoTrayPause"><b>隐藏到托盘时自动暂停</b><span>未投屏/未小窗时收起面板自动暂停视频释放解码</span></label></div>' +
       '<div class="ctl">' + switchHtml("setVideoTrayPause", trayPause, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setVideoExternalPlayer"><b>外部播放器（PotPlayer / MPV）</b><span>填好可执行路径后，播放器控制栏显示「外部播放器」按钮</span></label></div>' +
+      '<div class="ctl" style="flex-wrap:wrap;">' +
+        '<input type="text" class="vid-input" id="setVideoExternalPlayer" placeholder="选择 PotPlayerMini64.exe / mpv.exe" value="' + esc(extPath) + '">' +
+        '<button class="btn ghost" data-video-set="pickExt">选择…</button>' +
+        (extPath ? '<button class="btn ghost" data-video-set="clearExt">清除</button>' : "") +
+      "</div></div>" +
+      '<div class="row"><div class="info"><label for="setVideoDanmakuApi"><b>第三方弹幕接口（可选）</b><span>源未带弹幕时才按此 http(s) 地址请求；留空即关闭、零隐式外连</span></label></div>' +
+      '<div class="ctl" style="flex-wrap:wrap;">' +
+        '<input type="url" class="vid-input" id="setVideoDanmakuApi" placeholder="https://example.com/dm?url={{url}}" value="' + esc(dmApi) + '">' +
+        (dmApi ? '<button class="btn ghost" data-video-set="clearDm">清除</button>' : "") +
+      "</div></div>" +
       '<div class="row"><div class="info"><b>打开影视与源管理</b></div>' +
       '<div class="ctl">' +
         '<button class="btn" data-view="video">去影视页 ›</button>' +
@@ -696,6 +719,13 @@
   }
 
   function handleSettingsNavClick(target) {
+    if (target.dataset && target.dataset.videoSet) {
+      var act = target.dataset.videoSet;
+      if (act === "pickExt") send({ cmd: "video", action: "pickExternalPlayer" });
+      else if (act === "clearExt") send({ cmd: "setting", key: "videoExternalPlayer", value: "" });
+      else if (act === "clearDm") send({ cmd: "setting", key: "videoDanmakuApi", value: "" });
+      return true;
+    }
     if (target.dataset.navReset) {
       var defOrder = ["library", "music", "video", "reader", "desktop", "ai"];
       S.settings.navOrder = defOrder.slice();

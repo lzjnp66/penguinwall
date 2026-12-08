@@ -77,6 +77,12 @@ namespace PenguinWall
         /// <summary>ini video_ad_filter（默认开）：m3u8 插播广告切片过滤。</summary>
         public bool VideoAdFilter = true;
 
+        /// <summary>ini video_sniff（默认开）：源标 sniff 时启用隐藏 WebView2 嗅探。</summary>
+        public bool VideoSniff = true;
+
+        /// <summary>ini video_danmaku_api（默认空）：可选第三方弹幕接口。</summary>
+        public string VideoDanmakuApi = "";
+
         public event Action ReadyChanged;
 
         public CoreSidecar(Settings config)
@@ -1046,7 +1052,9 @@ namespace PenguinWall
                              + (LyricManualIo ? "" : " --no-lyric-manual-io")
                              + (LyricKgKrc ? "" : " --no-lyric-kg-krc")
                              + (VideoEnabled ? "" : " --no-video")
-                             + (VideoAdFilter ? "" : " --no-video-ad-filter");
+                             + (VideoAdFilter ? "" : " --no-video-ad-filter")
+                             + (VideoSniff ? "" : " --no-video-sniff")
+                             + (string.IsNullOrEmpty(VideoDanmakuApi) ? "" : " --video-danmaku-api " + Quote(VideoDanmakuApi));
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
             info.RedirectStandardInput = true;   // kept open: EOF is how node learns we died

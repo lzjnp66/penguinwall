@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -8,9 +9,11 @@ using WF = System.Windows.Forms;
 
 namespace PenguinWall
 {
-    /// <summary>影视播放器栏目（§3.5 V1）与侧边栏 6 栏自定义配置桥接。</summary>
+    /// <summary>影视播放器栏目（§3.5 V1/V2）与侧边栏 6 栏自定义配置桥接。</summary>
     internal sealed partial class MainWindow
     {
+        private VideoSniffer _videoSniffer;
+
         private static readonly string[] DefaultNavOrder = new string[]
         {
             "library", "music", "video", "reader", "desktop", "ai"
@@ -135,9 +138,19 @@ namespace PenguinWall
                     break;
                 }
                 case "videoSniff":
-                    _engine.Config.Set("video_sniff", Bool(message, "value"));
+                {
+                    bool on = Bool(message, "value");
+                    _engine.Config.Set("video_sniff", on);
                     _engine.Config.Save();
+                    if (_engine.Core != null)
+                    {
+                        _engine.Core.VideoSniff = on;
+                        RestartCore();
+                    }
+                    Log.Write("video: video_sniff -> " + (on ? "1" : "0"));
+                    SendSettingsPatch();
                     break;
+                }
                 case "videoPauseMusic":
                     _engine.Config.Set("video_pause_music", Bool(message, "value"));
                     _engine.Config.Save();
@@ -151,13 +164,39 @@ namespace PenguinWall
                     _engine.Config.Save();
                     break;
                 case "videoExternalPlayer":
-                    _engine.Config.Set("video_external_player", (Str(message, "value") ?? "").Trim());
+                {
+                    string exePath = (Str(message, "value") ?? "").Trim();
+                    _engine.Config.Set("video_external_player", exePath);
                     _engine.Config.Save();
+                    Log.Write("video: video_external_player -> " + (exePath.Length > 0 ? Path.GetFileName(exePath) : "(cleared)"));
+                    SendSettingsPatch();
                     break;
+                }
                 case "videoDanmakuApi":
-                    _engine.Config.Set("video_danmaku_api", (Str(message, "value") ?? "").Trim());
+                {
+                    string api = (Str(message, "value") ?? "").Trim();
+                    if (api.Length > 0)
+                    {
+                        Uri u;
+                        if (!Uri.TryCreate(api, UriKind.Absolute, out u) || (u.Scheme != "http" && u.Scheme != "https"))
+                        {
+                            Toast("第三方弹幕接口仅支持 http/https 地址", "warn");
+                            SendSettingsPatch();
+                            break;
+                        }
+                    }
+                    _engine.Config.Set("video_danmaku_api", api);
                     _engine.Config.Save();
+                    if (_engine.Core != null)
+                    {
+                        _engine.Core.VideoDanmakuApi = api;
+                        RestartCore();
+                    }
+                    Log.Write("video: video_danmaku_api -> " + (api.Length > 0 ? "configured" : "(cleared)"));
+                    Toast(api.Length > 0 ? "已保存第三方弹幕接口（边车正在重载）" : "已清除第三方弹幕接口（零出网）", "info");
+                    SendSettingsPatch();
                     break;
+                }
                 case "videoAiAssist":
                     _engine.Config.Set("video_ai_assist", Bool(message, "value"));
                     _engine.Config.Save();
@@ -209,6 +248,22 @@ namespace PenguinWall
 
                 case "loadSample":
                     LoadExampleVideoSourceTemplate();
+                    return;
+
+                case "sniff":
+                    VideoSniffCommand(message);
+                    return;
+
+                case "cancelSniff":
+                    if (_videoSniffer != null) _videoSniffer.CancelCurrent();
+                    return;
+
+                case "pickExternalPlayer":
+                    PickExternalVideoPlayer();
+                    return;
+
+                case "openExternalPlayer":
+                    OpenInExternalVideoPlayer(Str(message, "sessionId"));
                     return;
 
                 default:
@@ -348,6 +403,223 @@ namespace PenguinWall
             {
                 Toast("读取示例模板失败：" + ex.Message, "warn");
             }
+        }
+
+        private void DisposeVideoSniffer()
+        {
+            if (_videoSniffer != null)
+            {
+                _videoSniffer.Dispose();
+                _videoSniffer = null;
+            }
+        }
+
+        private async void VideoSniffCommand(Dictionary<string, object> message)
+        {
+            string reqId = Str(message, "reqId") ?? "";
+            if (!_engine.Config.GetBool("video_enabled", true) || !_engine.Config.GetBool("video_sniff", true))
+            {
+                SendVideoSniffResult(new VideoSniffResult
+                {
+                    ReqId = reqId,
+                    Ok = false,
+                    Error = "已关闭网页嗅探（video_sniff=0）"
+                });
+                return;
+            }
+
+            if (_videoSniffer == null) _videoSniffer = new VideoSniffer(Dispatcher);
+
+            VideoSniffRequest req = new VideoSniffRequest();
+            req.ReqId = reqId;
+            req.SourceId = Str(message, "sourceId") ?? "";
+            req.PageUrl = Str(message, "pageUrl") ?? "";
+            req.Match = Str(message, "match") ?? "";
+            req.TimeoutMs = Int(message, "timeoutMs");
+            if (req.TimeoutMs <= 0) req.TimeoutMs = 15000;
+
+            object rawAllowed;
+            if (message.TryGetValue("allowedHosts", out rawAllowed) && rawAllowed is IEnumerable && !(rawAllowed is string))
+            {
+                foreach (object item in (IEnumerable)rawAllowed)
+                {
+                    if (item == null) continue;
+                    string s = Convert.ToString(item, CultureInfo.InvariantCulture).Trim();
+                    if (s.Length > 0) req.AllowedHosts.Add(s);
+                }
+            }
+
+            object rawHeaders;
+            if (message.TryGetValue("headers", out rawHeaders) && rawHeaders is IDictionary)
+            {
+                foreach (DictionaryEntry kv in (IDictionary)rawHeaders)
+                {
+                    if (kv.Key == null || kv.Value == null) continue;
+                    string k = Convert.ToString(kv.Key, CultureInfo.InvariantCulture).Trim();
+                    string v = Convert.ToString(kv.Value, CultureInfo.InvariantCulture);
+                    if (k.Length > 0) req.Headers[k] = v;
+                }
+            }
+
+            VideoSniffResult res = await _videoSniffer.SniffAsync(req);
+            if (string.IsNullOrEmpty(res.ReqId)) res.ReqId = reqId;
+            SendVideoSniffResult(res);
+        }
+
+        private void SendVideoSniffResult(VideoSniffResult res)
+        {
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "videoSniffResult";
+            msg["reqId"] = res.ReqId ?? "";
+            msg["ok"] = res.Ok;
+            msg["url"] = res.Url ?? "";
+            msg["headers"] = res.Headers ?? new Dictionary<string, string>();
+            msg["error"] = res.Error ?? "";
+            msg["blockedHost"] = res.BlockedHost ?? "";
+            Send(msg);
+        }
+
+        private void PickExternalVideoPlayer()
+        {
+            using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
+            {
+                dialog.Title = "选择外部播放器（如 PotPlayer / MPV）";
+                dialog.Filter = "可执行程序 (*.exe)|*.exe";
+                string cur = (_engine.Config.Get("video_external_player", "") ?? "").Trim();
+                if (!string.IsNullOrEmpty(cur))
+                {
+                    try
+                    {
+                        string dir = Path.GetDirectoryName(cur);
+                        if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                            dialog.InitialDirectory = dir;
+                    }
+                    catch (Exception) { }
+                }
+                if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
+                string picked = (dialog.FileName ?? "").Trim();
+                if (string.IsNullOrEmpty(picked)) return;
+                _engine.Config.Set("video_external_player", picked);
+                _engine.Config.Save();
+                Log.Write("video: picked external player " + Path.GetFileName(picked));
+                Toast("已设置外部播放器：" + Path.GetFileName(picked), "info");
+                SendSettingsPatch();
+            }
+        }
+
+        private void OpenInExternalVideoPlayer(string sessionId)
+        {
+            string exe = (_engine.Config.Get("video_external_player", "") ?? "").Trim();
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe) ||
+                !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                Toast("外部播放器路径无效，请先在设置页选择 PotPlayer 或 MPV", "warn");
+                return;
+            }
+            string sid = (sessionId ?? "").Trim();
+            if (string.IsNullOrEmpty(sid))
+            {
+                Toast("当前还没有可导出的播放会话", "warn");
+                return;
+            }
+            CoreSidecar core = _engine.Core;
+            if (core == null || !core.Ready)
+            {
+                Toast("边车服务尚未就绪", "warn");
+                return;
+            }
+            core.GetJson("/v1/video/external-info?sid=" + Uri.EscapeDataString(sid),
+                delegate(Dictionary<string, object> res, string err)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (err != null || res == null)
+                        {
+                            Toast("获取真实播放地址失败：" + (err ?? "未知错误"), "warn");
+                            return;
+                        }
+                        string streamUrl = Str(res, "url") ?? "";
+                        if (string.IsNullOrEmpty(streamUrl))
+                        {
+                            Toast("未能提取到有效流地址", "warn");
+                            return;
+                        }
+                        Dictionary<string, string> hdrs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        object rawH;
+                        if (res.TryGetValue("headers", out rawH) && rawH is IDictionary)
+                        {
+                            foreach (DictionaryEntry kv in (IDictionary)rawH)
+                            {
+                                if (kv.Key == null || kv.Value == null) continue;
+                                string k = Convert.ToString(kv.Key, CultureInfo.InvariantCulture).Trim();
+                                string v = Convert.ToString(kv.Value, CultureInfo.InvariantCulture).Trim();
+                                if (k.Length > 0 && v.Length > 0) hdrs[k] = v;
+                            }
+                        }
+                        try
+                        {
+                            string args = BuildExternalPlayerArgs(exe, streamUrl, hdrs);
+                            ProcessStartInfo psi = new ProcessStartInfo(exe, args);
+                            psi.UseShellExecute = false;
+                            Process.Start(psi);
+                            Log.Write("video: launched external player " + Path.GetFileName(exe));
+                            Toast("已拉起外部播放器：" + Path.GetFileName(exe), "info");
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Write("video: external player failed " + ex.Message);
+                            Toast("拉起外部播放器失败：" + ex.Message, "warn");
+                        }
+                    }));
+                });
+        }
+
+        private static string QuoteCmdArg(string value)
+        {
+            string s = (value ?? "").Replace("\"", "\\\"");
+            return "\"" + s + "\"";
+        }
+
+        public static string BuildExternalPlayerArgs(string exePath, string streamUrl, IDictionary<string, string> headers)
+        {
+            string baseName = Path.GetFileName(exePath ?? "").ToLowerInvariant();
+            string referer = "";
+            string ua = "";
+            List<string> extra = new List<string>();
+            if (headers != null)
+            {
+                foreach (KeyValuePair<string, string> kv in headers)
+                {
+                    if (string.IsNullOrEmpty(kv.Key) || string.IsNullOrEmpty(kv.Value)) continue;
+                    string kl = kv.Key.ToLowerInvariant();
+                    if (kl == "referer") referer = kv.Value;
+                    else if (kl == "user-agent") ua = kv.Value;
+                    else extra.Add(kv.Key + ": " + kv.Value);
+                }
+            }
+
+            List<string> args = new List<string>();
+            if (baseName.Contains("mpv"))
+            {
+                if (!string.IsNullOrEmpty(referer)) args.Add(QuoteCmdArg("--referrer=" + referer));
+                if (!string.IsNullOrEmpty(ua)) args.Add(QuoteCmdArg("--user-agent=" + ua));
+                if (extra.Count > 0) args.Add(QuoteCmdArg("--http-header-fields=" + string.Join(",", extra.ToArray())));
+                args.Add(QuoteCmdArg(streamUrl));
+                return string.Join(" ", args.ToArray());
+            }
+
+            if (baseName.Contains("potplayer"))
+            {
+                List<string> lines = new List<string>();
+                if (!string.IsNullOrEmpty(referer)) lines.Add("Referer: " + referer);
+                if (!string.IsNullOrEmpty(ua)) lines.Add("User-Agent: " + ua);
+                for (int i = 0; i < extra.Count; i++) lines.Add(extra[i]);
+                args.Add(QuoteCmdArg(streamUrl));
+                if (lines.Count > 0) args.Add(QuoteCmdArg("/headers=" + string.Join("\\r\\n", lines.ToArray())));
+                return string.Join(" ", args.ToArray());
+            }
+
+            return QuoteCmdArg(streamUrl);
         }
     }
 }

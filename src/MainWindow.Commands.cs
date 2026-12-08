@@ -193,6 +193,10 @@ namespace PenguinWall
                     VideoCommand(message);
                     break;
 
+                case "videoSniff":
+                    VideoSniffCommand(message);
+                    break;
+
                 case "addFolder":
                     AddFolder();
                     break;

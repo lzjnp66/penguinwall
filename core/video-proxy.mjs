@@ -477,8 +477,22 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
     }
   }
 
+  function getSession(sessionId) {
+    pruneSessions();
+    const sess = sessions.get(String(sessionId || ''));
+    if (!sess) return null;
+    return {
+      id: sess.id,
+      sourceId: sess.sourceId,
+      url: sess.url,
+      headers: { ...sess.headers },
+      allowedHosts: [...sess.allowedHosts],
+    };
+  }
+
   return {
     createSession,
+    getSession,
     handle,
     sessionCount: () => sessions.size,
   };

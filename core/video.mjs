@@ -19,6 +19,13 @@ import {
   resolveUrl,
 } from './rule-engine.mjs';
 import { createVideoProxy } from './video-proxy.mjs';
+import {
+  buildThirdPartyDanmakuUrl,
+  normalizeGenericDanmakuRow,
+  parseDanmakuPayload,
+  parseSubtitleCues,
+  srtToVtt,
+} from './video-v2.mjs';
 
 export const VIDEO_SOURCE_SCHEMA = 'penguin.video.source/1';
 const SEARCH_CONCURRENCY = 4;
@@ -28,6 +35,8 @@ export function createVideo({
   sourcesDir,
   enabled = true,
   adFilterEnabled = true,
+  sniffEnabled = true,
+  danmakuApi = '',
   lookup = null,
   log = null,
   transport = null,
@@ -37,6 +46,13 @@ export function createVideo({
   const dir = sourcesDir || path.join(process.env.LOCALAPPDATA || process.cwd(), 'penguin-wall', 'video', 'sources');
   const proxy = videoProxy || createVideoProxy({ log, lookup, transport, adFilterEnabled });
   const runner = ruleRunner || createRuleRunner({ log, lookup, transport });
+  let runtimeSniffEnabled = !!sniffEnabled;
+  let runtimeDanmakuApi = String(danmakuApi || '').trim();
+
+  function setRuntimeOptions(opts = {}) {
+    if (opts.sniffEnabled !== undefined) runtimeSniffEnabled = !!opts.sniffEnabled;
+    if (opts.danmakuApi !== undefined) runtimeDanmakuApi = String(opts.danmakuApi || '').trim();
+  }
 
   function assertEnabled() {
     if (!enabled) {
@@ -554,6 +570,7 @@ export function createVideo({
     const rawEpisodes = rule.episodes ? await runRule(rule.episodes, ctx, { list: true }) : [];
 
     const normalized = normalizeLinesAndEpisodes(rawLines, rawEpisodes, source.baseUrl);
+    const subtitles = await extractDetailSubtitles(source, rule, resp.data, { detailId: idStr });
     const videoKey = `${source.id}:${idStr}`;
     const history = store && typeof store.getVideoHistory === 'function'
       ? store.getVideoHistory(videoKey)
@@ -561,6 +578,9 @@ export function createVideo({
     const favorite = store && typeof store.isVideoFavorite === 'function'
       ? store.isVideoFavorite(videoKey)
       : false;
+    const skipRow = store && typeof store.getVideoSkip === 'function'
+      ? store.getVideoSkip(videoKey)
+      : null;
 
     return {
       ok: true,
@@ -573,9 +593,48 @@ export function createVideo({
       intro,
       lines: normalized.lines,
       episodes: normalized.episodes,
+      subtitles,
       history,
       favorite,
+      skip: skipRow ? { introSec: skipRow.introSec, outroSec: skipRow.outroSec } : null,
     };
+  }
+
+  async function extractDetailSubtitles(source, rule, bodyData, ctxVars = {}) {
+    if (!rule || !rule.subtitles) return [];
+    const subRule = rule.subtitles;
+    const out = [];
+    if (Array.isArray(subRule)) {
+      for (let i = 0; i < subRule.length; i++) {
+        const item = subRule[i];
+        if (!item || !item.url) continue;
+        const u = toStr(await runRule(item.url, makeCtx(source, { ...ctxVars, result: bodyData })));
+        if (!u) continue;
+        out.push({
+          label: String(item.label || `字幕 ${i + 1}`).trim(),
+          url: resolveUrl(u, source.baseUrl),
+          lang: String(item.lang || 'zh').trim(),
+        });
+      }
+      return out;
+    }
+    if (typeof subRule === 'object' && subRule.list) {
+      const rows = await runRule(subRule.list, makeCtx(source, { ...ctxVars, result: bodyData }), { list: true });
+      const arr = Array.isArray(rows) ? rows : (rows ? [rows] : []);
+      for (let i = 0; i < arr.length; i++) {
+        const rowCtx = makeCtx(source, { ...ctxVars, result: arr[i] });
+        const u = toStr(await runRule(subRule.url || '$.url', rowCtx));
+        if (!u) continue;
+        const label = subRule.label ? toStr(await runRule(subRule.label, rowCtx)) : '';
+        const lang = subRule.lang ? toStr(await runRule(subRule.lang, rowCtx)) : 'zh';
+        out.push({
+          label: label || `字幕 ${i + 1}`,
+          url: resolveUrl(u, source.baseUrl),
+          lang: lang || 'zh',
+        });
+      }
+    }
+    return out;
   }
 
   async function play({ sourceId, detailId = '', lineIndex = 0, epIndex = 0, episodeUrl = '' } = {}) {
@@ -595,16 +654,25 @@ export function createVideo({
     const mode = String(playCfg.mode || 'direct').toLowerCase();
 
     if (mode === 'sniff') {
+      if (!runtimeSniffEnabled) {
+        const err = new Error('已关闭网页嗅探（video_sniff=0）');
+        err.code = 'SNIFF_DISABLED';
+        throw err;
+      }
       const pageUrl = resolveUrl(targetEpUrl, source.baseUrl);
+      const rawTimeout = Number(playCfg.timeoutMs);
+      const timeoutMs = Number.isFinite(rawTimeout)
+        ? Math.min(30000, Math.max(3000, Math.round(rawTimeout)))
+        : 15000;
       return {
         ok: true,
         mode: 'sniff',
         sourceId: source.id,
         pageUrl,
-        match: playCfg.match || '',
+        match: String(playCfg.match || ''),
+        timeoutMs,
         allowedHosts: source.allowedHosts,
         headers: source.headers,
-        note: '当前源需要隐藏 WebView2 嗅探（将在 V2 启用）',
       };
     }
 
@@ -651,6 +719,178 @@ export function createVideo({
       proxyPath: sess.proxyPath,
       isHls: sess.isHls,
       streamHost: hostLabel(absStreamUrl),
+    };
+  }
+
+  // ---------------------------------------------------------------- V2 字幕 / 弹幕 / 跳过 / 外部播放器
+
+  async function fetchSubtitle({ sourceId = '', url = '' } = {}) {
+    assertEnabled();
+    const rawUrl = String(url || '').trim();
+    if (!rawUrl) throw new Error('缺少字幕地址');
+    const { source } = getSource(sourceId);
+    const absUrl = resolveUrl(rawUrl, source.baseUrl);
+    const resp = await requestSource(source, absUrl);
+    const rawText = typeof resp.text === 'string' ? resp.text : String(resp.data || '');
+    const format = /^WEBVTT\b/i.test(rawText.replace(/^\uFEFF/, '').trimStart()) ? 'vtt' : 'srt';
+    const vtt = srtToVtt(rawText);
+    const cues = parseSubtitleCues(vtt);
+    return { ok: true, format, vtt, cues };
+  }
+
+  async function fetchDanmaku({
+    sourceId = '',
+    detailId = '',
+    episodeUrl = '',
+    title = '',
+    episodeName = '',
+    epIndex = 0,
+    danmakuApiOverride,
+  } = {}) {
+    assertEnabled();
+    let sourceChannelAttempted = false;
+    let sourceChannelFormat = 'none';
+
+    if (sourceId) {
+      const found = scanSourceFiles().find((e) => e.source.id === sanitizeId(sourceId));
+      const source = found ? found.source : null;
+      if (source && source.danmaku) {
+        const dmCfg = source.danmaku;
+        const urlTemplate = typeof dmCfg === 'string' ? dmCfg : (dmCfg.url || '');
+        if (urlTemplate) {
+          sourceChannelAttempted = true;
+          const reqUrl = renderUrlTemplate(urlTemplate, {
+            baseUrl: source.baseUrl,
+            detailId: String(detailId || ''),
+            episodeUrl: String(episodeUrl || ''),
+            title: String(title || ''),
+            episode: String(episodeName || ''),
+            epIndex: String(epIndex || 0),
+          });
+          const resp = await requestSource(source, reqUrl);
+          if (typeof dmCfg === 'object' && dmCfg.list) {
+            const rows = await runRule(
+              dmCfg.list,
+              makeCtx(source, { result: resp.data, detailId, episodeUrl }),
+              { list: true }
+            );
+            const arr = Array.isArray(rows) ? rows : (rows ? [rows] : []);
+            const extracted = [];
+            for (const row of arr) {
+              const rowCtx = makeCtx(source, { result: row, detailId, episodeUrl });
+              const txt = toStr(await runRule(dmCfg.text || '$.text', rowCtx));
+              if (!txt) continue;
+              const tm = dmCfg.time ? Number(toStr(await runRule(dmCfg.time, rowCtx))) : 0;
+              const color = dmCfg.color ? toStr(await runRule(dmCfg.color, rowCtx)) : '#ffffff';
+              const mode = dmCfg.mode ? toStr(await runRule(dmCfg.mode, rowCtx)) : 'scroll';
+              const item = normalizeGenericDanmakuRow({ time: tm, text: txt, color, mode });
+              if (item) extracted.push(item);
+            }
+            sourceChannelFormat = 'rule-json';
+            if (extracted.length > 0) {
+              extracted.sort((a, b) => a.time - b.time);
+              return { ok: true, channel: 'source', format: 'rule-json', items: extracted, count: extracted.length };
+            }
+          } else {
+            const parsed = parseDanmakuPayload(resp.text);
+            sourceChannelFormat = parsed.format;
+            if (parsed.items.length > 0) {
+              return {
+                ok: true,
+                channel: 'source',
+                format: parsed.format,
+                items: parsed.items,
+                count: parsed.items.length,
+              };
+            }
+          }
+        }
+      }
+    }
+
+    const effectiveApi = String(
+      danmakuApiOverride !== undefined ? danmakuApiOverride : runtimeDanmakuApi || ''
+    ).trim();
+    if (!effectiveApi) {
+      return {
+        ok: true,
+        channel: sourceChannelAttempted ? 'source' : 'off',
+        format: sourceChannelAttempted ? sourceChannelFormat : 'none',
+        items: [],
+        count: 0,
+      };
+    }
+
+    const built = buildThirdPartyDanmakuUrl(effectiveApi, {
+      title,
+      episodeName,
+      episodeUrl,
+      epIndex,
+    });
+    const res = await fetchAllowed({
+      url: built.requestUrl,
+      method: 'GET',
+      headers: {},
+      allowedHosts: built.allowedHosts,
+      sourceId: 'danmaku-api',
+      log: logMsg,
+      lookup,
+      transport,
+    });
+    const parsed = parseDanmakuPayload(res.body);
+    return {
+      ok: true,
+      channel: 'third_party',
+      format: parsed.format,
+      items: parsed.items,
+      count: parsed.items.length,
+    };
+  }
+
+  function getSkip(key) {
+    assertEnabled();
+    const k = String(key || '').trim();
+    if (!k) throw new Error('缺少剧集标识 key');
+    const row = store && typeof store.getVideoSkip === 'function' ? store.getVideoSkip(k) : null;
+    return {
+      ok: true,
+      key: k,
+      introSec: row ? Number(row.introSec) || 0 : 0,
+      outroSec: row ? Number(row.outroSec) || 0 : 0,
+    };
+  }
+
+  function setSkip(key, introSec = 0, outroSec = 0) {
+    assertEnabled();
+    const k = String(key || '').trim();
+    if (!k) throw new Error('缺少剧集标识 key');
+    const clampSec = (v) => {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0) return 0;
+      return Math.min(3600, Math.round(n * 10) / 10);
+    };
+    const intro = clampSec(introSec);
+    const outro = clampSec(outroSec);
+    if (store && typeof store.putVideoSkip === 'function') {
+      store.putVideoSkip(k, intro, outro);
+    }
+    return { ok: true, key: k, introSec: intro, outroSec: outro };
+  }
+
+  function getExternalInfo(sessionId) {
+    assertEnabled();
+    const sess = proxy.getSession(sessionId);
+    if (!sess) {
+      const err = new Error('播放代理会话不存在或已过期');
+      err.status = 404;
+      throw err;
+    }
+    return {
+      ok: true,
+      sessionId: sess.id,
+      sourceId: sess.sourceId,
+      url: sess.url,
+      headers: sess.headers,
     };
   }
 
@@ -704,6 +944,7 @@ export function createVideo({
   return {
     sourcesDir: dir,
     isEnabled: () => !!enabled,
+    setRuntimeOptions,
     proxy,
     listSources,
     importSources,
@@ -719,6 +960,11 @@ export function createVideo({
     search,
     detail,
     play,
+    fetchSubtitle,
+    fetchDanmaku,
+    getSkip,
+    setSkip,
+    getExternalInfo,
     listHistory,
     saveHistory,
     removeHistory,

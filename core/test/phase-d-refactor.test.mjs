@@ -92,6 +92,7 @@ test('D2: ui/app.js 按域拆分为 ui/js/*.js，交叉引用零缺失且全视�
     'js/views-music.js',
     'js/views-player.js',
     'js/views-lyrics.js',
+    'js/views-video-overlay.js',
     'js/views-video-player.js',
     'js/views-video.js',
     'app.js',
