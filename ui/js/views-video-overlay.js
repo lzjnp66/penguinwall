@@ -117,6 +117,7 @@
         st.subCues = res.cues;
         st.subOn = true;
         videoRenderSubtitle(st.currentTime || 0);
+        if (PW.videoSyncDetachedOverlays) PW.videoSyncDetachedOverlays();
         if (ui.view === "video" && PW.renderVideo) PW.renderVideo();
       } else if (res && res.error) {
         toast("加载字幕失败：" + res.error, "warn");
@@ -152,6 +153,7 @@
       st.subOn = true;
       toast("已载入外挂字幕（" + cues.length + " 条）");
       videoRenderSubtitle(st.currentTime || 0);
+      if (PW.videoSyncDetachedOverlays) PW.videoSyncDetachedOverlays();
       if (ui.view === "video" && PW.renderVideo) PW.renderVideo();
     }
   }
@@ -262,6 +264,7 @@
         videoDanmakuSeek(st.currentTime || 0);
         var vid = $("vidVideo");
         if (vid && !vid.paused) videoDanmakuSyncState(true);
+        if (PW.videoSyncDetachedOverlays) PW.videoSyncDetachedOverlays();
         if (ui.view === "video" && st.v2BarOpen && PW.renderVideo) PW.renderVideo();
       }
     });
@@ -510,6 +513,7 @@
     if (act === "subToggle") {
       st.subOn = !st.subOn;
       videoRenderSubtitle(vid ? vid.currentTime : st.currentTime);
+      if (PW.videoSyncDetachedOverlays) PW.videoSyncDetachedOverlays();
       if (PW.renderVideo) PW.renderVideo();
       return true;
     }
@@ -521,6 +525,7 @@
     if (act === "dmToggle") {
       st.dmOn = !st.dmOn;
       videoDanmakuSyncState(vid && !vid.paused);
+      if (PW.videoSyncDetachedOverlays) PW.videoSyncDetachedOverlays();
       if (PW.renderVideo) PW.renderVideo();
       return true;
     }
@@ -562,6 +567,7 @@
         st.subIndex = -1;
         st.subOn = false;
         videoRenderSubtitle(0);
+        if (PW.videoSyncDetachedOverlays) PW.videoSyncDetachedOverlays();
       } else {
         fetchRemoteSubtitle(idx);
       }
@@ -576,15 +582,18 @@
     if (target.id === "vidSubSize") {
       st.subFontSize = Math.max(12, Math.min(40, Number(target.value) || 20));
       videoRenderSubtitle(vid ? vid.currentTime : st.currentTime);
+      if (PW.videoSyncDetachedOverlays) PW.videoSyncDetachedOverlays();
       return true;
     }
     if (target.id === "vidSubOffset") {
       st.subOffsetSec = Number(target.value) || 0;
       videoRenderSubtitle(vid ? vid.currentTime : st.currentTime);
+      if (PW.videoSyncDetachedOverlays) PW.videoSyncDetachedOverlays();
       return true;
     }
     if (target.id === "vidDmOpacity") {
       st.dmOpacity = Math.max(0.2, Math.min(1, (Number(target.value) || 85) / 100));
+      if (PW.videoSyncDetachedOverlays) PW.videoSyncDetachedOverlays();
       return true;
     }
     if (target.id === "vidSkipIntro") {

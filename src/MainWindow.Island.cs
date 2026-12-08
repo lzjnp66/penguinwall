@@ -21,10 +21,21 @@ namespace PenguinWall
                     msg["type"] = target == "island" ? "openDesktopIslandTab" : "openDesktopShelfTab";
                     Send(msg);
                 }
+                else if (target == "video")
+                {
+                    Dictionary<string, object> msg = new Dictionary<string, object>();
+                    msg["type"] = "openVideoTab";
+                    Send(msg);
+                }
             };
             _engine.DynamicIsland.RequestPlayPause += delegate { ToggleMusic("island"); };
             _engine.DynamicIsland.RequestPrevTrack += delegate { PreviousTrack("island"); };
             _engine.DynamicIsland.RequestNextTrack += delegate { NextTrack("island"); };
+            _engine.DynamicIsland.RequestVideoPlayPause += delegate { ToggleVideoPlayback("island"); };
+            _engine.DynamicIsland.RequestVideoPrevEpisode += delegate { PreviousVideoEpisode("island"); };
+            _engine.DynamicIsland.RequestVideoNextEpisode += delegate { NextVideoEpisode("island"); };
+            _engine.DynamicIsland.RequestVideoToggleDanmaku += delegate { ToggleVideoDanmaku("island"); };
+            _engine.DynamicIsland.RequestVideoExitCast += delegate { ExitVideoDetachedMode("island"); };
             _engine.DynamicIsland.RequestToggleDesktopIcons += delegate { ToggleDesktopIcons("island"); };
             _engine.DynamicIsland.RequestOpenShelfGroup += delegate(string gid)
             {

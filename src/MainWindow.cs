@@ -509,7 +509,7 @@ namespace PenguinWall
                     if (_musicTimer != null && _musicTimer.IsEnabled) _musicTimer.Stop();
                     Log.Write("ui: panel dormant (musicTick & pushes paused)");
                 }
-                if (_uiReady && !_panelWebSuspended && _engine.WebViewSuspend)
+                if (_uiReady && !_panelWebSuspended && _engine.WebViewSuspend && VideoLinkPolicy.ShouldSuspendPanelWebView(_panelDormant, _videoDetachedMode))
                 {
                     if (_panelSuspendTimer == null)
                     {
@@ -1259,6 +1259,7 @@ namespace PenguinWall
             bool enabled = !_options.NoMediaKeys && _engine.Config.GetBool("media_keys", true);
             _hotkeys = new Hotkeys(enabled, origin);
             _hotkeys.SetDesktopIconsHotkey(_engine.Config.Get("desktop_icons_hotkey", "off"));
+            InitVideoHotkeys(_hotkeys);
 
             _hotkeySource = System.Windows.Interop.HwndSource.FromHwnd(handle) as System.Windows.Interop.HwndSource;
             if (_hotkeySource != null) _hotkeySource.AddHook(WindowProc);
@@ -1271,13 +1272,7 @@ namespace PenguinWall
 
             int id = wParam.ToInt32();
             Log.Write("hotkey: " + Hotkeys.NameOf(id));
-            switch (id)
-            {
-                case Hotkeys.IdPlayPause: ToggleMusic("hotkey"); break;
-                case Hotkeys.IdNext: NextTrack("hotkey"); break;
-                case Hotkeys.IdPrevious: PreviousTrack("hotkey"); break;
-                case Hotkeys.IdDesktopIcons: ToggleDesktopIcons("hotkey"); break;
-            }
+            DispatchHotkey(id);
             handled = true;
             return IntPtr.Zero;
         }
@@ -1303,6 +1298,7 @@ namespace PenguinWall
         {
             MusicEngine music = _engine.Music;
             music.Toggle();
+            if (music.Playing) OnMusicPlaybackStarted();
             Log.Write("music: " + origin + " " + (music.Playing ? "resume" : "pause"));
             SendMusicState();
         }

@@ -226,6 +226,7 @@ namespace PenguinWall
             settings["videoExternalPlayer"] = _engine.Config.Get("video_external_player", "") ?? "";
             settings["videoDanmakuApi"] = _engine.Config.Get("video_danmaku_api", "") ?? "";
             settings["videoAiAssist"] = _engine.Config.GetBool("video_ai_assist", true);
+            settings["videoLink"] = VideoLinkPayload();
             settings["navOrder"] = NormalizedNavOrder(_engine.Config.Get("nav_order", ""));
             settings["navHidden"] = NormalizedNavHidden(_engine.Config.Get("nav_hidden", ""));
             return settings;

@@ -13,6 +13,27 @@ namespace PenguinWall
     internal sealed partial class MainWindow
     {
         private VideoSniffer _videoSniffer;
+        private VideoDetachedMode _videoDetachedMode = VideoDetachedMode.None;
+        private VideoMiniWindow _videoMiniWindow;
+        private VideoPlaybackSpec _videoSpec;
+        private bool _panelVideoPlaying;
+
+        public event Action VideoStateChanged;
+
+        public bool VideoDetachedActive { get { return _videoDetachedMode != VideoDetachedMode.None; } }
+        public bool VideoCastActive { get { return _videoDetachedMode == VideoDetachedMode.Cast && _engine.VideoCastActive; } }
+        public bool VideoDetachedPaused { get { return _videoSpec == null || _videoSpec.Paused; } }
+        public bool VideoDetachedDanmakuOn { get { return _videoSpec == null || _videoSpec.DmOn; } }
+        public string VideoIslandTitle
+        {
+            get
+            {
+                if (_videoSpec == null || string.IsNullOrEmpty(_videoSpec.Title)) return null;
+                return string.IsNullOrEmpty(_videoSpec.EpisodeName)
+                    ? _videoSpec.Title
+                    : (_videoSpec.Title + " · " + _videoSpec.EpisodeName);
+            }
+        }
 
         private static readonly string[] DefaultNavOrder = new string[]
         {
@@ -21,12 +42,56 @@ namespace PenguinWall
 
         private void HookVideoCoreEvents()
         {
-            if (_engine.Core == null) return;
-            _engine.Core.ReadyChanged += delegate
+            if (_engine.Core != null)
             {
-                if (Dispatcher.CheckAccess()) SendCoreInfo();
-                else Dispatcher.BeginInvoke(new Action(SendCoreInfo));
+                _engine.Core.ReadyChanged += delegate
+                {
+                    if (Dispatcher.CheckAccess()) SendCoreInfo();
+                    else Dispatcher.BeginInvoke(new Action(SendCoreInfo));
+                };
+            }
+            _engine.VideoCastExitedExternally += delegate
+            {
+                if (Dispatcher.CheckAccess()) HandleExternalCastExit();
+                else Dispatcher.BeginInvoke(new Action(HandleExternalCastExit));
             };
+            _engine.VideoCastStateReported += delegate(Dictionary<string, object> msg)
+            {
+                if (Dispatcher.CheckAccess()) OnDetachedVideoStateReported(VideoDetachedMode.Cast, msg);
+                else Dispatcher.BeginInvoke(new Action(delegate { OnDetachedVideoStateReported(VideoDetachedMode.Cast, msg); }));
+            };
+            _engine.VideoCastEpisodeEnded += delegate
+            {
+                if (Dispatcher.CheckAccess()) OnDetachedVideoEnded(VideoDetachedMode.Cast);
+                else Dispatcher.BeginInvoke(new Action(delegate { OnDetachedVideoEnded(VideoDetachedMode.Cast); }));
+            };
+            _engine.VideoCastPlaybackError += delegate(string err)
+            {
+                if (Dispatcher.CheckAccess()) Toast("桌面投放播放失败：" + err, "warn");
+                else Dispatcher.BeginInvoke(new Action(delegate { Toast("桌面投放播放失败：" + err, "warn"); }));
+            };
+        }
+
+        private void InitVideoHotkeys(Hotkeys hotkeys)
+        {
+            if (hotkeys == null) return;
+            hotkeys.SetVideoCastHotkey(_engine.Config.Get("video_cast_hotkey", "off"));
+            hotkeys.SetVideoDanmakuHotkey(_engine.Config.Get("video_danmaku_hotkey", "off"));
+        }
+
+        private Dictionary<string, object> VideoLinkPayload()
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["mode"] = VideoLinkPolicy.ModeName(_videoDetachedMode);
+            d["screenDevice"] = _engine.VideoCastScreenDevice ?? (_videoSpec != null ? (_videoSpec.ScreenDevice ?? "") : "");
+            d["screens"] = _engine.GetMonitorsPayload().ToArray();
+            d["title"] = _videoSpec != null ? (_videoSpec.Title ?? "") : "";
+            d["episodeName"] = _videoSpec != null ? (_videoSpec.EpisodeName ?? "") : "";
+            d["paused"] = VideoDetachedPaused;
+            d["dmOn"] = VideoDetachedDanmakuOn;
+            d["videoCastHotkey"] = _hotkeys != null ? _hotkeys.VideoCastHotkey : (_engine.Config.Get("video_cast_hotkey", "off") ?? "off");
+            d["videoDanmakuHotkey"] = _hotkeys != null ? _hotkeys.VideoDanmakuHotkey : (_engine.Config.Get("video_danmaku_hotkey", "off") ?? "off");
+            return d;
         }
 
         private void NotifyTrayHideForVideo()
@@ -36,6 +101,7 @@ namespace PenguinWall
             Dictionary<string, object> msg = new Dictionary<string, object>();
             msg["type"] = "panelTrayHide";
             msg["videoTrayPause"] = trayPause;
+            msg["detachedMode"] = VideoLinkPolicy.ModeName(_videoDetachedMode);
             Send(msg);
         }
 
@@ -152,17 +218,74 @@ namespace PenguinWall
                     break;
                 }
                 case "videoPauseMusic":
-                    _engine.Config.Set("video_pause_music", Bool(message, "value"));
+                {
+                    bool on = Bool(message, "value");
+                    _engine.Config.Set("video_pause_music", on);
                     _engine.Config.Save();
+                    bool anyVideoPlaying = _panelVideoPlaying
+                        || (_videoDetachedMode != VideoDetachedMode.None && _videoSpec != null && !_videoSpec.Paused);
+                    ApplyVideoMusicExclusion(anyVideoPlaying);
+                    Log.Write("video: video_pause_music -> " + (on ? "1" : "0"));
                     break;
+                }
                 case "videoTrayPause":
                     _engine.Config.Set("video_tray_pause", Bool(message, "value"));
                     _engine.Config.Save();
                     break;
                 case "videoCastEnabled":
-                    _engine.Config.Set("video_cast_enabled", Bool(message, "value"));
+                {
+                    bool on = Bool(message, "value");
+                    _engine.Config.Set("video_cast_enabled", on);
                     _engine.Config.Save();
+                    if (!on && _videoDetachedMode == VideoDetachedMode.Cast)
+                    {
+                        ExitVideoDetachedMode("setting");
+                    }
+                    else
+                    {
+                        SyncVideoLinkage();
+                    }
+                    Log.Write("video: video_cast_enabled -> " + (on ? "1" : "0"));
                     break;
+                }
+                case "videoCastHotkey":
+                {
+                    string raw = (Str(message, "value") ?? "").Trim();
+                    string norm = (raw.Length == 0 || raw.Equals("off", StringComparison.OrdinalIgnoreCase)) ? "off" : raw;
+                    if (norm != "off")
+                    {
+                        uint mod, vk;
+                        if (!Hotkeys.ParseCombo(norm, out mod, out vk))
+                        {
+                            Toast("快捷键格式无效（示例 Ctrl+Alt+V，或留空/off 关闭）", "warn");
+                            break;
+                        }
+                    }
+                    _engine.Config.Set("video_cast_hotkey", norm);
+                    _engine.Config.Save();
+                    if (_hotkeys != null && !_hotkeys.SetVideoCastHotkey(norm))
+                        Toast("全局快捷键注册失败：" + norm, "warn");
+                    break;
+                }
+                case "videoDanmakuHotkey":
+                {
+                    string raw = (Str(message, "value") ?? "").Trim();
+                    string norm = (raw.Length == 0 || raw.Equals("off", StringComparison.OrdinalIgnoreCase)) ? "off" : raw;
+                    if (norm != "off")
+                    {
+                        uint mod, vk;
+                        if (!Hotkeys.ParseCombo(norm, out mod, out vk))
+                        {
+                            Toast("快捷键格式无效（示例 Ctrl+Alt+D，或留空/off 关闭）", "warn");
+                            break;
+                        }
+                    }
+                    _engine.Config.Set("video_danmaku_hotkey", norm);
+                    _engine.Config.Save();
+                    if (_hotkeys != null && !_hotkeys.SetVideoDanmakuHotkey(norm))
+                        Toast("全局快捷键注册失败：" + norm, "warn");
+                    break;
+                }
                 case "videoExternalPlayer":
                 {
                     string exePath = (Str(message, "value") ?? "").Trim();
@@ -264,6 +387,42 @@ namespace PenguinWall
 
                 case "openExternalPlayer":
                     OpenInExternalVideoPlayer(Str(message, "sessionId"));
+                    return;
+
+                case "playbackState":
+                    HandlePanelVideoPlaybackState(message);
+                    return;
+
+                case "openMini":
+                    StartMiniVideo(message);
+                    return;
+
+                case "closeMini":
+                    CloseMiniVideo("panel", Bool(message, "quiet"));
+                    return;
+
+                case "startCast":
+                    StartDesktopVideoCast(message);
+                    return;
+
+                case "stopCast":
+                    StopDesktopVideoCast("panel", Bool(message, "quiet"));
+                    return;
+
+                case "updateCastEpisode":
+                    UpdateDetachedEpisode(message);
+                    return;
+
+                case "updateOverlays":
+                    UpdateDetachedOverlays(message);
+                    return;
+
+                case "control":
+                    ControlDetachedVideo(message);
+                    return;
+
+                case "listScreens":
+                    SendVideoScreens();
                     return;
 
                 default:
@@ -412,6 +571,549 @@ namespace PenguinWall
                 _videoSniffer.Dispose();
                 _videoSniffer = null;
             }
+            CloseMiniWindowOnly();
+            if (_engine != null && _engine.VideoCastActive)
+            {
+                _engine.StopVideoCast("exit");
+            }
+            _videoDetachedMode = VideoDetachedMode.None;
+        }
+
+        // ---------------------------------------------------------------- §3.5 V3 独立小窗 / 桌面投放 / 互斥 / 遥控
+
+        private void HandlePanelVideoPlaybackState(Dictionary<string, object> message)
+        {
+            bool playing = Bool(message, "playing");
+            _panelVideoPlaying = playing;
+            if (_videoDetachedMode == VideoDetachedMode.None)
+            {
+                if (message.ContainsKey("spec") && message["spec"] is Dictionary<string, object>)
+                    _videoSpec = ParsePlaybackSpec(message["spec"] as Dictionary<string, object>, _videoSpec);
+                ApplyVideoMusicExclusion(playing);
+            }
+        }
+
+        private void OnMusicPlaybackStarted()
+        {
+            _engine.SetVideoSuppressLyrics(false);
+            if (_engine.Config.GetBool("video_pause_music", true))
+            {
+                if (_panelVideoPlaying)
+                {
+                    _panelVideoPlaying = false;
+                    SendVideoRemote("pause", null);
+                }
+                if (_videoDetachedMode != VideoDetachedMode.None && _videoSpec != null && !_videoSpec.Paused)
+                {
+                    _videoSpec.Paused = true;
+                    SendCommandToDetached("pause", null);
+                    SyncVideoLinkage();
+                }
+            }
+        }
+
+        private void ApplyVideoMusicExclusion(bool videoPlaying)
+        {
+            bool pauseMusicOn = _engine.Config.GetBool("video_pause_music", true);
+            if (VideoLinkPolicy.ShouldPauseMusicOnVideoPlay(pauseMusicOn, videoPlaying) && _engine.Music.Playing)
+            {
+                _engine.Music.Pause();
+                Log.Write("video: paused music due to video_pause_music=1");
+                SendMusicState();
+            }
+            bool suppress = VideoLinkPolicy.ShouldSuppressDesktopLyrics(pauseMusicOn, videoPlaying, _videoDetachedMode);
+            _engine.SetVideoSuppressLyrics(suppress);
+        }
+
+        private void StartMiniVideo(Dictionary<string, object> message)
+        {
+            VideoPlaybackSpec spec = ParsePlaybackSpec(
+                message.ContainsKey("spec") ? message["spec"] as Dictionary<string, object> : message,
+                _videoSpec);
+            if (string.IsNullOrEmpty(spec.ProxyUrl))
+            {
+                Toast("请先开始播放剧集再开启置顶小窗", "warn");
+                return;
+            }
+            spec.Motion = _engine.UiMotion;
+            spec.CastAllowed = _engine.Config.GetBool("video_cast_enabled", true);
+            _videoSpec = spec;
+
+            if (_engine.VideoCastActive)
+                _engine.StopVideoCast("switch-to-mini");
+
+            if (_videoMiniWindow == null)
+            {
+                _videoMiniWindow = new VideoMiniWindow(_engine.Config, spec);
+                _videoMiniWindow.StateReported += delegate(Dictionary<string, object> st)
+                {
+                    OnDetachedVideoStateReported(VideoDetachedMode.Mini, st);
+                };
+                _videoMiniWindow.EpisodeEnded += delegate
+                {
+                    OnDetachedVideoEnded(VideoDetachedMode.Mini);
+                };
+                _videoMiniWindow.ActionRequested += OnMiniWindowAction;
+                _videoMiniWindow.ClosedByUser += delegate
+                {
+                    CloseMiniVideo("window", false);
+                };
+                _videoMiniWindow.Show();
+            }
+            else
+            {
+                _videoMiniWindow.LoadSpec(spec);
+                if (!_videoMiniWindow.IsVisible) _videoMiniWindow.Show();
+            }
+
+            _videoDetachedMode = VideoDetachedMode.Mini;
+            _panelVideoPlaying = false;
+            ApplyVideoMusicExclusion(!spec.Paused);
+            SyncVideoLinkage();
+            SendSettingsPatch();
+            Log.Write("video: mini window opened (" + spec.Title + ")");
+        }
+
+        private void OnMiniWindowAction(string act, Dictionary<string, object> msg)
+        {
+            if (act == "close")
+            {
+                CloseMiniVideo("mini-btn", false);
+                return;
+            }
+            if (act == "returnPanel")
+            {
+                CloseMiniVideo("return-panel", false);
+                Raise();
+                SendOpenVideoTab();
+                return;
+            }
+            if (act == "switchCast")
+            {
+                if (_videoSpec != null)
+                {
+                    Dictionary<string, object> castMsg = new Dictionary<string, object>();
+                    castMsg["spec"] = _videoSpec.ToJsonPayload();
+                    StartDesktopVideoCast(castMsg);
+                }
+                return;
+            }
+            if (act == "prev")
+            {
+                PreviousVideoEpisode("mini");
+                return;
+            }
+            if (act == "next")
+            {
+                NextVideoEpisode("mini");
+                return;
+            }
+            if (act == "toggleDanmaku" && _videoSpec != null)
+            {
+                _videoSpec.DmOn = Bool(msg, "dmOn");
+                SyncVideoLinkage();
+            }
+        }
+
+        private void CloseMiniWindowOnly()
+        {
+            if (_videoMiniWindow != null)
+            {
+                VideoMiniWindow win = _videoMiniWindow;
+                _videoMiniWindow = null;
+                win.ForceClose();
+            }
+        }
+
+        private void CloseMiniVideo(string reason, bool quiet)
+        {
+            if (_videoMiniWindow != null && _videoSpec != null)
+            {
+                _videoSpec.CurrentTime = _videoMiniWindow.CurrentTime;
+                _videoSpec.Duration = _videoMiniWindow.Duration;
+                _videoSpec.Paused = _videoMiniWindow.Paused;
+                _videoSpec.DmOn = _videoMiniWindow.DmOn;
+                _videoSpec.SubOn = _videoMiniWindow.SubOn;
+                _videoSpec.Volume = _videoMiniWindow.Volume;
+                _videoSpec.Muted = _videoMiniWindow.Muted;
+            }
+            CloseMiniWindowOnly();
+            if (_videoDetachedMode == VideoDetachedMode.Mini)
+                _videoDetachedMode = VideoDetachedMode.None;
+
+            ApplyVideoMusicExclusion(false);
+            SyncVideoLinkage();
+            if (!quiet) SendRestoreToPanel();
+            SendSettingsPatch();
+            Log.Write("video: mini window closed (" + (reason ?? "user") + ")");
+        }
+
+        private void StartDesktopVideoCast(Dictionary<string, object> message)
+        {
+            VideoPlaybackSpec spec = ParsePlaybackSpec(
+                message.ContainsKey("spec") ? message["spec"] as Dictionary<string, object> : message,
+                _videoSpec);
+            if (string.IsNullOrEmpty(spec.ProxyUrl))
+            {
+                Toast("请先开始播放剧集再投放到桌面壁纸层", "warn");
+                return;
+            }
+            CloseMiniWindowOnly();
+            spec.Motion = _engine.UiMotion;
+            _videoSpec = spec;
+
+            string err;
+            if (!_engine.StartVideoCast(spec, out err))
+            {
+                Toast(err ?? "桌面投放失败", "warn");
+                return;
+            }
+            _videoDetachedMode = VideoDetachedMode.Cast;
+            _panelVideoPlaying = false;
+            ApplyVideoMusicExclusion(!spec.Paused);
+            SyncVideoLinkage();
+            SendSettingsPatch();
+            Toast("已投放到桌面壁纸层（灵动岛、托盘与热键可遥控）", "info");
+        }
+
+        private void StopDesktopVideoCast(string reason, bool quiet)
+        {
+            VideoCastWallpaper active = _engine.ActiveVideoCast;
+            if (active != null && _videoSpec != null)
+            {
+                _videoSpec.CurrentTime = active.CurrentTime;
+                _videoSpec.Duration = active.Duration;
+                _videoSpec.Paused = active.Paused;
+                _videoSpec.DmOn = active.DmOn;
+                _videoSpec.SubOn = active.SubOn;
+                _videoSpec.Volume = active.Volume;
+                _videoSpec.Muted = active.Muted;
+            }
+            _engine.StopVideoCast(reason);
+            if (_videoDetachedMode == VideoDetachedMode.Cast)
+                _videoDetachedMode = VideoDetachedMode.None;
+            ApplyVideoMusicExclusion(false);
+            SyncVideoLinkage();
+            if (!quiet) SendRestoreToPanel();
+            SendSettingsPatch();
+        }
+
+        private void HandleExternalCastExit()
+        {
+            if (_videoDetachedMode != VideoDetachedMode.Cast) return;
+            _videoDetachedMode = VideoDetachedMode.None;
+            ApplyVideoMusicExclusion(false);
+            SyncVideoLinkage();
+            SendRestoreToPanel();
+            SendSettingsPatch();
+        }
+
+        private void UpdateDetachedEpisode(Dictionary<string, object> message)
+        {
+            if (_videoDetachedMode == VideoDetachedMode.None) return;
+            VideoPlaybackSpec spec = ParsePlaybackSpec(
+                message.ContainsKey("spec") ? message["spec"] as Dictionary<string, object> : message,
+                _videoSpec);
+            spec.Motion = _engine.UiMotion;
+            spec.CastAllowed = _engine.Config.GetBool("video_cast_enabled", true);
+            _videoSpec = spec;
+            if (_videoDetachedMode == VideoDetachedMode.Cast)
+                _engine.UpdateVideoCast(spec);
+            else if (_videoDetachedMode == VideoDetachedMode.Mini && _videoMiniWindow != null)
+                _videoMiniWindow.LoadSpec(spec);
+            ApplyVideoMusicExclusion(!spec.Paused);
+            SyncVideoLinkage();
+        }
+
+        private void UpdateDetachedOverlays(Dictionary<string, object> message)
+        {
+            if (_videoDetachedMode == VideoDetachedMode.None) return;
+            Dictionary<string, object> overlays = message.ContainsKey("overlays")
+                ? message["overlays"] as Dictionary<string, object>
+                : message;
+            if (overlays == null) return;
+            if (_videoSpec != null)
+            {
+                if (overlays.ContainsKey("subOn")) _videoSpec.SubOn = Bool(overlays, "subOn");
+                if (overlays.ContainsKey("subFontSize")) _videoSpec.SubFontSize = Int(overlays, "subFontSize");
+                if (overlays.ContainsKey("subOffsetSec")) _videoSpec.SubOffsetSec = Num(overlays, "subOffsetSec");
+                if (overlays.ContainsKey("subCues")) _videoSpec.SubCues = ToObjectArray(overlays["subCues"]);
+                if (overlays.ContainsKey("dmOn")) _videoSpec.DmOn = Bool(overlays, "dmOn");
+                if (overlays.ContainsKey("dmOpacity")) _videoSpec.DmOpacity = Num(overlays, "dmOpacity");
+                if (overlays.ContainsKey("dmFontSize")) _videoSpec.DmFontSize = Int(overlays, "dmFontSize");
+                if (overlays.ContainsKey("dmArea")) _videoSpec.DmArea = Num(overlays, "dmArea");
+                if (overlays.ContainsKey("dmItems")) _videoSpec.DmItems = ToObjectArray(overlays["dmItems"]);
+            }
+            Dictionary<string, object> extra = new Dictionary<string, object>();
+            extra["overlays"] = overlays;
+            SendCommandToDetached("updateOverlays", extra);
+            SyncVideoLinkage();
+        }
+
+        private void ControlDetachedVideo(Dictionary<string, object> message)
+        {
+            string act = Str(message, "ctrlAction") ?? Str(message, "ctrl") ?? "";
+            if (string.IsNullOrEmpty(act)) return;
+            Dictionary<string, object> extra = new Dictionary<string, object>();
+            if (message.ContainsKey("value")) extra["value"] = message["value"];
+            if (message.ContainsKey("time")) extra["time"] = message["time"];
+            SendCommandToDetached(act, extra);
+        }
+
+        private void SendCommandToDetached(string action, Dictionary<string, object> extra)
+        {
+            if (_videoDetachedMode == VideoDetachedMode.Cast && _engine.ActiveVideoCast != null)
+                _engine.ActiveVideoCast.SendCommand(action, extra);
+            else if (_videoDetachedMode == VideoDetachedMode.Mini && _videoMiniWindow != null)
+                _videoMiniWindow.SendCommand(action, extra);
+        }
+
+        private void OnDetachedVideoStateReported(VideoDetachedMode mode, Dictionary<string, object> msg)
+        {
+            if (_videoDetachedMode != mode || msg == null) return;
+            bool prevPaused = _videoSpec == null || _videoSpec.Paused;
+            bool prevDm = _videoSpec == null || _videoSpec.DmOn;
+            if (_videoSpec == null) _videoSpec = new VideoPlaybackSpec();
+
+            if (msg.ContainsKey("currentTime")) _videoSpec.CurrentTime = Num(msg, "currentTime");
+            if (msg.ContainsKey("duration")) _videoSpec.Duration = Num(msg, "duration");
+            if (msg.ContainsKey("paused")) _videoSpec.Paused = Bool(msg, "paused");
+            if (msg.ContainsKey("dmOn")) _videoSpec.DmOn = Bool(msg, "dmOn");
+            if (msg.ContainsKey("subOn")) _videoSpec.SubOn = Bool(msg, "subOn");
+            if (msg.ContainsKey("volume")) _videoSpec.Volume = VideoLinkPolicy.ClampVolume(Int(msg, "volume"));
+            if (msg.ContainsKey("muted")) _videoSpec.Muted = Bool(msg, "muted");
+
+            if (_engine.DynamicIsland != null && _engine.DynamicIsland.Enabled)
+            {
+                _engine.DynamicIsland.OnVideoProgress(
+                    _videoSpec.CurrentTime * 1000.0,
+                    _videoSpec.Duration * 1000.0,
+                    !_videoSpec.Paused);
+            }
+
+            if (prevPaused != _videoSpec.Paused)
+                ApplyVideoMusicExclusion(!_videoSpec.Paused);
+
+            if (prevPaused != _videoSpec.Paused || prevDm != _videoSpec.DmOn)
+                SyncVideoLinkage();
+
+            Dictionary<string, object> extra = new Dictionary<string, object>();
+            extra["currentTime"] = _videoSpec.CurrentTime;
+            extra["duration"] = _videoSpec.Duration;
+            extra["paused"] = _videoSpec.Paused;
+            extra["dmOn"] = _videoSpec.DmOn;
+            extra["subOn"] = _videoSpec.SubOn;
+            extra["volume"] = _videoSpec.Volume;
+            extra["muted"] = _videoSpec.Muted;
+            SendVideoRemote("detachedProgress", extra);
+        }
+
+        private void OnDetachedVideoEnded(VideoDetachedMode mode)
+        {
+            if (_videoDetachedMode != mode) return;
+            Log.Write("video: detached episode ended (" + VideoLinkPolicy.ModeName(mode) + ")");
+            SendVideoRemote("detachedEnded", null);
+        }
+
+        public void ToggleVideoPlayback(string origin)
+        {
+            if (_videoDetachedMode != VideoDetachedMode.None)
+            {
+                SendCommandToDetached("toggle", null);
+                Log.Write("video: " + origin + " toggle detached playback");
+                return;
+            }
+            SendVideoRemote("toggle", null);
+            Log.Write("video: " + origin + " toggle panel playback");
+        }
+
+        public void NextVideoEpisode(string origin)
+        {
+            SendVideoRemote("nextEpisode", null);
+            Log.Write("video: " + origin + " next episode");
+        }
+
+        public void PreviousVideoEpisode(string origin)
+        {
+            SendVideoRemote("prevEpisode", null);
+            Log.Write("video: " + origin + " previous episode");
+        }
+
+        public void ToggleVideoDanmaku(string origin)
+        {
+            bool next = _videoSpec == null ? false : !_videoSpec.DmOn;
+            if (_videoSpec != null) _videoSpec.DmOn = next;
+            Dictionary<string, object> extra = new Dictionary<string, object>();
+            extra["value"] = next;
+            if (_videoDetachedMode != VideoDetachedMode.None)
+                SendCommandToDetached("setDanmaku", extra);
+            SendVideoRemote("setDanmaku", extra);
+            SyncVideoLinkage();
+            Log.Write("video: " + origin + " danmaku -> " + (next ? "on" : "off"));
+        }
+
+        public void ExitVideoDetachedMode(string origin)
+        {
+            if (_videoDetachedMode == VideoDetachedMode.Cast)
+                StopDesktopVideoCast(origin, false);
+            else if (_videoDetachedMode == VideoDetachedMode.Mini)
+                CloseMiniVideo(origin, false);
+        }
+
+        private void DispatchHotkey(int id)
+        {
+            switch (id)
+            {
+                case Hotkeys.IdPlayPause:
+                    if (VideoLinkPolicy.ShouldRouteMediaKeysToVideo(_videoDetachedMode, _panelVideoPlaying, _engine.Music.Playing))
+                        ToggleVideoPlayback("hotkey");
+                    else
+                        ToggleMusic("hotkey");
+                    break;
+                case Hotkeys.IdNext:
+                    if (VideoLinkPolicy.ShouldRouteMediaKeysToVideo(_videoDetachedMode, _panelVideoPlaying, _engine.Music.Playing))
+                        NextVideoEpisode("hotkey");
+                    else
+                        NextTrack("hotkey");
+                    break;
+                case Hotkeys.IdPrevious:
+                    if (VideoLinkPolicy.ShouldRouteMediaKeysToVideo(_videoDetachedMode, _panelVideoPlaying, _engine.Music.Playing))
+                        PreviousVideoEpisode("hotkey");
+                    else
+                        PreviousTrack("hotkey");
+                    break;
+                case Hotkeys.IdDesktopIcons:
+                    ToggleDesktopIcons("hotkey");
+                    break;
+                case Hotkeys.IdVideoCastToggle:
+                    if (_videoDetachedMode == VideoDetachedMode.Cast)
+                        ExitVideoDetachedMode("hotkey");
+                    else
+                        SendVideoRemote("requestStartCast", null);
+                    break;
+                case Hotkeys.IdVideoDanmakuToggle:
+                    ToggleVideoDanmaku("hotkey");
+                    break;
+            }
+        }
+
+        private void SyncVideoLinkage()
+        {
+            if (_engine != null && _engine.DynamicIsland != null)
+            {
+                IslandVideoSnapshot snap = new IslandVideoSnapshot();
+                snap.Active = VideoLinkPolicy.ShouldShowVideoInIsland(_videoDetachedMode);
+                snap.Mode = _videoDetachedMode;
+                if (_videoSpec != null)
+                {
+                    snap.Title = _videoSpec.Title ?? "";
+                    snap.EpisodeName = _videoSpec.EpisodeName ?? "";
+                    snap.CoverUrl = _videoSpec.CoverUrl ?? "";
+                    snap.Playing = !_videoSpec.Paused;
+                    snap.DanmakuOn = _videoSpec.DmOn;
+                    snap.PositionMs = _videoSpec.CurrentTime * 1000.0;
+                    snap.DurationMs = _videoSpec.Duration * 1000.0;
+                }
+                _engine.DynamicIsland.SetVideoSnapshot(snap);
+            }
+            if (VideoStateChanged != null) VideoStateChanged();
+            if (_uiReady)
+            {
+                Dictionary<string, object> msg = new Dictionary<string, object>();
+                msg["type"] = "videoLinkState";
+                msg["link"] = VideoLinkPayload();
+                Send(msg);
+            }
+        }
+
+        private void SendVideoScreens()
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "videoScreens";
+            msg["screens"] = _engine.GetMonitorsPayload().ToArray();
+            Send(msg);
+        }
+
+        private void SendRestoreToPanel()
+        {
+            Dictionary<string, object> extra = new Dictionary<string, object>();
+            if (_videoSpec != null)
+            {
+                extra["currentTime"] = _videoSpec.CurrentTime;
+                extra["paused"] = _videoSpec.Paused;
+                extra["dmOn"] = _videoSpec.DmOn;
+                extra["subOn"] = _videoSpec.SubOn;
+                extra["volume"] = _videoSpec.Volume;
+                extra["muted"] = _videoSpec.Muted;
+            }
+            SendVideoRemote("restoreFromDetached", extra);
+        }
+
+        private void SendVideoRemote(string action, Dictionary<string, object> extra)
+        {
+            if (!_uiReady || _web == null || _web.CoreWebView2 == null) return;
+            Dictionary<string, object> msg = extra != null
+                ? new Dictionary<string, object>(extra)
+                : new Dictionary<string, object>();
+            msg["type"] = "videoRemote";
+            msg["action"] = action;
+            Send(msg);
+        }
+
+        private void SendOpenVideoTab()
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "openVideoTab";
+            Send(msg);
+        }
+
+        private static VideoPlaybackSpec ParsePlaybackSpec(Dictionary<string, object> raw, VideoPlaybackSpec fallback)
+        {
+            VideoPlaybackSpec s = fallback != null ? fallback.Clone() : new VideoPlaybackSpec();
+            if (raw == null) return s;
+            if (raw.ContainsKey("proxyUrl")) s.ProxyUrl = Str(raw, "proxyUrl") ?? "";
+            if (raw.ContainsKey("sessionId")) s.SessionId = Str(raw, "sessionId") ?? "";
+            if (raw.ContainsKey("isHls")) s.IsHls = Bool(raw, "isHls");
+            if (raw.ContainsKey("sourceId")) s.SourceId = Str(raw, "sourceId") ?? "";
+            if (raw.ContainsKey("detailId")) s.DetailId = Str(raw, "detailId") ?? "";
+            if (raw.ContainsKey("title")) s.Title = Str(raw, "title") ?? "";
+            if (raw.ContainsKey("episodeName")) s.EpisodeName = Str(raw, "episodeName") ?? "";
+            if (raw.ContainsKey("coverUrl")) s.CoverUrl = Str(raw, "coverUrl") ?? "";
+            if (raw.ContainsKey("lineIndex")) s.LineIndex = Int(raw, "lineIndex");
+            if (raw.ContainsKey("episodeIndex")) s.EpisodeIndex = Int(raw, "episodeIndex");
+            if (raw.ContainsKey("episodeCount")) s.EpisodeCount = Int(raw, "episodeCount");
+            if (raw.ContainsKey("currentTime")) s.CurrentTime = Math.Max(0.0, Num(raw, "currentTime"));
+            if (raw.ContainsKey("duration")) s.Duration = Math.Max(0.0, Num(raw, "duration"));
+            if (raw.ContainsKey("paused")) s.Paused = Bool(raw, "paused");
+            if (raw.ContainsKey("volume")) s.Volume = VideoLinkPolicy.ClampVolume(Int(raw, "volume"));
+            if (raw.ContainsKey("muted")) s.Muted = Bool(raw, "muted");
+            if (raw.ContainsKey("rate")) s.Rate = VideoLinkPolicy.ClampRate(Num(raw, "rate"));
+            if (raw.ContainsKey("aspect")) s.Aspect = VideoLinkPolicy.NormalizeAspect(Str(raw, "aspect"));
+            if (raw.ContainsKey("subOn")) s.SubOn = Bool(raw, "subOn");
+            if (raw.ContainsKey("subFontSize")) s.SubFontSize = Math.Max(12, Math.Min(40, Int(raw, "subFontSize")));
+            if (raw.ContainsKey("subOffsetSec")) s.SubOffsetSec = Num(raw, "subOffsetSec");
+            if (raw.ContainsKey("subCues")) s.SubCues = ToObjectArray(raw["subCues"]);
+            if (raw.ContainsKey("dmOn")) s.DmOn = Bool(raw, "dmOn");
+            if (raw.ContainsKey("dmOpacity")) s.DmOpacity = Num(raw, "dmOpacity");
+            if (raw.ContainsKey("dmFontSize")) s.DmFontSize = Int(raw, "dmFontSize");
+            if (raw.ContainsKey("dmArea")) s.DmArea = Num(raw, "dmArea");
+            if (raw.ContainsKey("dmItems")) s.DmItems = ToObjectArray(raw["dmItems"]);
+            if (raw.ContainsKey("screenDevice")) s.ScreenDevice = Str(raw, "screenDevice") ?? "";
+            return s;
+        }
+
+        private static object[] ToObjectArray(object value)
+        {
+            if (value == null) return new object[0];
+            object[] arr = value as object[];
+            if (arr != null) return arr;
+            IList list = value as IList;
+            if (list == null) return new object[0];
+            object[] copy = new object[list.Count];
+            list.CopyTo(copy, 0);
+            return copy;
         }
 
         private async void VideoSniffCommand(Dictionary<string, object> message)

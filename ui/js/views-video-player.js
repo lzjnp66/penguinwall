@@ -59,6 +59,58 @@
     return h > 0 ? (h + ":" + pad(m) + ":" + pad(s)) : (pad(m) + ":" + pad(s));
   }
 
+  function buildOverlaysPayload() {
+    var st = vs();
+    return {
+      subOn: st.subOn !== false,
+      subFontSize: Number(st.subFontSize) || 20,
+      subOffsetSec: Number(st.subOffsetSec) || 0,
+      subCues: Array.isArray(st.subCues) ? st.subCues : [],
+      dmOn: st.dmOn !== false,
+      dmOpacity: st.dmOpacity != null ? Number(st.dmOpacity) : 0.85,
+      dmFontSize: Number(st.dmFontSize) || 18,
+      dmArea: st.dmArea != null ? Number(st.dmArea) : 0.5,
+      dmItems: Array.isArray(st.dmItems) ? st.dmItems : [],
+    };
+  }
+
+  function buildDetachedSpec(overridePaused) {
+    var st = vs();
+    var vid = $("vidVideo");
+    var eps = (st.detail && st.detail.episodes && st.detail.episodes[Number(st.lineIndex) || 0]) || [];
+    var ep = eps[Number(st.epIndex) || 0] || {};
+    var cur = vid && isFinite(vid.currentTime) && boundVideoEl === vid ? Number(vid.currentTime) : (Number(st.currentTime) || 0);
+    var dur = vid && isFinite(vid.duration) && boundVideoEl === vid ? Number(vid.duration) : (Number(st.duration) || 0);
+    var ov = buildOverlaysPayload();
+    return Object.assign(ov, {
+      proxyUrl: st.proxyUrl || "",
+      sessionId: st.sessionId || "",
+      isHls: !!st.isHls,
+      sourceId: (st.detail && st.detail.sourceId) || "",
+      detailId: (st.detail && st.detail.detailId) || "",
+      title: (st.detail && st.detail.name) || "",
+      episodeName: ep.name || ("第" + ((Number(st.epIndex) || 0) + 1) + "集"),
+      coverUrl: (st.detail && st.detail.cover) || "",
+      lineIndex: Number(st.lineIndex) || 0,
+      episodeIndex: Number(st.epIndex) || 0,
+      episodeCount: eps.length,
+      currentTime: cur,
+      duration: dur,
+      paused: overridePaused !== undefined ? !!overridePaused : !!(vid && boundVideoEl === vid ? vid.paused : st.paused),
+      volume: st.volume != null ? Number(st.volume) : 80,
+      muted: !!st.muted,
+      rate: Number(st.rate) || 1,
+      aspect: st.aspect || "contain",
+      screenDevice: st.castScreen || "",
+    });
+  }
+
+  function videoSyncDetachedOverlays() {
+    var st = vs();
+    if (!st.detachedMode || st.detachedMode === "none") return;
+    send({ cmd: "video", action: "updateOverlays", overlays: buildOverlaysPayload() });
+  }
+
   function videoDestroyPlayer() {
     videoSaveProgressNow(true);
     if (hlsInstance) {
@@ -193,6 +245,11 @@
       st.blockedHost = "";
       log("video: play " + st.detail.sourceId + ":" + st.detail.detailId + " ep=" + (st.epIndex + 1));
       if (PW.videoLoadDanmaku) PW.videoLoadDanmaku();
+      if (st.detachedMode && st.detachedMode !== "none") {
+        st.paused = false;
+        st.playing = true;
+        send({ cmd: "video", action: "updateCastEpisode", spec: buildDetachedSpec(false) });
+      }
       if (PW.renderVideo) PW.renderVideo();
     });
   }
@@ -231,6 +288,11 @@
       st.blockedHost = "";
       log("video: sniff play -> " + st.sessionId);
       if (PW.videoLoadDanmaku) PW.videoLoadDanmaku();
+      if (st.detachedMode && st.detachedMode !== "none") {
+        st.paused = false;
+        st.playing = true;
+        send({ cmd: "video", action: "updateCastEpisode", spec: buildDetachedSpec(false) });
+      }
       if (PW.renderVideo) PW.renderVideo();
     });
   }
@@ -239,11 +301,12 @@
     var st = vs();
     var vid = $("vidVideo");
     var playBtn = $("vidPlayBtn");
-    if (playBtn) playBtn.textContent = (vid && !vid.paused) ? "暂停" : "播放";
+    var detached = st.detachedMode && st.detachedMode !== "none";
+    if (playBtn) playBtn.textContent = (detached ? st.paused : (!vid || vid.paused)) ? "播放" : "暂停";
     var seekEl = $("vidSeek");
     var timeEl = $("vidTime");
-    var cur = vid ? (Number(vid.currentTime) || 0) : (Number(st.currentTime) || 0);
-    var dur = (vid && isFinite(vid.duration)) ? Number(vid.duration) : (Number(st.duration) || 0);
+    var cur = (!detached && vid) ? (Number(vid.currentTime) || 0) : (Number(st.currentTime) || 0);
+    var dur = (!detached && vid && isFinite(vid.duration)) ? Number(vid.duration) : (Number(st.duration) || 0);
     if (seekEl && dur > 0) {
       seekEl.max = String(Math.floor(dur));
       seekEl.value = String(Math.min(Math.floor(dur), Math.floor(cur)));
@@ -289,6 +352,7 @@
       st.paused = false;
       syncPlayerDomControls();
       if (PW.videoDanmakuSyncState) PW.videoDanmakuSyncState(true);
+      send({ cmd: "video", action: "playbackState", playing: true, spec: buildDetachedSpec(false) });
     };
     vid.onpause = function () {
       st.playing = false;
@@ -296,6 +360,7 @@
       syncPlayerDomControls();
       if (PW.videoDanmakuSyncState) PW.videoDanmakuSyncState(false);
       videoSaveProgressNow(true);
+      send({ cmd: "video", action: "playbackState", playing: false });
     };
     vid.onvolumechange = function () {
       st.muted = !!vid.muted;
@@ -326,6 +391,13 @@
     var st = vs();
     var vid = $("vidVideo");
     if (!vid || !st.proxyUrl) return;
+    if (st.detachedMode && st.detachedMode !== "none") {
+      try { vid.pause(); vid.removeAttribute("src"); } catch (e) { }
+      boundVideoEl = null;
+      boundProxyUrl = "";
+      syncPlayerDomControls();
+      return;
+    }
     if (boundVideoEl === vid && boundProxyUrl === st.proxyUrl) {
       syncPlayerDomControls();
       return;
@@ -410,12 +482,36 @@
       ? '<button class="btn tiny ghost" data-video-player="external" title="用配置的 PotPlayer/MPV 打开">外部播放器</button>'
       : "";
 
+    var detached = st.detachedMode === "mini" || st.detachedMode === "cast";
+    var detachedBanner = detached
+      ? '<div class="vid-detached-banner"><span>' +
+          (st.detachedMode === "cast"
+            ? "<b>桌面投放中：</b>已接管目标屏幕壁纸层（灵动岛 / 托盘 / 热键可遥控）"
+            : "<b>独立置顶小窗播放中：</b>面板已暂停本地解码，藏入托盘也不中断") +
+        '</span><div class="vid-ctrl-group">' +
+          '<button class="btn tiny primary" data-video-player="returnPanel">' + (st.detachedMode === "cast" ? "退出投放恢复壁纸" : "回到面板") + "</button>" +
+        "</div></div>"
+      : "";
+
+    var screenSelect = (Array.isArray(st.screens) && st.screens.length > 1)
+      ? '<select class="vid-select" id="vidCastScreen" title="选择桌面投放显示器">' +
+          st.screens.map(function (sc) {
+            return '<option value="' + esc(sc.deviceName) + '"' + (st.castScreen === sc.deviceName ? " selected" : "") + ">" + esc(sc.label || sc.deviceName) + "</option>";
+          }).join("") +
+        "</select>"
+      : "";
+
+    var castBtn = !(S.settings && S.settings.videoCastEnabled === false)
+      ? '<button class="btn tiny ' + (st.detachedMode === "cast" ? "primary" : "ghost") + '" data-video-player="cast">' + (st.detachedMode === "cast" ? "退出投放" : "桌面投放") + "</button>"
+      : "";
+
     return '<div class="vid-player-card" id="vidPlayerCard">' +
       '<div class="vid-stage ' + aspectClass + '" id="vidStage">' +
         '<video id="vidVideo" playsinline></video>' +
         '<canvas id="vidDanmakuCanvas" class="vid-dm-canvas"></canvas>' +
         '<div id="vidSubOverlay" class="vid-sub-overlay"></div>' +
       "</div>" +
+      detachedBanner +
       sniffBanner +
       blockedBanner +
       '<div class="vid-controls">' +
@@ -434,6 +530,9 @@
           '<div class="vid-ctrl-group">' +
             '<button class="btn tiny ' + (st.v2BarOpen ? "primary" : "ghost") + '" data-video-overlay="toggleBar">字幕/弹幕/跳过</button>' +
             extBtn +
+            '<button class="btn tiny ' + (st.detachedMode === "mini" ? "primary" : "ghost") + '" data-video-player="mini">' + (st.detachedMode === "mini" ? "关闭小窗" : "置顶小窗") + "</button>" +
+            screenSelect +
+            castBtn +
             '<select class="vid-select" id="vidRate" title="倍速">' +
               rates.map(function (r) {
                 return '<option value="' + r + '"' + (Number(st.rate) === r ? " selected" : "") + ">" + r + "x</option>";
@@ -461,6 +560,10 @@
     var st = vs();
     var vid = $("vidVideo");
     if (act === "toggle") {
+      if (st.detachedMode && st.detachedMode !== "none") {
+        send({ cmd: "video", action: "control", ctrlAction: "toggle" });
+        return true;
+      }
       if (!vid) return true;
       if (vid.paused) {
         try {
@@ -474,8 +577,32 @@
     }
     if (act === "mute") {
       st.muted = !st.muted;
-      if (vid) vid.muted = st.muted;
+      if (st.detachedMode && st.detachedMode !== "none") {
+        send({ cmd: "video", action: "control", ctrlAction: "setMuted", value: st.muted });
+      } else if (vid) {
+        vid.muted = st.muted;
+      }
       target.textContent = st.muted ? "取消静音" : "静音";
+      return true;
+    }
+    if (act === "mini") {
+      if (st.detachedMode === "mini") { send({ cmd: "video", action: "closeMini" }); return true; }
+      if (!st.proxyUrl) { toast("请先开始播放后再开启置顶小窗", "warn"); return true; }
+      var miniSpec = buildDetachedSpec(false);
+      if (vid && !vid.paused) { try { vid.pause(); } catch (e) { } }
+      send({ cmd: "video", action: "openMini", spec: miniSpec });
+      return true;
+    }
+    if (act === "cast") {
+      if (st.detachedMode === "cast") { send({ cmd: "video", action: "stopCast" }); return true; }
+      if (!st.proxyUrl) { toast("请先开始播放后再投放到桌面壁纸层", "warn"); return true; }
+      var castSpec = buildDetachedSpec(false);
+      if (vid && !vid.paused) { try { vid.pause(); } catch (e) { } }
+      send({ cmd: "video", action: "startCast", spec: castSpec });
+      return true;
+    }
+    if (act === "returnPanel") {
+      send({ cmd: "video", action: st.detachedMode === "cast" ? "stopCast" : "closeMini" });
       return true;
     }
     if (act === "prev" || act === "next") {
@@ -517,7 +644,11 @@
     if (target.id === "vidSeek") {
       var val = Number(target.value) || 0;
       st.currentTime = val;
-      if (vid && isFinite(vid.duration)) vid.currentTime = val;
+      if (st.detachedMode && st.detachedMode !== "none") {
+        send({ cmd: "video", action: "control", ctrlAction: "seek", time: val });
+      } else if (vid && isFinite(vid.duration)) {
+        vid.currentTime = val;
+      }
       if (PW.videoDanmakuSeek) PW.videoDanmakuSeek(val);
       if (PW.videoRenderSubtitle) PW.videoRenderSubtitle(val);
       syncPlayerDomControls();
@@ -527,7 +658,12 @@
       var vol = Math.max(0, Math.min(100, Number(target.value) || 0));
       st.volume = vol;
       st.muted = vol === 0;
-      if (vid) { vid.volume = vol / 100; vid.muted = st.muted; }
+      if (st.detachedMode && st.detachedMode !== "none") {
+        send({ cmd: "video", action: "control", ctrlAction: "setVolume", value: vol });
+      } else if (vid) {
+        vid.volume = vol / 100;
+        vid.muted = st.muted;
+      }
       return true;
     }
     return false;
@@ -538,15 +674,24 @@
     var vid = $("vidVideo");
     if (target.id === "vidRate") {
       st.rate = Number(target.value) || 1;
-      if (vid) vid.playbackRate = st.rate;
+      if (st.detachedMode && st.detachedMode !== "none") send({ cmd: "video", action: "control", ctrlAction: "setRate", value: st.rate });
+      else if (vid) vid.playbackRate = st.rate;
       return true;
     }
     if (target.id === "vidAspect") {
       st.aspect = target.value || "contain";
+      if (st.detachedMode && st.detachedMode !== "none") send({ cmd: "video", action: "control", ctrlAction: "setAspect", value: st.aspect });
       var stage = $("vidStage");
       if (stage) {
         stage.className = "vid-stage" +
           (st.aspect === "cover" ? " aspect-cover" : (st.aspect === "16:9" ? " aspect-16x9" : (st.aspect === "4:3" ? " aspect-4x3" : "")));
+      }
+      return true;
+    }
+    if (target.id === "vidCastScreen") {
+      st.castScreen = target.value || "";
+      if (st.detachedMode === "cast" && st.proxyUrl) {
+        send({ cmd: "video", action: "startCast", spec: buildDetachedSpec(st.paused) });
       }
       return true;
     }
@@ -596,8 +741,9 @@
     return false;
   }
 
-  function videoOnTrayHide(trayPause) {
-    if (!trayPause) return;
+  function videoOnTrayHide(trayPause, detachedMode) {
+    var mode = detachedMode || vs().detachedMode || "none";
+    if (!trayPause || (mode && mode !== "none")) return;
     var vid = $("vidVideo");
     if (vid && !vid.paused) {
       try { vid.pause(); } catch (e) { }
@@ -605,8 +751,87 @@
     }
   }
 
+  function handleVideoLinkMessage(msg) {
+    if (!msg || !msg.type) return false;
+    var st = vs();
+    if (msg.type === "videoScreens") {
+      st.screens = Array.isArray(msg.screens) ? msg.screens : [];
+      if (!st.castScreen && st.screens.length) {
+        var pri = st.screens.find(function (x) { return x.primary; }) || st.screens[0];
+        st.castScreen = pri ? (pri.deviceName || "") : "";
+      }
+      if (ui.view === "video" && st.subTab === "detail" && PW.renderVideo) PW.renderVideo();
+      return true;
+    }
+    if (msg.type === "videoLinkState") {
+      var lnk = msg.link || {};
+      var prevMode = st.detachedMode || "none";
+      st.detachedMode = lnk.mode || "none";
+      if (lnk.screenDevice) st.castScreen = lnk.screenDevice;
+      if (Array.isArray(lnk.screens)) st.screens = lnk.screens;
+      if (typeof lnk.paused === "boolean") st.paused = lnk.paused;
+      if (typeof lnk.dmOn === "boolean") st.dmOn = lnk.dmOn;
+      if ((prevMode !== st.detachedMode || st.detachedMode !== "none") && ui.view === "video" && st.subTab === "detail" && PW.renderVideo) PW.renderVideo();
+      return true;
+    }
+    if (msg.type !== "videoRemote") return false;
+
+    var act = msg.action || "";
+    var vid = $("vidVideo");
+    if (act === "toggle" && vid && st.proxyUrl) {
+      if (vid.paused) { try { var p = vid.play(); if (p && p.catch) p.catch(function () { }); } catch (e) { } }
+      else vid.pause();
+    } else if (act === "pause" && vid && !vid.paused) {
+      try { vid.pause(); } catch (e) { }
+    } else if (act === "nextEpisode" || act === "prevEpisode") {
+      if (st.detail && st.detail.episodes) {
+        var eps = st.detail.episodes[Number(st.lineIndex) || 0] || [];
+        var idx = act === "nextEpisode" ? st.epIndex + 1 : st.epIndex - 1;
+        if (idx >= 0 && idx < eps.length) videoPlayEpisode(idx, { lineIndex: st.lineIndex });
+      }
+    } else if (act === "setDanmaku") {
+      st.dmOn = !!msg.value;
+      if (PW.videoDanmakuSyncState) PW.videoDanmakuSyncState(vid && !vid.paused);
+      if (ui.view === "video" && st.v2BarOpen && PW.renderVideo) PW.renderVideo();
+    } else if (act === "requestStartCast") {
+      if (st.proxyUrl) {
+        var cs = buildDetachedSpec(false);
+        if (vid && !vid.paused) { try { vid.pause(); } catch (e) { } }
+        send({ cmd: "video", action: "startCast", spec: cs });
+      }
+    } else if (act === "detachedProgress") {
+      if (msg.currentTime != null) st.currentTime = Number(msg.currentTime) || 0;
+      if (msg.duration != null) st.duration = Number(msg.duration) || st.duration;
+      if (typeof msg.paused === "boolean") { st.paused = msg.paused; st.playing = !msg.paused; }
+      if (typeof msg.dmOn === "boolean") st.dmOn = msg.dmOn;
+      if (typeof msg.subOn === "boolean") st.subOn = msg.subOn;
+      if (msg.volume != null) st.volume = Number(msg.volume) || 0;
+      if (typeof msg.muted === "boolean") st.muted = msg.muted;
+      syncPlayerDomControls();
+      videoSaveProgressNow(false);
+    } else if (act === "detachedEnded") {
+      videoSaveProgressNow(true);
+      if (st.autoNext !== false && st.detail && st.detail.episodes) {
+        var eps2 = st.detail.episodes[Number(st.lineIndex) || 0] || [];
+        if (st.epIndex + 1 < eps2.length) videoPlayEpisode(st.epIndex + 1, { lineIndex: st.lineIndex });
+      }
+    } else if (act === "restoreFromDetached") {
+      st.detachedMode = "none";
+      if (msg.currentTime != null) { st.currentTime = Number(msg.currentTime) || 0; st.pendingSeekSec = st.currentTime; }
+      if (typeof msg.paused === "boolean") { st.paused = msg.paused; st.playing = !msg.paused; }
+      if (typeof msg.dmOn === "boolean") st.dmOn = msg.dmOn;
+      if (typeof msg.subOn === "boolean") st.subOn = msg.subOn;
+      if (msg.volume != null) st.volume = Number(msg.volume) || st.volume;
+      if (typeof msg.muted === "boolean") st.muted = msg.muted;
+      videoSaveProgressNow(true);
+      if (ui.view === "video" && st.subTab === "detail" && PW.renderVideo) PW.renderVideo();
+    }
+    return true;
+  }
+
   PW.formatVideoSec = formatSec;
   PW.handleVideoKeydown = handleVideoKeydown;
+  PW.handleVideoLinkMessage = handleVideoLinkMessage;
   PW.handleVideoPlayerChange = handleVideoPlayerChange;
   PW.handleVideoPlayerClick = handleVideoPlayerClick;
   PW.handleVideoPlayerInput = handleVideoPlayerInput;
@@ -618,4 +843,5 @@
   PW.videoPlayEpisode = videoPlayEpisode;
   PW.videoPlayerStageHtml = videoPlayerStageHtml;
   PW.videoSaveProgressNow = videoSaveProgressNow;
+  PW.videoSyncDetachedOverlays = videoSyncDetachedOverlays;
 })();

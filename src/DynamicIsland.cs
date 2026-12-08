@@ -32,6 +32,7 @@ namespace PenguinWall
         private DispatcherTimer _evalDebounce;
 
         private IslandMusicSnapshot _music = new IslandMusicSnapshot();
+        private IslandVideoSnapshot _video = new IslandVideoSnapshot();
         private List<IslandQuickGroup> _groups = new List<IslandQuickGroup>();
         private IslandNotificationMonitor _notifyMonitor;
         private IslandNotification _activeNotification;
@@ -55,6 +56,11 @@ namespace PenguinWall
         public event Action RequestPlayPause;
         public event Action RequestPrevTrack;
         public event Action RequestNextTrack;
+        public event Action RequestVideoPlayPause;
+        public event Action RequestVideoPrevEpisode;
+        public event Action RequestVideoNextEpisode;
+        public event Action RequestVideoToggleDanmaku;
+        public event Action RequestVideoExitCast;
         public event Action RequestToggleDesktopIcons;
         public event Action<string> RequestOpenShelfGroup;
         public event Action<Rect> RequestOpenShelfHub;
@@ -292,6 +298,46 @@ namespace PenguinWall
             if (Enabled && _window != null) _window.UpdateMusic(_music);
         }
 
+        public void SetVideoSnapshot(IslandVideoSnapshot video)
+        {
+            _video = video ?? new IslandVideoSnapshot();
+            if (Enabled && _window != null) _window.UpdateVideo(_video);
+        }
+
+        public void OnVideoProgress(double positionMs, double durationMs, bool playing)
+        {
+            if (_video == null || !_video.Active) return;
+            _video.PositionMs = positionMs;
+            _video.DurationMs = durationMs;
+            _video.Playing = playing;
+            if (!Enabled || _disposed || _window == null) return;
+            if (CurrentMode == IslandVisualMode.Hidden) return;
+            if (!playing)
+            {
+                if (_lastBarsActive)
+                {
+                    _lastBarsActive = false;
+                    for (int i = 0; i < 4; i++) _barsBuf[i] = 0.22;
+                    _window.UpdateProgressAndBars(positionMs, durationMs, _barsBuf, false);
+                }
+                else
+                {
+                    _window.UpdateProgressAndBars(positionMs, durationMs, _barsBuf, false);
+                }
+                return;
+            }
+            _lastBarsActive = true;
+            double t = positionMs * 0.004;
+            for (int i = 0; i < 4; i++)
+            {
+                double wave = 0.30 + 0.22 * Math.Sin(t + i * 1.1);
+                if (wave < 0.18) wave = 0.18;
+                if (wave > 0.80) wave = 0.80;
+                _barsBuf[i] = wave;
+            }
+            _window.UpdateProgressAndBars(positionMs, durationMs, _barsBuf, true);
+        }
+
         public void SetDesktopIconsVisible(bool visible)
         {
             _desktopIconsVisible = visible;
@@ -484,6 +530,7 @@ namespace PenguinWall
         public void OnMusicTick(double positionMs, bool playing, double durationMs, Audio audio)
         {
             if (!Enabled || _disposed || _window == null) return;
+            if (_video != null && _video.Active) return;
             if (CurrentMode == IslandVisualMode.Hidden) return;
 
             _music.PositionMs = positionMs;
@@ -730,6 +777,11 @@ namespace PenguinWall
                 _window.PlayPauseRequested += delegate { if (RequestPlayPause != null) RequestPlayPause(); };
                 _window.PrevTrackRequested += delegate { if (RequestPrevTrack != null) RequestPrevTrack(); };
                 _window.NextTrackRequested += delegate { if (RequestNextTrack != null) RequestNextTrack(); };
+                _window.VideoPlayPauseRequested += delegate { if (RequestVideoPlayPause != null) RequestVideoPlayPause(); };
+                _window.VideoPrevEpisodeRequested += delegate { if (RequestVideoPrevEpisode != null) RequestVideoPrevEpisode(); };
+                _window.VideoNextEpisodeRequested += delegate { if (RequestVideoNextEpisode != null) RequestVideoNextEpisode(); };
+                _window.VideoToggleDanmakuRequested += delegate { if (RequestVideoToggleDanmaku != null) RequestVideoToggleDanmaku(); };
+                _window.VideoExitCastRequested += delegate { if (RequestVideoExitCast != null) RequestVideoExitCast(); };
                 _window.ToggleIconsRequested += delegate { if (RequestToggleDesktopIcons != null) RequestToggleDesktopIcons(); };
                 _window.OpenShelfGroupRequested += delegate(string gid) { if (RequestOpenShelfGroup != null) RequestOpenShelfGroup(gid); };
                 _window.OpenShelfHubRequested += delegate(Rect anchor) { if (RequestOpenShelfHub != null) RequestOpenShelfHub(anchor); };
@@ -885,6 +937,7 @@ namespace PenguinWall
             _window.UpdateQuickItems(EffectiveQuickItems());
             _window.UpdateStash(_stash);
             _window.UpdateMusic(_music);
+            _window.UpdateVideo(_video);
             _window.SetAllowNotifyInFullscreen(NotifyInFullscreen);
             SyncMode();
         }

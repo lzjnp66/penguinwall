@@ -18,6 +18,8 @@ namespace PenguinWall
         public const int IdNext = 12;
         public const int IdPrevious = 13;
         public const int IdDesktopIcons = 14;
+        public const int IdVideoCastToggle = 18;
+        public const int IdVideoDanmakuToggle = 19;
 
         private const uint MOD_ALT = 0x0001;
         private const uint MOD_CONTROL = 0x0002;
@@ -34,6 +36,10 @@ namespace PenguinWall
         private readonly string _origin;
         private string _desktopIconsSpec = "off";
         private bool _desktopIconsRegistered;
+        private string _videoCastSpec = "off";
+        private bool _videoCastRegistered;
+        private string _videoDanmakuSpec = "off";
+        private bool _videoDanmakuRegistered;
 
         public Hotkeys(bool enabled, string origin)
         {
@@ -44,6 +50,8 @@ namespace PenguinWall
         public bool Enabled { get { return _enabled; } }
         public string DesktopIconsHotkey { get { return _desktopIconsSpec; } }
         public bool DesktopIconsRegistered { get { return _desktopIconsRegistered; } }
+        public string VideoCastHotkey { get { return _videoCastSpec; } }
+        public string VideoDanmakuHotkey { get { return _videoDanmakuSpec; } }
 
         /// <summary>Registration needs an HWND to post WM_HOTKEY to: call once the panel exists.</summary>
         public void Attach(IntPtr hwnd)
@@ -59,6 +67,8 @@ namespace PenguinWall
                 Apply();
             }
             ApplyDesktopIconsHotkey();
+            ApplyCustomComboHotkey(IdVideoCastToggle, _videoCastSpec, "video-cast", ref _videoCastRegistered);
+            ApplyCustomComboHotkey(IdVideoDanmakuToggle, _videoDanmakuSpec, "video-danmaku", ref _videoDanmakuRegistered);
         }
 
         public void SetEnabled(bool enabled)
@@ -84,6 +94,42 @@ namespace PenguinWall
             }
             _desktopIconsSpec = trimmed;
             return ApplyDesktopIconsHotkey();
+        }
+
+        public bool SetVideoCastHotkey(string spec)
+        {
+            string trimmed = (spec ?? "").Trim();
+            if (trimmed.Length == 0 || trimmed.Equals("off", StringComparison.OrdinalIgnoreCase))
+            {
+                _videoCastSpec = "off";
+                return ApplyCustomComboHotkey(IdVideoCastToggle, _videoCastSpec, "video-cast", ref _videoCastRegistered);
+            }
+            uint mod, vk;
+            if (!ParseCombo(trimmed, out mod, out vk))
+            {
+                Log.Write("hotkey: invalid video_cast_hotkey '" + spec + "', ignoring");
+                return false;
+            }
+            _videoCastSpec = trimmed;
+            return ApplyCustomComboHotkey(IdVideoCastToggle, _videoCastSpec, "video-cast", ref _videoCastRegistered);
+        }
+
+        public bool SetVideoDanmakuHotkey(string spec)
+        {
+            string trimmed = (spec ?? "").Trim();
+            if (trimmed.Length == 0 || trimmed.Equals("off", StringComparison.OrdinalIgnoreCase))
+            {
+                _videoDanmakuSpec = "off";
+                return ApplyCustomComboHotkey(IdVideoDanmakuToggle, _videoDanmakuSpec, "video-danmaku", ref _videoDanmakuRegistered);
+            }
+            uint mod, vk;
+            if (!ParseCombo(trimmed, out mod, out vk))
+            {
+                Log.Write("hotkey: invalid video_danmaku_hotkey '" + spec + "', ignoring");
+                return false;
+            }
+            _videoDanmakuSpec = trimmed;
+            return ApplyCustomComboHotkey(IdVideoDanmakuToggle, _videoDanmakuSpec, "video-danmaku", ref _videoDanmakuRegistered);
         }
 
         public static bool ParseCombo(string spec, out uint modifiers, out uint vk)
@@ -160,7 +206,34 @@ namespace PenguinWall
             if (id == IdNext) return "next";
             if (id == IdPrevious) return "previous";
             if (id == IdDesktopIcons) return "desktop-icons";
+            if (id == IdVideoCastToggle) return "video-cast-toggle";
+            if (id == IdVideoDanmakuToggle) return "video-danmaku-toggle";
             return "hotkey " + id;
+        }
+
+        private bool ApplyCustomComboHotkey(int id, string spec, string label, ref bool registered)
+        {
+            if (_hwnd == IntPtr.Zero) return true;
+            if (registered)
+            {
+                try { UnregisterHotKey(_hwnd, id); }
+                catch (Exception) { }
+                registered = false;
+                if (spec == "off") Log.Write("hotkey: " + label + " off");
+            }
+            if (spec == "off") return true;
+
+            uint mod, vk;
+            if (!ParseCombo(spec, out mod, out vk)) return false;
+            if (RegisterHotKey(_hwnd, id, mod | MOD_NOREPEAT, vk))
+            {
+                registered = true;
+                Log.Write("hotkey: " + label + " registered (" + spec + ")");
+                return true;
+            }
+            Log.Write("hotkey: " + label + " RegisterHotKey failed for '" + spec
+                      + "' (error " + Marshal.GetLastWin32Error() + ")");
+            return false;
         }
 
         private bool ApplyDesktopIconsHotkey()
@@ -241,6 +314,18 @@ namespace PenguinWall
                 try { UnregisterHotKey(_hwnd, IdDesktopIcons); }
                 catch (Exception) { }
                 _desktopIconsRegistered = false;
+            }
+            if (_videoCastRegistered && _hwnd != IntPtr.Zero)
+            {
+                try { UnregisterHotKey(_hwnd, IdVideoCastToggle); }
+                catch (Exception) { }
+                _videoCastRegistered = false;
+            }
+            if (_videoDanmakuRegistered && _hwnd != IntPtr.Zero)
+            {
+                try { UnregisterHotKey(_hwnd, IdVideoDanmakuToggle); }
+                catch (Exception) { }
+                _videoDanmakuRegistered = false;
             }
             _hwnd = IntPtr.Zero;
         }

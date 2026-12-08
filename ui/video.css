@@ -596,3 +596,16 @@
   color: var(--text-hi);
   font-size: 12px;
 }
+
+.vid-detached-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 14px;
+  background: color-mix(in oklab, var(--accent) 16%, var(--ink-0));
+  border-top: 1px solid color-mix(in oklab, var(--accent) 42%, transparent);
+  color: var(--text-hi);
+  font-size: 12px;
+}

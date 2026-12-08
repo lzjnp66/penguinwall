@@ -18,6 +18,7 @@
     }
     if (st.initialized) return;
     st.initialized = true;
+    send({ cmd: "video", action: "listScreens" });
     loadVideoSourcesAndLists(true);
   }
 
@@ -730,6 +731,7 @@
       if (PW.handleVideoSniffResult) PW.handleVideoSniffResult(message);
       return true;
     }
+    if (PW.handleVideoLinkMessage && PW.handleVideoLinkMessage(message)) return true;
     return false;
   }
 

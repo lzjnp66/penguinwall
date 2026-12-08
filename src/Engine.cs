@@ -56,8 +56,15 @@ namespace PenguinWall
         private int _lastNotifyState = -1;
         private bool _hostWasVisibleAtAttach;
         private DateTime _lastHealthRebuild = DateTime.MinValue;
+        private VideoPlaybackSpec _videoCastSpec;
+        private VideoCastWallpaper _videoCastSource;
+        private bool _videoSuppressLyrics;
 
         public event Action LyricDocChanged;
+        public event Action VideoCastExitedExternally;
+        public event Action<Dictionary<string, object>> VideoCastStateReported;
+        public event Action VideoCastEpisodeEnded;
+        public event Action<string> VideoCastPlaybackError;
 
         public Engine(Dispatcher dispatcher, Settings config, Options options)
         {
@@ -285,6 +292,9 @@ namespace PenguinWall
         public DesktopShelf DesktopShelf { get; private set; }
         public DynamicIsland DynamicIsland { get; private set; }
         public DesktopWidgetHost DesktopWidgets { get; private set; }
+        public bool VideoCastActive { get; private set; }
+        public string VideoCastScreenDevice { get; private set; }
+        public VideoCastWallpaper ActiveVideoCast { get { return _videoCastSource; } }
 
         public WallpaperItem Current
         {
@@ -654,6 +664,11 @@ namespace PenguinWall
 
         private void Rebuild()
         {
+            if (VideoCastActive)
+            {
+                RebuildVideoCastSurface();
+                return;
+            }
             _lastAttempt = DateTime.UtcNow;
             CloseSurfaces();
 
@@ -870,9 +885,10 @@ namespace PenguinWall
                 return false;
             }
             WF.Screen[] screens = WF.Screen.AllScreens;
-            if (screens.Length != _surfaces.Count)
+            int expectedCount = VideoCastActive ? (screens.Length > 0 ? 1 : 0) : screens.Length;
+            if (expectedCount != _surfaces.Count)
             {
-                reason = "screen count changed (" + _surfaces.Count + "->" + screens.Length + ")";
+                reason = "screen count changed (" + _surfaces.Count + "->" + expectedCount + ")";
                 return false;
             }
             foreach (Surface surface in _surfaces)
@@ -887,6 +903,16 @@ namespace PenguinWall
         {
             WallpaperItem item = Find(id);
             if (item == null) return;
+            bool wasCasting = VideoCastActive;
+            if (wasCasting)
+            {
+                VideoCastActive = false;
+                VideoCastScreenDevice = "";
+                _videoCastSpec = null;
+                _videoCastSource = null;
+                Log.Write("video: cast exited because wallpaper changed to " + id);
+                if (VideoCastExitedExternally != null) VideoCastExitedExternally();
+            }
             CurrentId = id;
             Log.Write("engine: apply " + id);
             // An explicit apply is a fresh attempt: a video that failed before gets both decoders
@@ -902,6 +928,14 @@ namespace PenguinWall
             }
             if (!Options.Preview && !Options.TestSurface)
             {
+                if (wasCasting)
+                {
+                    Rebuild();
+                    _lastSwitch = DateTime.UtcNow;
+                    Changed();
+                    RaiseStatus();
+                    return;
+                }
                 if (ApplyRebuildSurface)
                 {
                     Log.Write("engine: apply rebuild surface (apply_rebuild_surface=1)");
@@ -1129,6 +1163,7 @@ namespace PenguinWall
         /// </summary>
         public void SyncWallpaperAudio(string reason)
         {
+            if (VideoCastActive) return;
             WallpaperPlayback pref = GetWallpaperPlayback(CurrentId);
             bool musicActive = Music != null && Music.Playing;
             bool lockedOrSuspended = UserPaused || _suspended || Native.NotificationState() == Native.QUNS_NOT_PRESENT;
@@ -1248,8 +1283,9 @@ namespace PenguinWall
         {
             if (_overlay == null) return;
             _overlay.SetRenderer(Lyrics.Script(_appliedLayer));
-            bool visible = !_panelActive && !_suspended;
-            string why = _panelActive ? "panel active" : SuspendReason;
+            bool visible = !_panelActive && !_suspended && !_videoSuppressLyrics && !VideoCastActive;
+            string why = _panelActive ? "panel active"
+                : (_videoSuppressLyrics || VideoCastActive ? "video active" : SuspendReason);
             _overlay.SetVisible(visible, why);
         }
 
@@ -1260,11 +1296,11 @@ namespace PenguinWall
         /// </summary>
         private void SyncLyricDocToSurfaces()
         {
-            bool paused = _overlay != null;
+            bool paused = _overlay != null || _videoSuppressLyrics || VideoCastActive;
             if (paused != _desktopPaused)
             {
                 _desktopPaused = paused;
-                Log.Write(paused ? "lyric: desktop layer paused (overlay on)" : "lyric: desktop layer resumed");
+                Log.Write(paused ? "lyric: desktop layer paused" : "lyric: desktop layer resumed");
             }
             if (paused)
             {
@@ -1274,6 +1310,197 @@ namespace PenguinWall
             {
                 foreach (Surface surface in _surfaces) surface.SetLyric(_lyricDoc);
             }
+        }
+
+        // ---------------------------------------------------------------- §3.5 V3 video cast & exclusion
+
+        public void SetVideoSuppressLyrics(bool suppress)
+        {
+            if (_videoSuppressLyrics == suppress) return;
+            _videoSuppressLyrics = suppress;
+            RefreshOverlay();
+            SyncLyricDocToSurfaces();
+        }
+
+        public List<Dictionary<string, object>> GetMonitorsPayload()
+        {
+            List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
+            WF.Screen[] screens = WF.Screen.AllScreens;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                WF.Screen sc = screens[i];
+                Dictionary<string, object> item = new Dictionary<string, object>();
+                item["deviceName"] = sc.DeviceName ?? "";
+                item["primary"] = sc.Primary;
+                item["width"] = sc.Bounds.Width;
+                item["height"] = sc.Bounds.Height;
+                item["label"] = (sc.Primary ? "主显示器" : ("显示器 " + (i + 1)))
+                    + " · " + sc.Bounds.Width + "×" + sc.Bounds.Height;
+                list.Add(item);
+            }
+            return list;
+        }
+
+        public bool StartVideoCast(VideoPlaybackSpec spec, out string error)
+        {
+            if (!Config.GetBool("video_cast_enabled", true))
+            {
+                error = "已关闭桌面投放功能（video_cast_enabled=0）";
+                return false;
+            }
+            if (spec == null || string.IsNullOrEmpty(spec.ProxyUrl))
+            {
+                error = "当前没有可投放的视频流";
+                return false;
+            }
+            error = null;
+            _videoCastSpec = spec.Clone();
+            _videoCastSpec.Motion = UiMotion;
+            VideoCastActive = true;
+            RebuildVideoCastSurface();
+            RefreshOverlay();
+            SyncLyricDocToSurfaces();
+            Evaluate();
+            RaiseStatus();
+            Log.Write("video: cast started on " + (VideoCastScreenDevice ?? "?") + " (surfaces=" + _surfaces.Count + ")");
+            return true;
+        }
+
+        public void UpdateVideoCast(VideoPlaybackSpec spec)
+        {
+            if (!VideoCastActive || spec == null) return;
+            string nextDevice = spec.ScreenDevice ?? "";
+            bool screenChanged = !string.IsNullOrEmpty(nextDevice)
+                && !string.Equals(nextDevice, VideoCastScreenDevice, StringComparison.OrdinalIgnoreCase);
+            _videoCastSpec = spec.Clone();
+            _videoCastSpec.Motion = UiMotion;
+            if (screenChanged || _videoCastSource == null)
+            {
+                RebuildVideoCastSurface();
+                Evaluate();
+                RaiseStatus();
+                return;
+            }
+            _videoCastSource.UpdateSpec(_videoCastSpec);
+        }
+
+        public void StopVideoCast(string reason)
+        {
+            if (!VideoCastActive) return;
+            VideoCastActive = false;
+            VideoCastScreenDevice = "";
+            _videoCastSpec = null;
+            _videoCastSource = null;
+            CloseSurfaces();
+            Rebuild();
+            RefreshOverlay();
+            SyncLyricDocToSurfaces();
+            SyncWallpaperAudio("cast-stop");
+            RaiseStatus();
+            Log.Write("video: cast stopped (" + (reason ?? "user") + "), restored wallpaper " + (CurrentId ?? "none"));
+        }
+
+        private void RebuildVideoCastSurface()
+        {
+            _lastAttempt = DateTime.UtcNow;
+            CloseSurfaces();
+            _videoCastSource = null;
+
+            if (Options.Preview || _videoCastSpec == null)
+            {
+                VideoCastScreenDevice = "";
+                return;
+            }
+
+            WF.Screen[] screens = WF.Screen.AllScreens;
+            if (screens.Length == 0)
+            {
+                VideoCastScreenDevice = "";
+                RaiseStatus();
+                return;
+            }
+
+            string[] names = new string[screens.Length];
+            int primaryIdx = 0;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                names[i] = screens[i].DeviceName ?? "";
+                if (screens[i].Primary) primaryIdx = i;
+            }
+            int picked = VideoLinkPolicy.ResolveTargetScreenIndex(_videoCastSpec.ScreenDevice, names, primaryIdx);
+            if (picked < 0) picked = 0;
+            WF.Screen targetScreen = screens[picked];
+            VideoCastScreenDevice = targetScreen.DeviceName ?? "";
+
+            if (Options.TestSurface)
+            {
+                try
+                {
+                    Surface surface = Surface.Create(IntPtr.Zero, IntPtr.Zero, new POINT(), targetScreen, Fps);
+                    if (surface != null)
+                    {
+                        _surfaces.Add(surface);
+                        AttachVideoCastToSurface(surface, targetScreen.Bounds);
+                    }
+                }
+                catch (Exception ex) { Log.Write("video: cast test-surface failed: " + ex.Message); }
+                _suspended = false;
+                Evaluate();
+                RaiseStatus();
+                return;
+            }
+
+            _progman = DesktopHost.Progman;
+            _host = DesktopHost.Attach();
+            if (_host == IntPtr.Zero)
+            {
+                RaiseStatus();
+                return;
+            }
+            _hostWasVisibleAtAttach = Native.IsWindowVisible(_host);
+
+            POINT origin = DesktopHost.Origin(_host);
+            try
+            {
+                Surface surface = Surface.Create(_host, _progman, origin, targetScreen, Fps);
+                if (surface != null)
+                {
+                    _surfaces.Add(surface);
+                    AttachVideoCastToSurface(surface, targetScreen.Bounds);
+                }
+            }
+            catch (Exception ex)
+            {
+                DesktopHost.LastError = "建投放渲染窗口失败：" + ex.Message;
+                Log.Write("video: create cast surface failed: " + ex);
+            }
+
+            _suspended = false;
+            Evaluate();
+            if (_surfaces.Count == 0) ReportFailure();
+            RaiseStatus();
+        }
+
+        private void AttachVideoCastToSurface(Surface surface, Rectangle bounds)
+        {
+            if (surface == null || _videoCastSpec == null) return;
+            surface.EnsureSwapPresentation = SurfaceHealthCheck;
+            VideoCastWallpaper cast = new VideoCastWallpaper(_videoCastSpec, surface.StageWidth, surface.StageHeight, bounds);
+            cast.Motion = UiMotion;
+            cast.StateReported += delegate(Dictionary<string, object> msg)
+            {
+                if (VideoCastStateReported != null) VideoCastStateReported(msg);
+            };
+            cast.EpisodeEnded += delegate
+            {
+                if (VideoCastEpisodeEnded != null) VideoCastEpisodeEnded();
+            };
+            cast.PlaybackError += delegate(string err)
+            {
+                if (VideoCastPlaybackError != null) VideoCastPlaybackError(err);
+            };
+            _videoCastSource = cast;
+            surface.Load(cast);
         }
 
         // ---------------------------------------------------------------- properties
@@ -1780,6 +2007,7 @@ namespace PenguinWall
             Config.Set("ui_motion", on);
             Config.Save();
             foreach (Surface surface in _surfaces) surface.SetMotion(on);
+            if (_videoCastSource != null) _videoCastSource.Motion = on;
             if (_overlay != null) _overlay.SetMotion(on);
             if (DesktopShelf != null) DesktopShelf.SetMotion(on);
             if (DynamicIsland != null) DynamicIsland.SetMotion(on);
@@ -2255,6 +2483,7 @@ namespace PenguinWall
 
         private void RotateIfDue()
         {
+            if (VideoCastActive) return;
             if (!_playlist.Enabled || UserPaused) return;
             if (_playlist.IntervalSeconds <= 0) return;
             if ((DateTime.UtcNow - _lastSwitch).TotalSeconds < _playlist.IntervalSeconds) return;
@@ -2363,7 +2592,7 @@ namespace PenguinWall
             }
 
             RECT coverFrame = new RECT();
-            bool hasCover = !globalSuspend && PauseOnMaximized && GetMaximizedCoverFrame(out coverFrame);
+            bool hasCover = !globalSuspend && VideoLinkPolicy.ShouldApplyMaximizedCover(VideoCastActive, PauseOnMaximized) && GetMaximizedCoverFrame(out coverFrame);
 
             bool oldSuspended = _suspended;
             bool anySurfaceChanged = false;
@@ -2508,6 +2737,12 @@ namespace PenguinWall
         {
             get
             {
+                if (VideoCastActive)
+                {
+                    if (UserPaused) return "影视投放已暂停";
+                    if (_suspended) return "影视投放暂停 · " + SuspendReason;
+                    return "影视投放中";
+                }
                 if (UserPaused) return "已暂停";
                 if (_suspended) return "暂停中 · " + SuspendReason;
                 return "运行中";
@@ -2541,6 +2776,9 @@ namespace PenguinWall
         public void Dispose()
         {
             _disposed = true;
+            VideoCastActive = false;
+            _videoCastSpec = null;
+            _videoCastSource = null;
             lock (_videoThumbGate)
             {
                 _videoThumbQueue.Clear();

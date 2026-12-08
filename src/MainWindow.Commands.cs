@@ -731,6 +731,8 @@ namespace PenguinWall
                 case "videoExternalPlayer":
                 case "videoDanmakuApi":
                 case "videoAiAssist":
+                case "videoCastHotkey":
+                case "videoDanmakuHotkey":
                 case "navOrder":
                 case "navHidden":
                     ApplyVideoOrNavSetting(key, message);

@@ -55,6 +55,7 @@ namespace PenguinWall
             _lyricQs = null;                        // 换歌 = 换源选择作废
             _panelLyric = Engine.EmptyLyric();      // 上一首的词先撤掉，面板别停在旧歌上
             _engine.Music.StopForSwitch();          // 立刻停掉上一首并归零位置，防止异步取流期间继续推旧歌进度
+            OnMusicPlaybackStarted();
             SendLyricDoc();
             SendMusicState();
             SyncLyricLibrary(track);                // 换歌换动画（M17）：只在渲染器真的变了时重建页面

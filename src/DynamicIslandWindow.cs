@@ -27,6 +27,19 @@ namespace PenguinWall
         public double DurationMs;
     }
 
+    internal sealed class IslandVideoSnapshot
+    {
+        public bool Active;
+        public VideoDetachedMode Mode = VideoDetachedMode.None;
+        public string Title = "";
+        public string EpisodeName = "";
+        public string CoverUrl = "";
+        public bool Playing;
+        public bool DanmakuOn = true;
+        public double PositionMs;
+        public double DurationMs;
+    }
+
     internal sealed class IslandQuickGroup
     {
         public string Id = "";
@@ -105,6 +118,11 @@ namespace PenguinWall
         private readonly TextBlock _notifyBannerDetail;
         private readonly Button _btnNotifyOpen;
         private readonly Button _btnNotifyDismiss;
+        private readonly Border _videoCastBar;
+        private readonly TextBlock _videoCastBadge;
+        private readonly Button _btnVideoDanmaku;
+        private readonly Button _btnVideoExitCast;
+        private readonly Button _btnVideoOpenTab;
 
         private readonly TextBlock _stashHeaderText;
         private readonly Border _dragAllPill;
@@ -132,6 +150,7 @@ namespace PenguinWall
         private string _clockText = DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture);
         private string _dateText = DateTime.Now.ToString("MM/dd", CultureInfo.InvariantCulture);
         private IslandMusicSnapshot _music = new IslandMusicSnapshot();
+        private IslandVideoSnapshot _video = new IslandVideoSnapshot();
         private List<IslandQuickGroup> _groups = new List<IslandQuickGroup>();
         private List<string> _quickItems = new List<string>();
         private List<string> _stash = new List<string>();
@@ -170,6 +189,11 @@ namespace PenguinWall
         public event Action PlayPauseRequested;
         public event Action PrevTrackRequested;
         public event Action NextTrackRequested;
+        public event Action VideoPlayPauseRequested;
+        public event Action VideoPrevEpisodeRequested;
+        public event Action VideoNextEpisodeRequested;
+        public event Action VideoToggleDanmakuRequested;
+        public event Action VideoExitCastRequested;
         public event Action ToggleIconsRequested;
 #pragma warning disable 0067
         public event Action<string> OpenShelfGroupRequested;
@@ -472,6 +496,7 @@ namespace PenguinWall
             expLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             expLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             expLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            expLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             expLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             // Top Row: 52x52 Cover + Title/Subtitle + Capsule Transport Pill + Clock + Pin/Close
@@ -565,9 +590,30 @@ namespace PenguinWall
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            _btnPrev = MakeTransportButton("◄◄", "上一首", false, delegate { if (PrevTrackRequested != null) PrevTrackRequested(); });
-            _btnPlayPause = MakeTransportButton("▶", "播放 / 暂停", true, delegate { if (PlayPauseRequested != null) PlayPauseRequested(); });
-            _btnNext = MakeTransportButton("►►", "下一首", false, delegate { if (NextTrackRequested != null) NextTrackRequested(); });
+            _btnPrev = MakeTransportButton("◄◄", "上一首 / 上一集", false, delegate
+            {
+                if (_video != null && _video.Active)
+                {
+                    if (VideoPrevEpisodeRequested != null) VideoPrevEpisodeRequested();
+                }
+                else if (PrevTrackRequested != null) PrevTrackRequested();
+            });
+            _btnPlayPause = MakeTransportButton("▶", "播放 / 暂停", true, delegate
+            {
+                if (_video != null && _video.Active)
+                {
+                    if (VideoPlayPauseRequested != null) VideoPlayPauseRequested();
+                }
+                else if (PlayPauseRequested != null) PlayPauseRequested();
+            });
+            _btnNext = MakeTransportButton("►►", "下一首 / 下一集", false, delegate
+            {
+                if (_video != null && _video.Active)
+                {
+                    if (VideoNextEpisodeRequested != null) VideoNextEpisodeRequested();
+                }
+                else if (NextTrackRequested != null) NextTrackRequested();
+            });
             capsuleInner.Children.Add(_btnPrev);
             capsuleInner.Children.Add(_btnPlayPause);
             capsuleInner.Children.Add(_btnNext);
@@ -654,7 +700,61 @@ namespace PenguinWall
             Grid.SetRow(midRow, 1);
             expLayout.Children.Add(midRow);
 
-            // Row 2: Collapsible Message Notification Banner (BUG-006 / BUG-007)
+            // Row 2: Video Cast / PiP Remote Bar (visible only when detached video is active)
+            _videoCastBar = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                BorderThickness = new Thickness(1.2),
+                Padding = new Thickness(10, 5, 8, 5),
+                Margin = new Thickness(0, 0, 0, 8),
+                Visibility = Visibility.Collapsed
+            };
+            Grid videoBarGrid = new Grid();
+            videoBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            videoBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _videoCastBadge = new TextBlock
+            {
+                Text = "桌面投放中",
+                FontSize = 11.8,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_videoCastBadge, 0);
+            videoBarGrid.Children.Add(_videoCastBadge);
+
+            StackPanel videoBarBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _btnVideoDanmaku = MakeChipButton("弹幕开", "切换视频弹幕", delegate
+            {
+                if (VideoToggleDanmakuRequested != null) VideoToggleDanmakuRequested();
+            });
+            _btnVideoDanmaku.Height = 22;
+            _btnVideoDanmaku.Padding = new Thickness(8, 0, 8, 0);
+            _btnVideoExitCast = MakeChipButton("退出投放", "退出投放并恢复壁纸", delegate
+            {
+                if (VideoExitCastRequested != null) VideoExitCastRequested();
+            });
+            _btnVideoExitCast.Height = 22;
+            _btnVideoExitCast.Padding = new Thickness(8, 0, 8, 0);
+            _btnVideoExitCast.Margin = new Thickness(5, 0, 0, 0);
+            _btnVideoOpenTab = MakeChipButton("影视页", "打开控制面板影视栏目", delegate
+            {
+                if (OpenPanelRequested != null) OpenPanelRequested("video");
+            });
+            _btnVideoOpenTab.Height = 22;
+            _btnVideoOpenTab.Padding = new Thickness(8, 0, 8, 0);
+            _btnVideoOpenTab.Margin = new Thickness(5, 0, 0, 0);
+            videoBarBtns.Children.Add(_btnVideoDanmaku);
+            videoBarBtns.Children.Add(_btnVideoExitCast);
+            videoBarBtns.Children.Add(_btnVideoOpenTab);
+            Grid.SetColumn(videoBarBtns, 1);
+            videoBarGrid.Children.Add(videoBarBtns);
+            _videoCastBar.Child = videoBarGrid;
+            Grid.SetRow(_videoCastBar, 2);
+            expLayout.Children.Add(_videoCastBar);
+
+            // Row 3: Collapsible Message Notification Banner (BUG-006 / BUG-007)
             _notifyBannerScale = new ScaleTransform(1.0, 1.0);
             _notifyBannerTranslate = new TranslateTransform(0.0, 0.0);
             TransformGroup notifyBannerTg = new TransformGroup();
@@ -733,7 +833,7 @@ namespace PenguinWall
             Grid.SetColumn(notifyBtns, 2);
             notifyGrid.Children.Add(notifyBtns);
             _notifyBanner.Child = notifyGrid;
-            Grid.SetRow(_notifyBanner, 2);
+            Grid.SetRow(_notifyBanner, 3);
             expLayout.Children.Add(_notifyBanner);
 
             // Row 3: Equal 50% / 50% Split Body (Left: Quick Apps + Shelf Hub | Right: File Stash)
@@ -961,7 +1061,7 @@ namespace PenguinWall
             Grid.SetColumn(_stashDropZone, 2);
             splitBody.Children.Add(_stashDropZone);
 
-            Grid.SetRow(splitBody, 3);
+            Grid.SetRow(splitBody, 4);
             expLayout.Children.Add(splitBody);
 
             _expandedShell.Child = expLayout;
@@ -1275,6 +1375,7 @@ namespace PenguinWall
         public void UpdateMusic(IslandMusicSnapshot music)
         {
             _music = music ?? new IslandMusicSnapshot();
+            if (_video != null && _video.Active) return;
             _expandedTitleText.Text = _music.HasTrack && !string.IsNullOrEmpty(_music.Title)
                 ? _music.Title
                 : "企鹅灵动岛 · 就绪";
@@ -1283,7 +1384,36 @@ namespace PenguinWall
                 : (_stash.Count > 0 ? "中转搁板暂存 " + _stash.Count + " 项 · 拖出即可使用" : "未播放歌曲 · 可拖入任意文件临时中转");
             _progTrack.Visibility = _music.HasTrack ? Visibility.Visible : Visibility.Collapsed;
             _btnPlayPause.Content = _music.Playing ? "❚❚" : "▶";
+            _btnPrev.ToolTip = "上一首";
+            _btnNext.ToolTip = "下一首";
+            _videoCastBar.Visibility = Visibility.Collapsed;
             UpdateProgressBar(_music.PositionMs, _music.DurationMs);
+            RefreshCompactLabels();
+            UpdateCoverArt();
+        }
+
+        public void UpdateVideo(IslandVideoSnapshot video)
+        {
+            _video = video ?? new IslandVideoSnapshot();
+            if (!_video.Active)
+            {
+                _videoCastBar.Visibility = Visibility.Collapsed;
+                UpdateMusic(_music);
+                return;
+            }
+            _expandedTitleText.Text = !string.IsNullOrEmpty(_video.Title) ? _video.Title : "影视播放中";
+            _expandedSubtitleText.Text = VideoLinkPolicy.FormatIslandSubtitle(
+                _video.Mode, _video.EpisodeName, !_video.Playing);
+            _progTrack.Visibility = Visibility.Visible;
+            _btnPlayPause.Content = _video.Playing ? "❚❚" : "▶";
+            _btnPrev.ToolTip = "上一集";
+            _btnNext.ToolTip = "下一集";
+            _videoCastBar.Visibility = Visibility.Visible;
+            _videoCastBadge.Text = _video.Mode == VideoDetachedMode.Cast ? "桌面壁纸投放中" : "独立置顶小窗播放中";
+            _btnVideoDanmaku.Content = _video.DanmakuOn ? "弹幕：开" : "弹幕：关";
+            _btnVideoExitCast.Content = _video.Mode == VideoDetachedMode.Cast ? "退出投放恢复壁纸" : "关闭置顶小窗";
+            StyleChipButton(_btnVideoDanmaku, _video.DanmakuOn);
+            UpdateProgressBar(_video.PositionMs, _video.DurationMs);
             RefreshCompactLabels();
             UpdateCoverArt();
         }
@@ -1882,6 +2012,11 @@ namespace PenguinWall
             StyleChipButton(_btnClearStash, false);
             StyleChipButton(_btnNotifyOpen, true);
             StyleChipButton(_btnNotifyDismiss, false);
+            _videoCastBar.Background = new SolidColorBrush(Color.FromArgb(62, _accent.R, _accent.G, _accent.B));
+            _videoCastBar.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.85);
+            StyleChipButton(_btnVideoDanmaku, _video != null && _video.DanmakuOn);
+            StyleChipButton(_btnVideoExitCast, true);
+            StyleChipButton(_btnVideoOpenTab, false);
             UpdatePinVisual();
             UpdateDropZoneHighlight(_dragOverActive);
             ShelfTheme.ApplyGlassScrollStyle(_quickScroll, _accent);
@@ -1922,6 +2057,14 @@ namespace PenguinWall
             }
 
             _compactPrimaryText.Text = _clockText;
+            if (_video != null && _video.Active)
+            {
+                string title = !string.IsNullOrEmpty(_video.Title) ? _video.Title : "影视播放中";
+                string ep = !string.IsNullOrEmpty(_video.EpisodeName) ? (" · " + _video.EpisodeName) : "";
+                _compactPrimaryText.Text = "🎬 " + title;
+                _compactSecondaryText.Text = ep + (_video.Playing ? "" : "（暂停）");
+                return;
+            }
             if (_music != null && _music.HasTrack && !string.IsNullOrEmpty(_music.Title))
             {
                 _compactSecondaryText.Text = " · " + _music.Title;
@@ -1947,7 +2090,11 @@ namespace PenguinWall
         private void UpdateCoverArt()
         {
             string source = "";
-            if (_music != null && _music.HasTrack && !string.IsNullOrEmpty(_music.CoverUrl))
+            if (_video != null && _video.Active)
+            {
+                source = !string.IsNullOrEmpty(_video.CoverUrl) ? _video.CoverUrl.Trim() : "";
+            }
+            else if (_music != null && _music.HasTrack && !string.IsNullOrEmpty(_music.CoverUrl))
                 source = _music.CoverUrl.Trim();
             else if (_music != null && !string.IsNullOrEmpty(_music.FallbackCoverPath) && File.Exists(_music.FallbackCoverPath))
                 source = _music.FallbackCoverPath;
@@ -2027,6 +2174,9 @@ namespace PenguinWall
             Brush bg = new SolidColorBrush(Color.FromArgb(72, _accent.R, _accent.G, _accent.B));
             _compactCoverBox.Background = bg;
             _expandedCoverBox.Background = bg;
+            bool isVid = _video != null && _video.Active;
+            _compactCoverFallback.Text = isVid ? "🎬" : "♪";
+            _expandedCoverFallback.Text = isVid ? "🎬" : "♫";
             _compactCoverFallback.Visibility = Visibility.Visible;
             _expandedCoverFallback.Visibility = Visibility.Visible;
         }

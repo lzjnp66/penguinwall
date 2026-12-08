@@ -787,7 +787,7 @@
       else if (PW.handleMusicAccountMessage && PW.handleMusicAccountMessage(message)) { /* handled */ }
       else if (PW.handleVideoMessage && PW.handleVideoMessage(message)) { /* handled */ }
       else if (message.type === "coreInfo") { if (message.core) S.core = message.core; if (ui.view === "video" && PW.ensureVideoInit) PW.ensureVideoInit(); }
-      else if (message.type === "panelTrayHide") { if (PW.videoOnTrayHide) PW.videoOnTrayHide(!!message.videoTrayPause); }
+      else if (message.type === "panelTrayHide") { if (PW.videoOnTrayHide) PW.videoOnTrayHide(!!message.videoTrayPause, message.detachedMode); }
       else if (message.type === "probe") applyProbe(message);
       else if (message.type === "lxState") PW.applyLxState(message);
       else if (message.type === "panelFocus") PW.setPanelFocused(!!message.active);
@@ -795,6 +795,7 @@
       else if (message.type === "openDesktopShelfTab") { ui.view = "desktop"; ui.desktopSubTab = "shelf"; renderAll(); }
       else if (message.type === "openDesktopIslandTab") { ui.view = "desktop"; ui.desktopSubTab = "island"; renderAll(); }
       else if (message.type === "openDesktopWidgetsTab") { ui.view = "desktop"; ui.desktopSubTab = "widgets"; renderAll(); }
+      else if (message.type === "openVideoTab") { ui.view = "video"; renderAll(); if (PW.ensureVideoInit) PW.ensureVideoInit(); }
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });

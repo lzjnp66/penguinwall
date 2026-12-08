@@ -15,6 +15,12 @@ namespace PenguinWall
         private readonly WF.ToolStripMenuItem _pause;
         private readonly WF.ToolStripMenuItem _lyricTop = new WF.ToolStripMenuItem("歌词置顶");
         private readonly WF.ToolStripMenuItem _desktopIcons = new WF.ToolStripMenuItem("隐藏桌面图标");
+        private readonly WF.ToolStripSeparator _videoSep = new WF.ToolStripSeparator();
+        private readonly WF.ToolStripMenuItem _videoNow = new WF.ToolStripMenuItem("影视未在投放");
+        private readonly WF.ToolStripMenuItem _videoToggle = new WF.ToolStripMenuItem("暂停影视");
+        private readonly WF.ToolStripMenuItem _videoNext = new WF.ToolStripMenuItem("下一集");
+        private readonly WF.ToolStripMenuItem _videoDanmaku = new WF.ToolStripMenuItem("弹幕：开");
+        private readonly WF.ToolStripMenuItem _videoExit = new WF.ToolStripMenuItem("退出投放恢复壁纸");
 
         public TrayIcon(Engine engine, MainWindow window, Action quit)
         {
@@ -42,6 +48,29 @@ namespace PenguinWall
 
             _next.Click += delegate { window.NextTrack("tray"); };
             menu.Items.Add(_next);
+
+            _videoSep.Visible = false;
+            menu.Items.Add(_videoSep);
+
+            _videoNow.Enabled = false;
+            _videoNow.Visible = false;
+            menu.Items.Add(_videoNow);
+
+            _videoToggle.Visible = false;
+            _videoToggle.Click += delegate { window.ToggleVideoPlayback("tray"); };
+            menu.Items.Add(_videoToggle);
+
+            _videoNext.Visible = false;
+            _videoNext.Click += delegate { window.NextVideoEpisode("tray"); };
+            menu.Items.Add(_videoNext);
+
+            _videoDanmaku.Visible = false;
+            _videoDanmaku.Click += delegate { window.ToggleVideoDanmaku("tray"); };
+            menu.Items.Add(_videoDanmaku);
+
+            _videoExit.Visible = false;
+            _videoExit.Click += delegate { window.ExitVideoDetachedMode("tray"); };
+            menu.Items.Add(_videoExit);
 
             menu.Items.Add(new WF.ToolStripSeparator());
 
@@ -83,6 +112,7 @@ namespace PenguinWall
             menu.Opening += delegate { Refresh(); };
 
             window.MusicStateChanged += Refresh;
+            window.VideoStateChanged += Refresh;
             engine.StatusChanged += delegate
             {
                 string state = engine.Attached ? engine.RenderState : "未挂载";
@@ -117,6 +147,23 @@ namespace PenguinWall
             }
             _previous.Enabled = title != null;
             _next.Enabled = title != null;
+
+            bool vidActive = _window.VideoDetachedActive;
+            _videoSep.Visible = vidActive;
+            _videoNow.Visible = vidActive;
+            _videoToggle.Visible = vidActive;
+            _videoNext.Visible = vidActive;
+            _videoDanmaku.Visible = vidActive;
+            _videoExit.Visible = vidActive;
+            if (vidActive)
+            {
+                string vidLabel = _window.VideoIslandTitle ?? "影视播放中";
+                if (vidLabel.Length > 48) vidLabel = vidLabel.Substring(0, 47) + "…";
+                _videoNow.Text = vidLabel;
+                _videoToggle.Text = _window.VideoDetachedPaused ? "继续播放影视" : "暂停影视";
+                _videoDanmaku.Text = _window.VideoDetachedDanmakuOn ? "弹幕：开（点击关闭）" : "弹幕：关（点击开启）";
+                _videoExit.Text = _window.VideoCastActive ? "退出投放恢复壁纸" : "关闭置顶小窗";
+            }
         }
 
         public void ShowBalloon(string text, bool warn)
