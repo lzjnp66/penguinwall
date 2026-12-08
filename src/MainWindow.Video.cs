@@ -321,9 +321,20 @@ namespace PenguinWall
                     break;
                 }
                 case "videoAiAssist":
-                    _engine.Config.Set("video_ai_assist", Bool(message, "value"));
+                {
+                    bool on = Bool(message, "value");
+                    _engine.Config.Set("video_ai_assist", on);
                     _engine.Config.Save();
+                    if (_engine.Core != null)
+                    {
+                        _engine.Core.VideoAiAssist = on;
+                        RestartCore();
+                    }
+                    Log.Write("video: video_ai_assist -> " + (on ? "1" : "0"));
+                    Toast(on ? "已启用写源 AI 辅助（边车正在重载）" : "已关闭写源 AI 辅助（video_ai_assist=0）", "info");
+                    SendSettingsPatch();
                     break;
+                }
                 case "navOrder":
                 {
                     object raw;
@@ -423,6 +434,10 @@ namespace PenguinWall
 
                 case "listScreens":
                     SendVideoScreens();
+                    return;
+
+                case "aiAssist":
+                    HandleVideoAiAssist(message);
                     return;
 
                 default:

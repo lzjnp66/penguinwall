@@ -160,6 +160,7 @@
     tabs.push(["favorites", "追剧收藏"]);
     tabs.push(["history", "观看历史"]);
     tabs.push(["sources", "影视源 (" + st.sources.length + ")"]);
+    tabs.push(["studio", "写源工作台"]);
 
     return '<div class="sub-tabs" role="tablist" aria-label="影视分区">' +
       tabs.map(function (t) {
@@ -379,6 +380,7 @@
           '<div class="vid-src-foot">' +
             '<span class="vid-card-sub" id="vidPing_' + esc(s.id) + '">' + (s.pingNote ? esc(s.pingNote) : ("id: " + esc(s.id))) + "</span>" +
             '<div class="vid-ctrl-group">' +
+              '<button class="btn tiny ghost" data-video-edit="' + esc(s.id) + '">编辑/调试</button>' +
               '<button class="btn tiny ghost" data-video-ping="' + esc(s.id) + '">测速</button>' +
               '<button class="btn tiny danger" data-video-src-del="' + esc(s.id) + '">删除</button>' +
             "</div>" +
@@ -422,6 +424,7 @@
     else if (st.subTab === "detail") html += detailHtml();
     else if (st.subTab === "favorites") html += favoritesHtml();
     else if (st.subTab === "history") html += historyHtml();
+    else if (st.subTab === "studio") html += (PW.videoStudioHtml ? PW.videoStudioHtml() : "");
     else html += sourcesHtml();
     html += "</div>";
     box.innerHTML = html;
@@ -494,6 +497,7 @@
   function handleVideoClick(target) {
     if (PW.handleVideoPlayerClick(target)) return true;
     if (PW.handleVideoOverlayClick && PW.handleVideoOverlayClick(target)) return true;
+    if (PW.handleVideoStudioClick && PW.handleVideoStudioClick(target)) return true;
     var st = vs();
 
     if (target.dataset.videoTab) {
@@ -544,6 +548,11 @@
     if (target.dataset.videoGroup) {
       st.sourceGroup = target.dataset.videoGroup;
       renderVideo();
+      return true;
+    }
+    if (target.dataset.videoEdit) {
+      var editHit = st.sources.find(function (s) { return s.id === target.dataset.videoEdit; });
+      if (PW.videoStudioOpenSource) PW.videoStudioOpenSource(editHit || null);
       return true;
     }
     if (target.dataset.videoPing) {
@@ -686,6 +695,7 @@
   function handleVideoChange(target) {
     if (PW.handleVideoPlayerChange(target)) return true;
     if (PW.handleVideoOverlayChange && PW.handleVideoOverlayChange(target)) return true;
+    if (PW.handleVideoStudioChange && PW.handleVideoStudioChange(target)) return true;
     var st = vs();
     if (target.id === "vidExploreSource") {
       fetchExplore(target.value, "", 1);
@@ -706,6 +716,7 @@
   function handleVideoInput(target) {
     if (PW.handleVideoPlayerInput(target)) return true;
     if (PW.handleVideoOverlayInput && PW.handleVideoOverlayInput(target)) return true;
+    if (PW.handleVideoStudioInput && PW.handleVideoStudioInput(target)) return true;
     var st = vs();
     if (target.id === "vidQuickSearch" || target.id === "vidSearchInput") { st.searchQuery = target.value; return true; }
     if (target.id === "vidImportArea") { st.importText = target.value; return true; }
@@ -732,6 +743,7 @@
       return true;
     }
     if (PW.handleVideoLinkMessage && PW.handleVideoLinkMessage(message)) return true;
+    if (PW.handleVideoStudioMessage && PW.handleVideoStudioMessage(message)) return true;
     return false;
   }
 

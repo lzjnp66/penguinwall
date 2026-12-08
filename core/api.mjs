@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo = true, lyricKgKrc = true, video = null, videoProxy = null, videoEnabled = true }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo = true, lyricKgKrc = true, video = null, videoProxy = null, videoEnabled = true, videoAiAssist = true }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -1242,6 +1242,49 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             send(res, 200, video.getExternalInfo(sid));
           } catch (err) {
             sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/video/debug': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 2 * 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const result = await video.debugSource(body);
+            send(res, 200, result);
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/llm/video-source': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!videoEnabled || (video && typeof video.isEnabled === 'function' && !video.isEnabled())) {
+            send(res, 503, { ok: false, disabled: true, error: '影视功能已关闭（video_enabled=0）' });
+            return;
+          }
+          if (!videoAiAssist) {
+            send(res, 503, { ok: false, aiAssistDisabled: true, error: 'AI 辅助写源已关闭（video_ai_assist=0）' });
+            return;
+          }
+          if (!llm || typeof llm.generateVideoSource !== 'function') {
+            send(res, 503, { ok: false, error: '大模型写源接口未启用' });
+            return;
+          }
+          const request = await readJson(req, 4 * 1024 * 1024);
+          if (!request) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          const started = Date.now();
+          try {
+            const result = await llm.generateVideoSource(request);
+            send(res, 200, { ok: true, ...result, ms: Date.now() - started });
+          } catch (error) {
+            console.error('video-ai: failed: ' + ((error && error.message) || error));
+            const failed = { ok: false, error: String((error && error.message) || error) };
+            if (error && Array.isArray(error.attempts)) failed.attempts = error.attempts;
+            send(res, 502, failed);
           }
           return;
         }

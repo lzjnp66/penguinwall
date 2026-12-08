@@ -80,6 +80,9 @@ namespace PenguinWall
         /// <summary>ini video_sniff（默认开）：源标 sniff 时启用隐藏 WebView2 嗅探。</summary>
         public bool VideoSniff = true;
 
+        /// <summary>ini video_ai_assist（默认开）：写源工作台启用 AI 辅助写/修源。</summary>
+        public bool VideoAiAssist = true;
+
         /// <summary>ini video_danmaku_api（默认空）：可选第三方弹幕接口。</summary>
         public string VideoDanmakuApi = "";
 
@@ -674,6 +677,12 @@ namespace PenguinWall
             LlmPost("/v1/llm/mood-template", request, done);
         }
 
+        /// <summary>§3.5 V4 写源工作台 AI 写/修源，走 /v1/llm/video-source。</summary>
+        public void GenerateVideoSource(Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
+        {
+            LlmPost("/v1/llm/video-source", request, done);
+        }
+
         private void LlmPost(string route, Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
         {
             string payload = _json.Serialize(request);
@@ -703,7 +712,7 @@ namespace PenguinWall
                 // Last round a 536.7 s first Pass 2 request plus its quality retry hit the
                 // old 660.1 s window and the kernel gave up while the sidecar was still fine.
                 int attempts = 1;
-                if (route == "/v1/llm/animation")
+                if (route == "/v1/llm/animation" || route == "/v1/llm/video-source")
                 {
                     attempts = 2;   // M24 quality retry: at most one extra request
                     object retryRaw, modelsRaw, modelRaw;
@@ -1054,6 +1063,7 @@ namespace PenguinWall
                              + (VideoEnabled ? "" : " --no-video")
                              + (VideoAdFilter ? "" : " --no-video-ad-filter")
                              + (VideoSniff ? "" : " --no-video-sniff")
+                             + (VideoAiAssist ? "" : " --no-video-ai-assist")
                              + (string.IsNullOrEmpty(VideoDanmakuApi) ? "" : " --video-danmaku-api " + Quote(VideoDanmakuApi));
             info.UseShellExecute = false;
             info.CreateNoWindow = true;

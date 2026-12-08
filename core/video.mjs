@@ -26,6 +26,7 @@ import {
   parseSubtitleCues,
   srtToVtt,
 } from './video-v2.mjs';
+import { createVideoDebugger } from './video-studio.mjs';
 
 export const VIDEO_SOURCE_SCHEMA = 'penguin.video.source/1';
 const SEARCH_CONCURRENCY = 4;
@@ -937,11 +938,16 @@ export function createVideo({
     return { ok: true, key, favorite: !remove, favorites: listFavorites() };
   }
 
+  async function debugSource(opts = {}) {
+    assertEnabled();
+    return studioDebugger.debugSource(opts);
+  }
+
   function close() {
     try { runner.close(); } catch { /* already closed */ }
   }
 
-  return {
+  const videoApi = {
     sourcesDir: dir,
     isEnabled: () => !!enabled,
     setRuntimeOptions,
@@ -971,8 +977,19 @@ export function createVideo({
     clearHistory,
     listFavorites,
     toggleFavorite,
+    debugSource,
     close,
   };
+
+  const studioDebugger = createVideoDebugger({
+    video: videoApi,
+    runner,
+    lookup,
+    transport,
+    log,
+  });
+
+  return videoApi;
 }
 
 // ---------------------------------------------------------------- 内部工具

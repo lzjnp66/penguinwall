@@ -410,6 +410,8 @@
     if (vidPauseMusic) vidPauseMusic.onchange = function () { send({ cmd: "setting", key: "videoPauseMusic", value: vidPauseMusic.checked }); };
     var vidCastOn = $("setVideoCastEnabled");
     if (vidCastOn) vidCastOn.onchange = function () { send({ cmd: "setting", key: "videoCastEnabled", value: vidCastOn.checked }); };
+    var vidAiOn = $("setVideoAiAssist");
+    if (vidAiOn) vidAiOn.onchange = function () { send({ cmd: "setting", key: "videoAiAssist", value: vidAiOn.checked }); };
     var vidExtInput = $("setVideoExternalPlayer");
     if (vidExtInput) vidExtInput.onchange = function () { send({ cmd: "setting", key: "videoExternalPlayer", value: vidExtInput.value }); };
     var vidDmInput = $("setVideoDanmakuApi");
@@ -695,6 +697,7 @@
     var trayPause = s.videoTrayPause !== false;
     var pauseMusic = s.videoPauseMusic !== false;
     var castOn = s.videoCastEnabled !== false;
+    var aiOn = s.videoAiAssist !== false;
     var extPath = s.videoExternalPlayer || "";
     var dmApi = s.videoDanmakuApi || "";
     return '<div class="section">' + sectionHead("影视播放器", "本地/订阅影视源聚合观看（关闭即零后台进程、零数据库建表）") +
@@ -710,6 +713,8 @@
       '<div class="ctl">' + switchHtml("setVideoPauseMusic", pauseMusic, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setVideoCastEnabled"><b>允许投放到桌面壁纸层</b><span>接管目标显示器底层并释放原壁纸节省 GPU，退出自动恢复</span></label></div>' +
       '<div class="ctl">' + switchHtml("setVideoCastEnabled", castOn, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setVideoAiAssist"><b>写源工作台启用 AI 辅助（V4）</b><span>复用 AI 工作台配置辅助生成与修复源规则；关闭后隐藏入口并零调用</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setVideoAiAssist", aiOn, true) + "</div></div>" +
       '<div class="row"><div class="info"><label for="setVideoExternalPlayer"><b>外部播放器（PotPlayer / MPV）</b><span>填好可执行路径后，播放器控制栏显示「外部播放器」按钮</span></label></div>' +
       '<div class="ctl" style="flex-wrap:wrap;">' +
         '<input type="text" class="vid-input" id="setVideoExternalPlayer" placeholder="选择 PotPlayerMini64.exe / mpv.exe" value="' + esc(extPath) + '">' +

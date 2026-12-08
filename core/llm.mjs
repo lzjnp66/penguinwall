@@ -33,6 +33,7 @@ import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import { fileURLToPath } from 'node:url';
+import { validateVideoSourceDraft } from './video-studio.mjs';
 
 /** 回一个整份渲染器的上限：再长多半是模型在复读，存下来也跑不动。 */
 const MAX_SCRIPT_CHARS = 400000;
@@ -527,7 +528,103 @@ export function transportJson(url, { method = 'POST', headers = {}, body = null,
   });
 }
 
-export function createLlm({ log, promptFile = defaultPromptFile(), audio = null }) {
+/** 内置写/修源提示词版本与默认模板路径（§3.5 V4）。 */
+export const BUILTIN_VIDEO_SOURCE_PROMPT_VERSION = 'video-source-v1';
+
+export function defaultVideoSourcePromptFile() {
+  return fileURLToPath(new URL('../assets/prompts/video-source-assist.md', import.meta.url));
+}
+
+const VIDEO_SOURCE_BUILTIN_SYSTEM = `你是「企鹅壁纸 2」影视源规则（penguin.video.source/1）工程师。
+请根据用户提供的目标站点地址、样本或调试日志，生成或修复一份合法的影视源 JSON。
+硬性约束：
+1. 只输出纯 JSON 对象文本，不要 markdown 代码围栏，不要解释。
+2. schema 固定为 "penguin.video.source/1"，baseUrl 必须是 http/https 地址。
+3. allowedHosts 必须显式列明所需域名，禁止通配符放行私网/回环 IP。
+4. @js: 脚本禁止 require / fs / process / fetch，仅可使用 pw.http / pw.html / pw.crypto / pw.base64。
+5. 禁止编造真实第三方站点域名，示例仅可使用 example.com 占位。`;
+
+/** 从模型输出中剥除围栏/前后缀说明并解析为 JSON 对象。 */
+export function extractJsonObject(text) {
+  let cleaned = stripFences(text);
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch { /* fall through to brace extraction */ }
+
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    const slice = cleaned.slice(start, end + 1);
+    try {
+      const parsed = JSON.parse(slice);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch (err) {
+      throw new Error('模型输出不是合法的 JSON 对象：' + String((err && err.message) || err));
+    }
+  }
+  throw new Error('模型输出中未找到合法的 JSON 对象');
+}
+
+/** 组装 §3.5 V4 写源/修源提示词 messages。 */
+export function buildVideoSourceMessages({
+  mode = 'generate',
+  source = null,
+  baseUrl = '',
+  sampleHtml = '',
+  debugLogs = [],
+  blockedHosts = [],
+  hint = '',
+  system = '',
+} = {}) {
+  const isFix = String(mode || '').toLowerCase() === 'fix';
+  const parts = [];
+  parts.push('任务模式：' + (isFix ? '修复现有影视源 JSON（fix）' : '生成新影视源 JSON（generate）'));
+  if (baseUrl) parts.push('目标站点 baseUrl：' + String(baseUrl).trim());
+
+  if (source !== null && source !== undefined && source !== '') {
+    let sourceText = typeof source === 'string' ? source.trim() : JSON.stringify(source, null, 2);
+    if (sourceText.length > 16000) sourceText = sourceText.slice(0, 16000) + '\n...（已截断）';
+    parts.push('', (isFix ? '当前有问题的影视源草稿：' : '参考影视源草稿：'), sourceText);
+  }
+
+  if (Array.isArray(blockedHosts) && blockedHosts.length) {
+    parts.push('', '白名单被拦截的域名（请确认是否属于站点/CDN 并按需补入 allowedHosts）：', blockedHosts.join(', '));
+  }
+
+  if (Array.isArray(debugLogs) && debugLogs.length) {
+    const logLines = debugLogs.slice(-30).map((item) => {
+      if (!item || typeof item !== 'object') return String(item || '');
+      const head = `[${item.step || ''}/${item.stage || ''}] ${String(item.level || 'info').toUpperCase()}: ${item.message || ''}`;
+      const extra = [
+        item.url ? `url=${item.url}` : '',
+        item.blockedHost ? `blockedHost=${item.blockedHost}` : '',
+        item.rule ? `rule=${item.rule}` : '',
+        item.rawSnippet ? `raw=${String(item.rawSnippet).slice(0, 300)}` : '',
+      ].filter(Boolean).join(' | ');
+      return extra ? `${head} (${extra})` : head;
+    });
+    let logText = logLines.join('\n');
+    if (logText.length > 6000) logText = logText.slice(0, 6000) + '\n...（日志已截断）';
+    parts.push('', '最近一次分步调试日志：', logText);
+  }
+
+  if (sampleHtml && String(sampleHtml).trim()) {
+    let sampleText = String(sampleHtml).trim();
+    if (sampleText.length > 12000) sampleText = sampleText.slice(0, 12000) + '\n...（样本已截断）';
+    parts.push('', '站点响应样本（HTML / JSON 片段）：', sampleText);
+  }
+
+  parts.push('', '用户补充要求：' + (String(hint || '').trim() || '无。'));
+  parts.push('', '请输出完整的 penguin.video.source/1 JSON 对象。只输出纯 JSON，不要 markdown 围栏、不要解释。');
+
+  return [
+    { role: 'system', content: (typeof system === 'string' && system) ? system : VIDEO_SOURCE_BUILTIN_SYSTEM },
+    { role: 'user', content: parts.join('\n') },
+  ];
+}
+
+export function createLlm({ log, promptFile = defaultPromptFile(), videoSourcePromptFile = defaultVideoSourcePromptFile(), audio = null }) {
   // ---- M24 · 外置提示词：按 mtime 重读；读不到（缺失/无版本头/IO 错）回内置 v1 ----
   let promptCache = { mtimeMs: -1, version: null, body: null };
   function readExternalPrompt() {
@@ -960,7 +1057,209 @@ export function createLlm({ log, promptFile = defaultPromptFile(), audio = null 
     };
   }
 
-  return { generate, listModels, test: testConnection };
+  // ---- §3.5 V4 · 写/修影视源 JSON ------------------------------------------
+
+  let videoPromptCache = { mtimeMs: -1, version: null, body: null };
+  function pickVideoSourcePrompt() {
+    try {
+      const stat = fs.statSync(videoSourcePromptFile);
+      if (stat.isFile()) {
+        if (videoPromptCache.mtimeMs !== stat.mtimeMs || !videoPromptCache.version) {
+          const text = fs.readFileSync(videoSourcePromptFile, 'utf8');
+          const nl = text.indexOf('\n');
+          const head = (nl < 0 ? text : text.slice(0, nl)).trim();
+          const match = head.match(/^version:\s*([A-Za-z0-9._-]+)$/);
+          if (match) {
+            videoPromptCache = {
+              mtimeMs: stat.mtimeMs,
+              version: match[1],
+              body: (nl < 0 ? '' : text.slice(nl + 1)).replace(/^\s*\n/, ''),
+            };
+          }
+        }
+        if (videoPromptCache.version) {
+          if (log) log('video-ai: prompt ' + videoPromptCache.version);
+          return { content: videoPromptCache.body, version: videoPromptCache.version };
+        }
+      }
+    } catch { /* fallback to builtin */ }
+    if (log) log('video-ai: prompt builtin');
+    return { content: VIDEO_SOURCE_BUILTIN_SYSTEM, version: BUILTIN_VIDEO_SOURCE_PROMPT_VERSION };
+  }
+
+  async function generateVideoSourceOnce(context) {
+    const { endpoint, key, model, messages, maxTokens, temperature, timeoutMs } = context;
+    const payload = {
+      model,
+      messages,
+      stream: false,
+      temperature,
+      max_tokens: maxTokens,
+    };
+
+    let response;
+    let body;
+    try {
+      response = await transportJson(endpoint, {
+        method: 'POST',
+        headers: Object.assign({ 'content-type': 'application/json' }, authHeaders(key)),
+        body: JSON.stringify(payload),
+        timeoutMs,
+      });
+      body = response.body;
+    } catch (error) {
+      if (error && error.name === 'AbortError') {
+        const timeout = new Error('这个模型想了 ' + (timeoutMs / 1000).toFixed(0) + ' 秒还没写完（' + endpoint + '）');
+        timeout.kind = 'timeout';
+        timeout.code = 'timeout';
+        timeout.retryable = false;
+        throw timeout;
+      }
+      const reason = (error && (error.cause && error.cause.message)) || (error && error.message) || error;
+      throw new Error('连不上模型接口 ' + endpoint + '：' + reason);
+    }
+
+    if (!response.ok) throw upstreamError(response.status, body, endpoint);
+
+    let json;
+    try { json = JSON.parse(body); }
+    catch { throw new Error('模型接口回来的不是 JSON（' + endpoint + '）：' + snippet(body)); }
+
+    if (json && json.error) throw upstreamError(response.status, body, endpoint);
+
+    const choice = json && Array.isArray(json.choices) ? json.choices[0] : null;
+    const raw = contentText(choice && (choice.message || choice));
+    if (log) {
+      log('video-ai: raw(' + raw.length + 'ch): ' + (rawForLog(raw, key) || '（空）'));
+    }
+    if (!raw.trim()) {
+      const reason = json && json.error && (json.error.message || json.error);
+      throw new Error('模型没有返回内容' + (reason ? '：' + reason : ''));
+    }
+
+    let parsedObj = null;
+    let problem = '';
+    let validation = null;
+    try {
+      parsedObj = extractJsonObject(raw);
+      validation = validateVideoSourceDraft(parsedObj);
+      if (!validation.ok) {
+        problem = validation.errors.join('；');
+      }
+    } catch (err) {
+      problem = String((err && err.message) || err);
+    }
+
+    return {
+      raw,
+      source: validation && validation.ok ? validation.source : null,
+      warnings: validation ? validation.warnings : [],
+      problem,
+      model: (json && json.model) || model,
+      usage: (json && json.usage) || null,
+    };
+  }
+
+  async function generateVideoSource(request) {
+    const needed = needBaseAndKey(request);
+    const model = String((request && request.model) || '').trim();
+    if (!model) throw new Error('没有填模型名（AI 工作台 → 模型）');
+
+    const prompt = pickVideoSourcePrompt();
+    const context = {
+      endpoint: endpointOf(needed.base),
+      key: needed.key,
+      model,
+      messages: buildVideoSourceMessages({
+        mode: request && request.mode,
+        source: request && request.source,
+        baseUrl: request && request.baseUrl,
+        sampleHtml: request && request.sampleHtml,
+        debugLogs: request && request.debugLogs,
+        blockedHosts: request && request.blockedHosts,
+        hint: request && request.hint,
+        system: prompt.content,
+      }),
+      maxTokens: clampInt(request && request.maxTokens, 512, 32000, 8192),
+      temperature: clampNumber(request && request.temperature, 0, 2, 0.3),
+      timeoutMs: clampInt(request && request.timeoutMs, 5000, 600000, 300000),
+    };
+
+    const models = Array.isArray(request && request.models) ? request.models : [];
+    const retryEnabled = !(request && request.retry === false);
+    const attempts = [];
+    let current = model;
+
+    for (;;) {
+      context.model = current;
+      try {
+        let result = await generateVideoSourceOnce(context);
+        if (result.problem) {
+          if (log) log('video-ai: quality retry ' + current + ' after ' + result.problem);
+          const prevSnippet = result.raw.length > 4000 ? result.raw.slice(0, 4000) + '\n...' : result.raw;
+          const again = Object.assign({}, context, {
+            messages: context.messages.concat([{
+              role: 'user',
+              content: '上次输出校验未通过：' + result.problem
+                + '\n\n上一次的输出：\n' + prevSnippet
+                + '\n\n请修正问题，重新输出完整且合法的 penguin.video.source/1 JSON 对象。只输出纯 JSON，不要围栏、不要解释。',
+            }]),
+          });
+          const second = await generateVideoSourceOnce(again);
+          if (second.problem || !second.source) {
+            const failed = new Error('模型两次都没写出合法的影视源 JSON：' + (second.problem || '缺少有效字段'));
+            failed.kind = 'quality';
+            failed.retryable = false;
+            throw failed;
+          }
+          second.qualityRetried = true;
+          result = second;
+        }
+        return {
+          source: result.source,
+          json: JSON.stringify(result.source, null, 2),
+          warnings: result.warnings,
+          summary: `${result.source.name} (${result.source.id})`,
+          model: result.model,
+          usedModel: current,
+          promptVersion: prompt.version,
+          qualityRetried: !!result.qualityRetried,
+          retried: attempts.length > 0,
+          attempts,
+          usage: result.usage,
+        };
+      } catch (thrown) {
+        const error = thrown || new Error('模型接口出错了');
+        const message = String(error.message || error);
+        attempts.push({
+          model: current,
+          message,
+          code: error.code || '',
+          kind: error.kind || '',
+          retryable: !!error.retryable,
+        });
+        const gaveUp = attempts.length > 1;
+        if (gaveUp) {
+          error.message = message + '（已换 ' + attempts[0].model + ' → ' + current + ' 重试一次，仍失败）';
+          error.attempts = attempts;
+          throw error;
+        }
+        if (!retryEnabled || !error.retryable) {
+          error.attempts = attempts;
+          throw error;
+        }
+        const next = nextModel(models, current);
+        if (!next) {
+          error.attempts = attempts;
+          throw error;
+        }
+        if (log) log('video-ai: retry ' + current + ' -> ' + next + ' after ' + (attempts[0].code || attempts[0].kind || 'error'));
+        current = next;
+      }
+    }
+  }
+
+  return { generate, generateVideoSource, listModels, test: testConnection };
 }
 
 /** /models 的各种返回形状 -> 一串模型名（去掉重复，排好序）。 */

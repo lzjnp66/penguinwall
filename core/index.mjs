@@ -107,6 +107,7 @@ const txAccount = createQqAccount({ lookup: resolver.lookup, log });
 const videoEnabled = !args['no-video'];
 const videoAdFilter = !args['no-video-ad-filter'];
 const videoSniff = !args['no-video-sniff'];
+const videoAiAssist = !args['no-video-ai-assist'];
 const videoDanmakuApi = typeof args['video-danmaku-api'] === 'string' ? args['video-danmaku-api'] : '';
 const video = createVideo({
   store,
@@ -118,7 +119,7 @@ const video = createVideo({
   lookup: resolver.lookup,
   log,
 });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc, video, videoProxy: video.proxy, videoEnabled });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc, video, videoProxy: video.proxy, videoEnabled, videoAiAssist });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }
