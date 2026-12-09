@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getText } from './http.mjs';
 import {
+  assertUrlAllowed,
   createRuleRunner,
   evalRule,
   fetchAllowed,
@@ -20,6 +21,7 @@ import {
   renderUrlTemplate,
   resolveUrl,
 } from './rule-engine.mjs';
+import { createReaderProxy } from './reader-proxy.mjs';
 import {
   BOOK_SOURCE_SCHEMA,
   convertLegadoBatch,
@@ -43,6 +45,7 @@ export function createReader({
   sourcesDir,
   enabled = true,
   cacheChapters = 3,
+  ttsHttpUrl = '',
   lookup = null,
   log = null,
   transport = null,
@@ -51,6 +54,16 @@ export function createReader({
   const dir = sourcesDir || path.join(process.env.LOCALAPPDATA || process.cwd(), 'penguin-wall', 'books', 'sources');
   const runner = ruleRunner || createRuleRunner({ log, lookup, transport });
   const defaultCacheCount = clampInt(cacheChapters, 0, 20, 3);
+  const ttsHttpTemplate = normalizeHttpTemplate(ttsHttpUrl);
+
+  const readerProxy = createReaderProxy({
+    getSource: (sourceId) => getSource(sourceId),
+    getBookShelf: (bookId) => (store && typeof store.getBookShelf === 'function' ? store.getBookShelf(bookId) : null),
+    getTtsHttpTemplate: () => ttsHttpTemplate,
+    log,
+    lookup,
+    transport,
+  });
 
   function assertEnabled() {
     if (!enabled) {
@@ -806,6 +819,23 @@ export function createReader({
     // 1. 本地书
     if (book && book.kind === 'local') {
       const localRes = readLocalChapter(book.localPath, idx, book.format);
+      if (localRes.format === 'pdf') {
+        return {
+          ok: true,
+          bookId: book.id,
+          kind: 'local',
+          bookType: 'pdf',
+          format: 'pdf',
+          chapterIndex: 0,
+          title: book.name,
+          content: '',
+          html: '',
+          images: [],
+          pdfUrl: '/v1/reader/local-pdf?bookId=' + encodeURIComponent(book.id),
+          sizeBytes: localRes.sizeBytes || 0,
+          cached: false,
+        };
+      }
       const rules = applyReplace ? compileReplaceRules(null, book.id) : [];
       const cleaned = localRes.format === 'md'
         ? localRes.content
@@ -853,6 +883,27 @@ export function createReader({
 
     const fetched = await fetchOnlineChapterRaw(source, chapterUrl);
     if (fetched.bookType === 'comic') {
+      const blockedSet = new Set();
+      const comicPages = (fetched.images || []).map((imgUrl, pageIdx) => {
+        let blockedHost = '';
+        let blockedReason = '';
+        try {
+          assertUrlAllowed(imgUrl, source.allowedHosts, source.id, log);
+        } catch (err) {
+          blockedHost = (err && err.blockedHost) || safeHost(imgUrl);
+          blockedReason = String((err && err.message) || err);
+          if (blockedHost) blockedSet.add(blockedHost);
+        }
+        return {
+          index: pageIdx,
+          url: imgUrl,
+          proxyPath: blockedHost
+            ? ''
+            : ('/v1/reader/image?sourceId=' + encodeURIComponent(source.id) + '&url=' + encodeURIComponent(imgUrl)),
+          blockedHost,
+          blockedReason,
+        };
+      });
       return {
         ok: true,
         bookId,
@@ -865,6 +916,8 @@ export function createReader({
         content: '',
         html: '',
         images: fetched.images,
+        comicPages,
+        blockedHosts: Array.from(blockedSet),
         cached: false,
       };
     }
@@ -1001,14 +1054,14 @@ export function createReader({
     assertEnabled();
     const fullPath = path.resolve(String(filePath || '').trim());
     const fmt = detectBookFormat(fullPath);
-    if (!fmt) throw new Error('仅支持导入 TXT / EPUB / Markdown 本地书籍');
+    if (!fmt) throw new Error('仅支持导入 TXT / EPUB / Markdown / PDF 本地书籍');
     const info = inspectLocalBook(fullPath, fmt);
     const id = 'local:' + crypto.createHash('sha1').update(fullPath.toLowerCase()).digest('hex').slice(0, 16);
     const now = Date.now();
     store.putBookShelf({
       id,
       kind: 'local',
-      bookType: 'text',
+      bookType: info.format === 'pdf' ? 'pdf' : 'text',
       format: info.format,
       sourceId: '',
       detailUrl: '',
@@ -1188,6 +1241,8 @@ export function createReader({
   return {
     isEnabled: () => !!enabled,
     defaultCacheCount,
+    proxy: readerProxy,
+    getTtsHttpTemplate: () => ttsHttpTemplate,
     listSources,
     previewImport,
     importSources,
@@ -1351,4 +1406,20 @@ function clampInt(val, min, max, fallback) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function normalizeHttpTemplate(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return s;
+  } catch {
+    return '';
+  }
+}
+
+function safeHost(rawUrl) {
+  try { return new URL(rawUrl).hostname.toLowerCase(); } catch { return ''; }
 }

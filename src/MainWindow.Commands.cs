@@ -744,6 +744,12 @@ namespace PenguinWall
 
                 case "readerEnabled":
                 case "readerCacheChapters":
+                case "readerTtsEngine":
+                case "readerTtsHttp":
+                case "readerMusicMode":
+                case "readerDuckVolume":
+                case "readerTtsVoice":
+                case "readerTtsRate":
                     ApplyReaderSetting(key, message);
                     break;
             }

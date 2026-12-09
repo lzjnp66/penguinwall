@@ -92,6 +92,9 @@ namespace PenguinWall
         /// <summary>ini reader_cache_chapters（默认 3）：网文自动预缓存后续章节数。</summary>
         public int ReaderCacheChapters = 3;
 
+        /// <summary>ini reader_tts_http（默认空）：可选自定义 HTTP TTS URL 模板。</summary>
+        public string ReaderTtsHttp = "";
+
         public event Action ReadyChanged;
 
         public CoreSidecar(Settings config)
@@ -1079,6 +1082,7 @@ namespace PenguinWall
                              + (VideoSniff ? "" : " --no-video-sniff")
                              + (VideoAiAssist ? "" : " --no-video-ai-assist")
                              + (ReaderEnabled ? "" : " --no-reader")
+                             + (string.IsNullOrEmpty(ReaderTtsHttp) ? "" : " --reader-tts-http " + Quote(ReaderTtsHttp))
                              + (string.IsNullOrEmpty(VideoDanmakuApi) ? "" : " --video-danmaku-api " + Quote(VideoDanmakuApi));
             info.UseShellExecute = false;
             info.CreateNoWindow = true;

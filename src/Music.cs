@@ -45,6 +45,7 @@ namespace PenguinWall
         private int _ticks;
         private int _hz = 25;            // nominal clock rate; Engine hands the ini value over (M25)
         private double _volume = 0.8;
+        private double _duckScale = 1.0;
 
         public MusicEngine(Dispatcher dispatcher, Settings config)
         {
@@ -152,6 +153,16 @@ namespace PenguinWall
             get { return (int)Math.Round(_volume * 100); }
         }
 
+        public bool IsDucked
+        {
+            get { return _duckScale < 0.999; }
+        }
+
+        public int EffectiveVolumePercent
+        {
+            get { return (int)Math.Round(_volume * _duckScale * 100); }
+        }
+
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr CreateWaitableTimerExW(IntPtr attributes, IntPtr name, uint flags, uint access);
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -239,8 +250,32 @@ namespace PenguinWall
             if (percent < 0) percent = 0;
             if (percent > 100) percent = 100;
             _volume = percent / 100.0;
-            try { _player.Volume = _volume; } catch (Exception) { }
+            ApplyPlayerVolume();
             Log.Write("music: volume=" + percent);
+        }
+
+        public void SetDuckVolumePercent(int percent)
+        {
+            int clamped = ReaderAudioPolicy.ClampDuckVolume(percent);
+            _duckScale = clamped / 100.0;
+            ApplyPlayerVolume();
+            Log.Write("music: duck=" + clamped + "% effective=" + EffectiveVolumePercent + "%");
+        }
+
+        public void ClearDuck()
+        {
+            if (!IsDucked) return;
+            _duckScale = 1.0;
+            ApplyPlayerVolume();
+            Log.Write("music: duck cleared");
+        }
+
+        private void ApplyPlayerVolume()
+        {
+            double target = _volume * _duckScale;
+            if (target < 0.0) target = 0.0;
+            if (target > 1.0) target = 1.0;
+            try { _player.Volume = target; } catch (Exception) { }
         }
 
         public void StopForSwitch()

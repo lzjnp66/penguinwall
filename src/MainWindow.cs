@@ -281,6 +281,7 @@ namespace PenguinWall
                 if (_musicTimer != null) _musicTimer.Stop();
                 if (_preview != null) _preview.Dispose();
                 DisposeVideoSniffer();
+                DisposeReaderTts();
                 if (_hotkeys != null) _hotkeys.Dispose();
                 if (_sessionSwitchHandler != null)
                 {

@@ -122,11 +122,13 @@ const video = createVideo({
 });
 const readerEnabled = !args['no-reader'];
 const readerCacheChapters = args['reader-cache-chapters'] !== undefined ? Number(args['reader-cache-chapters']) : 3;
+const readerTtsHttp = typeof args['reader-tts-http'] === 'string' ? args['reader-tts-http'] : '';
 const reader = createReader({
   store,
   sourcesDir: args['books-dir'] || path.join(defaultFolder(), 'books', 'sources'),
   enabled: readerEnabled,
   cacheChapters: readerCacheChapters,
+  ttsHttpUrl: readerTtsHttp,
   lookup: resolver.lookup,
   log,
 });

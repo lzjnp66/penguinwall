@@ -573,6 +573,7 @@ namespace PenguinWall
                 if (rCache < 0) rCache = 0;
                 if (rCache > 20) rCache = 20;
                 Core.ReaderCacheChapters = rCache;
+                Core.ReaderTtsHttp = (Config.Get("reader_tts_http", "") ?? "").Trim();
                 Core.Start();
             }
             Audio.Attach(Core);

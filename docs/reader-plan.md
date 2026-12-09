@@ -158,7 +158,7 @@ flowchart LR
 3. **Markdown**：
    - 在前端/边车使用轻量手写解析器渲染常见结构（标题、段落、列表、引用、代码块、表格、本地相对路径图片）。
 4. **PDF**：
-   - 交由 WebView2 内置 PDF 查看器展示（**R2 阶段需实测 `file://` 面板内 `<iframe>` 嵌入 PDF 的兼容性**；若 `file://` 下嵌入受限，则降级为经本地代理 URL 嵌入或独立阅读窗口打开）。
+   - 经边车受控本地 Range 流代理（`GET /v1/reader/local-pdf?bookId=...`，仅接受已入库书架 `bookId`、校验 `.pdf` 扩展名与 `%PDF-` 魔数、完整支持 `200 / 206 Partial Content`）交由 WebView2 内置 PDF 查看器在 `<iframe class="rd-pdf-frame">` 内展示，并附系统默认应用打开兜底（R2 已改走本地代理流，避开 `file://` 面板直嵌限制）。
 
 ---
 
@@ -229,7 +229,7 @@ flowchart LR
 | `reader_tts_engine` | `sapi` | 听书引擎：`sapi`（Windows 离线） / `http`（自定义接口） |
 | `reader_tts_http` | 空 | 自定义 HTTP TTS URL 模板（空即关闭，零隐式外连） |
 | `reader_music_mode` | `pause` | 听书时音乐行为：`pause` 暂停 / `duck` 压低 / `none` 不干预 |
-| `reader_duck_volume` | R2 实测定 | `duck` 模式下背景音乐压低比例（R2 `/plan` 实测后定，不预写） |
+| `reader_duck_volume` | `25` | `duck` 模式下背景音乐压低至原音量百分比（R2 定稿默认 `25`，钳制 `5..80`） |
 | `reader_cache_chapters` | `3` | 自动预缓存后续章节数（R1 定稿默认 `3`，钳制 `0..20`） |
 | `reader_float_opacity` | R3 实测定 | 透明摸鱼浮窗默认不透明度（R3 `/plan` 实测后定，不预写） |
 | `reader_island_line` | `1` | 允许顶部灵动岛单行微读 |

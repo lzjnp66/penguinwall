@@ -613,22 +613,34 @@ namespace PenguinWall
             _engine.SetVideoSuppressLyrics(false);
             if (_engine.Config.GetBool("video_pause_music", true))
             {
-                if (_panelVideoPlaying)
-                {
-                    _panelVideoPlaying = false;
-                    SendVideoRemote("pause", null);
-                }
-                if (_videoDetachedMode != VideoDetachedMode.None && _videoSpec != null && !_videoSpec.Paused)
-                {
-                    _videoSpec.Paused = true;
-                    SendCommandToDetached("pause", null);
-                    SyncVideoLinkage();
-                }
+                PauseVideoForExternalAudio("music");
+            }
+            OnMusicStartedForReaderTts();
+        }
+
+        private void PauseVideoForExternalAudio(string reason)
+        {
+            if (_panelVideoPlaying)
+            {
+                _panelVideoPlaying = false;
+                SendVideoRemote("pause", null);
+                Log.Write("video: paused panel playback due to " + (reason ?? "audio"));
+            }
+            if (_videoDetachedMode != VideoDetachedMode.None && _videoSpec != null && !_videoSpec.Paused)
+            {
+                _videoSpec.Paused = true;
+                SendCommandToDetached("pause", null);
+                SyncVideoLinkage();
+                Log.Write("video: paused detached playback due to " + (reason ?? "audio"));
             }
         }
 
         private void ApplyVideoMusicExclusion(bool videoPlaying)
         {
+            if (ReaderAudioPolicy.ShouldStopTtsOnVideoStart(videoPlaying))
+            {
+                StopReaderTtsIfActive("video");
+            }
             bool pauseMusicOn = _engine.Config.GetBool("video_pause_music", true);
             if (VideoLinkPolicy.ShouldPauseMusicOnVideoPlay(pauseMusicOn, videoPlaying) && _engine.Music.Playing)
             {

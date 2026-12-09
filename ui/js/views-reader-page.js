@@ -113,6 +113,7 @@
     var ch = st.chapters[idx] || {};
     st.chapterIndex = idx;
     st.pageIdx = 0;
+    st.comicPageIdx = 0;
     st.loading = true;
     st.error = "";
     st.blockedHost = "";
@@ -150,6 +151,11 @@
 
   function syncReaderLayoutAfterMount(restoreRatio) {
     var st = rd();
+    if (st.book && st.book.bookType === "comic") {
+      if (PW.syncComicStageAfterMount) PW.syncComicStageAfterMount();
+      return;
+    }
+    if (st.book && st.book.format === "pdf") return;
     var vp = $("rdViewport");
     var art = $("rdArticle");
     if (!vp || !art) return;
@@ -193,6 +199,10 @@
 
   function stepReaderPage(delta) {
     var st = rd();
+    if (st.book && st.book.bookType === "comic" && PW.stepComicPage) {
+      PW.stepComicPage(delta);
+      return;
+    }
     if (st.pageMode === "paged") {
       var nextPage = st.pageIdx + delta;
       if (nextPage >= 0 && nextPage < st.pageCount) {
@@ -216,9 +226,16 @@
     if (data.format === "md" && data.html) return data.html;
     var text = String(data.content || "").trim();
     if (!text) return "<p>（本章暂无正文内容）</p>";
+    var st = rd();
+    var ttsOn = st.tts && (st.tts.active || st.tts.playing || st.tts.paused);
+    var activePara = ttsOn ? Number(st.tts.paragraphIndex) : -1;
+    var paraIdx = 0;
     return text.split(/\n+/).map(function (line) {
       var t = line.trim();
-      return t ? ("<p>" + esc(t) + "</p>") : "";
+      if (!t) return "";
+      var idx = paraIdx++;
+      var cls = "rd-para" + (idx === activePara ? " rd-para-active" : "");
+      return '<p class="' + cls + '" data-rd-para="' + idx + '">' + esc(t) + "</p>";
     }).join("");
   }
 
@@ -281,6 +298,7 @@
 
   function renderReaderPage() {
     var st = rd();
+    if (PW.ensureReaderMediaState) PW.ensureReaderMediaState();
     if (!st.book) {
       return '<div class="empty-state"><h3>还没有打开的书籍</h3>' +
         '<p>从书架、发现或聚合搜索选一本书即可开始阅读。</p>' +
@@ -290,11 +308,13 @@
     var ch = st.chapters[st.chapterIndex] || {};
     var chTitle = (st.chapterData && st.chapterData.title) || ch.title || ("第 " + (st.chapterIndex + 1) + " 章");
     var isOnline = st.book.kind === "online";
+    var isComic = st.book.bookType === "comic";
+    var isPdf = st.book.format === "pdf";
     var clsWrap = "rd-reader-wrap rd-theme-" + st.theme + (st.immersive ? " rd-immersive" : "");
 
     var bodyHtml = "";
     if (st.loading) {
-      bodyHtml = '<div class="empty-state"><p>正在加载章节正文…</p></div>';
+      bodyHtml = '<div class="empty-state"><p>正在加载章节内容…</p></div>';
     } else if (st.blockedHost || st.error) {
       bodyHtml = '<div style="padding:24px;max-width:720px;margin:0 auto;">' +
         '<div class="rd-blocked-banner">' +
@@ -305,6 +325,10 @@
           '<button class="btn tiny primary" data-rd-act="reloadCh">重试本章</button>' +
           (isOnline ? '<button class="btn tiny ghost" data-rd-act="openSwitch">一键换源</button>' : "") +
         "</div></div>";
+    } else if (isComic && PW.renderComicStage) {
+      bodyHtml = PW.renderComicStage(st);
+    } else if (isPdf && PW.renderPdfStage) {
+      bodyHtml = PW.renderPdfStage(st);
     } else {
       var artCls = "rd-article" + (st.indent ? " rd-indent" : "") + (st.cols === 2 ? " rd-cols-2" : "") + (st.pageMode === "paged" ? " paged" : "");
       var artStyle = "font-family:" + (FONT_MAP[st.fontFamily] || FONT_MAP.system) +
@@ -316,36 +340,60 @@
       "</article>";
     }
 
-    var hitzones = (st.pageMode === "paged" && !st.loading && !st.error)
+    var hitzones = (!isComic && !isPdf && st.pageMode === "paged" && !st.loading && !st.error)
       ? '<div class="rd-hitzone prev" data-rd-act="pagePrev" title="上一页"></div>' +
         '<div class="rd-hitzone mid" data-rd-act="toggleTypo" title="排版设置"></div>' +
         '<div class="rd-hitzone next" data-rd-act="pageNext" title="下一页"></div>'
       : "";
+
+    var comicCtrls = isComic
+      ? '<div class="rd-ctrl-group">' +
+          '<button class="rd-chip' + (st.comicMode === "strip" ? " active" : "") + '" data-rd-act="setComicMode" data-rd-val="strip">条漫</button>' +
+          '<button class="rd-chip' + (st.comicMode === "single" ? " active" : "") + '" data-rd-act="setComicMode" data-rd-val="single">单页</button>' +
+          '<button class="rd-chip' + (st.comicMode === "double" ? " active" : "") + '" data-rd-act="setComicMode" data-rd-val="double">双页</button>' +
+          '<button class="rd-chip' + (st.comicScale === "fit-width" ? " active" : "") + '" data-rd-act="setComicScale" data-rd-val="fit-width">适宽</button>' +
+          '<button class="rd-chip' + (st.comicScale === "fit-height" ? " active" : "") + '" data-rd-act="setComicScale" data-rd-val="fit-height">适高</button>' +
+          '<button class="rd-chip' + (st.comicScale === "original" ? " active" : "") + '" data-rd-act="setComicScale" data-rd-val="original">原寸</button>' +
+        "</div>"
+      : "";
+
+    var comicPagesLen = (isComic && st.chapterData && Array.isArray(st.chapterData.comicPages))
+      ? st.chapterData.comicPages.length
+      : ((isComic && st.chapterData && Array.isArray(st.chapterData.images)) ? st.chapterData.images.length : 0);
+    var footLabel = isComic
+      ? ((st.comicMode !== "strip" && comicPagesLen > 0 ? ("第 " + (st.comicPageIdx + 1) + " / " + comicPagesLen + " 页 · ") : "") +
+          "第 " + (st.chapterIndex + 1) + " / " + Math.max(1, st.chapters.length) + " 话")
+      : ((st.pageMode === "paged" ? ("第 " + (st.pageIdx + 1) + " / " + st.pageCount + " 页 · ") : "") +
+          "第 " + (st.chapterIndex + 1) + " / " + Math.max(1, st.chapters.length) + " 章");
+
+    var ttsBar = (!isComic && !isPdf && PW.renderTtsBar) ? PW.renderTtsBar(st) : "";
 
     return '<div class="' + clsWrap + '">' +
       '<div class="rd-topbar">' +
         '<button class="btn tiny ghost" data-rd-act="backShelf">← 书架</button>' +
         '<div class="rd-topbar-title">' + esc(st.book.name) + '<span class="rd-topbar-sub">' + esc(chTitle) + "</span></div>" +
         '<div class="rd-ctrl-group">' +
-          '<button class="btn tiny ghost" data-rd-act="toggleToc">目录</button>' +
+          (!isPdf ? '<button class="btn tiny ghost" data-rd-act="toggleToc">目录</button>' : "") +
           (isOnline ? '<button class="btn tiny ghost" data-rd-act="openSwitch">换源</button>' : "") +
-          (isOnline && st.book.bookType !== "comic" ? '<button class="btn tiny ghost" data-rd-act="cacheMore" title="缓存后续10章">缓存</button>' : "") +
-          (isOnline && st.book.bookType !== "comic" ? '<button class="btn tiny ghost" data-rd-act="clearCache" title="清理本书缓存">清缓</button>' : "") +
-          '<button class="btn tiny ghost" data-rd-act="toggleTypo">排版/主题</button>' +
+          (isOnline && !isComic ? '<button class="btn tiny ghost" data-rd-act="cacheMore" title="缓存后续10章">缓存</button>' : "") +
+          (isOnline && !isComic ? '<button class="btn tiny ghost" data-rd-act="clearCache" title="清理本书缓存">清缓</button>' : "") +
+          comicCtrls +
+          (!isComic && !isPdf ? '<button class="btn tiny ' + (st.tts && st.tts.open ? "primary" : "ghost") + '" data-rd-act="toggleTtsBar">听书</button>' : "") +
+          (!isComic && !isPdf ? '<button class="btn tiny ghost" data-rd-act="toggleTypo">排版/主题</button>' : "") +
           '<button class="btn tiny ghost" data-rd-act="toggleImmersive">' + (st.immersive ? "退出全屏" : "全屏") + "</button>" +
         "</div>" +
       "</div>" +
-      '<div class="rd-viewport' + (st.pageMode === "paged" ? " paged" : "") + '" id="rdViewport">' +
+      ttsBar +
+      '<div class="rd-viewport' + (!isComic && !isPdf && st.pageMode === "paged" ? " paged" : "") + (isPdf ? " rd-viewport-pdf" : "") + '" id="rdViewport">' +
         bodyHtml + hitzones +
       "</div>" +
       tocDrawerHtml() +
-      typoPopoverHtml() +
-      '<div class="rd-footbar">' +
-        '<button class="btn tiny ghost" data-rd-act="prevCh"' + (st.chapterIndex <= 0 ? " disabled" : "") + ">上一章</button>" +
-        '<span id="rdPageInd">' + (st.pageMode === "paged" ? ("第 " + (st.pageIdx + 1) + " / " + st.pageCount + " 页 · ") : "") +
-          "第 " + (st.chapterIndex + 1) + " / " + Math.max(1, st.chapters.length) + " 章</span>" +
-        '<button class="btn tiny ghost" data-rd-act="nextCh"' + (st.chapterIndex + 1 >= st.chapters.length ? " disabled" : "") + ">下一章</button>" +
-      "</div>" +
+      (!isComic && !isPdf ? typoPopoverHtml() : "") +
+      (isPdf ? "" : ('<div class="rd-footbar">' +
+        '<button class="btn tiny ghost" data-rd-act="prevCh"' + (st.chapterIndex <= 0 ? " disabled" : "") + ">" + (isComic ? "上一话" : "上一章") + "</button>" +
+        '<span id="rdPageInd">' + footLabel + "</span>" +
+        '<button class="btn tiny ghost" data-rd-act="nextCh"' + (st.chapterIndex + 1 >= st.chapters.length ? " disabled" : "") + ">" + (isComic ? "下一话" : "下一章") + "</button>" +
+      "</div>")) +
     "</div>";
   }
 

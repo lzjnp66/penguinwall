@@ -1,0 +1,54 @@
+{
+  "schema": "penguin.book.source/1",
+  "id": "example-comics",
+  "name": "示例漫画源（模板）",
+  "group": "漫画",
+  "type": "comic",
+  "enabled": true,
+  "baseUrl": "https://comics.example.com",
+  "allowedHosts": [
+    "comics.example.com",
+    "img.comics.example.com"
+  ],
+  "headers": {
+    "Referer": "https://comics.example.com/"
+  },
+  "explore": {
+    "url": "{{baseUrl}}/category/{{categoryId}}?page={{page}}",
+    "categories": [
+      { "name": "热血", "id": "hot" },
+      { "name": "日常", "id": "slice" }
+    ],
+    "list": "@css:.comic-item",
+    "name": "@css:.title@text",
+    "author": "@css:.author@text",
+    "cover": "@css:img@attr:src",
+    "detailUrl": "@css:a@href"
+  },
+  "search": {
+    "url": "{{baseUrl}}/search?q={{key}}&page={{page}}",
+    "list": "@css:.result-item",
+    "name": "@css:.title@text",
+    "author": "@css:.author@text",
+    "cover": "@css:img@attr:src",
+    "detailUrl": "@css:a@href"
+  },
+  "detail": {
+    "name": "@css:h1.title@text",
+    "author": "@css:.author@text",
+    "intro": "@css:.intro@text",
+    "tocUrl": "@css:.toc-link@href || {{detailUrl}}"
+  },
+  "toc": {
+    "list": "@css:.episode-list a",
+    "name": "@text",
+    "url": "@href",
+    "nextPage": "@css:.next@href"
+  },
+  "content": {
+    "text": null,
+    "images": "@css:.comic-pages img@src",
+    "nextPage": "@css:.next-page@href"
+  },
+  "replaceRules": []
+}

@@ -229,6 +229,13 @@ namespace PenguinWall
             settings["videoLink"] = VideoLinkPayload();
             settings["readerEnabled"] = _engine.Config.GetBool("reader_enabled", true);
             settings["readerCacheChapters"] = ClampReaderCacheChapters(_engine.Config.GetInt("reader_cache_chapters", 3));
+            string ttsHttpTpl = (_engine.Config.Get("reader_tts_http", "") ?? "").Trim();
+            settings["readerTtsHttp"] = ttsHttpTpl;
+            settings["readerTtsEngine"] = ReaderAudioPolicy.NormalizeTtsEngine(_engine.Config.Get("reader_tts_engine", "sapi"), ttsHttpTpl);
+            settings["readerMusicMode"] = ReaderAudioPolicy.NormalizeMusicMode(_engine.Config.Get("reader_music_mode", "pause"));
+            settings["readerDuckVolume"] = ReaderAudioPolicy.ClampDuckVolume(_engine.Config.GetInt("reader_duck_volume", ReaderAudioPolicy.DefaultDuckVolumePercent));
+            settings["readerTtsVoice"] = (_engine.Config.Get("reader_tts_voice", "") ?? "").Trim();
+            settings["readerTtsRate"] = ReaderAudioPolicy.ClampTtsRate(_engine.Config.GetInt("reader_tts_rate", 0));
             settings["navOrder"] = NormalizedNavOrder(_engine.Config.Get("nav_order", ""));
             settings["navHidden"] = NormalizedNavHidden(_engine.Config.Get("nav_hidden", ""));
             return settings;

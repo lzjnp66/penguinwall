@@ -135,10 +135,13 @@
     var st = rd();
     var book = st.shelf.find(function (b) { return b.id === bookId; });
     if (!book) return;
+    if (PW.stopReaderHttpTts) PW.stopReaderHttpTts(true);
+    send({ cmd: "reader", action: "ttsStop" });
     st.book = book;
     st.subTab = "read";
     st.loading = true;
     st.chapterData = null;
+    st.comicPageIdx = 0;
     if (ui.view === "reader") renderReader();
 
     var idx = book.progress ? (Number(book.progress.chapterIndex) || 0) : 0;
@@ -268,7 +271,7 @@
 
     var bar = '<div class="rd-head-bar">' +
       '<div class="rd-ctrl-group">' +
-        '<button class="btn tiny primary" data-rd-act="pickLocal">导入本地书（TXT/EPUB/MD）…</button>' +
+        '<button class="btn tiny primary" data-rd-act="pickLocal">导入本地书（TXT/EPUB/MD/PDF）…</button>' +
         '<button class="btn tiny ghost" data-rd-tab="discover">去书源发现</button>' +
       "</div>" +
       '<div class="rd-chips">' + groups.map(function (g) {
@@ -277,7 +280,7 @@
 
     if (!filtered.length) {
       return bar + '<div class="empty-state"><h3>书架还是空的</h3>' +
-        "<p>支持直接拖入或导入本地 TXT / EPUB / Markdown（仅保存路径，不复制原文件），也可导入书源或 Legado 书源后在线阅读。</p></div>";
+        "<p>支持直接拖入或导入本地 TXT / EPUB / Markdown / PDF（仅保存路径，不复制原文件），也可导入书源或 Legado 书源后在线阅读小说与漫画。</p></div>";
     }
 
     return bar + '<div class="rd-grid">' + filtered.map(function (b) {
@@ -536,6 +539,7 @@
   }
 
   function handleReaderClick(target) {
+    if (PW.handleReaderMediaClick && PW.handleReaderMediaClick(target)) return true;
     var st = rd();
     if (target.dataset.rdTab) {
       st.subTab = target.dataset.rdTab;
@@ -721,6 +725,7 @@
   }
 
   function handleReaderChange(target) {
+    if (PW.handleReaderMediaChange && PW.handleReaderMediaChange(target)) return true;
     var st = rd();
     if (target.id === "rdExploreSource") { fetchExplore(target.value, "", 1); return true; }
     if (target.id === "rdFontSel") { st.fontFamily = target.value; PW.saveReaderPrefs(); renderReader(); return true; }
@@ -779,6 +784,7 @@
 
   function handleReaderMessage(message) {
     if (!message || !message.type) return false;
+    if (PW.handleReaderMediaMessage && PW.handleReaderMediaMessage(message)) return true;
     var st = rd();
     if (message.type === "readerPickedBooks" || message.type === "readerDroppedBooks") {
       st.subTab = "shelf";

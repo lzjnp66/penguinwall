@@ -1260,10 +1260,11 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
-        // ---- 阅读栏目（§3.6 R1）：书源/Legado转换、发现/搜索/正文/缓存、书架/进度、换源、净化 ----
+        // ---- 阅读栏目（§3.6 R1/R2）：书源/Legado转换、发现/搜索/正文/漫画与PDF代理/HTTP TTS ----
         case '/v1/reader/status': {
           const on = !!(readerEnabled && reader && (!reader.isEnabled || reader.isEnabled()));
-          send(res, 200, { ok: true, enabled: on });
+          const ttsHttpConfigured = !!(on && reader.getTtsHttpTemplate && reader.getTtsHttpTemplate());
+          send(res, 200, { ok: true, enabled: on, ttsHttpConfigured });
           return;
         }
 
@@ -1610,6 +1611,51 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             send(res, 200, { ok: true, rules: reader.listReplaceRules(scope) });
           } catch (err) {
             sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/image': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          if (!reader.proxy || typeof reader.proxy.handleImageProxy !== 'function') {
+            send(res, 503, { ok: false, error: '阅读图片代理未就绪' });
+            return;
+          }
+          try {
+            await reader.proxy.handleImageProxy(req, res, url);
+          } catch (err) {
+            if (!res.headersSent) sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/local-pdf': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          if (!reader.proxy || typeof reader.proxy.handleLocalPdf !== 'function') {
+            send(res, 503, { ok: false, error: '本地 PDF 流服务未就绪' });
+            return;
+          }
+          try {
+            await reader.proxy.handleLocalPdf(req, res, url);
+          } catch (err) {
+            if (!res.headersSent) sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/tts/speak': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          if (!reader.proxy || typeof reader.proxy.handleTtsSpeak !== 'function') {
+            send(res, 503, { ok: false, error: 'HTTP TTS 代理未就绪' });
+            return;
+          }
+          const body = await readJson(req, 64 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            await reader.proxy.handleTtsSpeak(req, res, body);
+          } catch (err) {
+            if (!res.headersSent) sendReaderError(res, err);
           }
           return;
         }

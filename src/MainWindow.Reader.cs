@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -7,9 +8,136 @@ using WF = System.Windows.Forms;
 
 namespace PenguinWall
 {
-    /// <summary>阅读栏目（§3.6 R1）内核命令、本地书路径选择与书源导入/导出桥接。</summary>
+    /// <summary>阅读栏目（§3.6 R1/R2）内核命令、本地书路径选择、书源导入导出与离线 TTS / 音频联动。</summary>
     internal sealed partial class MainWindow
     {
+        private ReaderTtsEngine _readerTts;
+        private bool _httpTtsPlaying;
+
+        private bool IsAnyReaderTtsPlaying()
+        {
+            return _httpTtsPlaying || (_readerTts != null && _readerTts.IsPlaying);
+        }
+
+        private ReaderTtsEngine EnsureReaderTts()
+        {
+            if (_readerTts != null) return _readerTts;
+            _readerTts = new ReaderTtsEngine(Dispatcher);
+            _readerTts.StateChanged += delegate
+            {
+                if (_readerTts == null) return;
+                ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                SendReaderTtsState();
+            };
+            _readerTts.ChapterEnded += delegate
+            {
+                ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                Dictionary<string, object> msg = new Dictionary<string, object>();
+                msg["type"] = "readerTtsChapterEnded";
+                Send(msg);
+            };
+            return _readerTts;
+        }
+
+        private void SendReaderTtsState()
+        {
+            if (!_uiReady || _panelDormant || _readerTts == null) return;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "readerTtsState";
+            msg["state"] = _readerTts.BuildStatePayload();
+            Send(msg);
+        }
+
+        private void ApplyReaderTtsAudioLinkage(bool ttsPlaying)
+        {
+            if (ttsPlaying)
+            {
+                if (ReaderAudioPolicy.ShouldPauseVideoOnTtsStart(true))
+                {
+                    PauseVideoForExternalAudio("reader-tts");
+                }
+            }
+
+            string mode = ReaderAudioPolicy.NormalizeMusicMode(_engine.Config.Get("reader_music_mode", "pause"));
+            string action = ReaderAudioPolicy.ComputeMusicAction(mode, ttsPlaying);
+            if (action == "pause")
+            {
+                _engine.Music.ClearDuck();
+                if (_engine.Music.Playing)
+                {
+                    _engine.Music.Pause();
+                    Log.Write("reader: paused music due to reader_music_mode=pause");
+                    SendMusicState();
+                }
+            }
+            else if (action == "duck")
+            {
+                int duck = ReaderAudioPolicy.ClampDuckVolume(
+                    _engine.Config.GetInt("reader_duck_volume", ReaderAudioPolicy.DefaultDuckVolumePercent));
+                _engine.Music.SetDuckVolumePercent(duck);
+            }
+            else if (action == "restore")
+            {
+                _engine.Music.ClearDuck();
+            }
+            else
+            {
+                _engine.Music.ClearDuck();
+            }
+        }
+
+        public void StopReaderTtsIfActive(string reason)
+        {
+            bool wasActive = false;
+            if (_readerTts != null && _readerTts.IsActive)
+            {
+                _readerTts.Stop(reason ?? "video");
+                wasActive = true;
+            }
+            if (_httpTtsPlaying)
+            {
+                _httpTtsPlaying = false;
+                wasActive = true;
+                Dictionary<string, object> stopMsg = new Dictionary<string, object>();
+                stopMsg["type"] = "readerTtsStop";
+                stopMsg["reason"] = reason ?? "video";
+                Send(stopMsg);
+            }
+            if (wasActive)
+            {
+                ApplyReaderTtsAudioLinkage(false);
+            }
+        }
+
+        private void OnMusicStartedForReaderTts()
+        {
+            string mode = ReaderAudioPolicy.NormalizeMusicMode(_engine.Config.Get("reader_music_mode", "pause"));
+            if (mode == "pause")
+            {
+                StopReaderTtsIfActive("music");
+            }
+            else if (mode == "duck" && IsAnyReaderTtsPlaying())
+            {
+                int duck = ReaderAudioPolicy.ClampDuckVolume(
+                    _engine.Config.GetInt("reader_duck_volume", ReaderAudioPolicy.DefaultDuckVolumePercent));
+                _engine.Music.SetDuckVolumePercent(duck);
+            }
+        }
+
+        private void DisposeReaderTts()
+        {
+            _httpTtsPlaying = false;
+            if (_readerTts != null)
+            {
+                _readerTts.Dispose();
+                _readerTts = null;
+            }
+            if (_engine != null && _engine.Music != null)
+            {
+                _engine.Music.ClearDuck();
+            }
+        }
+
         private void ApplyReaderSetting(string key, Dictionary<string, object> message)
         {
             switch (key)
@@ -19,6 +147,7 @@ namespace PenguinWall
                     bool on = Bool(message, "value");
                     _engine.Config.Set("reader_enabled", on);
                     _engine.Config.Save();
+                    if (!on) StopReaderTtsIfActive("reader-disabled");
                     if (_engine.Core != null)
                     {
                         _engine.Core.ReaderEnabled = on;
@@ -40,6 +169,83 @@ namespace PenguinWall
                     }
                     Log.Write("reader: reader_cache_chapters -> " + val.ToString(CultureInfo.InvariantCulture));
                     Toast("自动预缓存章节数已设为 " + val.ToString(CultureInfo.InvariantCulture) + " 章（边车正在重载）", "info");
+                    break;
+                }
+                case "readerTtsEngine":
+                {
+                    string httpTpl = _engine.Config.Get("reader_tts_http", "") ?? "";
+                    string req = (Str(message, "value") ?? "sapi").Trim().ToLowerInvariant();
+                    if (req == "http" && !ReaderAudioPolicy.IsValidHttpTtsTemplate(httpTpl))
+                    {
+                        Toast("请先填写有效的自定义 HTTP TTS 接口地址（http/https）", "warn");
+                        break;
+                    }
+                    string norm = ReaderAudioPolicy.NormalizeTtsEngine(req, httpTpl);
+                    _engine.Config.Set("reader_tts_engine", norm);
+                    _engine.Config.Save();
+                    StopReaderTtsIfActive("engine-switch");
+                    Log.Write("reader: reader_tts_engine -> " + norm);
+                    break;
+                }
+                case "readerTtsHttp":
+                {
+                    string raw = (Str(message, "value") ?? "").Trim();
+                    if (raw.Length > 0 && !ReaderAudioPolicy.IsValidHttpTtsTemplate(raw))
+                    {
+                        Toast("自定义 HTTP TTS 接口仅支持 http:// 或 https:// 地址", "warn");
+                        break;
+                    }
+                    _engine.Config.Set("reader_tts_http", raw);
+                    if (raw.Length == 0 && string.Equals(_engine.Config.Get("reader_tts_engine", "sapi"), "http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _engine.Config.Set("reader_tts_engine", "sapi");
+                        StopReaderTtsIfActive("http-cleared");
+                    }
+                    _engine.Config.Save();
+                    if (_engine.Core != null)
+                    {
+                        _engine.Core.ReaderTtsHttp = raw;
+                        RestartCore();
+                    }
+                    Log.Write("reader: reader_tts_http -> " + (raw.Length > 0 ? "configured" : "(cleared)"));
+                    Toast(raw.Length > 0 ? "已保存自定义 HTTP TTS 接口（边车正在重载）" : "已清除 HTTP TTS 接口（零隐式外连）", "info");
+                    break;
+                }
+                case "readerMusicMode":
+                {
+                    string mode = ReaderAudioPolicy.NormalizeMusicMode(Str(message, "value"));
+                    _engine.Config.Set("reader_music_mode", mode);
+                    _engine.Config.Save();
+                    ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                    Log.Write("reader: reader_music_mode -> " + mode);
+                    break;
+                }
+                case "readerDuckVolume":
+                {
+                    int val = ReaderAudioPolicy.ClampDuckVolume(Int(message, "value"));
+                    _engine.Config.Set("reader_duck_volume", val);
+                    _engine.Config.Save();
+                    if (IsAnyReaderTtsPlaying() && ReaderAudioPolicy.NormalizeMusicMode(_engine.Config.Get("reader_music_mode", "pause")) == "duck")
+                    {
+                        _engine.Music.SetDuckVolumePercent(val);
+                    }
+                    Log.Write("reader: reader_duck_volume -> " + val.ToString(CultureInfo.InvariantCulture));
+                    break;
+                }
+                case "readerTtsVoice":
+                {
+                    string voice = (Str(message, "value") ?? "").Trim();
+                    _engine.Config.Set("reader_tts_voice", voice);
+                    _engine.Config.Save();
+                    if (_readerTts != null) _readerTts.SetVoice(voice);
+                    break;
+                }
+                case "readerTtsRate":
+                {
+                    int rate = ReaderAudioPolicy.ClampTtsRate(Int(message, "value"));
+                    _engine.Config.Set("reader_tts_rate", rate);
+                    _engine.Config.Save();
+                    if (_readerTts != null) _readerTts.SetRate(rate);
                     break;
                 }
             }
@@ -86,6 +292,146 @@ namespace PenguinWall
                     LoadExampleBookSourceTemplate();
                     return;
 
+                case "ttsVoices":
+                {
+                    ReaderTtsEngine tts = EnsureReaderTts();
+                    Dictionary<string, object> payload = tts.GetVoicesPayload();
+                    Dictionary<string, object> msg = new Dictionary<string, object>();
+                    msg["type"] = "readerTtsVoices";
+                    msg["voices"] = payload["voices"];
+                    msg["hasZhVoice"] = payload["hasZhVoice"];
+                    msg["error"] = payload["error"];
+                    Send(msg);
+                    return;
+                }
+
+                case "ttsStart":
+                {
+                    if (!_engine.Config.GetBool("reader_enabled", true))
+                    {
+                        Toast("阅读引擎已关闭（reader_enabled=0）", "warn");
+                        return;
+                    }
+                    List<string> paras = new List<string>();
+                    object rawParas;
+                    if (message.TryGetValue("paragraphs", out rawParas) && rawParas is IEnumerable && !(rawParas is string))
+                    {
+                        foreach (object item in (IEnumerable)rawParas)
+                        {
+                            string s = item == null ? "" : Convert.ToString(item, CultureInfo.InvariantCulture).Trim();
+                            if (s.Length > 0) paras.Add(s);
+                        }
+                    }
+                    _httpTtsPlaying = false;
+                    ReaderTtsEngine tts = EnsureReaderTts();
+                    int rate = message.ContainsKey("rate")
+                        ? ReaderAudioPolicy.ClampTtsRate(Int(message, "rate"))
+                        : ReaderAudioPolicy.ClampTtsRate(_engine.Config.GetInt("reader_tts_rate", 0));
+                    string voice = message.ContainsKey("voice")
+                        ? (Str(message, "voice") ?? "").Trim()
+                        : (_engine.Config.Get("reader_tts_voice", "") ?? "").Trim();
+                    tts.Start(
+                        Str(message, "bookId") ?? "",
+                        Int(message, "chapterIndex"),
+                        Str(message, "chapterTitle") ?? "",
+                        paras,
+                        Int(message, "startParagraph"),
+                        rate,
+                        voice);
+                    ApplyReaderTtsAudioLinkage(true);
+                    return;
+                }
+
+                case "ttsPause":
+                    if (_readerTts != null) _readerTts.Pause();
+                    ApplyReaderTtsAudioLinkage(false);
+                    return;
+
+                case "ttsResume":
+                    if (_readerTts != null)
+                    {
+                        _readerTts.Resume();
+                        ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                    }
+                    return;
+
+                case "ttsStop":
+                    StopReaderTtsIfActive("user");
+                    return;
+
+                case "ttsPrev":
+                    if (_readerTts != null)
+                    {
+                        _readerTts.PrevParagraph();
+                        ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                    }
+                    return;
+
+                case "ttsNext":
+                    if (_readerTts != null)
+                    {
+                        _readerTts.NextParagraph();
+                        ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                    }
+                    return;
+
+                case "ttsJump":
+                    if (_readerTts != null)
+                    {
+                        _readerTts.JumpParagraph(Int(message, "index"));
+                        ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                    }
+                    return;
+
+                case "ttsRate":
+                {
+                    int rate = ReaderAudioPolicy.ClampTtsRate(Int(message, "value"));
+                    _engine.Config.Set("reader_tts_rate", rate);
+                    _engine.Config.Save();
+                    if (_readerTts != null) _readerTts.SetRate(rate);
+                    SendSettingsPatch();
+                    return;
+                }
+
+                case "ttsVoice":
+                {
+                    string voice = (Str(message, "value") ?? "").Trim();
+                    _engine.Config.Set("reader_tts_voice", voice);
+                    _engine.Config.Save();
+                    if (_readerTts != null) _readerTts.SetVoice(voice);
+                    SendSettingsPatch();
+                    return;
+                }
+
+                case "ttsSleep":
+                    if (_readerTts != null) _readerTts.SetSleepMinutes(Int(message, "minutes"));
+                    return;
+
+                case "ttsHttpState":
+                {
+                    bool playing = Bool(message, "playing");
+                    _httpTtsPlaying = playing;
+                    if (playing && _readerTts != null && _readerTts.IsActive)
+                    {
+                        _readerTts.Stop("switch-to-http");
+                    }
+                    ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                    return;
+                }
+
+                case "openLocalPdfExternal":
+                {
+                    string pdfPath = (Str(message, "path") ?? "").Trim();
+                    if (string.IsNullOrEmpty(pdfPath) || !File.Exists(pdfPath)
+                        || !string.Equals(Path.GetExtension(pdfPath), ".pdf", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Toast("找不到有效的本地 PDF 文件", "warn");
+                        return;
+                    }
+                    Native.OpenPath(pdfPath);
+                    return;
+                }
+
                 default:
                     Log.Write("ui: unknown reader action '" + action + "'");
                     return;
@@ -97,7 +443,7 @@ namespace PenguinWall
             using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
             {
                 dialog.Title = "导入本地电子书（仅保存路径引用，不复制原文件）";
-                dialog.Filter = "电子书文件 (*.txt;*.epub;*.md;*.markdown)|*.txt;*.epub;*.md;*.markdown|所有文件 (*.*)|*.*";
+                dialog.Filter = "电子书文件 (*.txt;*.epub;*.md;*.markdown;*.pdf)|*.txt;*.epub;*.md;*.markdown;*.pdf|所有文件 (*.*)|*.*";
                 dialog.Multiselect = true;
                 if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
                 string[] files = dialog.FileNames;
@@ -279,7 +625,7 @@ namespace PenguinWall
         private static bool IsReaderBookFile(string path)
         {
             string ext = (Path.GetExtension(path) ?? "").ToLowerInvariant();
-            return ext == ".txt" || ext == ".epub" || ext == ".md" || ext == ".markdown";
+            return ext == ".txt" || ext == ".epub" || ext == ".md" || ext == ".markdown" || ext == ".pdf";
         }
     }
 }

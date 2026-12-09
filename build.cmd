@@ -28,6 +28,7 @@ if not exist "%ROOT%lib\PenguinTaskbarTap.dll" call "%ROOT%src\tap\build-tap.cmd
  /r:"%FW%\WPF\PresentationFramework.dll" ^
  /r:"%FW%\WPF\UIAutomationClient.dll" ^
  /r:"%FW%\WPF\UIAutomationTypes.dll" ^
+ /r:"%FW%\WPF\System.Speech.dll" ^
  /r:"%ROOT%lib\Microsoft.Web.WebView2.Core.dll" ^
  /r:"%ROOT%lib\Microsoft.Web.WebView2.Wpf.dll" ^
  "%ROOT%src\*.cs"

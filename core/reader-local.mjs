@@ -1,9 +1,10 @@
-/* 本地电子书零 npm 解析器（§3.6 R1：TXT / EPUB / Markdown）。
+/* 本地电子书零 npm 解析器（§3.6 R1/R2：TXT / EPUB / Markdown / PDF）。
  *
  * 严格约束：
  *   - 仅使用 Node 内置模块（node:fs / node:path / node:zlib）；
  *   - 只读取原文件路径，绝不复制原文件到软件目录；
- *   - EPUB 仅按需解压目录与当前阅读章节，检测到加密/DRM 明确报错不崩溃。
+ *   - EPUB 仅按需解压目录与当前阅读章节，检测到加密/DRM 明确报错不崩溃；
+ *   - PDF 仅校验前 1024 字节 %PDF- 魔数，不整本读入内存。
  */
 
 import fs from 'node:fs';
@@ -623,29 +624,53 @@ function loadLocalBook(filePath, explicitFormat = '') {
 
   const format = explicitFormat || detectBookFormat(fullPath);
   const baseName = path.basename(fullPath, path.extname(fullPath)) || '未命名书籍';
-  const buf = fs.readFileSync(fullPath);
 
   let parsed;
-  if (format === 'txt') {
-    const { text, encoding } = decodeTextBuffer(buf);
-    const { text: normText, chapters } = splitTxtChapters(text);
-    parsed = { format: 'txt', encoding, name: baseName, author: '', text: normText, chapters };
-  } else if (format === 'md') {
-    const { text, encoding } = decodeTextBuffer(buf);
-    const { text: normText, chapters } = splitMarkdownChapters(text, baseName);
+  if (format === 'pdf') {
+    const fd = fs.openSync(fullPath, 'r');
+    let head;
+    try {
+      const headBuf = Buffer.alloc(1024);
+      const n = fs.readSync(fd, headBuf, 0, 1024, 0);
+      head = headBuf.subarray(0, n).toString('latin1');
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (!head.includes('%PDF-')) {
+      throw new Error('不是有效的 PDF 文件（缺少 %PDF- 文件头）');
+    }
     parsed = {
-      format: 'md',
-      encoding,
+      format: 'pdf',
+      encoding: 'binary',
       name: baseName,
       author: '',
-      baseDir: path.dirname(fullPath),
-      text: normText,
-      chapters,
+      sizeBytes: stat.size,
+      pdfPath: fullPath,
+      chapters: [{ index: 0, title: 'PDF 全文' }],
     };
-  } else if (format === 'epub') {
-    parsed = parseEpubStructure(buf, baseName);
   } else {
-    throw new Error(`暂不支持的本地书籍格式：${format || path.extname(fullPath) || '(未知)'}`);
+    const buf = fs.readFileSync(fullPath);
+    if (format === 'txt') {
+      const { text, encoding } = decodeTextBuffer(buf);
+      const { text: normText, chapters } = splitTxtChapters(text);
+      parsed = { format: 'txt', encoding, name: baseName, author: '', text: normText, chapters };
+    } else if (format === 'md') {
+      const { text, encoding } = decodeTextBuffer(buf);
+      const { text: normText, chapters } = splitMarkdownChapters(text, baseName);
+      parsed = {
+        format: 'md',
+        encoding,
+        name: baseName,
+        author: '',
+        baseDir: path.dirname(fullPath),
+        text: normText,
+        chapters,
+      };
+    } else if (format === 'epub') {
+      parsed = parseEpubStructure(buf, baseName);
+    } else {
+      throw new Error(`暂不支持的本地书籍格式：${format || path.extname(fullPath) || '(未知)'}`);
+    }
   }
 
   setCached(key, parsed);
@@ -659,6 +684,7 @@ export function inspectLocalBook(filePath, explicitFormat = '') {
     encoding: book.encoding || 'utf-8',
     name: book.name,
     author: book.author || '',
+    sizeBytes: book.sizeBytes || 0,
     chapterCount: book.chapters.length,
     latestChapter: book.chapters.length ? book.chapters[book.chapters.length - 1].title : '',
     chapters: book.chapters.map((c) => ({ index: c.index, title: c.title })),
@@ -669,6 +695,19 @@ export function readLocalChapter(filePath, chapterIndex = 0, explicitFormat = ''
   const book = loadLocalBook(filePath, explicitFormat);
   const idx = Math.max(0, Math.min(book.chapters.length - 1, Number(chapterIndex) || 0));
   const ch = book.chapters[idx];
+
+  if (book.format === 'pdf') {
+    return {
+      index: 0,
+      title: book.name,
+      content: '',
+      html: '',
+      format: 'pdf',
+      pdfPath: book.pdfPath,
+      sizeBytes: book.sizeBytes || 0,
+      totalChapters: 1,
+    };
+  }
 
   if (book.format === 'txt') {
     const content = book.text.slice(ch.start, ch.end).trim();
