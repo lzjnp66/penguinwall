@@ -236,6 +236,21 @@ namespace PenguinWall
             settings["readerDuckVolume"] = ReaderAudioPolicy.ClampDuckVolume(_engine.Config.GetInt("reader_duck_volume", ReaderAudioPolicy.DefaultDuckVolumePercent));
             settings["readerTtsVoice"] = (_engine.Config.Get("reader_tts_voice", "") ?? "").Trim();
             settings["readerTtsRate"] = ReaderAudioPolicy.ClampTtsRate(_engine.Config.GetInt("reader_tts_rate", 0));
+            int floatOp = ReaderFloatPolicy.ClampFloatOpacity(_engine.Config.GetInt("reader_float_opacity", ReaderFloatPolicy.DefaultFloatOpacity));
+            settings["readerFloatOpacity"] = floatOp;
+            settings["readerFloatLeaveDim"] = _engine.Config.GetBool("reader_float_leave_dim", true);
+            settings["readerFloatLeaveOpacity"] = ReaderFloatPolicy.ClampLeaveOpacity(
+                _engine.Config.GetInt("reader_float_leave_opacity", ReaderFloatPolicy.DefaultLeaveOpacity), floatOp);
+            settings["readerFloatPureText"] = _engine.Config.GetBool("reader_float_pure_text", false);
+            settings["readerIslandLine"] = _engine.Config.GetBool("reader_island_line", true);
+            settings["readerBossHotkey"] = _hotkeys != null
+                ? _hotkeys.ReaderBossHotkey : (_engine.Config.Get("reader_boss_hotkey", "off") ?? "off");
+            settings["readerFloatHotkey"] = _hotkeys != null
+                ? _hotkeys.ReaderFloatHotkey : (_engine.Config.Get("reader_float_hotkey", "off") ?? "off");
+            settings["readerIslandHotkey"] = _hotkeys != null
+                ? _hotkeys.ReaderIslandHotkey : (_engine.Config.Get("reader_island_hotkey", "off") ?? "off");
+            settings["readerFloatVisible"] = IsReaderFloatVisible();
+            settings["readerBossHidden"] = _readerBoss.Hidden;
             settings["navOrder"] = NormalizedNavOrder(_engine.Config.Get("nav_order", ""));
             settings["navHidden"] = NormalizedNavHidden(_engine.Config.Get("nav_hidden", ""));
             return settings;

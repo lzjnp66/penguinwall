@@ -1012,6 +1012,15 @@ namespace PenguinWall
                 case Hotkeys.IdDesktopIcons:
                     ToggleDesktopIcons("hotkey");
                     break;
+                case Hotkeys.IdReaderBossKey:
+                    ToggleReaderBossKey("hotkey");
+                    break;
+                case Hotkeys.IdReaderFloatToggle:
+                    ToggleReaderFloatWindow("hotkey");
+                    break;
+                case Hotkeys.IdReaderIslandToggle:
+                    ToggleReaderIslandLine("hotkey");
+                    break;
                 case Hotkeys.IdVideoCastToggle:
                     if (_videoDetachedMode == VideoDetachedMode.Cast)
                         ExitVideoDetachedMode("hotkey");

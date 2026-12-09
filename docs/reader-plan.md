@@ -231,7 +231,7 @@ flowchart LR
 | `reader_music_mode` | `pause` | 听书时音乐行为：`pause` 暂停 / `duck` 压低 / `none` 不干预 |
 | `reader_duck_volume` | `25` | `duck` 模式下背景音乐压低至原音量百分比（R2 定稿默认 `25`，钳制 `5..80`） |
 | `reader_cache_chapters` | `3` | 自动预缓存后续章节数（R1 定稿默认 `3`，钳制 `0..20`） |
-| `reader_float_opacity` | R3 实测定 | 透明摸鱼浮窗默认不透明度（R3 `/plan` 实测后定，不预写） |
+| `reader_float_opacity` | `78` | 透明摸鱼浮窗默认不透明度（R3 定稿 `78`，钳制 `20..100`；移开自动降透默认 `28`） |
 | `reader_island_line` | `1` | 允许顶部灵动岛单行微读 |
 | `nav_order` | `library,music,video,reader,desktop,ai` | 全局侧边栏 6 栏目自定义顺序（随影视 V1 交付） |
 | `nav_hidden` | 空 | 全局侧边栏隐藏栏目列表（防呆：至少保留 1 个可见栏目，设置入口永不隐藏；仅控制 UI 隐藏，懒加载机制保证隐藏即零开销） |

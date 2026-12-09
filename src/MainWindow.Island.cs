@@ -27,6 +27,12 @@ namespace PenguinWall
                     msg["type"] = "openVideoTab";
                     Send(msg);
                 }
+                else if (target == "reader")
+                {
+                    Dictionary<string, object> msg = new Dictionary<string, object>();
+                    msg["type"] = "openReaderTab";
+                    Send(msg);
+                }
             };
             _engine.DynamicIsland.RequestPlayPause += delegate { ToggleMusic("island"); };
             _engine.DynamicIsland.RequestPrevTrack += delegate { PreviousTrack("island"); };
@@ -36,6 +42,12 @@ namespace PenguinWall
             _engine.DynamicIsland.RequestVideoNextEpisode += delegate { NextVideoEpisode("island"); };
             _engine.DynamicIsland.RequestVideoToggleDanmaku += delegate { ToggleVideoDanmaku("island"); };
             _engine.DynamicIsland.RequestVideoExitCast += delegate { ExitVideoDetachedMode("island"); };
+            _engine.DynamicIsland.RequestReaderPrevLine += delegate { StepReaderMicroLine(-1); };
+            _engine.DynamicIsland.RequestReaderNextLine += delegate { StepReaderMicroLine(1); };
+            _engine.DynamicIsland.RequestReaderTtsToggle += delegate { HandleIslandReaderTtsToggle(); };
+            _engine.DynamicIsland.RequestReaderTtsPrev += delegate { HandleIslandReaderTtsPrev(); };
+            _engine.DynamicIsland.RequestReaderTtsNext += delegate { HandleIslandReaderTtsNext(); };
+            _engine.DynamicIsland.RequestReaderTtsSleepCycle += delegate { HandleIslandReaderTtsSleepCycle(); };
             _engine.DynamicIsland.RequestToggleDesktopIcons += delegate { ToggleDesktopIcons("island"); };
             _engine.DynamicIsland.RequestOpenShelfGroup += delegate(string gid)
             {

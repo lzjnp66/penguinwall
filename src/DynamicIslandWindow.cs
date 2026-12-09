@@ -40,6 +40,22 @@ namespace PenguinWall
         public double DurationMs;
     }
 
+    internal sealed class IslandReaderSnapshot
+    {
+        public bool Enabled = true;
+        public bool BossHidden;
+        public bool Active;
+        public string BookName = "";
+        public string ChapterTitle = "";
+        public string CurrentLine = "";
+        public int LineIndex;
+        public int LineCount;
+        public bool TtsActive;
+        public bool TtsPlaying;
+        public bool TtsPaused;
+        public int TtsSleepMinutes;
+    }
+
     internal sealed class IslandQuickGroup
     {
         public string Id = "";
@@ -123,6 +139,15 @@ namespace PenguinWall
         private readonly Button _btnVideoDanmaku;
         private readonly Button _btnVideoExitCast;
         private readonly Button _btnVideoOpenTab;
+        private readonly Border _readerBar;
+        private readonly TextBlock _readerBarText;
+        private readonly Button _btnReaderPrevLine;
+        private readonly Button _btnReaderNextLine;
+        private readonly Button _btnReaderTtsToggle;
+        private readonly Button _btnReaderTtsPrev;
+        private readonly Button _btnReaderTtsNext;
+        private readonly Button _btnReaderTtsSleep;
+        private readonly Button _btnReaderOpenTab;
 
         private readonly TextBlock _stashHeaderText;
         private readonly Border _dragAllPill;
@@ -151,6 +176,7 @@ namespace PenguinWall
         private string _dateText = DateTime.Now.ToString("MM/dd", CultureInfo.InvariantCulture);
         private IslandMusicSnapshot _music = new IslandMusicSnapshot();
         private IslandVideoSnapshot _video = new IslandVideoSnapshot();
+        private IslandReaderSnapshot _reader = new IslandReaderSnapshot();
         private List<IslandQuickGroup> _groups = new List<IslandQuickGroup>();
         private List<string> _quickItems = new List<string>();
         private List<string> _stash = new List<string>();
@@ -194,6 +220,12 @@ namespace PenguinWall
         public event Action VideoNextEpisodeRequested;
         public event Action VideoToggleDanmakuRequested;
         public event Action VideoExitCastRequested;
+        public event Action ReaderPrevLineRequested;
+        public event Action ReaderNextLineRequested;
+        public event Action ReaderTtsToggleRequested;
+        public event Action ReaderTtsPrevRequested;
+        public event Action ReaderTtsNextRequested;
+        public event Action ReaderTtsSleepCycleRequested;
         public event Action ToggleIconsRequested;
 #pragma warning disable 0067
         public event Action<string> OpenShelfGroupRequested;
@@ -700,7 +732,8 @@ namespace PenguinWall
             Grid.SetRow(midRow, 1);
             expLayout.Children.Add(midRow);
 
-            // Row 2: Video Cast / PiP Remote Bar (visible only when detached video is active)
+            // Row 2: Detached Video Remote Bar & Reader Micro-Read/TTS Bar
+            StackPanel row2Bars = new StackPanel { Orientation = Orientation.Vertical };
             _videoCastBar = new Border
             {
                 CornerRadius = new CornerRadius(11),
@@ -751,8 +784,75 @@ namespace PenguinWall
             Grid.SetColumn(videoBarBtns, 1);
             videoBarGrid.Children.Add(videoBarBtns);
             _videoCastBar.Child = videoBarGrid;
-            Grid.SetRow(_videoCastBar, 2);
-            expLayout.Children.Add(_videoCastBar);
+            row2Bars.Children.Add(_videoCastBar);
+
+            _readerBar = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                BorderThickness = new Thickness(1.2),
+                Padding = new Thickness(10, 5, 8, 5),
+                Margin = new Thickness(0, 0, 0, 8),
+                Visibility = Visibility.Collapsed
+            };
+            Grid readerBarGrid = new Grid();
+            readerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            readerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _readerBarText = new TextBlock
+            {
+                Text = "微读就绪",
+                FontSize = 11.6,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            Grid.SetColumn(_readerBarText, 0);
+            readerBarGrid.Children.Add(_readerBarText);
+
+            StackPanel readerBarBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _btnReaderPrevLine = MakeChipButton("‹", "微读上一行", delegate { if (ReaderPrevLineRequested != null) ReaderPrevLineRequested(); });
+            _btnReaderPrevLine.Height = 22;
+            _btnReaderPrevLine.Padding = new Thickness(7, 0, 7, 0);
+            _btnReaderNextLine = MakeChipButton("›", "微读下一行", delegate { if (ReaderNextLineRequested != null) ReaderNextLineRequested(); });
+            _btnReaderNextLine.Height = 22;
+            _btnReaderNextLine.Padding = new Thickness(7, 0, 7, 0);
+            _btnReaderNextLine.Margin = new Thickness(4, 0, 0, 0);
+            _btnReaderTtsPrev = MakeChipButton("上句", "朗读上一句", delegate { if (ReaderTtsPrevRequested != null) ReaderTtsPrevRequested(); });
+            _btnReaderTtsPrev.Height = 22;
+            _btnReaderTtsPrev.Padding = new Thickness(7, 0, 7, 0);
+            _btnReaderTtsPrev.Margin = new Thickness(6, 0, 0, 0);
+            _btnReaderTtsToggle = MakeChipButton("▶", "暂停 / 继续朗读", delegate { if (ReaderTtsToggleRequested != null) ReaderTtsToggleRequested(); });
+            _btnReaderTtsToggle.Height = 22;
+            _btnReaderTtsToggle.Padding = new Thickness(8, 0, 8, 0);
+            _btnReaderTtsToggle.Margin = new Thickness(4, 0, 0, 0);
+            _btnReaderTtsNext = MakeChipButton("下句", "朗读下一句", delegate { if (ReaderTtsNextRequested != null) ReaderTtsNextRequested(); });
+            _btnReaderTtsNext.Height = 22;
+            _btnReaderTtsNext.Padding = new Thickness(7, 0, 7, 0);
+            _btnReaderTtsNext.Margin = new Thickness(4, 0, 0, 0);
+            _btnReaderTtsSleep = MakeChipButton("定时", "切换朗读定时停止（关闭 / 15 / 30 / 60 分）", delegate { if (ReaderTtsSleepCycleRequested != null) ReaderTtsSleepCycleRequested(); });
+            _btnReaderTtsSleep.Height = 22;
+            _btnReaderTtsSleep.Padding = new Thickness(7, 0, 7, 0);
+            _btnReaderTtsSleep.Margin = new Thickness(4, 0, 0, 0);
+            _btnReaderOpenTab = MakeChipButton("阅读", "打开控制面板阅读栏目", delegate { if (OpenPanelRequested != null) OpenPanelRequested("reader"); });
+            _btnReaderOpenTab.Height = 22;
+            _btnReaderOpenTab.Padding = new Thickness(8, 0, 8, 0);
+            _btnReaderOpenTab.Margin = new Thickness(4, 0, 0, 0);
+            readerBarBtns.Children.Add(_btnReaderPrevLine);
+            readerBarBtns.Children.Add(_btnReaderNextLine);
+            readerBarBtns.Children.Add(_btnReaderTtsPrev);
+            readerBarBtns.Children.Add(_btnReaderTtsToggle);
+            readerBarBtns.Children.Add(_btnReaderTtsNext);
+            readerBarBtns.Children.Add(_btnReaderTtsSleep);
+            readerBarBtns.Children.Add(_btnReaderOpenTab);
+            Grid.SetColumn(readerBarBtns, 1);
+            readerBarGrid.Children.Add(readerBarBtns);
+            _readerBar.Child = readerBarGrid;
+            row2Bars.Children.Add(_readerBar);
+
+            Grid.SetRow(row2Bars, 2);
+            expLayout.Children.Add(row2Bars);
 
             // Row 3: Collapsible Message Notification Banner (BUG-006 / BUG-007)
             _notifyBannerScale = new ScaleTransform(1.0, 1.0);
@@ -1418,6 +1518,28 @@ namespace PenguinWall
             UpdateCoverArt();
         }
 
+        public void UpdateReader(IslandReaderSnapshot reader)
+        {
+            _reader = reader ?? new IslandReaderSnapshot();
+            bool showBar = !_reader.BossHidden && _reader.Active && (_reader.Enabled || _reader.TtsActive);
+            _readerBar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
+            if (showBar)
+            {
+                string prefix = _reader.TtsPlaying ? "🔊 " : "📖 ";
+                string line = !string.IsNullOrEmpty(_reader.CurrentLine)
+                    ? _reader.CurrentLine
+                    : (!string.IsNullOrEmpty(_reader.ChapterTitle) ? _reader.ChapterTitle : _reader.BookName);
+                _readerBarText.Text = prefix + line;
+                _btnReaderTtsToggle.Content = _reader.TtsPlaying ? "❚❚" : "▶";
+                _btnReaderTtsSleep.Content = _reader.TtsSleepMinutes > 0
+                    ? (_reader.TtsSleepMinutes.ToString(CultureInfo.InvariantCulture) + "m")
+                    : "定时";
+                StyleChipButton(_btnReaderTtsToggle, _reader.TtsPlaying);
+                StyleChipButton(_btnReaderTtsSleep, _reader.TtsSleepMinutes > 0);
+            }
+            RefreshCompactLabels();
+        }
+
         public void UpdateProgressAndBars(double positionMs, double durationMs, double[] bars4, bool playing)
         {
             UpdateProgressBar(positionMs, durationMs);
@@ -1728,6 +1850,13 @@ namespace PenguinWall
         {
             HookCollapsedShell(_sliverShell);
             HookCollapsedShell(_compactShell);
+            _compactShell.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs we)
+            {
+                if (!IsReaderCompactActive()) return;
+                if (we.Delta < 0 && ReaderNextLineRequested != null) ReaderNextLineRequested();
+                else if (we.Delta > 0 && ReaderPrevLineRequested != null) ReaderPrevLineRequested();
+                we.Handled = true;
+            };
 
             _expandedShell.MouseEnter += delegate
             {
@@ -1832,6 +1961,12 @@ namespace PenguinWall
                 if (_activeNotification != null && _notifyPeekActive && shell == _compactShell)
                 {
                     if (NotificationClicked != null) NotificationClicked();
+                    e.Handled = true;
+                    return;
+                }
+                if (shell == _compactShell && IsReaderCompactActive())
+                {
+                    if (ReaderNextLineRequested != null) ReaderNextLineRequested();
                     e.Handled = true;
                     return;
                 }
@@ -2017,6 +2152,15 @@ namespace PenguinWall
             StyleChipButton(_btnVideoDanmaku, _video != null && _video.DanmakuOn);
             StyleChipButton(_btnVideoExitCast, true);
             StyleChipButton(_btnVideoOpenTab, false);
+            _readerBar.Background = new SolidColorBrush(Color.FromArgb(52, _accent.R, _accent.G, _accent.B));
+            _readerBar.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.72);
+            StyleChipButton(_btnReaderPrevLine, false);
+            StyleChipButton(_btnReaderNextLine, false);
+            StyleChipButton(_btnReaderTtsPrev, false);
+            StyleChipButton(_btnReaderTtsToggle, _reader != null && _reader.TtsPlaying);
+            StyleChipButton(_btnReaderTtsNext, false);
+            StyleChipButton(_btnReaderTtsSleep, _reader != null && _reader.TtsSleepMinutes > 0);
+            StyleChipButton(_btnReaderOpenTab, false);
             UpdatePinVisual();
             UpdateDropZoneHighlight(_dragOverActive);
             ShelfTheme.ApplyGlassScrollStyle(_quickScroll, _accent);
@@ -2045,6 +2189,14 @@ namespace PenguinWall
             _dragAllPill.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.92);
         }
 
+        private bool IsReaderCompactActive()
+        {
+            return (_activeNotification == null || !_notifyPeekActive)
+                && (_video == null || !_video.Active)
+                && _reader != null && _reader.Enabled && !_reader.BossHidden && _reader.Active
+                && !string.IsNullOrEmpty(_reader.CurrentLine);
+        }
+
         private void RefreshCompactLabels()
         {
             if (_activeNotification != null && _notifyPeekActive)
@@ -2063,6 +2215,12 @@ namespace PenguinWall
                 string ep = !string.IsNullOrEmpty(_video.EpisodeName) ? (" · " + _video.EpisodeName) : "";
                 _compactPrimaryText.Text = "🎬 " + title;
                 _compactSecondaryText.Text = ep + (_video.Playing ? "" : "（暂停）");
+                return;
+            }
+            if (IsReaderCompactActive())
+            {
+                _compactPrimaryText.Text = (_reader.TtsPlaying ? "🔊 " : "📖 ") + _reader.CurrentLine;
+                _compactSecondaryText.Text = "";
                 return;
             }
             if (_music != null && _music.HasTrack && !string.IsNullOrEmpty(_music.Title))

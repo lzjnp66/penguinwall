@@ -18,6 +18,9 @@ namespace PenguinWall
         public const int IdNext = 12;
         public const int IdPrevious = 13;
         public const int IdDesktopIcons = 14;
+        public const int IdReaderBossKey = 15;
+        public const int IdReaderFloatToggle = 16;
+        public const int IdReaderIslandToggle = 17;
         public const int IdVideoCastToggle = 18;
         public const int IdVideoDanmakuToggle = 19;
 
@@ -36,6 +39,12 @@ namespace PenguinWall
         private readonly string _origin;
         private string _desktopIconsSpec = "off";
         private bool _desktopIconsRegistered;
+        private string _readerBossSpec = "off";
+        private bool _readerBossRegistered;
+        private string _readerFloatSpec = "off";
+        private bool _readerFloatRegistered;
+        private string _readerIslandSpec = "off";
+        private bool _readerIslandRegistered;
         private string _videoCastSpec = "off";
         private bool _videoCastRegistered;
         private string _videoDanmakuSpec = "off";
@@ -50,6 +59,9 @@ namespace PenguinWall
         public bool Enabled { get { return _enabled; } }
         public string DesktopIconsHotkey { get { return _desktopIconsSpec; } }
         public bool DesktopIconsRegistered { get { return _desktopIconsRegistered; } }
+        public string ReaderBossHotkey { get { return _readerBossSpec; } }
+        public string ReaderFloatHotkey { get { return _readerFloatSpec; } }
+        public string ReaderIslandHotkey { get { return _readerIslandSpec; } }
         public string VideoCastHotkey { get { return _videoCastSpec; } }
         public string VideoDanmakuHotkey { get { return _videoDanmakuSpec; } }
 
@@ -67,6 +79,9 @@ namespace PenguinWall
                 Apply();
             }
             ApplyDesktopIconsHotkey();
+            ApplyCustomComboHotkey(IdReaderBossKey, _readerBossSpec, "reader-boss", ref _readerBossRegistered);
+            ApplyCustomComboHotkey(IdReaderFloatToggle, _readerFloatSpec, "reader-float-toggle", ref _readerFloatRegistered);
+            ApplyCustomComboHotkey(IdReaderIslandToggle, _readerIslandSpec, "reader-island-toggle", ref _readerIslandRegistered);
             ApplyCustomComboHotkey(IdVideoCastToggle, _videoCastSpec, "video-cast", ref _videoCastRegistered);
             ApplyCustomComboHotkey(IdVideoDanmakuToggle, _videoDanmakuSpec, "video-danmaku", ref _videoDanmakuRegistered);
         }
@@ -130,6 +145,39 @@ namespace PenguinWall
             }
             _videoDanmakuSpec = trimmed;
             return ApplyCustomComboHotkey(IdVideoDanmakuToggle, _videoDanmakuSpec, "video-danmaku", ref _videoDanmakuRegistered);
+        }
+
+        public bool SetReaderBossHotkey(string spec)
+        {
+            return SetCustomComboHotkey(IdReaderBossKey, spec, "reader_boss_hotkey", "reader-boss", ref _readerBossSpec, ref _readerBossRegistered);
+        }
+
+        public bool SetReaderFloatHotkey(string spec)
+        {
+            return SetCustomComboHotkey(IdReaderFloatToggle, spec, "reader_float_hotkey", "reader-float-toggle", ref _readerFloatSpec, ref _readerFloatRegistered);
+        }
+
+        public bool SetReaderIslandHotkey(string spec)
+        {
+            return SetCustomComboHotkey(IdReaderIslandToggle, spec, "reader_island_hotkey", "reader-island-toggle", ref _readerIslandSpec, ref _readerIslandRegistered);
+        }
+
+        private bool SetCustomComboHotkey(int id, string spec, string configName, string label, ref string fieldSpec, ref bool fieldRegistered)
+        {
+            string trimmed = (spec ?? "").Trim();
+            if (trimmed.Length == 0 || trimmed.Equals("off", StringComparison.OrdinalIgnoreCase))
+            {
+                fieldSpec = "off";
+                return ApplyCustomComboHotkey(id, fieldSpec, label, ref fieldRegistered);
+            }
+            uint mod, vk;
+            if (!ParseCombo(trimmed, out mod, out vk))
+            {
+                Log.Write("hotkey: invalid " + configName + " '" + spec + "', ignoring");
+                return false;
+            }
+            fieldSpec = trimmed;
+            return ApplyCustomComboHotkey(id, fieldSpec, label, ref fieldRegistered);
         }
 
         public static bool ParseCombo(string spec, out uint modifiers, out uint vk)
@@ -206,6 +254,9 @@ namespace PenguinWall
             if (id == IdNext) return "next";
             if (id == IdPrevious) return "previous";
             if (id == IdDesktopIcons) return "desktop-icons";
+            if (id == IdReaderBossKey) return "reader-boss";
+            if (id == IdReaderFloatToggle) return "reader-float-toggle";
+            if (id == IdReaderIslandToggle) return "reader-island-toggle";
             if (id == IdVideoCastToggle) return "video-cast-toggle";
             if (id == IdVideoDanmakuToggle) return "video-danmaku-toggle";
             return "hotkey " + id;
@@ -326,6 +377,24 @@ namespace PenguinWall
                 try { UnregisterHotKey(_hwnd, IdVideoDanmakuToggle); }
                 catch (Exception) { }
                 _videoDanmakuRegistered = false;
+            }
+            if (_readerBossRegistered && _hwnd != IntPtr.Zero)
+            {
+                try { UnregisterHotKey(_hwnd, IdReaderBossKey); }
+                catch (Exception) { }
+                _readerBossRegistered = false;
+            }
+            if (_readerFloatRegistered && _hwnd != IntPtr.Zero)
+            {
+                try { UnregisterHotKey(_hwnd, IdReaderFloatToggle); }
+                catch (Exception) { }
+                _readerFloatRegistered = false;
+            }
+            if (_readerIslandRegistered && _hwnd != IntPtr.Zero)
+            {
+                try { UnregisterHotKey(_hwnd, IdReaderIslandToggle); }
+                catch (Exception) { }
+                _readerIslandRegistered = false;
             }
             _hwnd = IntPtr.Zero;
         }

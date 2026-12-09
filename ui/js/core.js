@@ -42,7 +42,7 @@
                 desktopWidgets: { enabled: false, locked: false, moodAccent: true, opacity: 78, widgetsDir: "", activeCount: 0, totalCount: 0, widgets: [] },
                 musicAccount: { enabled: true, priority: "account_first", quality: "exhigh", wy: { loggedIn: false, verified: false, state: "logged_out", needsReentry: false, uid: "", nickname: "", avatarUrl: "", vipType: 0, vipLabel: "", updatedAt: 0 }, tx: { loggedIn: false, verified: false, state: "logged_out", needsReentry: false, uid: "", nickname: "", avatarUrl: "", vipType: 0, vipLabel: "", updatedAt: 0 } },
                 videoEnabled: true, videoSniff: true, videoAdFilter: true, videoPauseMusic: true, videoTrayPause: true,
-                videoCastEnabled: true, videoExternalPlayer: "", videoDanmakuApi: "", videoAiAssist: true, readerEnabled: true, readerCacheChapters: 3, readerTtsEngine: "sapi", readerTtsHttp: "", readerMusicMode: "pause", readerDuckVolume: 25, readerTtsVoice: "", readerTtsRate: 0,
+                videoCastEnabled: true, videoExternalPlayer: "", videoDanmakuApi: "", videoAiAssist: true, readerEnabled: true, readerCacheChapters: 3, readerTtsEngine: "sapi", readerTtsHttp: "", readerMusicMode: "pause", readerDuckVolume: 25, readerTtsVoice: "", readerTtsRate: 0, readerFloatOpacity: 78, readerFloatLeaveDim: true, readerFloatLeaveOpacity: 28, readerFloatPureText: false, readerIslandLine: true, readerBossHotkey: "off", readerFloatHotkey: "off", readerIslandHotkey: "off", readerFloatVisible: false, readerBossHidden: false,
                 navOrder: ["library", "music", "video", "reader", "desktop", "ai"],
                 navHidden: [],
                 lyric: { layer: "", custom: false, exists: true, commandLine: null, template: false,

@@ -57,6 +57,28 @@
     } catch (e) { /* ignore */ }
   }
 
+  function pushReaderLiveSnapshot(scrollRatio) {
+    var st = rd();
+    if (!st.book || st.book.bookType === "comic" || st.book.format === "pdf" || !st.chapterData) {
+      PW.send({ cmd: "reader", action: "syncLive", active: false });
+      return;
+    }
+    var ch = st.chapters[st.chapterIndex] || {};
+    var ratio = typeof scrollRatio === "number" ? scrollRatio : currentScrollRatio();
+    PW.send({
+      cmd: "reader",
+      action: "syncLive",
+      active: true,
+      bookId: st.book.id || "",
+      bookName: st.book.name || "",
+      chapterIndex: st.chapterIndex || 0,
+      chapterCount: Math.max(1, (st.chapters && st.chapters.length) || 1),
+      chapterTitle: ch.title || st.chapterData.title || "",
+      content: st.chapterData.content || "",
+      scrollRatio: ratio,
+    });
+  }
+
   function scheduleSaveProgress(scrollRatio) {
     var st = rd();
     if (!st.book || !st.book.id) return;
@@ -64,6 +86,7 @@
     clearTimeout(progressTimer);
     progressTimer = setTimeout(function () {
       var ratio = typeof scrollRatio === "number" ? scrollRatio : currentScrollRatio();
+      pushReaderLiveSnapshot(ratio);
       PW.readerApi("/v1/reader/progress", {
         method: "POST",
         body: {
@@ -139,6 +162,7 @@
       } else {
         st.chapterData = res;
         if (st.chapters[idx] && res.cached) st.chapters[idx].cached = true;
+        pushReaderLiveSnapshot(restoreRatio || 0);
         scheduleSaveProgress(restoreRatio || 0);
         triggerPreCache();
       }
@@ -379,6 +403,8 @@
           (isOnline && !isComic ? '<button class="btn tiny ghost" data-rd-act="clearCache" title="清理本书缓存">清缓</button>' : "") +
           comicCtrls +
           (!isComic && !isPdf ? '<button class="btn tiny ' + (st.tts && st.tts.open ? "primary" : "ghost") + '" data-rd-act="toggleTtsBar">听书</button>' : "") +
+          (!isComic && !isPdf ? '<button class="btn tiny ' + (S.settings && S.settings.readerFloatVisible ? "primary" : "ghost") + '" data-rd-act="toggleFloat">浮窗</button>' : "") +
+          (!isComic && !isPdf ? '<button class="btn tiny ' + (!(S.settings && S.settings.readerIslandLine === false) ? "primary" : "ghost") + '" data-rd-act="toggleIslandLine">微读</button>' : "") +
           (!isComic && !isPdf ? '<button class="btn tiny ghost" data-rd-act="toggleTypo">排版/主题</button>' : "") +
           '<button class="btn tiny ghost" data-rd-act="toggleImmersive">' + (st.immersive ? "退出全屏" : "全屏") + "</button>" +
         "</div>" +
@@ -399,6 +425,7 @@
 
   PW.loadReaderChapter = loadReaderChapter;
   PW.loadReaderPrefs = loadReaderPrefs;
+  PW.pushReaderLiveSnapshot = pushReaderLiveSnapshot;
   PW.renderReaderPage = renderReaderPage;
   PW.saveReaderPrefs = saveReaderPrefs;
   PW.stepReaderPage = stepReaderPage;

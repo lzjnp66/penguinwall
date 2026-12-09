@@ -47,6 +47,7 @@ namespace PenguinWall
         private bool _webViewSuspend = true;
 
         private WidgetMusicSnapshot _music = new WidgetMusicSnapshot();
+        private WidgetReaderSnapshot _reader = new WidgetReaderSnapshot();
         private double[] _lastBars = new double[4];
 
         private bool _initialising;
@@ -79,6 +80,7 @@ namespace PenguinWall
         public event Action PrevRequested;
         public event Action NextRequested;
         public event Action<double> SeekRequested;
+        public event Action<string> ReaderActionRequested;
 
         public DesktopWidgetWindow(
             WidgetManifest manifest,
@@ -209,6 +211,13 @@ namespace PenguinWall
             _music = music ?? new WidgetMusicSnapshot();
             if (!_manifest.Capabilities.Contains("music") && !_manifest.Capabilities.Contains("audio")) return;
             if (_pageReady && _hostVisible && !_suspended) PushMusicMessage();
+        }
+
+        public void PushReader(WidgetReaderSnapshot reader)
+        {
+            _reader = reader ?? new WidgetReaderSnapshot();
+            if (!_manifest.Capabilities.Contains("reader")) return;
+            if (_pageReady && _hostVisible && !_suspended) PushReaderMessage();
         }
 
         public void PushTick(double positionMs, bool playing, double durationMs, double[] bars4)
@@ -630,6 +639,12 @@ namespace PenguinWall
                     else if (action == "next" && NextRequested != null) NextRequested();
                     else if (action == "seek" && SeekRequested != null) SeekRequested(Num(msg, "positionMs", 0.0));
                     break;
+
+                case "reader":
+                    if (!_manifest.Capabilities.Contains("readercontrol")) return;
+                    string rAct = (Str(msg, "action") ?? "").Trim();
+                    if (rAct.Length > 0 && ReaderActionRequested != null) ReaderActionRequested(rAct);
+                    break;
             }
         }
 
@@ -713,6 +728,10 @@ namespace PenguinWall
                 PushMusicMessage();
                 PushTickMessage();
             }
+            if (_manifest.Capabilities.Contains("reader"))
+            {
+                PushReaderMessage();
+            }
         }
 
         private void PushThemeMessage()
@@ -761,6 +780,25 @@ namespace PenguinWall
             Post(msg);
         }
 
+        private void PushReaderMessage()
+        {
+            WidgetReaderSnapshot r = _reader ?? new WidgetReaderSnapshot();
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "widgetReader";
+            msg["active"] = r.Active;
+            msg["bookId"] = r.BookId ?? "";
+            msg["bookName"] = r.BookName ?? "";
+            msg["chapterTitle"] = r.ChapterTitle ?? "";
+            msg["chapterIndex"] = r.ChapterIndex;
+            msg["chapterCount"] = r.ChapterCount;
+            msg["excerpt"] = r.Excerpt ?? "";
+            msg["lineIndex"] = r.LineIndex;
+            msg["lineCount"] = r.LineCount;
+            msg["progressText"] = r.ProgressText ?? "";
+            msg["ttsPlaying"] = r.TtsPlaying;
+            Post(msg);
+        }
+
         private void Post(Dictionary<string, object> payload)
         {
             if (_disposed || !_ready) return;
@@ -787,7 +825,7 @@ namespace PenguinWall
                 "stampTitle();" +
                 "if(document.addEventListener){document.addEventListener('DOMContentLoaded',stampTitle);}" +
                 "var listeners={};" +
-                "var cache={id:" + idJson + ",theme:null,music:null,tick:null,visibility:{visible:true,suspended:false}};" +
+                "var cache={id:" + idJson + ",theme:null,music:null,tick:null,reader:null,visibility:{visible:true,suspended:false}};" +
                 "function post(obj){try{if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(obj);}catch(e){}}" +
                 "function emit(type,data){" +
                   "var arr=listeners[type];if(arr){for(var i=0;i<arr.length;i++){try{arr[i](data);}catch(e){}}}" +
@@ -800,6 +838,7 @@ namespace PenguinWall
                     "if(d.type==='widgetTheme')cache.theme=d;" +
                     "else if(d.type==='widgetMusic')cache.music=d;" +
                     "else if(d.type==='widgetTick')cache.tick=d;" +
+                    "else if(d.type==='widgetReader')cache.reader=d;" +
                     "else if(d.type==='widgetVisibility')cache.visibility=d;" +
                     "else if(d.type==='widgetInit')cache.init=d;" +
                     "emit(d.type,d);" +
@@ -842,6 +881,14 @@ namespace PenguinWall
                     "prev:function(){post({cmd:'music',action:'prev'});}," +
                     "next:function(){post({cmd:'music',action:'next'});}," +
                     "seek:function(ms){post({cmd:'music',action:'seek',positionMs:Number(ms)||0});}" +
+                  "}," +
+                  "reader:{" +
+                    "prevPage:function(){post({cmd:'reader',action:'prevPage'});}," +
+                    "nextPage:function(){post({cmd:'reader',action:'nextPage'});}," +
+                    "prevChapter:function(){post({cmd:'reader',action:'prevChapter'});}," +
+                    "nextChapter:function(){post({cmd:'reader',action:'nextChapter'});}," +
+                    "openReader:function(){post({cmd:'reader',action:'openReader'});}," +
+                    "toggleFloat:function(){post({cmd:'reader',action:'toggleFloat'});}" +
                   "}" +
                 "};" +
                 "})();";

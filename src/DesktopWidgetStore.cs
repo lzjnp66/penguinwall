@@ -53,6 +53,21 @@ namespace PenguinWall
         public double DurationMs;
     }
 
+    internal sealed class WidgetReaderSnapshot
+    {
+        public bool Active;
+        public string BookId = "";
+        public string BookName = "";
+        public string ChapterTitle = "";
+        public int ChapterIndex;
+        public int ChapterCount;
+        public string Excerpt = "";
+        public int LineIndex;
+        public int LineCount;
+        public string ProgressText = "";
+        public bool TtsPlaying;
+    }
+
     /// <summary>
     /// Pure policy and geometry helpers for §3.4C Desktop Widget Host.
     /// </summary>
@@ -72,7 +87,7 @@ namespace PenguinWall
 
         private static readonly HashSet<string> AllowedCapabilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "music", "musiccontrol", "mood", "motion", "audio", "clock"
+            "music", "musiccontrol", "mood", "motion", "audio", "clock", "reader", "readercontrol"
         };
 
         public static int ClampOpacity(int value)

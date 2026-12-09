@@ -25,6 +25,8 @@ namespace PenguinWall
         private Dictionary<string, WidgetInstanceState> _states =
             new Dictionary<string, WidgetInstanceState>(StringComparer.OrdinalIgnoreCase);
         private WidgetMusicSnapshot _music = new WidgetMusicSnapshot();
+        private WidgetReaderSnapshot _reader = new WidgetReaderSnapshot();
+        private readonly HashSet<string> _bossHiddenWidgets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private string _moodHex = "";
         private string _wallpaperHex = "";
@@ -46,6 +48,7 @@ namespace PenguinWall
         public event Action RequestPrevTrack;
         public event Action RequestNextTrack;
         public event Action<double> RequestSeek;
+        public event Action<string> RequestReaderAction;
 
         public DesktopWidgetHost(Dispatcher dispatcher, string widgetsDir, string storePath)
         {
@@ -217,6 +220,36 @@ namespace PenguinWall
             if (Enabled) PushMusicAll();
         }
 
+        public void SetReaderSnapshot(WidgetReaderSnapshot reader)
+        {
+            _reader = reader ?? new WidgetReaderSnapshot();
+            if (Enabled) PushReaderAll();
+        }
+
+        public bool IsWidgetVisibleForBoss(string id)
+        {
+            string clean = DesktopWidgetPolicy.SanitizeId(id);
+            if (clean.Length == 0 || !Enabled || _disposed) return false;
+            DesktopWidgetWindow win;
+            if (!_windows.TryGetValue(clean, out win)) return false;
+            return !_bossHiddenWidgets.Contains(clean);
+        }
+
+        public void SetWidgetBossHidden(string id, bool hidden)
+        {
+            string clean = DesktopWidgetPolicy.SanitizeId(id);
+            if (clean.Length == 0) return;
+            if (hidden) _bossHiddenWidgets.Add(clean);
+            else _bossHiddenWidgets.Remove(clean);
+            if (!Enabled || _disposed) return;
+            DesktopWidgetWindow win;
+            if (_windows.TryGetValue(clean, out win))
+            {
+                bool vis = !hidden && !_fullscreenOrLocked;
+                win.SetHostVisible(vis, hidden ? "boss-key" : "boss-restore");
+            }
+        }
+
         public void OnMusicTick(double positionMs, bool playing, double durationMs, Audio audio)
         {
             if (!Enabled || _disposed || _fullscreenOrLocked || _windows.Count == 0) return;
@@ -268,9 +301,10 @@ namespace PenguinWall
             if (_fullscreenOrLocked == active) return;
             _fullscreenOrLocked = active;
             if (!Enabled || _disposed) return;
-            foreach (DesktopWidgetWindow w in _windows.Values)
+            foreach (KeyValuePair<string, DesktopWidgetWindow> kv in _windows)
             {
-                w.SetHostVisible(!active, active ? "fullscreen-or-lock" : "resume");
+                bool vis = !active && !_bossHiddenWidgets.Contains(kv.Key);
+                kv.Value.SetHostVisible(vis, active ? "fullscreen-or-lock" : "resume");
             }
         }
 
@@ -564,14 +598,19 @@ namespace PenguinWall
                 {
                     win = CreateWindow(m, st);
                     _windows[m.Id] = win;
-                    win.Show();
-                    if (_fullscreenOrLocked)
+                    bool bossHidden = _bossHiddenWidgets.Contains(m.Id);
+                    if (_fullscreenOrLocked || bossHidden)
                     {
-                        win.SetHostVisible(false, "fullscreen-or-lock");
+                        win.SetHostVisible(false, bossHidden ? "boss-key" : "fullscreen-or-lock");
+                    }
+                    else
+                    {
+                        win.Show();
                     }
                 }
                 win.PushTheme(accentHex, Opacity, Motion, Locked, st.Scale, st.Pinned);
                 win.PushMusic(_music);
+                win.PushReader(_reader);
             }
         }
 
@@ -635,6 +674,10 @@ namespace PenguinWall
             {
                 if (RequestSeek != null) RequestSeek(posMs);
             };
+            win.ReaderActionRequested += delegate(string action)
+            {
+                if (RequestReaderAction != null) RequestReaderAction(action);
+            };
             return win;
         }
 
@@ -654,6 +697,14 @@ namespace PenguinWall
             foreach (DesktopWidgetWindow win in _windows.Values)
             {
                 win.PushMusic(_music);
+            }
+        }
+
+        private void PushReaderAll()
+        {
+            foreach (DesktopWidgetWindow win in _windows.Values)
+            {
+                win.PushReader(_reader);
             }
         }
 

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>桌面微读</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="is-visible">
+  <main class="reader-card" id="readerCard" aria-label="桌面微读组件">
+    <div class="neon-halo" aria-hidden="true"></div>
+
+    <header class="meta-top">
+      <div class="book-meta">
+        <span class="badge" id="statusBadge">待同步</span>
+        <span class="book-name" id="bookName">桌面微读</span>
+      </div>
+      <span class="progress-text" id="progressText">未打开书籍</span>
+    </header>
+
+    <div class="chapter-title" id="chapterTitle">在「阅读」栏打开任意小说即可同步</div>
+
+    <section class="excerpt-box" id="excerptBox" data-no-drag>
+      <p class="excerpt-text" id="excerptText">支持 TXT / EPUB / MD 与在线网文，滚轮或点击按钮即可悄悄翻页。</p>
+    </section>
+
+    <footer class="controls" data-no-drag>
+      <button type="button" class="ctl-btn" id="btnPrevPage" aria-label="上一页" title="上一行 / 上一页">‹ 上行</button>
+      <button type="button" class="ctl-btn primary" id="btnNextPage" aria-label="下一页" title="下一行 / 下一页">下行 ›</button>
+      <button type="button" class="ctl-btn" id="btnNextCh" aria-label="下一章" title="下一章">下章</button>
+      <button type="button" class="ctl-btn" id="btnOpenReader" aria-label="打开阅读" title="打开主面板阅读页">阅读</button>
+    </footer>
+  </main>
+
+  <script src="widget.js"></script>
+</body>
+</html>

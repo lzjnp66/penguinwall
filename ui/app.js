@@ -802,6 +802,7 @@
       else if (message.type === "openDesktopIslandTab") { ui.view = "desktop"; ui.desktopSubTab = "island"; renderAll(); }
       else if (message.type === "openDesktopWidgetsTab") { ui.view = "desktop"; ui.desktopSubTab = "widgets"; renderAll(); }
       else if (message.type === "openVideoTab") { ui.view = "video"; renderAll(); if (PW.ensureVideoInit) PW.ensureVideoInit(); }
+      else if (message.type === "openReaderTab") { ui.view = "reader"; renderAll(); if (PW.ensureReaderInit) PW.ensureReaderInit(); }
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });

@@ -17,6 +17,7 @@ namespace PenguinWall
         public bool NoWidgets;
         public bool WidgetsSelfTest;
         public bool VideoV3SelfTest;
+        public bool ReaderR3SelfTest;
         public bool NoDialog;
         public bool NoTray;
         public bool StartHidden;
@@ -116,6 +117,7 @@ namespace PenguinWall
                 else if (a == "--no-widgets") o.NoWidgets = true;
                 else if (a == "--widgets-selftest") o.WidgetsSelfTest = true;
                 else if (a == "--video-v3-selftest") o.VideoV3SelfTest = true;
+                else if (a == "--reader-r3-selftest") o.ReaderR3SelfTest = true;
                 else if (a == "--no-we-library") o.NoWallpaperEngineLibrary = true;
                 else if (a == "--prop" && i + 1 < args.Length)
                 {

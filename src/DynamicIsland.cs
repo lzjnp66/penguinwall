@@ -33,6 +33,7 @@ namespace PenguinWall
 
         private IslandMusicSnapshot _music = new IslandMusicSnapshot();
         private IslandVideoSnapshot _video = new IslandVideoSnapshot();
+        private IslandReaderSnapshot _reader = new IslandReaderSnapshot();
         private List<IslandQuickGroup> _groups = new List<IslandQuickGroup>();
         private IslandNotificationMonitor _notifyMonitor;
         private IslandNotification _activeNotification;
@@ -61,6 +62,12 @@ namespace PenguinWall
         public event Action RequestVideoNextEpisode;
         public event Action RequestVideoToggleDanmaku;
         public event Action RequestVideoExitCast;
+        public event Action RequestReaderPrevLine;
+        public event Action RequestReaderNextLine;
+        public event Action RequestReaderTtsToggle;
+        public event Action RequestReaderTtsPrev;
+        public event Action RequestReaderTtsNext;
+        public event Action RequestReaderTtsSleepCycle;
         public event Action RequestToggleDesktopIcons;
         public event Action<string> RequestOpenShelfGroup;
         public event Action<Rect> RequestOpenShelfHub;
@@ -95,6 +102,8 @@ namespace PenguinWall
         public bool NotifyPrivacy { get; private set; }
         public string NotifyScope { get; private set; }
         public bool NotifyInFullscreen { get; private set; }
+        public bool ReaderLineEnabled { get { return _reader.Enabled; } }
+        public bool ReaderBossHidden { get { return _reader.BossHidden; } }
 
         public IslandVisualMode CurrentMode
         {
@@ -302,6 +311,28 @@ namespace PenguinWall
         {
             _video = video ?? new IslandVideoSnapshot();
             if (Enabled && _window != null) _window.UpdateVideo(_video);
+        }
+
+        public void SetReaderLineEnabled(bool enabled)
+        {
+            _reader.Enabled = enabled;
+            if (Enabled && _window != null) _window.UpdateReader(_reader);
+        }
+
+        public void SetReaderBossHidden(bool hidden)
+        {
+            _reader.BossHidden = hidden;
+            if (Enabled && _window != null) _window.UpdateReader(_reader);
+        }
+
+        public void SetReaderSnapshot(IslandReaderSnapshot reader)
+        {
+            bool keepEnabled = _reader != null ? _reader.Enabled : true;
+            bool keepBoss = _reader != null && _reader.BossHidden;
+            _reader = reader ?? new IslandReaderSnapshot();
+            _reader.Enabled = keepEnabled;
+            _reader.BossHidden = keepBoss;
+            if (Enabled && _window != null) _window.UpdateReader(_reader);
         }
 
         public void OnVideoProgress(double positionMs, double durationMs, bool playing)
@@ -782,6 +813,12 @@ namespace PenguinWall
                 _window.VideoNextEpisodeRequested += delegate { if (RequestVideoNextEpisode != null) RequestVideoNextEpisode(); };
                 _window.VideoToggleDanmakuRequested += delegate { if (RequestVideoToggleDanmaku != null) RequestVideoToggleDanmaku(); };
                 _window.VideoExitCastRequested += delegate { if (RequestVideoExitCast != null) RequestVideoExitCast(); };
+                _window.ReaderPrevLineRequested += delegate { if (RequestReaderPrevLine != null) RequestReaderPrevLine(); };
+                _window.ReaderNextLineRequested += delegate { if (RequestReaderNextLine != null) RequestReaderNextLine(); };
+                _window.ReaderTtsToggleRequested += delegate { if (RequestReaderTtsToggle != null) RequestReaderTtsToggle(); };
+                _window.ReaderTtsPrevRequested += delegate { if (RequestReaderTtsPrev != null) RequestReaderTtsPrev(); };
+                _window.ReaderTtsNextRequested += delegate { if (RequestReaderTtsNext != null) RequestReaderTtsNext(); };
+                _window.ReaderTtsSleepCycleRequested += delegate { if (RequestReaderTtsSleepCycle != null) RequestReaderTtsSleepCycle(); };
                 _window.ToggleIconsRequested += delegate { if (RequestToggleDesktopIcons != null) RequestToggleDesktopIcons(); };
                 _window.OpenShelfGroupRequested += delegate(string gid) { if (RequestOpenShelfGroup != null) RequestOpenShelfGroup(gid); };
                 _window.OpenShelfHubRequested += delegate(Rect anchor) { if (RequestOpenShelfHub != null) RequestOpenShelfHub(anchor); };
@@ -938,6 +975,7 @@ namespace PenguinWall
             _window.UpdateStash(_stash);
             _window.UpdateMusic(_music);
             _window.UpdateVideo(_video);
+            _window.UpdateReader(_reader);
             _window.SetAllowNotifyInFullscreen(NotifyInFullscreen);
             SyncMode();
         }

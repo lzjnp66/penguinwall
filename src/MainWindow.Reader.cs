@@ -13,6 +13,26 @@ namespace PenguinWall
     {
         private ReaderTtsEngine _readerTts;
         private bool _httpTtsPlaying;
+        private readonly ReaderLiveSnapshot _readerLive = new ReaderLiveSnapshot();
+        private readonly ReaderBossKeyState _readerBoss = new ReaderBossKeyState();
+        private ReaderFloatWindow _readerFloat;
+
+        private bool IsReaderFloatVisible()
+        {
+            return _readerFloat != null && _readerFloat.IsVisible;
+        }
+
+        private void InitReaderHotkeys(Hotkeys hotkeys)
+        {
+            if (hotkeys == null) return;
+            hotkeys.SetReaderBossHotkey(_engine.Config.Get("reader_boss_hotkey", "off"));
+            hotkeys.SetReaderFloatHotkey(_engine.Config.Get("reader_float_hotkey", "off"));
+            hotkeys.SetReaderIslandHotkey(_engine.Config.Get("reader_island_hotkey", "off"));
+            if (_engine.DynamicIsland != null)
+            {
+                _engine.DynamicIsland.SetReaderLineEnabled(_engine.Config.GetBool("reader_island_line", true));
+            }
+        }
 
         private bool IsAnyReaderTtsPlaying()
         {
@@ -28,6 +48,7 @@ namespace PenguinWall
                 if (_readerTts == null) return;
                 ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
                 SendReaderTtsState();
+                SyncReaderOutputs();
             };
             _readerTts.ChapterEnded += delegate
             {
@@ -131,6 +152,11 @@ namespace PenguinWall
             {
                 _readerTts.Dispose();
                 _readerTts = null;
+            }
+            if (_readerFloat != null)
+            {
+                _readerFloat.ForceClose();
+                _readerFloat = null;
             }
             if (_engine != null && _engine.Music != null)
             {
@@ -248,6 +274,87 @@ namespace PenguinWall
                     if (_readerTts != null) _readerTts.SetRate(rate);
                     break;
                 }
+                case "readerFloatOpacity":
+                {
+                    int val = ReaderFloatPolicy.ClampFloatOpacity(Int(message, "value"));
+                    _engine.Config.Set("reader_float_opacity", val);
+                    _engine.Config.Save();
+                    ApplyReaderFloatConfig();
+                    break;
+                }
+                case "readerFloatLeaveDim":
+                {
+                    bool on = Bool(message, "value");
+                    _engine.Config.Set("reader_float_leave_dim", on);
+                    _engine.Config.Save();
+                    ApplyReaderFloatConfig();
+                    break;
+                }
+                case "readerFloatLeaveOpacity":
+                {
+                    int active = ReaderFloatPolicy.ClampFloatOpacity(_engine.Config.GetInt("reader_float_opacity", ReaderFloatPolicy.DefaultFloatOpacity));
+                    int val = ReaderFloatPolicy.ClampLeaveOpacity(Int(message, "value"), active);
+                    _engine.Config.Set("reader_float_leave_opacity", val);
+                    _engine.Config.Save();
+                    ApplyReaderFloatConfig();
+                    break;
+                }
+                case "readerFloatPureText":
+                {
+                    bool on = Bool(message, "value");
+                    _engine.Config.Set("reader_float_pure_text", on);
+                    _engine.Config.Save();
+                    ApplyReaderFloatConfig();
+                    break;
+                }
+                case "readerIslandLine":
+                {
+                    bool on = Bool(message, "value");
+                    _engine.Config.Set("reader_island_line", on);
+                    _engine.Config.Save();
+                    if (_engine.DynamicIsland != null) _engine.DynamicIsland.SetReaderLineEnabled(on);
+                    SyncReaderOutputs();
+                    break;
+                }
+                case "readerBossHotkey":
+                    ApplyReaderHotkeySetting("reader_boss_hotkey", Str(message, "value"), delegate(string spec)
+                    {
+                        return _hotkeys == null || _hotkeys.SetReaderBossHotkey(spec);
+                    });
+                    break;
+                case "readerFloatHotkey":
+                    ApplyReaderHotkeySetting("reader_float_hotkey", Str(message, "value"), delegate(string spec)
+                    {
+                        return _hotkeys == null || _hotkeys.SetReaderFloatHotkey(spec);
+                    });
+                    break;
+                case "readerIslandHotkey":
+                    ApplyReaderHotkeySetting("reader_island_hotkey", Str(message, "value"), delegate(string spec)
+                    {
+                        return _hotkeys == null || _hotkeys.SetReaderIslandHotkey(spec);
+                    });
+                    break;
+            }
+        }
+
+        private void ApplyReaderHotkeySetting(string configKey, string rawSpec, Func<string, bool> applier)
+        {
+            string raw = (rawSpec ?? "").Trim();
+            string norm = (raw.Length == 0 || raw.Equals("off", StringComparison.OrdinalIgnoreCase)) ? "off" : raw;
+            if (norm != "off")
+            {
+                uint mod, vk;
+                if (!Hotkeys.ParseCombo(norm, out mod, out vk))
+                {
+                    Toast("快捷键格式无效（示例 Alt+Q，或留空/off 关闭）", "warn");
+                    return;
+                }
+            }
+            _engine.Config.Set(configKey, norm);
+            _engine.Config.Save();
+            if (applier != null && !applier(norm))
+            {
+                Toast("全局快捷键注册失败（可能被其他程序占用）：" + norm, "warn");
             }
         }
 
@@ -416,8 +523,33 @@ namespace PenguinWall
                         _readerTts.Stop("switch-to-http");
                     }
                     ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                    SyncReaderOutputs();
                     return;
                 }
+
+                case "syncLive":
+                    ApplyReaderLiveSyncMessage(message);
+                    return;
+
+                case "toggleFloat":
+                    ToggleReaderFloatWindow("panel");
+                    return;
+
+                case "openFloat":
+                    ShowReaderFloatWindow();
+                    return;
+
+                case "closeFloat":
+                    HideReaderFloatWindow();
+                    return;
+
+                case "toggleIslandLine":
+                    ToggleReaderIslandLine("panel");
+                    return;
+
+                case "toggleBossKey":
+                    ToggleReaderBossKey("panel");
+                    return;
 
                 case "openLocalPdfExternal":
                 {
@@ -435,6 +567,408 @@ namespace PenguinWall
                 default:
                     Log.Write("ui: unknown reader action '" + action + "'");
                     return;
+            }
+        }
+
+        private void ApplyReaderLiveSyncMessage(Dictionary<string, object> message)
+        {
+            bool active = Bool(message, "active");
+            _readerLive.Active = active;
+            if (!active)
+            {
+                _readerLive.BookId = "";
+                _readerLive.BookName = "";
+                _readerLive.ChapterIndex = 0;
+                _readerLive.ChapterCount = 0;
+                _readerLive.ChapterTitle = "";
+                _readerLive.Content = "";
+                _readerLive.Lines = new string[0];
+                _readerLive.LineIndex = 0;
+                _readerLive.ScrollRatio = 0.0;
+                SyncReaderOutputs();
+                return;
+            }
+
+            string prevBook = _readerLive.BookId;
+            int prevCh = _readerLive.ChapterIndex;
+            _readerLive.BookId = Str(message, "bookId") ?? "";
+            _readerLive.BookName = Str(message, "bookName") ?? "";
+            _readerLive.ChapterIndex = Int(message, "chapterIndex");
+            _readerLive.ChapterCount = Math.Max(1, Int(message, "chapterCount"));
+            _readerLive.ChapterTitle = Str(message, "chapterTitle") ?? "";
+            string content = Str(message, "content") ?? "";
+            double ratio = Num(message, "scrollRatio");
+            if (ratio < 0.0) ratio = 0.0;
+            if (ratio > 1.0) ratio = 1.0;
+            _readerLive.ScrollRatio = ratio;
+
+            if (!string.Equals(prevBook, _readerLive.BookId, StringComparison.Ordinal)
+                || prevCh != _readerLive.ChapterIndex
+                || !string.Equals(_readerLive.Content, content, StringComparison.Ordinal))
+            {
+                _readerLive.Content = content;
+                _readerLive.Lines = ReaderFloatPolicy.SplitContentToMicroLines(content, 30);
+            }
+
+            if (_readerLive.Lines.Length > 0)
+            {
+                int idx = (int)Math.Round(ratio * Math.Max(0, _readerLive.Lines.Length - 1));
+                _readerLive.LineIndex = Math.Max(0, Math.Min(_readerLive.Lines.Length - 1, idx));
+            }
+            else
+            {
+                _readerLive.LineIndex = 0;
+            }
+            SyncReaderOutputs();
+        }
+
+        private ReaderFloatWindow EnsureReaderFloatWindow()
+        {
+            if (_readerFloat != null) return _readerFloat;
+            _readerFloat = new ReaderFloatWindow(_engine.Config, false);
+            _readerFloat.ActionRequested += OnReaderFloatAction;
+            _readerFloat.ClosedByUser += delegate
+            {
+                SendSettingsPatch();
+            };
+            ApplyReaderFloatConfig();
+            return _readerFloat;
+        }
+
+        private void ApplyReaderFloatConfig()
+        {
+            if (_readerFloat == null) return;
+            int activeOp = ReaderFloatPolicy.ClampFloatOpacity(
+                _engine.Config.GetInt("reader_float_opacity", ReaderFloatPolicy.DefaultFloatOpacity));
+            bool leaveDim = _engine.Config.GetBool("reader_float_leave_dim", true);
+            int leaveOp = ReaderFloatPolicy.ClampLeaveOpacity(
+                _engine.Config.GetInt("reader_float_leave_opacity", ReaderFloatPolicy.DefaultLeaveOpacity), activeOp);
+            bool pureText = _engine.Config.GetBool("reader_float_pure_text", false);
+            _readerFloat.ApplySettings(activeOp, leaveOp, leaveDim, pureText, "#5CE1E6");
+        }
+
+        private void ShowReaderFloatWindow()
+        {
+            if (!_engine.Config.GetBool("reader_enabled", true))
+            {
+                Toast("阅读引擎已关闭（reader_enabled=0）", "warn");
+                return;
+            }
+            if (_readerBoss.Hidden)
+            {
+                _readerBoss.ExitRestore();
+                if (_engine.DynamicIsland != null) _engine.DynamicIsland.SetReaderBossHidden(false);
+                if (_engine.DesktopWidgets != null) _engine.DesktopWidgets.SetWidgetBossHidden("reader", false);
+            }
+            ReaderFloatWindow win = EnsureReaderFloatWindow();
+            ApplyReaderFloatConfig();
+            win.UpdateSnapshot(_readerLive);
+            win.ShowFromBoss();
+            SendSettingsPatch();
+        }
+
+        private void HideReaderFloatWindow()
+        {
+            if (_readerFloat != null) _readerFloat.HideForBoss();
+            SendSettingsPatch();
+        }
+
+        public void ToggleReaderFloatWindow(string origin)
+        {
+            if (IsReaderFloatVisible()) HideReaderFloatWindow();
+            else ShowReaderFloatWindow();
+            Log.Write("reader: float window -> " + (IsReaderFloatVisible() ? "show" : "hide") + " (" + origin + ")");
+        }
+
+        public void ToggleReaderIslandLine(string origin)
+        {
+            bool cur = _engine.Config.GetBool("reader_island_line", true);
+            bool next = !cur;
+            _engine.Config.Set("reader_island_line", next);
+            _engine.Config.Save();
+            if (_engine.DynamicIsland != null) _engine.DynamicIsland.SetReaderLineEnabled(next);
+            SyncReaderOutputs();
+            SendSettingsPatch();
+            Toast(next ? "已开启灵动岛单行微读" : "已关闭灵动岛单行微读", "info");
+            Log.Write("reader: island line -> " + (next ? "1" : "0") + " (" + origin + ")");
+        }
+
+        public void ToggleReaderBossKey(string origin)
+        {
+            if (!_readerBoss.Hidden)
+            {
+                bool hadFloat = IsReaderFloatVisible();
+                bool hadIsland = _engine.DynamicIsland != null && _engine.DynamicIsland.ReaderLineEnabled && _readerLive.Active;
+                bool hadWidget = _engine.DesktopWidgets != null && _engine.DesktopWidgets.IsWidgetVisibleForBoss("reader");
+                bool hadTts = IsAnyReaderTtsPlaying();
+
+                ReaderBossRestoreSnapshot snap = _readerBoss.EnterHide(hadFloat, hadIsland, hadWidget, hadTts);
+                if (!snap.Changed) return;
+
+                if (_readerFloat != null) _readerFloat.HideForBoss();
+                if (_engine.DynamicIsland != null) _engine.DynamicIsland.SetReaderBossHidden(true);
+                if (_engine.DesktopWidgets != null) _engine.DesktopWidgets.SetWidgetBossHidden("reader", true);
+
+                if (hadTts)
+                {
+                    if (_readerTts != null && _readerTts.IsPlaying)
+                    {
+                        _readerTts.Pause();
+                        ApplyReaderTtsAudioLinkage(false);
+                    }
+                    else if (_httpTtsPlaying)
+                    {
+                        _httpTtsPlaying = false;
+                        ApplyReaderTtsAudioLinkage(false);
+                        SendReaderRemote("bossPauseTts", null);
+                    }
+                }
+                Log.Write("reader: boss key hide (" + origin + ")");
+            }
+            else
+            {
+                ReaderBossRestoreSnapshot restore = _readerBoss.ExitRestore();
+                if (!restore.Changed) return;
+
+                if (_engine.DynamicIsland != null) _engine.DynamicIsland.SetReaderBossHidden(false);
+                if (restore.RestoreReaderWidget && _engine.DesktopWidgets != null)
+                {
+                    _engine.DesktopWidgets.SetWidgetBossHidden("reader", false);
+                }
+                if (restore.RestoreFloat)
+                {
+                    ReaderFloatWindow win = EnsureReaderFloatWindow();
+                    win.UpdateSnapshot(_readerLive);
+                    win.ShowFromBoss();
+                }
+                if (restore.RestoreTts)
+                {
+                    if (_readerTts != null && _readerTts.IsPaused)
+                    {
+                        _readerTts.Resume();
+                        ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                    }
+                    else
+                    {
+                        SendReaderRemote("bossResumeTts", null);
+                    }
+                }
+                Log.Write("reader: boss key restore (" + origin + ")");
+            }
+            SyncReaderOutputs();
+            SendSettingsPatch();
+        }
+
+        private void OnReaderFloatAction(string action, Dictionary<string, object> payload)
+        {
+            switch (action)
+            {
+                case "prevChapter":
+                    SendReaderRemote("prevChapter", null);
+                    break;
+                case "nextChapter":
+                    SendReaderRemote("nextChapter", null);
+                    break;
+                case "togglePure":
+                {
+                    bool next = !_engine.Config.GetBool("reader_float_pure_text", false);
+                    _engine.Config.Set("reader_float_pure_text", next);
+                    _engine.Config.Save();
+                    ApplyReaderFloatConfig();
+                    SendSettingsPatch();
+                    break;
+                }
+                case "setOpacity":
+                {
+                    int val = ReaderFloatPolicy.ClampFloatOpacity(Int(payload, "value"));
+                    _engine.Config.Set("reader_float_opacity", val);
+                    _engine.Config.Save();
+                    ApplyReaderFloatConfig();
+                    SendSettingsPatch();
+                    break;
+                }
+                case "openPanel":
+                    Raise();
+                    Dictionary<string, object> tabMsg = new Dictionary<string, object>();
+                    tabMsg["type"] = "openReaderTab";
+                    Send(tabMsg);
+                    break;
+                case "close":
+                    HideReaderFloatWindow();
+                    break;
+            }
+        }
+
+        private void StepReaderMicroLine(int delta)
+        {
+            if (!_readerLive.Active)
+            {
+                Toast("请先在「阅读」栏打开小说", "info");
+                return;
+            }
+            if (_readerLive.Lines == null || _readerLive.Lines.Length == 0)
+            {
+                SendReaderRemote(delta > 0 ? "nextChapter" : "prevChapter", null);
+                return;
+            }
+            int nextIdx = _readerLive.LineIndex + delta;
+            if (nextIdx < 0)
+            {
+                _readerLive.LineIndex = 0;
+                SendReaderRemote("prevChapter", null);
+                return;
+            }
+            if (nextIdx >= _readerLive.Lines.Length)
+            {
+                _readerLive.LineIndex = _readerLive.Lines.Length - 1;
+                SendReaderRemote("nextChapter", null);
+                return;
+            }
+            _readerLive.LineIndex = nextIdx;
+            if (_readerLive.Lines.Length > 1)
+                _readerLive.ScrollRatio = (double)nextIdx / (_readerLive.Lines.Length - 1);
+            SyncReaderOutputs();
+        }
+
+        private void HandleIslandReaderTtsToggle()
+        {
+            if (_readerTts != null && _readerTts.IsActive)
+            {
+                if (_readerTts.IsPlaying)
+                {
+                    _readerTts.Pause();
+                    ApplyReaderTtsAudioLinkage(false);
+                }
+                else
+                {
+                    _readerTts.Resume();
+                    ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                }
+                SyncReaderOutputs();
+                return;
+            }
+            SendReaderRemote("ttsToggle", null);
+        }
+
+        private void HandleIslandReaderTtsPrev()
+        {
+            if (_readerTts != null && _readerTts.IsActive)
+            {
+                _readerTts.PrevParagraph();
+                ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                SyncReaderOutputs();
+                return;
+            }
+            SendReaderRemote("ttsPrev", null);
+        }
+
+        private void HandleIslandReaderTtsNext()
+        {
+            if (_readerTts != null && _readerTts.IsActive)
+            {
+                _readerTts.NextParagraph();
+                ApplyReaderTtsAudioLinkage(IsAnyReaderTtsPlaying());
+                SyncReaderOutputs();
+                return;
+            }
+            SendReaderRemote("ttsNext", null);
+        }
+
+        private void HandleIslandReaderTtsSleepCycle()
+        {
+            if (_readerTts != null && _readerTts.IsActive)
+            {
+                int nextMins = ReaderFloatPolicy.NextSleepMinutes(_readerLive.TtsSleepMinutes);
+                _readerLive.TtsSleepMinutes = nextMins;
+                _readerTts.SetSleepMinutes(nextMins);
+                SyncReaderOutputs();
+                return;
+            }
+            SendReaderRemote("ttsSleepCycle", null);
+        }
+
+        private void HandleReaderWidgetAction(string action)
+        {
+            switch (action)
+            {
+                case "prevPage":
+                    StepReaderMicroLine(-3);
+                    break;
+                case "nextPage":
+                    StepReaderMicroLine(3);
+                    break;
+                case "prevChapter":
+                    SendReaderRemote("prevChapter", null);
+                    break;
+                case "nextChapter":
+                    SendReaderRemote("nextChapter", null);
+                    break;
+                case "openReader":
+                {
+                    Raise();
+                    Dictionary<string, object> msg = new Dictionary<string, object>();
+                    msg["type"] = "openReaderTab";
+                    Send(msg);
+                    break;
+                }
+                case "toggleFloat":
+                    ToggleReaderFloatWindow("widget");
+                    break;
+            }
+        }
+
+        private void SendReaderRemote(string action, Dictionary<string, object> extra)
+        {
+            Dictionary<string, object> msg = extra != null
+                ? new Dictionary<string, object>(extra)
+                : new Dictionary<string, object>();
+            msg["type"] = "readerRemoteAction";
+            msg["action"] = action;
+            Send(msg);
+        }
+
+        private void SyncReaderOutputs()
+        {
+            _readerLive.TtsPlaying = IsAnyReaderTtsPlaying();
+            _readerLive.TtsPaused = _readerTts != null && _readerTts.IsPaused;
+            _readerLive.TtsActive = _readerLive.TtsPlaying || _readerLive.TtsPaused || _httpTtsPlaying;
+
+            if (_readerFloat != null)
+            {
+                _readerFloat.UpdateSnapshot(_readerLive);
+            }
+            if (_engine != null && _engine.DynamicIsland != null)
+            {
+                IslandReaderSnapshot irs = new IslandReaderSnapshot();
+                irs.Enabled = _engine.Config.GetBool("reader_island_line", true);
+                irs.BossHidden = _readerBoss.Hidden;
+                irs.Active = _readerLive.Active;
+                irs.BookName = _readerLive.BookName;
+                irs.ChapterTitle = _readerLive.ChapterTitle;
+                irs.CurrentLine = _readerLive.CurrentLine;
+                irs.LineIndex = _readerLive.LineIndex;
+                irs.LineCount = _readerLive.Lines != null ? _readerLive.Lines.Length : 0;
+                irs.TtsActive = _readerLive.TtsActive;
+                irs.TtsPlaying = _readerLive.TtsPlaying;
+                irs.TtsPaused = _readerLive.TtsPaused;
+                irs.TtsSleepMinutes = _readerLive.TtsSleepMinutes;
+                _engine.DynamicIsland.SetReaderSnapshot(irs);
+            }
+            if (_engine != null && _engine.DesktopWidgets != null)
+            {
+                WidgetReaderSnapshot wrs = new WidgetReaderSnapshot();
+                wrs.Active = _readerLive.Active;
+                wrs.BookId = _readerLive.BookId;
+                wrs.BookName = _readerLive.BookName;
+                wrs.ChapterTitle = _readerLive.ChapterTitle;
+                wrs.ChapterIndex = _readerLive.ChapterIndex;
+                wrs.ChapterCount = _readerLive.ChapterCount;
+                wrs.Excerpt = _readerLive.Excerpt;
+                wrs.LineIndex = _readerLive.LineIndex;
+                wrs.LineCount = _readerLive.Lines != null ? _readerLive.Lines.Length : 0;
+                wrs.ProgressText = _readerLive.ProgressText;
+                wrs.TtsPlaying = _readerLive.TtsPlaying;
+                _engine.DesktopWidgets.SetReaderSnapshot(wrs);
             }
         }
 

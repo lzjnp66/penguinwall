@@ -435,6 +435,14 @@
     var musicMode = s.readerMusicMode || "pause";
     var duckVol = s.readerDuckVolume != null ? Number(s.readerDuckVolume) : 25;
     var ttsRate = s.readerTtsRate != null ? Number(s.readerTtsRate) : 0;
+    var floatOp = s.readerFloatOpacity != null ? Number(s.readerFloatOpacity) : 78;
+    var floatLeaveDim = s.readerFloatLeaveDim !== false;
+    var floatLeaveOp = s.readerFloatLeaveOpacity != null ? Number(s.readerFloatLeaveOpacity) : 28;
+    var floatPure = !!s.readerFloatPureText;
+    var islandLine = s.readerIslandLine !== false;
+    var bossHk = s.readerBossHotkey || "off";
+    var floatHk = s.readerFloatHotkey || "off";
+    var islandHk = s.readerIslandHotkey || "off";
 
     return '<div class="section">' + PW.sectionHead("阅读栏目", "本地 TXT/EPUB/MD/PDF、漫画图源与听书（关闭即零后台进程、零建表）") +
       '<div class="row"><div class="info"><label for="setReaderEnabled"><b>启用阅读引擎</b><span>关闭后不扫描 books\\sources，停用阅读接口与建表</span></label></div>' +
@@ -469,9 +477,62 @@
         [-5, -3, -1, 0, 1, 2, 3, 5].map(function (r) {
           return '<option value="' + r + '"' + (ttsRate === r ? " selected" : "") + ">" + (r > 0 ? "+" + r : r) + "</option>";
         }).join("") + "</select></div></div>" +
+      '<div class="row"><div class="info"><label for="setReaderIslandLine"><b>灵动岛单行微读</b><span>在顶部灵动岛胶囊展示当前阅读行并支持滚轮/点击翻行与朗读控制</span></label></div>' +
+      '<div class="ctl">' + PW.switchHtml("setReaderIslandLine", islandLine, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setReaderFloatOpacity"><b>摸鱼浮窗不透明度</b><span>独立无任务栏透明浮窗默认不透明度（20%–100%）</span></label></div>' +
+      '<div class="ctl shd"><input type="range" id="setReaderFloatOpacity" min="20" max="100" step="2" value="' + floatOp + '"><span class="shd-v" id="setReaderFloatOpacityVal">' + floatOp + "%</span></div></div>" +
+      '<div class="row"><div class="info"><label for="setReaderFloatLeaveDim"><b>移开浮窗自动降透防窥</b><span>鼠标移出摸鱼浮窗时自动压低不透明度</span></label></div>' +
+      '<div class="ctl">' + PW.switchHtml("setReaderFloatLeaveDim", floatLeaveDim, true) + "</div></div>" +
+      (floatLeaveDim
+        ? '<div class="row"><div class="info"><label for="setReaderFloatLeaveOpacity"><b>移开后防窥不透明度</b><span>鼠标移出浮窗后的目标不透明度（10%–95%）</span></label></div>' +
+          '<div class="ctl shd"><input type="range" id="setReaderFloatLeaveOpacity" min="10" max="95" step="2" value="' + floatLeaveOp + '"><span class="shd-v" id="setReaderFloatLeaveOpacityVal">' + floatLeaveOp + "%</span></div></div>"
+        : "") +
+      '<div class="row"><div class="info"><label for="setReaderFloatPureText"><b>摸鱼浮窗纯字悬浮模式</b><span>隐藏浮窗底板与边框，仅保留悬停可现的控制栏与文字描边</span></label></div>' +
+      '<div class="ctl">' + PW.switchHtml("setReaderFloatPureText", floatPure, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setReaderBossHotkey"><b>阅读老板键（全局）</b><span>一键秒藏浮窗、微读与桌面微读并暂停听书（按下录制或填 Alt+Q，off 关闭）</span></label></div>' +
+      '<div class="ctl"><span class="llm-field" style="width:148px"><input type="text" id="setReaderBossHotkey" value="' + esc(bossHk) + '" placeholder="off 或 Alt+Q" autocomplete="off"></span></div></div>' +
+      '<div class="row"><div class="info"><label for="setReaderFloatHotkey"><b>摸鱼浮窗显隐快捷键</b><span>全局切换摸鱼浮窗显示/隐藏（如 Ctrl+Alt+R，off 关闭）</span></label></div>' +
+      '<div class="ctl"><span class="llm-field" style="width:148px"><input type="text" id="setReaderFloatHotkey" value="' + esc(floatHk) + '" placeholder="off 或 Ctrl+Alt+R" autocomplete="off"></span></div></div>' +
+      '<div class="row"><div class="info"><label for="setReaderIslandHotkey"><b>灵动岛微读切换快捷键</b><span>全局开关顶部灵动岛单行微读（off 关闭）</span></label></div>' +
+      '<div class="ctl"><span class="llm-field" style="width:148px"><input type="text" id="setReaderIslandHotkey" value="' + esc(islandHk) + '" placeholder="off 或 Alt+W" autocomplete="off"></span></div></div>' +
       '<div class="row"><div class="info"><b>打开阅读书架与书源管理</b></div>' +
       '<div class="ctl"><button class="btn" data-view="reader">去阅读页 ›</button>' +
         '<button class="btn ghost" data-reader-set="openFolder">打开书源目录</button></div></div></div>';
+  }
+
+  function formatHotkeyEvent(ev) {
+    var mods = [];
+    if (ev.ctrlKey) mods.push("Ctrl");
+    if (ev.altKey) mods.push("Alt");
+    if (ev.shiftKey) mods.push("Shift");
+    if (!mods.length) return "";
+    var key = "";
+    if (/^Key([A-Z])$/.test(ev.code)) key = RegExp.$1;
+    else if (/^Digit([0-9])$/.test(ev.code)) key = RegExp.$1;
+    else if (/^F(1[0-2]|[1-9])$/.test(ev.code)) key = ev.code;
+    return key ? (mods.join("+") + "+" + key) : "";
+  }
+
+  function bindHotkeyInput(id, settingKey) {
+    var el = $(id);
+    if (!el) return;
+    el.onkeydown = function (ev) {
+      if (ev.key === "Backspace" || ev.key === "Delete") {
+        ev.preventDefault();
+        el.value = "off";
+        send({ cmd: "setting", key: settingKey, value: "off" });
+        return;
+      }
+      var combo = formatHotkeyEvent(ev);
+      if (combo) {
+        ev.preventDefault();
+        el.value = combo;
+        send({ cmd: "setting", key: settingKey, value: combo });
+      }
+    };
+    el.onchange = function () {
+      send({ cmd: "setting", key: settingKey, value: (el.value || "").trim() || "off" });
+    };
   }
 
   function bindReaderSettings() {
@@ -493,6 +554,27 @@
     }
     var rdRate = $("setReaderTtsRate");
     if (rdRate) rdRate.onchange = function () { send({ cmd: "setting", key: "readerTtsRate", value: parseInt(rdRate.value, 10) || 0 }); };
+    var rdIsland = $("setReaderIslandLine");
+    if (rdIsland) rdIsland.onchange = function () { send({ cmd: "setting", key: "readerIslandLine", value: rdIsland.checked }); };
+    var rdFloatOp = $("setReaderFloatOpacity");
+    var rdFloatOpVal = $("setReaderFloatOpacityVal");
+    if (rdFloatOp) {
+      rdFloatOp.oninput = function () { if (rdFloatOpVal) rdFloatOpVal.textContent = rdFloatOp.value + "%"; };
+      rdFloatOp.onchange = function () { send({ cmd: "setting", key: "readerFloatOpacity", value: parseInt(rdFloatOp.value, 10) || 78 }); };
+    }
+    var rdLeaveDim = $("setReaderFloatLeaveDim");
+    if (rdLeaveDim) rdLeaveDim.onchange = function () { send({ cmd: "setting", key: "readerFloatLeaveDim", value: rdLeaveDim.checked }); };
+    var rdLeaveOp = $("setReaderFloatLeaveOpacity");
+    var rdLeaveOpVal = $("setReaderFloatLeaveOpacityVal");
+    if (rdLeaveOp) {
+      rdLeaveOp.oninput = function () { if (rdLeaveOpVal) rdLeaveOpVal.textContent = rdLeaveOp.value + "%"; };
+      rdLeaveOp.onchange = function () { send({ cmd: "setting", key: "readerFloatLeaveOpacity", value: parseInt(rdLeaveOp.value, 10) || 28 }); };
+    }
+    var rdPure = $("setReaderFloatPureText");
+    if (rdPure) rdPure.onchange = function () { send({ cmd: "setting", key: "readerFloatPureText", value: rdPure.checked }); };
+    bindHotkeyInput("setReaderBossHotkey", "readerBossHotkey");
+    bindHotkeyInput("setReaderFloatHotkey", "readerFloatHotkey");
+    bindHotkeyInput("setReaderIslandHotkey", "readerIslandHotkey");
   }
 
   // ---------------------------------------------------------------- 事件与消息分发
@@ -581,6 +663,16 @@
       else send({ cmd: "reader", action: "ttsNext" });
       return true;
     }
+    if (act === "toggleFloat") {
+      if (PW.pushReaderLiveSnapshot) PW.pushReaderLiveSnapshot();
+      send({ cmd: "reader", action: "toggleFloat" });
+      return true;
+    }
+    if (act === "toggleIslandLine") {
+      if (PW.pushReaderLiveSnapshot) PW.pushReaderLiveSnapshot();
+      send({ cmd: "reader", action: "toggleIslandLine" });
+      return true;
+    }
     return false;
   }
 
@@ -654,6 +746,59 @@
     }
     if (message.type === "readerTtsStop") {
       stopReaderHttpTts(false);
+      return true;
+    }
+    if (message.type === "readerRemoteAction") {
+      var ra = message.action || "";
+      if (ra === "prevChapter" && st.book && st.chapterIndex > 0) {
+        PW.loadReaderChapter(st.chapterIndex - 1, 0);
+      } else if (ra === "nextChapter" && st.book && st.chapterIndex + 1 < st.chapters.length) {
+        PW.loadReaderChapter(st.chapterIndex + 1, 0);
+      } else if (ra === "ttsToggle") {
+        if (st.tts.playing) {
+          if (st.tts.engine === "http" && httpAudio) {
+            httpAudio.pause(); st.tts.playing = false; st.tts.paused = true;
+            send({ cmd: "reader", action: "ttsHttpState", playing: false });
+          } else send({ cmd: "reader", action: "ttsPause" });
+        } else if (st.tts.paused) {
+          if (st.tts.engine === "http" && httpAudio) {
+            st.tts.playing = true; st.tts.paused = false;
+            send({ cmd: "reader", action: "ttsHttpState", playing: true });
+            httpAudio.play();
+          } else send({ cmd: "reader", action: "ttsResume" });
+        } else {
+          startReaderTts(st.tts.paragraphIndex || 0);
+        }
+        if (ui.view === "reader") PW.renderReader();
+      } else if (ra === "ttsPrev") {
+        if (st.tts.engine === "http") playHttpParagraph(Math.max(0, st.tts.paragraphIndex - 1));
+        else send({ cmd: "reader", action: "ttsPrev" });
+      } else if (ra === "ttsNext") {
+        if (st.tts.engine === "http") playHttpParagraph(st.tts.paragraphIndex + 1);
+        else send({ cmd: "reader", action: "ttsNext" });
+      } else if (ra === "ttsSleepCycle") {
+        var curM = Number(st.tts.sleepMinutes) || 0;
+        var nextM = curM <= 0 ? 15 : (curM < 30 ? 30 : (curM < 60 ? 60 : 0));
+        st.tts.sleepMinutes = nextM;
+        if (st.tts.engine === "http") {
+          clearHttpSleepTimer();
+          if (nextM > 0) httpSleepTimer = setTimeout(function () { stopReaderHttpTts(false); }, nextM * 60000);
+        } else send({ cmd: "reader", action: "ttsSleep", minutes: nextM });
+        if (ui.view === "reader") PW.renderReader();
+      } else if (ra === "bossPauseTts") {
+        if (httpAudio && st.tts.playing) {
+          httpAudio.pause(); st.tts.playing = false; st.tts.paused = true;
+          send({ cmd: "reader", action: "ttsHttpState", playing: false });
+          if (ui.view === "reader") PW.renderReader();
+        }
+      } else if (ra === "bossResumeTts") {
+        if (httpAudio && st.tts.paused) {
+          st.tts.playing = true; st.tts.paused = false;
+          send({ cmd: "reader", action: "ttsHttpState", playing: true });
+          httpAudio.play();
+          if (ui.view === "reader") PW.renderReader();
+        }
+      }
       return true;
     }
     return false;

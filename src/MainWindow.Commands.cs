@@ -750,6 +750,14 @@ namespace PenguinWall
                 case "readerDuckVolume":
                 case "readerTtsVoice":
                 case "readerTtsRate":
+                case "readerFloatOpacity":
+                case "readerFloatLeaveDim":
+                case "readerFloatLeaveOpacity":
+                case "readerFloatPureText":
+                case "readerIslandLine":
+                case "readerBossHotkey":
+                case "readerFloatHotkey":
+                case "readerIslandHotkey":
                     ApplyReaderSetting(key, message);
                     break;
             }

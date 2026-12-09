@@ -1,0 +1,24 @@
+{
+  "id": "reader",
+  "name": "桌面微读",
+  "version": "1.0.0",
+  "author": "Penguin Wall",
+  "description": "玻璃风桌面阅读小组件：同步当前小说章节与 3-4 行微读摘录，支持鼠标滚轮/按键翻页、下一章与情绪色主题，隐藏或全屏时零绘制。",
+  "entry": "index.html",
+  "width": 320,
+  "height": 172,
+  "minWidth": 220,
+  "minHeight": 132,
+  "defaultEnabled": false,
+  "capabilities": [
+    "reader",
+    "readercontrol",
+    "mood",
+    "motion"
+  ],
+  "defaultPosition": {
+    "anchor": "bottom-left",
+    "offsetX": 28,
+    "offsetY": 36
+  }
+}

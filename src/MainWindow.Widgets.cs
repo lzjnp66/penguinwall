@@ -25,6 +25,10 @@ namespace PenguinWall
                 _engine.Music.Seek(posMs);
                 SendMusicState();
             };
+            _engine.DesktopWidgets.RequestReaderAction += delegate(string action)
+            {
+                HandleReaderWidgetAction(action);
+            };
             _engine.DesktopWidgets.Notice += delegate(string text, string level)
             {
                 Toast(text, level);
