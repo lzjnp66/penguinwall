@@ -434,14 +434,6 @@
     }
   }
 
-  function renderReaderPlaceholder() {
-    var box = $("content");
-    if (!box) return;
-    box.innerHTML = '<div class="empty-state"><h3>阅读栏目即将上线（§3.6）</h3>' +
-      "<p>共享规则底座与 6 栏侧边栏自定义已随影视 V1 就绪，小说与漫画阅读器将在 §3.6 阶段接入。</p>" +
-      '<button class="btn ghost" data-view="settings">调整侧边栏栏目顺序</button></div>';
-  }
-
   function openVideoDialog(mode) {
     var dlg = $("videoDialog");
     if (!dlg) return;
@@ -752,6 +744,5 @@
   PW.handleVideoClick = handleVideoClick;
   PW.handleVideoInput = handleVideoInput;
   PW.handleVideoMessage = handleVideoMessage;
-  PW.renderReaderPlaceholder = renderReaderPlaceholder;
   PW.renderVideo = renderVideo;
 })();

@@ -273,7 +273,11 @@ function lowerHeaders(hdrs) {
 }
 
 function decodeHttpBuffer(buffer, contentType) {
-  const match = /charset\s*=\s*"?([\w.:-]+)"?/i.exec(contentType || '');
+  let match = /charset\s*=\s*"?([\w.:-]+)"?/i.exec(contentType || '');
+  if (!match) {
+    const head = buffer.subarray(0, 2048).toString('latin1');
+    match = /<meta[^>]+charset\s*=\s*["']?([\w.:-]+)/i.exec(head);
+  }
   const encoding = match ? match[1].toLowerCase() : 'utf-8';
   if (!encoding || encoding === 'utf-8' || encoding === 'utf8') return buffer.toString('utf8');
   try {
@@ -873,7 +877,10 @@ export function evalRegex(input, rawExpr, { list = false } = {}) {
 export function applyReplace(value, pattern, replacement = '') {
   if (!pattern) return value;
   const re = new RegExp(pattern, 'g');
-  const clean = (item) => (typeof item === 'string' ? item.replace(re, replacement) : item);
+  const rep = String(replacement == null ? '' : replacement)
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t');
+  const clean = (item) => (typeof item === 'string' ? item.replace(re, rep) : item);
   if (Array.isArray(value)) return value.map(clean);
   if (typeof value === 'string') return clean(value);
   return value;
@@ -975,7 +982,7 @@ export async function evalRule(rule, ctx = {}, opts = {}) {
 
   if (expr.startsWith('$.') || expr === '$' || expr.startsWith('@json:')) {
     value = evalJsonPath(ctx.result, expr);
-  } else if (expr.startsWith('@css:')) {
+  } else if (expr.startsWith('@css:') || /^@(text|html|outerHtml|href|src|attr:[a-zA-Z0-9_-]+)$/i.test(expr)) {
     value = selectHtml(ctx.result, expr, { list: !!opts.list });
   } else if (expr.startsWith('@regex:')) {
     value = evalRegex(ctx.result, expr, { list: !!opts.list });

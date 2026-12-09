@@ -227,6 +227,8 @@ namespace PenguinWall
             settings["videoDanmakuApi"] = _engine.Config.Get("video_danmaku_api", "") ?? "";
             settings["videoAiAssist"] = _engine.Config.GetBool("video_ai_assist", true);
             settings["videoLink"] = VideoLinkPayload();
+            settings["readerEnabled"] = _engine.Config.GetBool("reader_enabled", true);
+            settings["readerCacheChapters"] = ClampReaderCacheChapters(_engine.Config.GetInt("reader_cache_chapters", 3));
             settings["navOrder"] = NormalizedNavOrder(_engine.Config.Get("nav_order", ""));
             settings["navHidden"] = NormalizedNavHidden(_engine.Config.Get("nav_hidden", ""));
             return settings;
@@ -290,6 +292,7 @@ namespace PenguinWall
             info["baseUrl"] = core != null ? (core.BaseUrl ?? "") : "";
             info["token"] = core != null ? (core.Token ?? "") : "";
             info["videoSourcesFolder"] = CoreSidecar.VideoSourcesFolder;
+            info["bookSourcesFolder"] = CoreSidecar.BookSourcesFolder;
             return info;
         }
 

@@ -1,0 +1,1354 @@
+/* 阅读业务编排（§3.6 R1）：书源管理、Legado 转换、发现、聚合搜索、详情/目录/正文、缓存、净化与一键换源。
+ *
+ * 严格约束：
+ *   - reader_enabled=0（enabled=false）时拒绝一切操作，零扫描、零子进程、零建表；
+ *   - 不内置任何第三方书源或漫画源；
+ *   - 全链路 HTTP 与代理统一校验所属源 allowedHosts；
+ *   - 仅缓存文字小说章节文本至 book_chapter_cache，严禁缓存漫画大图；
+ *   - 本地电子书仅存原路径引用，绝不复制原文件。
+ */
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { getText } from './http.mjs';
+import {
+  createRuleRunner,
+  evalRule,
+  fetchAllowed,
+  normalizeAllowedHosts,
+  renderUrlTemplate,
+  resolveUrl,
+} from './rule-engine.mjs';
+import {
+  BOOK_SOURCE_SCHEMA,
+  convertLegadoBatch,
+  convertLegadoReplaceRules,
+  convertLegadoSource,
+  isLegadoSource,
+} from './legado-convert.mjs';
+import {
+  detectBookFormat,
+  inspectLocalBook,
+  readLocalChapter,
+} from './reader-local.mjs';
+
+export { BOOK_SOURCE_SCHEMA };
+const SEARCH_CONCURRENCY = 4;
+const MAX_TOC_PAGES = 10;
+const MAX_CONTENT_PAGES = 5;
+
+export function createReader({
+  store,
+  sourcesDir,
+  enabled = true,
+  cacheChapters = 3,
+  lookup = null,
+  log = null,
+  transport = null,
+  ruleRunner = null,
+} = {}) {
+  const dir = sourcesDir || path.join(process.env.LOCALAPPDATA || process.cwd(), 'penguin-wall', 'books', 'sources');
+  const runner = ruleRunner || createRuleRunner({ log, lookup, transport });
+  const defaultCacheCount = clampInt(cacheChapters, 0, 20, 3);
+
+  function assertEnabled() {
+    if (!enabled) {
+      const err = new Error('阅读功能已关闭（reader_enabled=0）');
+      err.code = 'READER_DISABLED';
+      throw err;
+    }
+  }
+
+  function logMsg(msg) {
+    if (typeof log === 'function') log(msg);
+  }
+
+  // ---------------------------------------------------------------- 书源校验与磁盘读写
+
+  function validateSource(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('书源必须是 JSON 对象');
+    }
+    let normalized = raw;
+    if (isLegadoSource(raw)) {
+      const conv = convertLegadoSource(raw);
+      if (!conv.ok) throw new Error(conv.error || 'Legado 书源转换失败');
+      normalized = conv.source;
+    }
+    if (normalized.schema !== BOOK_SOURCE_SCHEMA) {
+      throw new Error(`不支持的书源 schema：${normalized.schema || '(空)'}，应为 ${BOOK_SOURCE_SCHEMA}`);
+    }
+    const id = sanitizeId(normalized.id);
+    if (!id) throw new Error('书源缺少有效的 id');
+    const name = String(normalized.name || '').trim();
+    if (!name) throw new Error(`书源 ${id} 缺少 name`);
+    const baseUrl = String(normalized.baseUrl || '').trim();
+    let parsedBase;
+    try {
+      parsedBase = new URL(baseUrl);
+    } catch {
+      throw new Error(`书源 ${id} 的 baseUrl 无效：${baseUrl}`);
+    }
+    if (parsedBase.protocol !== 'http:' && parsedBase.protocol !== 'https:') {
+      throw new Error(`书源 ${id} 的 baseUrl 仅支持 http/https`);
+    }
+
+    const type = normalized.type === 'comic' ? 'comic' : 'text';
+    const allowedHosts = normalizeAllowedHosts(normalized);
+    return {
+      ...normalized,
+      schema: BOOK_SOURCE_SCHEMA,
+      id,
+      name,
+      group: String(normalized.group || '小说').trim() || '小说',
+      type,
+      enabled: normalized.enabled !== false,
+      baseUrl: baseUrl.replace(/\/+$/, ''),
+      allowedHosts,
+      headers: normalizeHeaders(normalized.headers),
+      replaceRules: Array.isArray(normalized.replaceRules) ? normalized.replaceRules : [],
+      needsRewrite: Array.isArray(normalized.needsRewrite) ? normalized.needsRewrite : [],
+    };
+  }
+
+  function scanSourceFiles() {
+    if (!fs.existsSync(dir)) return [];
+    const files = fs.readdirSync(dir).filter((f) => /\.json$/i.test(f) && !f.startsWith('.')).sort();
+    const loaded = [];
+    const seenIds = new Set();
+
+    for (const fileName of files) {
+      const fullPath = path.join(dir, fileName);
+      let parsed;
+      try {
+        parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+      } catch (err) {
+        logMsg(`reader: 跳过无效书源文件 ${fileName}: ${(err && err.message) || err}`);
+        continue;
+      }
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of list) {
+        try {
+          const src = validateSource(item);
+          if (seenIds.has(src.id)) continue;
+          seenIds.add(src.id);
+          loaded.push({ source: src, filePath: fullPath, isArray: Array.isArray(parsed) });
+        } catch (err) {
+          logMsg(`reader: 跳过书源条目 (${fileName}): ${(err && err.message) || err}`);
+        }
+      }
+    }
+    return loaded;
+  }
+
+  function listSources() {
+    assertEnabled();
+    return scanSourceFiles().map((e) => e.source);
+  }
+
+  function getSource(sourceId) {
+    const id = sanitizeId(sourceId);
+    const found = scanSourceFiles().find((e) => e.source.id === id);
+    if (!found) {
+      const err = new Error('找不到书源：' + sourceId);
+      err.code = 'SOURCE_NOT_FOUND';
+      throw err;
+    }
+    return found;
+  }
+
+  function previewImport(input) {
+    assertEnabled();
+    let raw = input;
+    if (typeof raw === 'string') {
+      try {
+        raw = JSON.parse(raw.trim());
+      } catch (err) {
+        throw new Error('JSON 解析失败：' + ((err && err.message) || err));
+      }
+    }
+    const report = convertLegadoBatch(raw);
+    return { ok: true, ...report };
+  }
+
+  function importSources(input, { allowedHostsOverride = null } = {}) {
+    assertEnabled();
+    let raw = input;
+    if (typeof raw === 'string') {
+      try {
+        raw = JSON.parse(raw.trim());
+      } catch (err) {
+        throw new Error('JSON 解析失败：' + ((err && err.message) || err));
+      }
+    }
+    const batch = convertLegadoBatch(raw);
+    const items = Array.isArray(raw) ? raw : [raw];
+    if (!items.length) throw new Error('没有可导入的书源');
+
+    fs.mkdirSync(dir, { recursive: true });
+    const imported = [];
+    const errors = [];
+
+    for (let i = 0; i < batch.items.length; i++) {
+      const item = batch.items[i];
+      if (!item.ok) {
+        errors.push({ index: i, name: item.name || '', error: item.error || '转换失败' });
+        continue;
+      }
+      try {
+        const cand = { ...item.source };
+        if (Array.isArray(allowedHostsOverride) && allowedHostsOverride.length) {
+          cand.allowedHosts = normalizeAllowedHosts({
+            baseUrl: cand.baseUrl,
+            allowedHosts: [...(cand.allowedHosts || []), ...allowedHostsOverride],
+          });
+        }
+        const src = validateSource(cand);
+        const targetFile = path.join(dir, src.id + '.json');
+        fs.writeFileSync(targetFile, JSON.stringify(src, null, 2) + '\n', 'utf8');
+        imported.push(src);
+      } catch (err) {
+        errors.push({ index: i, error: String((err && err.message) || err) });
+      }
+    }
+
+    return {
+      ok: imported.length > 0,
+      importedCount: imported.length,
+      errorCount: errors.length,
+      imported,
+      errors,
+      report: batch,
+      sources: listSources(),
+    };
+  }
+
+  function toggleSource(sourceId, on) {
+    assertEnabled();
+    const entry = getSource(sourceId);
+    const nextEnabled = !!on;
+    updateSourceOnDisk(entry, (item) => ({ ...item, enabled: nextEnabled }));
+    return { ok: true, id: entry.source.id, enabled: nextEnabled, sources: listSources() };
+  }
+
+  function deleteSource(sourceId) {
+    assertEnabled();
+    const entry = getSource(sourceId);
+    if (!entry.isArray) {
+      try { fs.unlinkSync(entry.filePath); } catch { /* gone */ }
+    } else {
+      const raw = JSON.parse(fs.readFileSync(entry.filePath, 'utf8'));
+      const filtered = raw.filter((item) => sanitizeId(item && item.id) !== entry.source.id);
+      if (filtered.length) fs.writeFileSync(entry.filePath, JSON.stringify(filtered, null, 2) + '\n', 'utf8');
+      else fs.unlinkSync(entry.filePath);
+    }
+    return { ok: true, removedId: entry.source.id, sources: listSources() };
+  }
+
+  function updateSourceOnDisk(entry, updater) {
+    const raw = JSON.parse(fs.readFileSync(entry.filePath, 'utf8'));
+    if (Array.isArray(raw)) {
+      const updated = raw.map((item) => (sanitizeId(item && item.id) === entry.source.id ? updater(item) : item));
+      fs.writeFileSync(entry.filePath, JSON.stringify(updated, null, 2) + '\n', 'utf8');
+    } else {
+      fs.writeFileSync(entry.filePath, JSON.stringify(updater(raw), null, 2) + '\n', 'utf8');
+    }
+  }
+
+  function exportSources(sourceIds = null) {
+    assertEnabled();
+    const all = listSources();
+    if (Array.isArray(sourceIds) && sourceIds.length) {
+      const want = new Set(sourceIds.map(sanitizeId));
+      return all.filter((s) => want.has(s.id));
+    }
+    return all;
+  }
+
+  // ---------------------------------------------------------------- 订阅管理
+
+  async function fetchSubscriptionPayload(subUrl) {
+    let parsed;
+    try {
+      parsed = new URL(String(subUrl || '').trim());
+    } catch {
+      throw new Error('订阅地址不是有效的 URL');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('订阅地址仅支持 http/https');
+    }
+    if (transport) {
+      const res = await transport(parsed.toString(), { method: 'GET', headers: {}, lookup });
+      if (Number(res.statusCode) >= 400) throw new Error('订阅请求返回 HTTP ' + res.statusCode);
+      return Buffer.isBuffer(res.body) ? res.body.toString('utf8') : String(res.body || '');
+    }
+    return getText(parsed.toString(), { lookup, timeout: 15000 });
+  }
+
+  async function subscribeUrl(subUrl, name = '') {
+    assertEnabled();
+    const cleanUrl = String(subUrl || '').trim();
+    const id = 'sub_' + crypto.createHash('sha1').update(cleanUrl).digest('hex').slice(0, 12);
+    const displayName = String(name || '').trim() || hostLabel(cleanUrl);
+    try {
+      const text = await fetchSubscriptionPayload(cleanUrl);
+      const res = importSources(text);
+      const sourceIds = res.imported.map((s) => s.id);
+      if (store && typeof store.putBookSubscription === 'function') {
+        store.putBookSubscription({
+          id,
+          url: cleanUrl,
+          name: displayName,
+          sourceIds,
+          updatedAt: Date.now(),
+          lastError: res.errors.length ? `${res.errors.length} 条源校验未通过` : '',
+        });
+      }
+      return {
+        ok: true,
+        subscription: { id, url: cleanUrl, name: displayName, sourceIds },
+        importedCount: res.importedCount,
+        errors: res.errors,
+        report: res.report,
+        sources: res.sources,
+        subscriptions: listSubscriptions(),
+      };
+    } catch (err) {
+      const message = String((err && err.message) || err);
+      if (store && typeof store.putBookSubscription === 'function') {
+        store.putBookSubscription({
+          id,
+          url: cleanUrl,
+          name: displayName,
+          sourceIds: [],
+          updatedAt: Date.now(),
+          lastError: message,
+        });
+      }
+      throw err;
+    }
+  }
+
+  async function refreshSubscription(id) {
+    assertEnabled();
+    const subs = listSubscriptions();
+    const hit = subs.find((s) => s.id === id);
+    if (!hit) throw new Error('找不到订阅：' + id);
+    return subscribeUrl(hit.url, hit.name);
+  }
+
+  function listSubscriptions() {
+    assertEnabled();
+    if (!store || typeof store.listBookSubscriptions !== 'function') return [];
+    return store.listBookSubscriptions();
+  }
+
+  function removeSubscription(id) {
+    assertEnabled();
+    const removed = store && typeof store.removeBookSubscription === 'function'
+      ? store.removeBookSubscription(id)
+      : false;
+    return { ok: true, removed, subscriptions: listSubscriptions() };
+  }
+
+  // ---------------------------------------------------------------- 网络请求与规则求值
+
+  function makeCtx(source, extra = {}) {
+    return {
+      sourceId: source.id,
+      baseUrl: source.baseUrl,
+      allowedHosts: source.allowedHosts,
+      headers: source.headers,
+      ...extra,
+    };
+  }
+
+  async function requestSource(source, targetUrl) {
+    const absUrl = resolveUrl(targetUrl, source.baseUrl);
+    const started = Date.now();
+    const res = await fetchAllowed({
+      url: absUrl,
+      headers: source.headers,
+      allowedHosts: source.allowedHosts,
+      sourceId: source.id,
+      log,
+      lookup,
+      transport,
+    });
+    return {
+      ...res,
+      ms: Date.now() - started,
+      data: tryParseJsonOrText(res.body),
+    };
+  }
+
+  async function runRule(rule, ctx, opts = {}) {
+    return evalRule(rule, ctx, { ...opts, ruleRunner: runner });
+  }
+
+  async function extractBookCards(source, ruleSet, bodyData, ctxVars = {}) {
+    if (!ruleSet || !ruleSet.list) return [];
+    const rawList = await runRule(ruleSet.list, makeCtx(source, { ...ctxVars, result: bodyData }), { list: true });
+    const rows = Array.isArray(rawList) ? rawList : (rawList ? [rawList] : []);
+    const out = [];
+    for (const row of rows) {
+      const rowCtx = makeCtx(source, { ...ctxVars, result: row });
+      const name = toStr(await runRule(ruleSet.name, rowCtx));
+      const detailRaw = toStr(await runRule(ruleSet.detailUrl, rowCtx));
+      if (!name && !detailRaw) continue;
+      const author = toStr(await runRule(ruleSet.author, rowCtx));
+      const coverRaw = toStr(await runRule(ruleSet.cover, rowCtx));
+      const intro = ruleSet.intro ? toStr(await runRule(ruleSet.intro, rowCtx)) : '';
+      const latestChapter = ruleSet.latestChapter ? toStr(await runRule(ruleSet.latestChapter, rowCtx)) : '';
+      out.push({
+        sourceId: source.id,
+        sourceName: source.name,
+        bookType: source.type || 'text',
+        name: name || detailRaw,
+        author,
+        cover: coverRaw ? resolveUrl(coverRaw, source.baseUrl) : '',
+        intro,
+        latestChapter,
+        detailUrl: detailRaw ? resolveUrl(detailRaw, source.baseUrl) : '',
+      });
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- 测速 / 发现 / 聚合搜索
+
+  async function pingSource(sourceId) {
+    assertEnabled();
+    const { source } = getSource(sourceId);
+    const target = source.explore && source.explore.url
+      ? renderUrlTemplate(source.explore.url, { baseUrl: source.baseUrl, categoryId: '', page: 1 })
+      : source.baseUrl;
+    const started = Date.now();
+    try {
+      const res = await requestSource(source, target);
+      return {
+        ok: res.statusCode >= 200 && res.statusCode < 400,
+        sourceId: source.id,
+        statusCode: res.statusCode,
+        ms: res.ms,
+        error: res.statusCode >= 400 ? `HTTP ${res.statusCode}` : '',
+        blockedHost: '',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        sourceId: source.id,
+        statusCode: 0,
+        ms: Date.now() - started,
+        error: String((err && err.message) || err),
+        blockedHost: (err && err.blockedHost) || '',
+      };
+    }
+  }
+
+  async function explore({ sourceId = '', categoryId = '', page = 1 } = {}) {
+    assertEnabled();
+    const sources = listSources().filter((s) => s.enabled);
+    const source = sourceId ? getSource(sourceId).source : sources[0];
+    if (!source) throw new Error('暂无已启用的书源');
+    const rule = source.explore;
+    if (!rule || (!rule.url && !(Array.isArray(rule.categories) && rule.categories.length))) {
+      throw new Error(`书源 ${source.name} 未配置发现规则`);
+    }
+
+    const pg = Math.max(1, Number(page) || 1);
+    const categories = Array.isArray(rule.categories)
+      ? rule.categories.map((c) => ({ id: String(c.id || c.name || ''), name: String(c.name || c.id || '') }))
+      : [];
+    const activeCat = categoryId !== undefined && categoryId !== null && String(categoryId) !== ''
+      ? String(categoryId)
+      : (categories[0] ? categories[0].id : '');
+
+    let tpl = rule.url || '';
+    if ((!tpl || tpl === '{{categoryId}}') && activeCat && /^https?:\/\//i.test(activeCat)) {
+      tpl = activeCat;
+    }
+    const targetUrl = renderUrlTemplate(tpl, {
+      baseUrl: source.baseUrl,
+      categoryId: activeCat,
+      page: pg,
+    });
+    const resp = await requestSource(source, targetUrl);
+    const items = await extractBookCards(source, rule, resp.data, { categoryId: activeCat, page: pg });
+
+    return {
+      ok: true,
+      sourceId: source.id,
+      sourceName: source.name,
+      bookType: source.type || 'text',
+      categoryId: activeCat,
+      page: pg,
+      categories,
+      items,
+    };
+  }
+
+  async function search({ query = '', sourceIds = null, page = 1, bookType = '' } = {}) {
+    assertEnabled();
+    const key = String(query || '').trim();
+    if (!key) throw new Error('请输入搜索关键词');
+    const pg = Math.max(1, Number(page) || 1);
+
+    let targets = listSources().filter((s) => s.enabled && s.search && s.search.url);
+    if (bookType) targets = targets.filter((s) => s.type === bookType);
+    if (Array.isArray(sourceIds) && sourceIds.length) {
+      const wanted = new Set(sourceIds.map(sanitizeId));
+      targets = targets.filter((s) => wanted.has(s.id));
+    }
+    if (!targets.length) {
+      return { ok: true, query: key, page: pg, results: [], sourceStatus: [] };
+    }
+
+    const perSource = new Array(targets.length);
+    let cursor = 0;
+
+    async function worker() {
+      while (cursor < targets.length) {
+        const idx = cursor++;
+        const source = targets[idx];
+        const started = Date.now();
+        try {
+          const searchUrl = renderUrlTemplate(source.search.url, {
+            baseUrl: source.baseUrl,
+            key,
+            page: pg,
+          });
+          const resp = await requestSource(source, searchUrl);
+          const items = await extractBookCards(source, source.search, resp.data, { key, page: pg });
+          perSource[idx] = {
+            items,
+            status: {
+              sourceId: source.id,
+              sourceName: source.name,
+              ok: true,
+              ms: Date.now() - started,
+              count: items.length,
+              error: '',
+              blockedHost: '',
+            },
+          };
+        } catch (err) {
+          perSource[idx] = {
+            items: [],
+            status: {
+              sourceId: source.id,
+              sourceName: source.name,
+              ok: false,
+              ms: Date.now() - started,
+              count: 0,
+              error: String((err && err.message) || err),
+              blockedHost: (err && err.blockedHost) || '',
+            },
+          };
+        }
+      }
+    }
+
+    const workers = [];
+    const poolSize = Math.min(SEARCH_CONCURRENCY, targets.length);
+    for (let i = 0; i < poolSize; i++) workers.push(worker());
+    await Promise.all(workers);
+
+    const results = [];
+    const sourceStatus = [];
+    for (const entry of perSource) {
+      if (!entry) continue;
+      sourceStatus.push(entry.status);
+      for (const item of entry.items) results.push(item);
+    }
+
+    return { ok: true, query: key, page: pg, results, sourceStatus };
+  }
+
+  // ---------------------------------------------------------------- 详情与目录
+
+  async function detail({ sourceId, detailUrl }) {
+    assertEnabled();
+    const { source } = getSource(sourceId);
+    const absDetail = resolveUrl(String(detailUrl || '').trim(), source.baseUrl);
+    if (!absDetail) throw new Error('缺少 detailUrl');
+
+    const resp = await requestSource(source, absDetail);
+    const rule = source.detail || {};
+    const ctx = makeCtx(source, { result: resp.data, detailUrl: absDetail });
+
+    const name = rule.name ? toStr(await runRule(rule.name, ctx)) : '';
+    const author = rule.author ? toStr(await runRule(rule.author, ctx)) : '';
+    const coverRaw = rule.cover ? toStr(await runRule(rule.cover, ctx)) : '';
+    const intro = rule.intro ? toStr(await runRule(rule.intro, ctx)) : '';
+    let tocUrl = rule.tocUrl ? toStr(await runRule(rule.tocUrl, ctx)) : absDetail;
+    tocUrl = tocUrl ? resolveUrl(tocUrl, absDetail) : absDetail;
+
+    const chapters = tocUrl === absDetail
+      ? await extractTocPages(source, tocUrl, resp.data)
+      : await fetchTocChapters(source, tocUrl);
+
+    return {
+      ok: true,
+      sourceId: source.id,
+      sourceName: source.name,
+      bookType: source.type || 'text',
+      detailUrl: absDetail,
+      tocUrl,
+      name,
+      author,
+      cover: coverRaw ? resolveUrl(coverRaw, source.baseUrl) : '',
+      intro,
+      chapterCount: chapters.length,
+      latestChapter: chapters.length ? chapters[chapters.length - 1].title : '',
+      chapters,
+    };
+  }
+
+  async function extractTocItems(source, bodyData, pageUrl) {
+    const rule = source.toc || {};
+    if (!rule.list) return [];
+    const rawList = await runRule(rule.list, makeCtx(source, { result: bodyData }), { list: true });
+    const rows = Array.isArray(rawList) ? rawList : (rawList ? [rawList] : []);
+    const out = [];
+    for (const row of rows) {
+      const rCtx = makeCtx(source, { result: row });
+      const title = toStr(await runRule(rule.name, rCtx));
+      const chUrl = toStr(await runRule(rule.url, rCtx));
+      if (!title && !chUrl) continue;
+      out.push({
+        title: title || `第 ${out.length + 1} 章`,
+        url: chUrl ? resolveUrl(chUrl, pageUrl) : '',
+      });
+    }
+    return out;
+  }
+
+  async function extractTocPages(source, firstUrl, firstData) {
+    const chapters = [];
+    const seenUrls = new Set();
+    let curUrl = firstUrl;
+    let curData = firstData;
+    const rule = source.toc || {};
+
+    for (let page = 0; page < MAX_TOC_PAGES; page++) {
+      if (!curUrl || seenUrls.has(curUrl)) break;
+      seenUrls.add(curUrl);
+      if (page > 0) {
+        const resp = await requestSource(source, curUrl);
+        curData = resp.data;
+      }
+      const items = await extractTocItems(source, curData, curUrl);
+      for (const item of items) {
+        chapters.push({ index: chapters.length, title: item.title, url: item.url });
+      }
+      if (!rule.nextPage) break;
+      const nextRaw = toStr(await runRule(rule.nextPage, makeCtx(source, { result: curData })));
+      const nextAbs = nextRaw ? resolveUrl(nextRaw, curUrl) : '';
+      if (!nextAbs || seenUrls.has(nextAbs)) break;
+      curUrl = nextAbs;
+    }
+    return chapters;
+  }
+
+  async function fetchTocChapters(source, tocUrl) {
+    const absToc = resolveUrl(tocUrl, source.baseUrl);
+    if (!absToc) return [];
+    const resp = await requestSource(source, absToc);
+    return extractTocPages(source, absToc, resp.data);
+  }
+
+  async function toc({ bookId = '', sourceId = '', tocUrl = '', detailUrl = '' } = {}) {
+    assertEnabled();
+    let book = null;
+    if (bookId && store && typeof store.getBookShelf === 'function') {
+      book = store.getBookShelf(bookId);
+    }
+
+    if (book && book.kind === 'local') {
+      const info = inspectLocalBook(book.localPath, book.format);
+      return {
+        ok: true,
+        bookId: book.id,
+        kind: 'local',
+        format: info.format,
+        chapters: info.chapters,
+      };
+    }
+
+    const sid = sourceId || (book && book.sourceId) || '';
+    const { source } = getSource(sid);
+    const targetToc = tocUrl || (book && book.tocUrl) || detailUrl || (book && book.detailUrl) || '';
+    const chapters = await fetchTocChapters(source, targetToc);
+    const cachedSet = new Set(
+      bookId && store && typeof store.listBookChapterCacheIndices === 'function'
+        ? store.listBookChapterCacheIndices(bookId)
+        : []
+    );
+
+    if (book && store && typeof store.updateBookShelf === 'function' && chapters.length > 0) {
+      store.updateBookShelf(book.id, {
+        chapterCount: chapters.length,
+        latestChapter: chapters[chapters.length - 1].title,
+      });
+    }
+
+    return {
+      ok: true,
+      bookId: bookId || '',
+      kind: 'online',
+      sourceId: source.id,
+      chapters: chapters.map((c) => ({ ...c, cached: cachedSet.has(c.index) })),
+    };
+  }
+
+  // ---------------------------------------------------------------- 正文获取、缓存与净化
+
+  function compileReplaceRules(source, bookId) {
+    const rules = [];
+    if (source && Array.isArray(source.replaceRules)) {
+      for (const r of source.replaceRules) {
+        if (r && r.pattern && r.enabled !== false) rules.push(r);
+      }
+    }
+    if (store && typeof store.listBookReplaceRules === 'function') {
+      const dbRules = store.listBookReplaceRules(bookId || '');
+      for (const r of dbRules) {
+        if (r && r.enabled && r.pattern) rules.push(r);
+      }
+    }
+    return rules;
+  }
+
+  function applyContentReplace(text, rules) {
+    let out = String(text || '');
+    for (const rule of rules) {
+      if (!rule || !rule.pattern) continue;
+      const rep = String(rule.replacement == null ? '' : rule.replacement)
+        .replace(/\\n/g, '\n')
+        .replace(/\\t/g, '\t');
+      if (rule.isRegex === false) {
+        out = out.split(String(rule.pattern)).join(rep);
+      } else {
+        try {
+          const re = new RegExp(String(rule.pattern), 'g');
+          out = out.replace(re, rep);
+        } catch (err) {
+          logMsg(`reader: 忽略无效净化正则 (${rule.name || rule.pattern}): ${(err && err.message) || err}`);
+        }
+      }
+    }
+    return out;
+  }
+
+  async function fetchOnlineChapterRaw(source, chapterUrl) {
+    const contentRule = source.content || {};
+    const absUrl = resolveUrl(chapterUrl, source.baseUrl);
+    if (!absUrl) throw new Error('缺少章节 URL');
+
+    const visited = new Set();
+    let curUrl = absUrl;
+
+    if (source.type === 'comic') {
+      const images = [];
+      for (let page = 0; page < MAX_CONTENT_PAGES; page++) {
+        if (!curUrl || visited.has(curUrl)) break;
+        visited.add(curUrl);
+        const resp = await requestSource(source, curUrl);
+        const rawImgs = await runRule(contentRule.images, makeCtx(source, { result: resp.data }), { list: true });
+        const arr = Array.isArray(rawImgs) ? rawImgs : (rawImgs ? [rawImgs] : []);
+        for (const img of arr) {
+          const u = toStr(img);
+          if (u) images.push(resolveUrl(u, curUrl));
+        }
+        if (!contentRule.nextPage) break;
+        const nextRaw = toStr(await runRule(contentRule.nextPage, makeCtx(source, { result: resp.data })));
+        const nextAbs = nextRaw ? resolveUrl(nextRaw, curUrl) : '';
+        if (!nextAbs || visited.has(nextAbs)) break;
+        curUrl = nextAbs;
+      }
+      return { bookType: 'comic', content: '', images };
+    }
+
+    const parts = [];
+    for (let page = 0; page < MAX_CONTENT_PAGES; page++) {
+      if (!curUrl || visited.has(curUrl)) break;
+      visited.add(curUrl);
+      const resp = await requestSource(source, curUrl);
+      const txt = toStr(await runRule(contentRule.text, makeCtx(source, { result: resp.data })));
+      if (txt) parts.push(txt.trim());
+      if (!contentRule.nextPage) break;
+      const nextRaw = toStr(await runRule(contentRule.nextPage, makeCtx(source, { result: resp.data })));
+      const nextAbs = nextRaw ? resolveUrl(nextRaw, curUrl) : '';
+      if (!nextAbs || visited.has(nextAbs)) break;
+      curUrl = nextAbs;
+    }
+    const rawText = parts.join('\n').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    return { bookType: 'text', content: rawText, images: [] };
+  }
+
+  async function chapter({
+    bookId = '',
+    sourceId = '',
+    chapterIndex = 0,
+    chapterUrl = '',
+    chapterTitle = '',
+    applyReplace = true,
+    useCache = true,
+  } = {}) {
+    assertEnabled();
+    const idx = Math.max(0, Number(chapterIndex) || 0);
+    const book = bookId && store && typeof store.getBookShelf === 'function'
+      ? store.getBookShelf(bookId)
+      : null;
+
+    // 1. 本地书
+    if (book && book.kind === 'local') {
+      const localRes = readLocalChapter(book.localPath, idx, book.format);
+      const rules = applyReplace ? compileReplaceRules(null, book.id) : [];
+      const cleaned = localRes.format === 'md'
+        ? localRes.content
+        : (rules.length ? applyContentReplace(localRes.content, rules) : localRes.content);
+      return {
+        ok: true,
+        bookId: book.id,
+        kind: 'local',
+        bookType: 'text',
+        format: localRes.format,
+        chapterIndex: localRes.index,
+        title: localRes.title,
+        content: cleaned,
+        html: localRes.html || '',
+        images: [],
+        cached: false,
+      };
+    }
+
+    // 2. 网文 / 漫画
+    const sid = sourceId || (book && book.sourceId) || '';
+    const { source } = getSource(sid);
+    const rules = applyReplace ? compileReplaceRules(source, bookId) : [];
+
+    if (source.type !== 'comic' && useCache && bookId && store && typeof store.getBookChapterCache === 'function') {
+      const cached = store.getBookChapterCache(bookId, idx);
+      if (cached && cached.content) {
+        const cleaned = rules.length ? applyContentReplace(cached.content, rules) : cached.content;
+        return {
+          ok: true,
+          bookId,
+          kind: 'online',
+          sourceId: source.id,
+          bookType: 'text',
+          chapterIndex: idx,
+          title: chapterTitle || cached.title || '',
+          chapterUrl: cached.chapterUrl || chapterUrl,
+          content: cleaned,
+          html: '',
+          images: [],
+          cached: true,
+        };
+      }
+    }
+
+    const fetched = await fetchOnlineChapterRaw(source, chapterUrl);
+    if (fetched.bookType === 'comic') {
+      return {
+        ok: true,
+        bookId,
+        kind: 'online',
+        sourceId: source.id,
+        bookType: 'comic',
+        chapterIndex: idx,
+        title: chapterTitle || '',
+        chapterUrl,
+        content: '',
+        html: '',
+        images: fetched.images,
+        cached: false,
+      };
+    }
+
+    // 仅缓存文字小说原始正文（便于后续增改净化规则动态生效）；严禁缓存漫画大图
+    if (bookId && store && typeof store.putBookChapterCache === 'function') {
+      store.putBookChapterCache({
+        bookId,
+        chapterIndex: idx,
+        chapterUrl,
+        title: chapterTitle || '',
+        content: fetched.content,
+      });
+    }
+
+    const cleaned = rules.length ? applyContentReplace(fetched.content, rules) : fetched.content;
+    return {
+      ok: true,
+      bookId,
+      kind: 'online',
+      sourceId: source.id,
+      bookType: 'text',
+      chapterIndex: idx,
+      title: chapterTitle || '',
+      chapterUrl,
+      content: cleaned,
+      html: '',
+      images: [],
+      cached: false,
+    };
+  }
+
+  async function cacheChaptersBatch({ bookId, startIndex = 0, count = defaultCacheCount } = {}) {
+    assertEnabled();
+    if (!bookId) throw new Error('缺少 bookId');
+    const book = store && typeof store.getBookShelf === 'function' ? store.getBookShelf(bookId) : null;
+    if (!book) throw new Error('书架上找不到这本书');
+    if (book.bookType === 'comic') {
+      const err = new Error('漫画源严禁缓存章节大图');
+      err.code = 'COMIC_CACHE_FORBIDDEN';
+      throw err;
+    }
+    if (book.kind === 'local') {
+      return { ok: true, bookId, cachedIndices: [], newlyCached: 0, note: '本地书无需缓存' };
+    }
+
+    const n = clampInt(count, 1, 50, defaultCacheCount);
+    const { source } = getSource(book.sourceId);
+    const chapters = await fetchTocChapters(source, book.tocUrl || book.detailUrl);
+    const existing = new Set(store.listBookChapterCacheIndices(bookId));
+    const start = Math.max(0, Number(startIndex) || 0);
+    const end = Math.min(chapters.length, start + n);
+    let newlyCached = 0;
+
+    for (let i = start; i < end; i++) {
+      if (existing.has(i)) continue;
+      const ch = chapters[i];
+      if (!ch || !ch.url) continue;
+      const fetched = await fetchOnlineChapterRaw(source, ch.url);
+      store.putBookChapterCache({
+        bookId,
+        chapterIndex: i,
+        chapterUrl: ch.url,
+        title: ch.title,
+        content: fetched.content,
+      });
+      newlyCached++;
+    }
+
+    return {
+      ok: true,
+      bookId,
+      newlyCached,
+      cachedIndices: store.listBookChapterCacheIndices(bookId),
+    };
+  }
+
+  function clearCache(bookId) {
+    assertEnabled();
+    const removed = store && typeof store.clearBookChapterCache === 'function'
+      ? store.clearBookChapterCache(bookId)
+      : 0;
+    return { ok: true, bookId, removed };
+  }
+
+  // ---------------------------------------------------------------- 书架与阅读进度
+
+  function listShelf() {
+    assertEnabled();
+    if (!store || typeof store.listBookShelf !== 'function') return [];
+    const books = store.listBookShelf();
+    const progressMap = new Map((store.listBookProgress() || []).map((p) => [p.bookId, p]));
+    return books.map((b) => {
+      const cachedIndices = store.listBookChapterCacheIndices(b.id);
+      return {
+        ...b,
+        progress: progressMap.get(b.id) || null,
+        cachedCount: cachedIndices.length,
+        cachedIndices,
+      };
+    });
+  }
+
+  function addToShelf(item) {
+    assertEnabled();
+    if (!item || !item.name) throw new Error('缺少书名');
+    const sourceId = String(item.sourceId || '');
+    const detailUrl = String(item.detailUrl || '');
+    const id = String(item.id || '') || makeOnlineBookId(sourceId, detailUrl || item.name);
+    const now = Date.now();
+    store.putBookShelf({
+      id,
+      kind: 'online',
+      bookType: item.bookType === 'comic' ? 'comic' : 'text',
+      format: item.bookType === 'comic' ? 'comic' : 'web',
+      sourceId,
+      detailUrl,
+      tocUrl: String(item.tocUrl || detailUrl),
+      localPath: '',
+      name: String(item.name || ''),
+      author: String(item.author || ''),
+      cover: String(item.cover || ''),
+      intro: String(item.intro || ''),
+      groupName: String(item.groupName || '网文') || '网文',
+      chapterCount: Number(item.chapterCount) || 0,
+      latestChapter: String(item.latestChapter || ''),
+      addedAt: now,
+      updatedAt: now,
+    });
+    return { ok: true, id, book: store.getBookShelf(id), shelf: listShelf() };
+  }
+
+  function importLocalBook(filePath, groupName = '本地书') {
+    assertEnabled();
+    const fullPath = path.resolve(String(filePath || '').trim());
+    const fmt = detectBookFormat(fullPath);
+    if (!fmt) throw new Error('仅支持导入 TXT / EPUB / Markdown 本地书籍');
+    const info = inspectLocalBook(fullPath, fmt);
+    const id = 'local:' + crypto.createHash('sha1').update(fullPath.toLowerCase()).digest('hex').slice(0, 16);
+    const now = Date.now();
+    store.putBookShelf({
+      id,
+      kind: 'local',
+      bookType: 'text',
+      format: info.format,
+      sourceId: '',
+      detailUrl: '',
+      tocUrl: '',
+      localPath: fullPath,
+      name: info.name,
+      author: info.author || '',
+      cover: '',
+      intro: '',
+      groupName: String(groupName || '本地书') || '本地书',
+      chapterCount: info.chapterCount,
+      latestChapter: info.latestChapter,
+      addedAt: now,
+      updatedAt: now,
+    });
+    return { ok: true, id, book: store.getBookShelf(id), chapters: info.chapters, shelf: listShelf() };
+  }
+
+  function updateShelfGroup(bookId, groupName) {
+    assertEnabled();
+    const updated = store.updateBookShelf(bookId, { groupName: String(groupName || '默认') || '默认' });
+    return { ok: updated, shelf: listShelf() };
+  }
+
+  function removeFromShelf(bookId) {
+    assertEnabled();
+    const removed = store.removeBookShelf(bookId);
+    return { ok: true, removed, shelf: listShelf() };
+  }
+
+  function getProgress(bookId) {
+    assertEnabled();
+    return { ok: true, progress: store.getBookProgress(bookId) };
+  }
+
+  function saveProgress(prog) {
+    assertEnabled();
+    if (!prog || !prog.bookId) throw new Error('缺少 bookId');
+    store.putBookProgress(prog);
+    return { ok: true, progress: store.getBookProgress(prog.bookId) };
+  }
+
+  // ---------------------------------------------------------------- 一键换源 & 同章节智能匹配
+
+  async function switchSearch({ name, author = '', excludeSourceId = '', bookType = 'text' } = {}) {
+    assertEnabled();
+    const cleanName = String(name || '').trim();
+    if (!cleanName) throw new Error('换源搜索缺少书名');
+    const allSources = listSources().filter((s) =>
+      s.enabled && s.id !== excludeSourceId && (!bookType || s.type === bookType) && s.search && s.search.url
+    );
+    if (!allSources.length) return { ok: true, hits: [], sourceStatus: [] };
+
+    const res = await search({
+      query: cleanName,
+      sourceIds: allSources.map((s) => s.id),
+      page: 1,
+      bookType,
+    });
+
+    const targetKey = normalizeBookKey(cleanName);
+    const authorKey = normalizeBookKey(author);
+    const hits = res.results
+      .filter((r) => {
+        const rk = normalizeBookKey(r.name);
+        return rk === targetKey || rk.includes(targetKey) || targetKey.includes(rk);
+      })
+      .sort((a, b) => {
+        const aExact = normalizeBookKey(a.name) === targetKey ? 2 : 0;
+        const bExact = normalizeBookKey(b.name) === targetKey ? 2 : 0;
+        const aAuth = authorKey && normalizeBookKey(a.author) === authorKey ? 1 : 0;
+        const bAuth = authorKey && normalizeBookKey(b.author) === authorKey ? 1 : 0;
+        return (bExact + bAuth) - (aExact + aAuth);
+      });
+
+    return { ok: true, hits, sourceStatus: res.sourceStatus };
+  }
+
+  async function switchApply({
+    bookId,
+    targetSourceId,
+    targetDetailUrl,
+    currentChapterTitle = '',
+    currentChapterIndex = 0,
+    manualChapterIndex = null,
+  } = {}) {
+    assertEnabled();
+    if (!bookId) throw new Error('缺少 bookId');
+    const book = store.getBookShelf(bookId);
+    if (!book) throw new Error('书架上找不到这本书');
+    if (book.kind === 'local') throw new Error('本地书籍不支持换源');
+
+    const det = await detail({ sourceId: targetSourceId, detailUrl: targetDetailUrl });
+    const chapters = det.chapters || [];
+
+    store.updateBookShelf(bookId, {
+      sourceId: det.sourceId,
+      detailUrl: det.detailUrl,
+      tocUrl: det.tocUrl,
+      name: det.name || book.name,
+      author: det.author || book.author,
+      cover: det.cover || book.cover,
+      intro: det.intro || book.intro,
+      chapterCount: chapters.length,
+      latestChapter: det.latestChapter || '',
+    });
+    store.clearBookChapterCache(bookId);
+
+    const match = matchTargetChapter(chapters, currentChapterTitle, currentChapterIndex, manualChapterIndex);
+    if (match.matched && match.chapter) {
+      store.putBookProgress({
+        bookId,
+        chapterIndex: match.chapter.index,
+        chapterTitle: match.chapter.title,
+        chapterUrl: match.chapter.url,
+        charOffset: 0,
+        scrollRatio: 0,
+      });
+    }
+
+    return {
+      ok: true,
+      matched: match.matched,
+      matchMethod: match.method,
+      targetIndex: match.chapter ? match.chapter.index : -1,
+      targetChapter: match.chapter || null,
+      book: store.getBookShelf(bookId),
+      chapters,
+    };
+  }
+
+  // ---------------------------------------------------------------- 正文净化规则
+
+  function listReplaceRules(scope = null) {
+    assertEnabled();
+    return store.listBookReplaceRules(scope);
+  }
+
+  function saveReplaceRule(rule) {
+    assertEnabled();
+    if (!rule || !String(rule.pattern || '').trim()) throw new Error('净化规则 pattern 不能为空');
+    const id = String(rule.id || '') || ('rep_' + crypto.randomBytes(6).toString('hex'));
+    store.putBookReplaceRule({
+      id,
+      name: String(rule.name || rule.pattern.slice(0, 24)).trim(),
+      pattern: String(rule.pattern),
+      replacement: String(rule.replacement == null ? '' : rule.replacement),
+      isRegex: rule.isRegex !== false,
+      scope: String(rule.scope || 'global') || 'global',
+      enabled: rule.enabled !== false,
+      orderNum: Number(rule.orderNum) || 0,
+    });
+    return { ok: true, id, rules: listReplaceRules() };
+  }
+
+  function toggleReplaceRule(id, enabled) {
+    assertEnabled();
+    const ok = store.toggleBookReplaceRule(id, enabled);
+    return { ok, rules: listReplaceRules() };
+  }
+
+  function deleteReplaceRule(id) {
+    assertEnabled();
+    const removed = store.removeBookReplaceRule(id);
+    return { ok: true, removed, rules: listReplaceRules() };
+  }
+
+  function importReplaceRules(input) {
+    assertEnabled();
+    const converted = convertLegadoReplaceRules(input);
+    for (const r of converted) {
+      store.putBookReplaceRule(r);
+    }
+    return { ok: true, importedCount: converted.length, rules: listReplaceRules() };
+  }
+
+  return {
+    isEnabled: () => !!enabled,
+    defaultCacheCount,
+    listSources,
+    previewImport,
+    importSources,
+    exportSources,
+    toggleSource,
+    deleteSource,
+    pingSource,
+    subscribeUrl,
+    refreshSubscription,
+    listSubscriptions,
+    removeSubscription,
+    explore,
+    search,
+    detail,
+    toc,
+    chapter,
+    cacheChapters: cacheChaptersBatch,
+    clearCache,
+    listShelf,
+    addToShelf,
+    importLocalBook,
+    updateShelfGroup,
+    removeFromShelf,
+    getProgress,
+    saveProgress,
+    switchSearch,
+    switchApply,
+    listReplaceRules,
+    saveReplaceRule,
+    toggleReplaceRule,
+    deleteReplaceRule,
+    importReplaceRules,
+    close: () => {
+      try { runner.close(); } catch { /* already closed */ }
+    },
+  };
+}
+
+// ---------------------------------------------------------------- 纯辅助函数（导出供单测直接覆盖）
+
+export function normalizeChapterTitle(title) {
+  let s = String(title || '').trim().toLowerCase();
+  s = s.replace(/[\s\p{P}\p{S}]+/gu, '');
+  return s;
+}
+
+export function extractChapterNumber(title) {
+  const s = String(title || '').trim();
+  if (!s) return null;
+  let m = /第\s*([0-9]+)\s*[章节回卷篇]/.exec(s);
+  if (m) return Number(m[1]);
+  m = /第\s*([零〇一二两三四五六七八九十百千万]+)\s*[章节回卷篇]/.exec(s);
+  if (m) return chineseNumeralToInt(m[1]);
+  m = /\bchapter\s*0*([0-9]+)\b/i.exec(s);
+  if (m) return Number(m[1]);
+  m = /^0*([0-9]{1,5})(?:[\s.:、\-—]|$)/.exec(s);
+  if (m) return Number(m[1]);
+  return null;
+}
+
+export function chineseNumeralToInt(str) {
+  const map = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  const units = { 十: 10, 百: 100, 千: 1000, 万: 10000 };
+  let total = 0;
+  let section = 0;
+  let num = 0;
+  for (const ch of String(str || '')) {
+    if (ch in map) {
+      num = map[ch];
+    } else if (ch in units) {
+      const unit = units[ch];
+      if (unit === 10000) {
+        section = (section + num) * 10000;
+        total += section;
+        section = 0;
+      } else {
+        if (num === 0 && unit === 10) num = 1;
+        section += num * unit;
+      }
+      num = 0;
+    }
+  }
+  return total + section + num;
+}
+
+export function matchTargetChapter(chapters, currentTitle, currentIndex = 0, manualIndex = null) {
+  if (!Array.isArray(chapters) || chapters.length === 0) {
+    return { matched: false, method: 'none', chapter: null };
+  }
+  if (manualIndex !== null && manualIndex !== undefined && Number.isFinite(Number(manualIndex))) {
+    const idx = Math.max(0, Math.min(chapters.length - 1, Number(manualIndex)));
+    return { matched: true, method: 'manual', chapter: chapters[idx] };
+  }
+
+  const normCur = normalizeChapterTitle(currentTitle);
+  if (normCur) {
+    const exact = chapters.find((c) => normalizeChapterTitle(c.title) === normCur);
+    if (exact) return { matched: true, method: 'exact_title', chapter: exact };
+  }
+
+  const curNum = extractChapterNumber(currentTitle);
+  if (curNum !== null && curNum > 0) {
+    const byNum = chapters.find((c) => extractChapterNumber(c.title) === curNum);
+    if (byNum) return { matched: true, method: 'chapter_number', chapter: byNum };
+  }
+
+  const idx = Number(currentIndex);
+  if (Number.isInteger(idx) && idx >= 0 && idx < chapters.length) {
+    const cand = chapters[idx];
+    const candNum = extractChapterNumber(cand.title);
+    if (curNum === null && (candNum === null || !normCur)) {
+      return { matched: true, method: 'same_index', chapter: cand };
+    }
+  }
+
+  return { matched: false, method: 'none', chapter: null };
+}
+
+function normalizeBookKey(name) {
+  return String(name || '').trim().toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+}
+
+function makeOnlineBookId(sourceId, seed) {
+  return 'online:' + sanitizeId(sourceId) + ':' + crypto.createHash('sha1').update(String(seed || '')).digest('hex').slice(0, 12);
+}
+
+function sanitizeId(raw) {
+  return String(raw || '').trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+function normalizeHeaders(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (v !== undefined && v !== null && String(v).trim() !== '') out[String(k)] = String(v);
+  }
+  return out;
+}
+
+function hostLabel(urlStr) {
+  try { return new URL(urlStr).hostname; } catch { return '订阅'; }
+}
+
+function tryParseJsonOrText(text) {
+  const s = String(text || '');
+  const trimmed = s.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try { return JSON.parse(trimmed); } catch { /* return text */ }
+  }
+  return s;
+}
+
+function toStr(val) {
+  if (val === undefined || val === null) return '';
+  if (Array.isArray(val)) return val.map(toStr).filter(Boolean).join('\n');
+  if (typeof val === 'object') return '';
+  return String(val).trim();
+}
+
+function clampInt(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}

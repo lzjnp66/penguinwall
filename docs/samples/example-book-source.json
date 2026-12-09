@@ -1,0 +1,51 @@
+{
+  "schema": "penguin.book.source/1",
+  "id": "example-books",
+  "name": "示例书站",
+  "group": "小说",
+  "type": "text",
+  "enabled": true,
+  "baseUrl": "https://www.example.com",
+  "allowedHosts": ["www.example.com"],
+  "headers": {
+    "Referer": "https://www.example.com/"
+  },
+  "explore": {
+    "url": "{{baseUrl}}/category/{{categoryId}}?page={{page}}",
+    "categories": [
+      { "name": "玄幻", "id": "xuanhuan" },
+      { "name": "科幻", "id": "kehuan" }
+    ],
+    "list": "@css:.book-item",
+    "name": "@css:.title@text",
+    "author": "@css:.author@text",
+    "cover": "@css:img@attr:src",
+    "detailUrl": "@css:a@href"
+  },
+  "search": {
+    "url": "{{baseUrl}}/search?q={{key}}&page={{page}}",
+    "list": "@css:.result-item",
+    "name": "@css:.title@text",
+    "author": "@css:.author@text",
+    "cover": "@css:img@attr:src",
+    "detailUrl": "@css:a@href"
+  },
+  "detail": {
+    "name": "@css:h1.book-title@text",
+    "author": "@css:.book-author@text",
+    "intro": "@css:.intro@text",
+    "tocUrl": "@css:.toc-link@href || {{detailUrl}}"
+  },
+  "toc": {
+    "list": "@css:.chapter-list a",
+    "name": "@text",
+    "url": "@href",
+    "nextPage": "@css:.next@href"
+  },
+  "content": {
+    "text": "@css:#content@html##<br\\s*/?>##\\n",
+    "images": null,
+    "nextPage": "@css:.next-page@href"
+  },
+  "replaceRules": []
+}

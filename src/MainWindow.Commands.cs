@@ -197,6 +197,10 @@ namespace PenguinWall
                     VideoSniffCommand(message);
                     break;
 
+                case "reader":
+                    ReaderCommand(message);
+                    break;
+
                 case "addFolder":
                     AddFolder();
                     break;
@@ -736,6 +740,11 @@ namespace PenguinWall
                 case "navOrder":
                 case "navHidden":
                     ApplyVideoOrNavSetting(key, message);
+                    break;
+
+                case "readerEnabled":
+                case "readerCacheChapters":
+                    ApplyReaderSetting(key, message);
                     break;
             }
             SendSettingsPatch();

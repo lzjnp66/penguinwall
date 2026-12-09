@@ -568,6 +568,11 @@ namespace PenguinWall
                 Core.VideoSniff = Config.GetBool("video_sniff", true);
                 Core.VideoAiAssist = Config.GetBool("video_ai_assist", true);
                 Core.VideoDanmakuApi = (Config.Get("video_danmaku_api", "") ?? "").Trim();
+                Core.ReaderEnabled = Config.GetBool("reader_enabled", true);
+                int rCache = Config.GetInt("reader_cache_chapters", 3);
+                if (rCache < 0) rCache = 0;
+                if (rCache > 20) rCache = 20;
+                Core.ReaderCacheChapters = rCache;
                 Core.Start();
             }
             Audio.Attach(Core);

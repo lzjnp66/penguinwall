@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo = true, lyricKgKrc = true, video = null, videoProxy = null, videoEnabled = true, videoAiAssist = true }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo = true, lyricKgKrc = true, video = null, videoProxy = null, videoEnabled = true, videoAiAssist = true, reader = null, readerEnabled = true }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -1260,6 +1260,360 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        // ---- 阅读栏目（§3.6 R1）：书源/Legado转换、发现/搜索/正文/缓存、书架/进度、换源、净化 ----
+        case '/v1/reader/status': {
+          const on = !!(readerEnabled && reader && (!reader.isEnabled || reader.isEnabled()));
+          send(res, 200, { ok: true, enabled: on });
+          return;
+        }
+
+        case '/v1/reader/sources': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            send(res, 200, {
+              ok: true,
+              sources: reader.listSources(),
+              subscriptions: reader.listSubscriptions(),
+            });
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/sources/export': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            const rawIds = url.searchParams.get('ids') || '';
+            const ids = rawIds ? rawIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+            send(res, 200, { ok: true, sources: reader.exportSources(ids) });
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/sources/preview': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 4 * 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const payload = body.content !== undefined ? body.content : (body.sources !== undefined ? body.sources : body.source);
+            send(res, 200, reader.previewImport(payload !== undefined ? payload : body));
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/sources/import': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 4 * 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const payload = body.content !== undefined ? body.content : (body.sources !== undefined ? body.sources : body.source);
+            const result = reader.importSources(payload !== undefined ? payload : body, {
+              allowedHostsOverride: Array.isArray(body.allowedHosts) ? body.allowedHosts : null,
+            });
+            send(res, result.ok ? 200 : 400, result);
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/sources/subscribe': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.url) { send(res, 400, { ok: false, error: '缺少订阅 url' }); return; }
+          try {
+            send(res, 200, await reader.subscribeUrl(body.url, body.name || ''));
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/sources/sub-refresh': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.id) { send(res, 400, { ok: false, error: '缺少订阅 id' }); return; }
+          try {
+            send(res, 200, await reader.refreshSubscription(body.id));
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/sources/sub-remove': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.id) { send(res, 400, { ok: false, error: '缺少订阅 id' }); return; }
+          try {
+            send(res, 200, reader.removeSubscription(body.id));
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/sources/toggle': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.id) { send(res, 400, { ok: false, error: '缺少书源 id' }); return; }
+          try {
+            send(res, 200, reader.toggleSource(body.id, body.enabled));
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/sources/delete': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.id) { send(res, 400, { ok: false, error: '缺少书源 id' }); return; }
+          try {
+            send(res, 200, reader.deleteSource(body.id));
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/sources/ping': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.id) { send(res, 400, { ok: false, error: '缺少书源 id' }); return; }
+          try {
+            send(res, 200, await reader.pingSource(body.id));
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/explore': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            const result = await reader.explore({
+              sourceId: url.searchParams.get('sourceId') || '',
+              categoryId: url.searchParams.get('categoryId') || '',
+              page: Number(url.searchParams.get('page')) || 1,
+            });
+            send(res, 200, result);
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/search': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            const rawIds = url.searchParams.get('sourceIds') || '';
+            const sourceIds = rawIds ? rawIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+            const result = await reader.search({
+              query: url.searchParams.get('q') || '',
+              sourceIds,
+              page: Number(url.searchParams.get('page')) || 1,
+              bookType: url.searchParams.get('bookType') || '',
+            });
+            send(res, 200, result);
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/detail': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            const result = await reader.detail({
+              sourceId: url.searchParams.get('sourceId') || '',
+              detailUrl: url.searchParams.get('detailUrl') || '',
+            });
+            send(res, 200, result);
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/toc': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            const result = await reader.toc({
+              bookId: url.searchParams.get('bookId') || '',
+              sourceId: url.searchParams.get('sourceId') || '',
+              tocUrl: url.searchParams.get('tocUrl') || '',
+              detailUrl: url.searchParams.get('detailUrl') || '',
+            });
+            send(res, 200, result);
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/chapter': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            let params;
+            if (req.method === 'POST') {
+              params = (await readJson(req, 128 * 1024)) || {};
+            } else {
+              params = {
+                bookId: url.searchParams.get('bookId') || '',
+                sourceId: url.searchParams.get('sourceId') || '',
+                chapterIndex: Number(url.searchParams.get('chapterIndex')) || 0,
+                chapterUrl: url.searchParams.get('chapterUrl') || '',
+                chapterTitle: url.searchParams.get('chapterTitle') || '',
+                applyReplace: url.searchParams.get('applyReplace') !== '0',
+                useCache: url.searchParams.get('useCache') !== '0',
+              };
+            }
+            send(res, 200, await reader.chapter(params));
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/cache': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.bookId) { send(res, 400, { ok: false, error: '缺少 bookId' }); return; }
+          try {
+            if (body.action === 'clear') {
+              send(res, 200, reader.clearCache(body.bookId));
+            } else {
+              send(res, 200, await reader.cacheChapters({
+                bookId: body.bookId,
+                startIndex: body.startIndex || 0,
+                count: body.count,
+              }));
+            }
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/shelf': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            if (req.method === 'POST') {
+              const body = await readJson(req, 512 * 1024);
+              if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+              if (body.action === 'importLocal') {
+                send(res, 200, reader.importLocalBook(body.path || '', body.groupName || '本地书'));
+                return;
+              }
+              if (body.action === 'remove') {
+                send(res, 200, reader.removeFromShelf(body.id || ''));
+                return;
+              }
+              if (body.action === 'group') {
+                send(res, 200, reader.updateShelfGroup(body.id || '', body.groupName || '默认'));
+                return;
+              }
+              send(res, 200, reader.addToShelf(body.book || body));
+              return;
+            }
+            send(res, 200, { ok: true, shelf: reader.listShelf() });
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/progress': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            if (req.method === 'POST') {
+              const body = await readJson(req, 64 * 1024);
+              if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+              send(res, 200, reader.saveProgress(body));
+              return;
+            }
+            const bookId = url.searchParams.get('bookId') || '';
+            if (!bookId) { send(res, 400, { ok: false, error: '缺少 bookId' }); return; }
+            send(res, 200, reader.getProgress(bookId));
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/switch/search': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            const result = await reader.switchSearch({
+              name: url.searchParams.get('name') || '',
+              author: url.searchParams.get('author') || '',
+              excludeSourceId: url.searchParams.get('excludeSourceId') || '',
+              bookType: url.searchParams.get('bookType') || 'text',
+            });
+            send(res, 200, result);
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/switch/apply': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 128 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            send(res, 200, await reader.switchApply(body));
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
+        case '/v1/reader/replace-rules': {
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          try {
+            if (req.method === 'POST') {
+              const body = await readJson(req, 512 * 1024);
+              if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+              if (body.action === 'import') {
+                send(res, 200, reader.importReplaceRules(body.content !== undefined ? body.content : body.rules));
+                return;
+              }
+              if (body.action === 'toggle') {
+                send(res, 200, reader.toggleReplaceRule(body.id || '', body.enabled));
+                return;
+              }
+              if (body.action === 'remove') {
+                send(res, 200, reader.deleteReplaceRule(body.id || ''));
+                return;
+              }
+              send(res, 200, reader.saveReplaceRule(body.rule || body));
+              return;
+            }
+            const scope = url.searchParams.get('scope') || null;
+            send(res, 200, { ok: true, rules: reader.listReplaceRules(scope) });
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
         case '/v1/llm/video-source': {
           if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
           if (!videoEnabled || (video && typeof video.isEnabled === 'function' && !video.isEnabled())) {
@@ -1452,6 +1806,35 @@ function sendVideoError(res, err) {
   }
   if (err && err.code === 'SNIFF_DISABLED') {
     send(res, 403, { ok: false, sniffDisabled: true, error: err.message });
+    return;
+  }
+  if (err && (err.code === 'SOURCE_NOT_FOUND' || err.status === 404)) {
+    send(res, 404, { ok: false, error: err.message });
+    return;
+  }
+  send(res, 400, { ok: false, error: String((err && err.message) || err) });
+}
+
+function checkReaderReady(res, readerEnabled, service) {
+  if (!readerEnabled || !service || (typeof service.isEnabled === 'function' && !service.isEnabled())) {
+    send(res, 503, { ok: false, disabled: true, error: '阅读功能已关闭（reader_enabled=0）' });
+    return false;
+  }
+  return true;
+}
+
+function sendReaderError(res, err) {
+  if (err && err.code === 'HOST_BLOCKED') {
+    send(res, 403, {
+      ok: false,
+      error: err.message,
+      blockedHost: err.blockedHost || '',
+      sourceId: err.sourceId || '',
+    });
+    return;
+  }
+  if (err && err.code === 'READER_DISABLED') {
+    send(res, 503, { ok: false, disabled: true, error: err.message });
     return;
   }
   if (err && (err.code === 'SOURCE_NOT_FOUND' || err.status === 404)) {

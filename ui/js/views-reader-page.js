@@ -1,0 +1,358 @@
+/* 企鹅壁纸 控制面板模块：views-reader-page（§3.6 R1 正文阅读器、排版主题、翻页、目录、换源） */
+(function () {
+  "use strict";
+
+  var PW = window.PW = window.PW || {};
+  var S = PW.S, ui = PW.ui, $ = PW.$, esc = PW.esc, toast = PW.toast;
+
+  var PREF_KEY = "pw_reader_prefs_v1";
+  var FONT_MAP = {
+    system: "system-ui, -apple-system, 'Microsoft YaHei UI', sans-serif",
+    serif: "'Songti SC', 'SimSun', 'Noto Serif SC', Georgia, serif",
+    sans: "'PingFang SC', 'Microsoft YaHei UI', sans-serif",
+    mono: "'Cascadia Mono', Consolas, monospace",
+  };
+  var progressTimer = null;
+
+  function rd() {
+    return ui.reader;
+  }
+
+  function loadReaderPrefs() {
+    var st = rd();
+    try {
+      var raw = window.localStorage ? window.localStorage.getItem(PREF_KEY) : "";
+      if (!raw) return;
+      var p = JSON.parse(raw);
+      if (!p || typeof p !== "object") return;
+      if (p.theme === "paper" || p.theme === "dark" || p.theme === "glass") st.theme = p.theme;
+      if (p.pageMode === "scroll" || p.pageMode === "paged") st.pageMode = p.pageMode;
+      if (FONT_MAP[p.fontFamily]) st.fontFamily = p.fontFamily;
+      if (Number(p.fontSize) >= 12 && Number(p.fontSize) <= 36) st.fontSize = Number(p.fontSize);
+      if (Number(p.lineHeight) >= 1.2 && Number(p.lineHeight) <= 2.6) st.lineHeight = Number(p.lineHeight);
+      if (Number(p.paraGap) >= 0 && Number(p.paraGap) <= 40) st.paraGap = Number(p.paraGap);
+      if (Number(p.paddingH) >= 12 && Number(p.paddingH) <= 160) st.paddingH = Number(p.paddingH);
+      if (p.cols === 1 || p.cols === 2) st.cols = p.cols;
+      if (typeof p.indent === "boolean") st.indent = p.indent;
+      if (typeof p.applyReplace === "boolean") st.applyReplace = p.applyReplace;
+    } catch (e) { /* ignore storage errors */ }
+  }
+
+  function saveReaderPrefs() {
+    var st = rd();
+    try {
+      if (!window.localStorage) return;
+      window.localStorage.setItem(PREF_KEY, JSON.stringify({
+        theme: st.theme,
+        pageMode: st.pageMode,
+        fontFamily: st.fontFamily,
+        fontSize: st.fontSize,
+        lineHeight: st.lineHeight,
+        paraGap: st.paraGap,
+        paddingH: st.paddingH,
+        cols: st.cols,
+        indent: st.indent,
+        applyReplace: st.applyReplace,
+      }));
+    } catch (e) { /* ignore */ }
+  }
+
+  function scheduleSaveProgress(scrollRatio) {
+    var st = rd();
+    if (!st.book || !st.book.id) return;
+    var ch = st.chapters[st.chapterIndex] || {};
+    clearTimeout(progressTimer);
+    progressTimer = setTimeout(function () {
+      var ratio = typeof scrollRatio === "number" ? scrollRatio : currentScrollRatio();
+      PW.readerApi("/v1/reader/progress", {
+        method: "POST",
+        body: {
+          bookId: st.book.id,
+          chapterIndex: st.chapterIndex,
+          chapterTitle: ch.title || (st.chapterData && st.chapterData.title) || "",
+          chapterUrl: ch.url || "",
+          charOffset: Math.round(ratio * ((st.chapterData && st.chapterData.content && st.chapterData.content.length) || 0)),
+          scrollRatio: ratio,
+        },
+      });
+    }, 350);
+  }
+
+  function currentScrollRatio() {
+    var st = rd();
+    if (st.pageMode === "paged") {
+      return st.pageCount > 1 ? (st.pageIdx / (st.pageCount - 1)) : 0;
+    }
+    var vp = $("rdViewport");
+    if (!vp) return 0;
+    var maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+    return maxScroll > 0 ? Math.max(0, Math.min(1, vp.scrollTop / maxScroll)) : 0;
+  }
+
+  function triggerPreCache() {
+    var st = rd();
+    var count = (S.settings && S.settings.readerCacheChapters != null) ? Number(S.settings.readerCacheChapters) : 3;
+    if (!st.book || st.book.kind !== "online" || st.book.bookType === "comic" || count <= 0) return;
+    PW.readerApi("/v1/reader/cache", {
+      method: "POST",
+      body: { bookId: st.book.id, startIndex: st.chapterIndex + 1, count: count },
+    }).then(function (res) {
+      if (res && res.ok && Array.isArray(res.cachedIndices)) {
+        var set = {};
+        res.cachedIndices.forEach(function (i) { set[i] = true; });
+        st.chapters.forEach(function (c) { c.cached = !!set[c.index]; });
+      }
+    });
+  }
+
+  function loadReaderChapter(index, restoreRatio) {
+    var st = rd();
+    if (!st.book) return;
+    var maxIdx = Math.max(0, st.chapters.length - 1);
+    var idx = Math.max(0, Math.min(maxIdx, Number(index) || 0));
+    var ch = st.chapters[idx] || {};
+    st.chapterIndex = idx;
+    st.pageIdx = 0;
+    st.loading = true;
+    st.error = "";
+    st.blockedHost = "";
+    st.tocOpen = false;
+    if (ui.view === "reader") PW.renderReader();
+
+    PW.readerApi("/v1/reader/chapter", {
+      method: "POST",
+      body: {
+        bookId: st.book.id,
+        sourceId: st.book.sourceId || "",
+        chapterIndex: idx,
+        chapterUrl: ch.url || "",
+        chapterTitle: ch.title || "",
+        applyReplace: st.applyReplace !== false,
+        useCache: true,
+      },
+    }).then(function (res) {
+      st.loading = false;
+      if (!res || !res.ok) {
+        st.error = (res && res.error) || "章节加载失败";
+        st.blockedHost = (res && res.blockedHost) || "";
+      } else {
+        st.chapterData = res;
+        if (st.chapters[idx] && res.cached) st.chapters[idx].cached = true;
+        scheduleSaveProgress(restoreRatio || 0);
+        triggerPreCache();
+      }
+      if (ui.view === "reader") {
+        PW.renderReader();
+        syncReaderLayoutAfterMount(restoreRatio);
+      }
+    });
+  }
+
+  function syncReaderLayoutAfterMount(restoreRatio) {
+    var st = rd();
+    var vp = $("rdViewport");
+    var art = $("rdArticle");
+    if (!vp || !art) return;
+
+    if (st.pageMode === "paged") {
+      var w = Math.max(320, vp.clientWidth - st.paddingH * 2);
+      var colCount = st.cols === 2 ? 2 : 1;
+      var gap = colCount === 2 ? 40 : 48;
+      var colW = colCount === 2 ? Math.max(160, Math.floor((w - gap) / 2)) : w;
+      art.style.width = w + "px";
+      art.style.columnWidth = colW + "px";
+      art.style.columnGap = gap + "px";
+      art.style.padding = "0 " + st.paddingH + "px";
+      var totalW = art.scrollWidth || w;
+      var step = w + gap;
+      st.pageCount = Math.max(1, Math.round((totalW + gap) / step));
+      if (restoreRatio && restoreRatio > 0) {
+        st.pageIdx = Math.min(st.pageCount - 1, Math.round(restoreRatio * (st.pageCount - 1)));
+      } else {
+        st.pageIdx = Math.max(0, Math.min(st.pageCount - 1, st.pageIdx));
+      }
+      art.style.transform = "translateX(-" + (st.pageIdx * step) + "px)";
+      var ind = $("rdPageInd");
+      if (ind) ind.textContent = "第 " + (st.pageIdx + 1) + " / " + st.pageCount + " 页";
+    } else {
+      art.style.width = "";
+      art.style.columnWidth = "";
+      art.style.columnGap = "";
+      art.style.transform = "";
+      art.style.padding = "0 " + st.paddingH + "px";
+      if (restoreRatio && restoreRatio > 0) {
+        var maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+        vp.scrollTop = Math.round(maxScroll * restoreRatio);
+      }
+    }
+
+    vp.onscroll = function () {
+      if (st.pageMode === "scroll") scheduleSaveProgress();
+    };
+  }
+
+  function stepReaderPage(delta) {
+    var st = rd();
+    if (st.pageMode === "paged") {
+      var nextPage = st.pageIdx + delta;
+      if (nextPage >= 0 && nextPage < st.pageCount) {
+        st.pageIdx = nextPage;
+        syncReaderLayoutAfterMount();
+        scheduleSaveProgress();
+        return;
+      }
+    }
+    if (delta > 0 && st.chapterIndex + 1 < st.chapters.length) {
+      loadReaderChapter(st.chapterIndex + 1, 0);
+    } else if (delta < 0 && st.chapterIndex > 0) {
+      loadReaderChapter(st.chapterIndex - 1, 0);
+    } else {
+      toast(delta > 0 ? "已经是最后一章了" : "已经是第一章了");
+    }
+  }
+
+  function formatChapterBodyHtml(data) {
+    if (!data) return "";
+    if (data.format === "md" && data.html) return data.html;
+    var text = String(data.content || "").trim();
+    if (!text) return "<p>（本章暂无正文内容）</p>";
+    return text.split(/\n+/).map(function (line) {
+      var t = line.trim();
+      return t ? ("<p>" + esc(t) + "</p>") : "";
+    }).join("");
+  }
+
+  function tocDrawerHtml() {
+    var st = rd();
+    if (!st.tocOpen) return "";
+    var q = String(st.tocQuery || "").trim().toLowerCase();
+    var rows = st.chapters.filter(function (c) {
+      return !q || String(c.title || "").toLowerCase().indexOf(q) >= 0;
+    });
+    return '<div class="rd-toc-drawer">' +
+      '<div class="rd-ctrl-row">' +
+        '<b>目录（' + st.chapters.length + " 章）</b>" +
+        '<button class="btn tiny ghost" data-rd-act="toggleToc">关闭</button>' +
+      "</div>" +
+      '<input class="rd-input" id="rdTocSearch" placeholder="筛选章节标题…" value="' + esc(st.tocQuery) + '">' +
+      '<div class="rd-toc-list">' +
+        rows.map(function (c) {
+          return '<button class="rd-toc-item' + (c.index === st.chapterIndex ? " active" : "") + '" data-rd-ch="' + c.index + '">' +
+            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(c.title) + "</span>" +
+            (c.cached ? '<span class="rd-cached-dot" title="已缓存"></span>' : "") +
+          "</button>";
+        }).join("") +
+      "</div>" +
+    "</div>";
+  }
+
+  function typoPopoverHtml() {
+    var st = rd();
+    if (!st.typoOpen) return "";
+    var optFont = function (v, l) { return '<option value="' + v + '"' + (st.fontFamily === v ? " selected" : "") + ">" + l + "</option>"; };
+    return '<div class="rd-typo-popover">' +
+      '<div class="rd-ctrl-row"><b>排版与阅读主题</b><button class="btn tiny ghost" data-rd-act="toggleTypo">收起</button></div>' +
+      '<div class="rd-typo-row"><span>主题</span><div class="rd-chips">' +
+        [["paper", "护眼纸张"], ["dark", "深色夜间"], ["glass", "透明毛玻璃"]].map(function (t) {
+          return '<button class="rd-chip' + (st.theme === t[0] ? " active" : "") + '" data-rd-act="setTheme" data-rd-val="' + t[0] + '">' + t[1] + "</button>";
+        }).join("") +
+      "</div></div>" +
+      '<div class="rd-typo-row"><span>翻页方式</span><div class="rd-chips">' +
+        '<button class="rd-chip' + (st.pageMode === "scroll" ? " active" : "") + '" data-rd-act="setPageMode" data-rd-val="scroll">上下滚动</button>' +
+        '<button class="rd-chip' + (st.pageMode === "paged" ? " active" : "") + '" data-rd-act="setPageMode" data-rd-val="paged">左右翻页</button>' +
+      "</div></div>" +
+      '<div class="rd-typo-row"><span>字体</span><select class="rd-select" id="rdFontSel">' +
+        optFont("system", "系统默认") + optFont("serif", "宋体 / 衬线") + optFont("sans", "黑体 / 无衬线") + optFont("mono", "等宽字体") +
+      "</select></div>" +
+      '<div class="rd-typo-row"><span>字号 ' + st.fontSize + 'px</span><input type="range" id="rdFontSize" min="13" max="32" value="' + st.fontSize + '"></div>' +
+      '<div class="rd-typo-row"><span>行距 ' + st.lineHeight + '</span><input type="range" id="rdLineHeight" min="1.3" max="2.5" step="0.05" value="' + st.lineHeight + '"></div>' +
+      '<div class="rd-typo-row"><span>段距 ' + st.paraGap + 'px</span><input type="range" id="rdParaGap" min="4" max="32" value="' + st.paraGap + '"></div>' +
+      '<div class="rd-typo-row"><span>左右边距 ' + st.paddingH + 'px</span><input type="range" id="rdPaddingH" min="16" max="120" step="4" value="' + st.paddingH + '"></div>' +
+      '<div class="rd-typo-row"><span>分栏与缩进</span><div class="rd-ctrl-group">' +
+        '<button class="rd-chip' + (st.cols === 1 ? " active" : "") + '" data-rd-act="setCols" data-rd-val="1">单栏</button>' +
+        '<button class="rd-chip' + (st.cols === 2 ? " active" : "") + '" data-rd-act="setCols" data-rd-val="2">双栏</button>' +
+        '<button class="rd-chip' + (st.indent ? " active" : "") + '" data-rd-act="toggleIndent">首行缩进</button>' +
+      "</div></div>" +
+      '<div class="rd-typo-row"><span>正文净化替换</span>' +
+        PW.switchHtml("rdReplaceToggle", st.applyReplace !== false, true) +
+      "</div>" +
+    "</div>";
+  }
+
+  function renderReaderPage() {
+    var st = rd();
+    if (!st.book) {
+      return '<div class="empty-state"><h3>还没有打开的书籍</h3>' +
+        '<p>从书架、发现或聚合搜索选一本书即可开始阅读。</p>' +
+        '<button class="btn primary" data-rd-tab="shelf">回到书架</button></div>';
+    }
+
+    var ch = st.chapters[st.chapterIndex] || {};
+    var chTitle = (st.chapterData && st.chapterData.title) || ch.title || ("第 " + (st.chapterIndex + 1) + " 章");
+    var isOnline = st.book.kind === "online";
+    var clsWrap = "rd-reader-wrap rd-theme-" + st.theme + (st.immersive ? " rd-immersive" : "");
+
+    var bodyHtml = "";
+    if (st.loading) {
+      bodyHtml = '<div class="empty-state"><p>正在加载章节正文…</p></div>';
+    } else if (st.blockedHost || st.error) {
+      bodyHtml = '<div style="padding:24px;max-width:720px;margin:0 auto;">' +
+        '<div class="rd-blocked-banner">' +
+          (st.blockedHost ? "<b>白名单拦截：</b>" + esc(st.blockedHost) + " · " : "") +
+          esc(st.error || "加载失败") +
+        "</div>" +
+        '<div class="rd-ctrl-group" style="margin-top:12px;">' +
+          '<button class="btn tiny primary" data-rd-act="reloadCh">重试本章</button>' +
+          (isOnline ? '<button class="btn tiny ghost" data-rd-act="openSwitch">一键换源</button>' : "") +
+        "</div></div>";
+    } else {
+      var artCls = "rd-article" + (st.indent ? " rd-indent" : "") + (st.cols === 2 ? " rd-cols-2" : "") + (st.pageMode === "paged" ? " paged" : "");
+      var artStyle = "font-family:" + (FONT_MAP[st.fontFamily] || FONT_MAP.system) +
+        ";font-size:" + st.fontSize + "px;line-height:" + st.lineHeight +
+        ";--rd-para-gap:" + st.paraGap + "px;";
+      bodyHtml = '<article class="' + artCls + '" id="rdArticle" style="' + artStyle + '">' +
+        '<h2 class="rd-ch-title">' + esc(chTitle) + "</h2>" +
+        formatChapterBodyHtml(st.chapterData) +
+      "</article>";
+    }
+
+    var hitzones = (st.pageMode === "paged" && !st.loading && !st.error)
+      ? '<div class="rd-hitzone prev" data-rd-act="pagePrev" title="上一页"></div>' +
+        '<div class="rd-hitzone mid" data-rd-act="toggleTypo" title="排版设置"></div>' +
+        '<div class="rd-hitzone next" data-rd-act="pageNext" title="下一页"></div>'
+      : "";
+
+    return '<div class="' + clsWrap + '">' +
+      '<div class="rd-topbar">' +
+        '<button class="btn tiny ghost" data-rd-act="backShelf">← 书架</button>' +
+        '<div class="rd-topbar-title">' + esc(st.book.name) + '<span class="rd-topbar-sub">' + esc(chTitle) + "</span></div>" +
+        '<div class="rd-ctrl-group">' +
+          '<button class="btn tiny ghost" data-rd-act="toggleToc">目录</button>' +
+          (isOnline ? '<button class="btn tiny ghost" data-rd-act="openSwitch">换源</button>' : "") +
+          (isOnline && st.book.bookType !== "comic" ? '<button class="btn tiny ghost" data-rd-act="cacheMore" title="缓存后续10章">缓存</button>' : "") +
+          (isOnline && st.book.bookType !== "comic" ? '<button class="btn tiny ghost" data-rd-act="clearCache" title="清理本书缓存">清缓</button>' : "") +
+          '<button class="btn tiny ghost" data-rd-act="toggleTypo">排版/主题</button>' +
+          '<button class="btn tiny ghost" data-rd-act="toggleImmersive">' + (st.immersive ? "退出全屏" : "全屏") + "</button>" +
+        "</div>" +
+      "</div>" +
+      '<div class="rd-viewport' + (st.pageMode === "paged" ? " paged" : "") + '" id="rdViewport">' +
+        bodyHtml + hitzones +
+      "</div>" +
+      tocDrawerHtml() +
+      typoPopoverHtml() +
+      '<div class="rd-footbar">' +
+        '<button class="btn tiny ghost" data-rd-act="prevCh"' + (st.chapterIndex <= 0 ? " disabled" : "") + ">上一章</button>" +
+        '<span id="rdPageInd">' + (st.pageMode === "paged" ? ("第 " + (st.pageIdx + 1) + " / " + st.pageCount + " 页 · ") : "") +
+          "第 " + (st.chapterIndex + 1) + " / " + Math.max(1, st.chapters.length) + " 章</span>" +
+        '<button class="btn tiny ghost" data-rd-act="nextCh"' + (st.chapterIndex + 1 >= st.chapters.length ? " disabled" : "") + ">下一章</button>" +
+      "</div>" +
+    "</div>";
+  }
+
+  PW.loadReaderChapter = loadReaderChapter;
+  PW.loadReaderPrefs = loadReaderPrefs;
+  PW.renderReaderPage = renderReaderPage;
+  PW.saveReaderPrefs = saveReaderPrefs;
+  PW.stepReaderPage = stepReaderPage;
+  PW.syncReaderLayoutAfterMount = syncReaderLayoutAfterMount;
+})();

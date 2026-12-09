@@ -285,6 +285,8 @@ namespace PenguinWall
             int skipped = 0;
             bool rescanNeeded = false;
             string defaultFolder = Library.DefaultFolder();
+            List<string> bookDrops = new List<string>();
+            bool readerOn = _engine.Config.GetBool("reader_enabled", true);
 
             foreach (string path in all)
             {
@@ -292,6 +294,11 @@ namespace PenguinWall
                 {
                     if (AddFolderPath(path)) foldersAdded++;
                     rescanNeeded = true;
+                    continue;
+                }
+                if (readerOn && File.Exists(path) && IsReaderBookFile(path))
+                {
+                    bookDrops.Add(path);
                     continue;
                 }
                 if (!File.Exists(path) || Library.KindOfOrNull(path) == null)
@@ -339,6 +346,16 @@ namespace PenguinWall
                     Log.Write("library: drop-import copy failed for " + path + ": " + ex.Message);
                     skipped++;
                 }
+            }
+
+            if (bookDrops.Count > 0 && _uiReady)
+            {
+                Dictionary<string, object> bookMsg = new Dictionary<string, object>();
+                bookMsg["type"] = "readerDroppedBooks";
+                bookMsg["paths"] = bookDrops.ToArray();
+                Send(bookMsg);
+                Log.Write("reader: drop-import books=" + bookDrops.Count);
+                if (filesImported == 0 && foldersAdded == 0 && skipped == 0) return;
             }
 
             Log.Write("library: drop-import files=" + filesImported + " folders=" + foldersAdded + " skipped=" + skipped);

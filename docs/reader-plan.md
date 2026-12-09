@@ -230,7 +230,7 @@ flowchart LR
 | `reader_tts_http` | 空 | 自定义 HTTP TTS URL 模板（空即关闭，零隐式外连） |
 | `reader_music_mode` | `pause` | 听书时音乐行为：`pause` 暂停 / `duck` 压低 / `none` 不干预 |
 | `reader_duck_volume` | R2 实测定 | `duck` 模式下背景音乐压低比例（R2 `/plan` 实测后定，不预写） |
-| `reader_cache_chapters` | R1 实测定 | 自动预缓存后续章节数（R1 `/plan` 实测后定，不预写） |
+| `reader_cache_chapters` | `3` | 自动预缓存后续章节数（R1 定稿默认 `3`，钳制 `0..20`） |
 | `reader_float_opacity` | R3 实测定 | 透明摸鱼浮窗默认不透明度（R3 `/plan` 实测后定，不预写） |
 | `reader_island_line` | `1` | 允许顶部灵动岛单行微读 |
 | `nav_order` | `library,music,video,reader,desktop,ai` | 全局侧边栏 6 栏目自定义顺序（随影视 V1 交付） |

@@ -18,7 +18,7 @@
     else if (ui.view === "playlist") PW.renderPlaylist();
     else if (ui.view === "music") PW.renderMusic();
     else if (ui.view === "video") PW.renderVideo();
-    else if (ui.view === "reader") PW.renderReaderPlaceholder();
+    else if (ui.view === "reader") PW.renderReader();
     else if (ui.view === "player") PW.renderPlayer();
     else if (ui.view === "lyrics") PW.renderLyrics();
     else if (ui.view === "desktop") PW.renderDesktop();
@@ -185,11 +185,12 @@
   };
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-island-quick-up],[data-island-quick-down],[data-island-quick-remove],[data-widget-action],[data-widget-toggle],[data-widget-pin],[data-widget-reload],[data-widget-reset],[data-ai-preset],[data-ai-open-lyric],[data-ma-action],[data-ma-pl],[data-video-player],[data-video-tab],[data-video-cat],[data-video-page],[data-video-open],[data-video-line-idx],[data-video-ep-idx],[data-video-switch-pick],[data-video-group],[data-video-ping],[data-video-src-del],[data-video-sub-refresh],[data-video-sub-del],[data-video-fav-del],[data-video-action],[data-nav-move],[data-nav-reset]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-island-quick-up],[data-island-quick-down],[data-island-quick-remove],[data-widget-action],[data-widget-toggle],[data-widget-pin],[data-widget-reload],[data-widget-reset],[data-ai-preset],[data-ai-open-lyric],[data-ma-action],[data-ma-pl],[data-video-player],[data-video-tab],[data-video-cat],[data-video-page],[data-video-open],[data-video-line-idx],[data-video-ep-idx],[data-video-switch-pick],[data-video-group],[data-video-ping],[data-video-src-del],[data-video-sub-refresh],[data-video-sub-del],[data-video-fav-del],[data-video-action],[data-rd-tab],[data-rd-act],[data-rd-open],[data-rd-ch],[data-rd-grp],[data-reader-set],[data-nav-move],[data-nav-reset]");
     if (!target) return;
 
     if ((PW.handleMusicAccountClick && PW.handleMusicAccountClick(target)) ||
         (PW.handleVideoClick && PW.handleVideoClick(target)) ||
+        (PW.handleReaderClick && PW.handleReaderClick(target)) ||
         (PW.handleSettingsNavClick && PW.handleSettingsNavClick(target)) ||
         PW.handleShelfClick(target)) return;
 
@@ -286,6 +287,7 @@
       if (ui.view === "music" && !ui.musicPlatforms.length) PW.askPlatforms();
       if (ui.view === "music") { PW.askLists(); if (PW.ensureWyLazyInit) PW.ensureWyLazyInit(); }
       if (ui.view === "video" && PW.ensureVideoInit) PW.ensureVideoInit();
+      if (ui.view === "reader" && PW.ensureReaderInit) PW.ensureReaderInit();
       if (ui.view === "settings") send({ cmd: "lx", action: "list" });
       return;
     }
@@ -604,6 +606,7 @@
   // 音源脚本的启用开关：勾一下就改名重启，走 change 而不是 click（click 会先冒泡一次）。
   document.addEventListener("change", function (event) {
     if (PW.handleVideoChange && PW.handleVideoChange(event.target)) return;
+    if (PW.handleReaderChange && PW.handleReaderChange(event.target)) return;
     if (PW.handleSettingsNavChange && PW.handleSettingsNavChange(event.target)) return;
     var box = event.target.closest("[data-lx-toggle]");
     if (!box) return;
@@ -614,6 +617,7 @@
   // 改名格里的字要记住：状态推送会重渲染整页，不然打到一半就没了。
   document.addEventListener("input", function (event) {
     if (PW.handleVideoInput && PW.handleVideoInput(event.target)) return;
+    if (PW.handleReaderInput && PW.handleReaderInput(event.target)) return;
     if (event.target && event.target.id === "lybRename") ui.lyricRename = event.target.value;
   });
 
@@ -644,6 +648,7 @@
   document.addEventListener("keydown", function (event) {
     if (PW.handleDeskTabKeydown(event)) return;
     if (PW.handleVideoKeydown && PW.handleVideoKeydown(event)) return;
+    if (PW.handleReaderKeydown && PW.handleReaderKeydown(event)) return;
     if (event.key === "Escape") {
       ui.selectedId = S.current;
       renderAll();
@@ -786,7 +791,8 @@
       else if (message.type === "downloadState") PW.applyDownloadState(message);
       else if (PW.handleMusicAccountMessage && PW.handleMusicAccountMessage(message)) { /* handled */ }
       else if (PW.handleVideoMessage && PW.handleVideoMessage(message)) { /* handled */ }
-      else if (message.type === "coreInfo") { if (message.core) S.core = message.core; if (ui.view === "video" && PW.ensureVideoInit) PW.ensureVideoInit(); }
+      else if (PW.handleReaderMessage && PW.handleReaderMessage(message)) { /* handled */ }
+      else if (message.type === "coreInfo") { if (message.core) S.core = message.core; if (ui.view === "video" && PW.ensureVideoInit) PW.ensureVideoInit(); if (ui.view === "reader" && PW.ensureReaderInit) PW.ensureReaderInit(); }
       else if (message.type === "panelTrayHide") { if (PW.videoOnTrayHide) PW.videoOnTrayHide(!!message.videoTrayPause, message.detachedMode); }
       else if (message.type === "probe") applyProbe(message);
       else if (message.type === "lxState") PW.applyLxState(message);
@@ -801,6 +807,7 @@
     send({ cmd: "ready" });
     if (ui.view === "music") { PW.askPlatforms(); if (PW.ensureWyLazyInit) PW.ensureWyLazyInit(); }
     if (ui.view === "video" && PW.ensureVideoInit) PW.ensureVideoInit();
+    if (ui.view === "reader" && PW.ensureReaderInit) PW.ensureReaderInit();
   } else {
     // Opened outside the app (design check in a browser): show sample data.
     applyState(mockState());

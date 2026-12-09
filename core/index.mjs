@@ -30,6 +30,7 @@ import { createAudio, audioSettings } from './audio.mjs';
 import { createNeteaseAccount } from './netease-account.mjs';
 import { createQqAccount } from './qq-account.mjs';
 import { createVideo } from './video.mjs';
+import { createReader } from './reader.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -119,7 +120,17 @@ const video = createVideo({
   lookup: resolver.lookup,
   log,
 });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc, video, videoProxy: video.proxy, videoEnabled, videoAiAssist });
+const readerEnabled = !args['no-reader'];
+const readerCacheChapters = args['reader-cache-chapters'] !== undefined ? Number(args['reader-cache-chapters']) : 3;
+const reader = createReader({
+  store,
+  sourcesDir: args['books-dir'] || path.join(defaultFolder(), 'books', 'sources'),
+  enabled: readerEnabled,
+  cacheChapters: readerCacheChapters,
+  lookup: resolver.lookup,
+  log,
+});
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc, video, videoProxy: video.proxy, videoEnabled, videoAiAssist, reader, readerEnabled });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }
@@ -155,6 +166,7 @@ function shutdown(signal) {
   console.log(signal + ', shutting down');
   try { lx.stop(); } catch { /* scripts already gone */ }
   try { video.close(); } catch { /* video runner already gone */ }
+  try { reader.close(); } catch { /* reader runner already gone */ }
   try { audio.close(); } catch { /* no job running */ }
   try { server.close(); } catch { /* not listening */ }
   try { if (fs.existsSync(connectionFile)) fs.unlinkSync(connectionFile); } catch { /* fine */ }

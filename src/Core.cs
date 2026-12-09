@@ -86,6 +86,12 @@ namespace PenguinWall
         /// <summary>ini video_danmaku_api（默认空）：可选第三方弹幕接口。</summary>
         public string VideoDanmakuApi = "";
 
+        /// <summary>ini reader_enabled（默认开）：阅读引擎总闸，关闭时不挂载阅读服务与建表。</summary>
+        public bool ReaderEnabled = true;
+
+        /// <summary>ini reader_cache_chapters（默认 3）：网文自动预缓存后续章节数。</summary>
+        public int ReaderCacheChapters = 3;
+
         public event Action ReadyChanged;
 
         public CoreSidecar(Settings config)
@@ -140,6 +146,12 @@ namespace PenguinWall
         public static string VideoSourcesFolder
         {
             get { return System.IO.Path.Combine(Root, "video", "sources"); }
+        }
+
+        /// <summary>User book source JSON files: &lt;exe&gt;\books\sources\*.json.</summary>
+        public static string BookSourcesFolder
+        {
+            get { return System.IO.Path.Combine(Root, "books", "sources"); }
         }
 
         /// <summary>Scratch pages (the flattened panel, the generated media page); emptied on exit.</summary>
@@ -1054,6 +1066,8 @@ namespace PenguinWall
                              + " --cache " + Quote(AudioCacheFolder)
                              + " --lx-folder " + Quote(LxFolder)
                              + " --video-dir " + Quote(VideoSourcesFolder)
+                             + " --books-dir " + Quote(BookSourcesFolder)
+                             + " --reader-cache-chapters " + ReaderCacheChapters.ToString(CultureInfo.InvariantCulture)
                              + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg))
                              + (_doh == null ? "" : " --doh " + Quote(_doh))
                              + (NoAudio ? " --no-audio" : "")
@@ -1064,6 +1078,7 @@ namespace PenguinWall
                              + (VideoAdFilter ? "" : " --no-video-ad-filter")
                              + (VideoSniff ? "" : " --no-video-sniff")
                              + (VideoAiAssist ? "" : " --no-video-ai-assist")
+                             + (ReaderEnabled ? "" : " --no-reader")
                              + (string.IsNullOrEmpty(VideoDanmakuApi) ? "" : " --video-danmaku-api " + Quote(VideoDanmakuApi));
             info.UseShellExecute = false;
             info.CreateNoWindow = true;

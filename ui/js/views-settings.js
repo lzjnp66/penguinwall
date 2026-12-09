@@ -306,7 +306,7 @@
       "</div></div>" +
       "</div>";
 
-    html += navCustomSection(s) + videoSettingsSection(s);
+    html += navCustomSection(s) + videoSettingsSection(s) + readerSettingsSection(s);
 
     html += '<div class="section">' + sectionHead("系统") +
       '<div class="row"><div class="info"><b>任务栏透明与桌面图标</b><span>任务栏透明/磨砂、双击或热键显隐桌面图标与坐标快照</span></div>' +
@@ -416,6 +416,10 @@
     if (vidExtInput) vidExtInput.onchange = function () { send({ cmd: "setting", key: "videoExternalPlayer", value: vidExtInput.value }); };
     var vidDmInput = $("setVideoDanmakuApi");
     if (vidDmInput) vidDmInput.onchange = function () { send({ cmd: "setting", key: "videoDanmakuApi", value: vidDmInput.value }); };
+    var rdEnabled = $("setReaderEnabled");
+    if (rdEnabled) rdEnabled.onchange = function () { send({ cmd: "setting", key: "readerEnabled", value: rdEnabled.checked }); };
+    var rdCache = $("setReaderCacheChapters");
+    if (rdCache) rdCache.onchange = function () { send({ cmd: "setting", key: "readerCacheChapters", value: parseInt(rdCache.value, 10) || 0 }); };
     var lyricTopmost = $("setLyricTopmost");
     if (lyricTopmost) lyricTopmost.onchange = function () { send({ cmd: "setting", key: "lyricTopmost", value: lyricTopmost.checked }); };
     var lyricRenderer = $("setLyricRenderer");
@@ -733,7 +737,27 @@
       "</div></div></div>";
   }
 
+  function readerSettingsSection(s) {
+    var rdOn = s.readerEnabled !== false;
+    var cacheCh = s.readerCacheChapters != null ? Number(s.readerCacheChapters) : 3;
+    return '<div class="section">' + sectionHead("阅读栏目", "本地 TXT/EPUB/MD 与网文书源阅读（关闭即零后台进程、零数据库建表）") +
+      '<div class="row"><div class="info"><label for="setReaderEnabled"><b>启用阅读引擎</b><span>关闭后不扫描 books\\sources，停用阅读接口与建表</span></label></div>' +
+      '<div class="ctl">' + switchHtml("setReaderEnabled", rdOn, true) + "</div></div>" +
+      '<div class="row"><div class="info"><label for="setReaderCacheChapters"><b>自动预缓存后续章节数</b><span>仅缓存网文纯文本（0 为关闭，上限 20 章；漫画源严禁缓存）</span></label></div>' +
+      '<div class="ctl"><select id="setReaderCacheChapters">' +
+        [0, 1, 3, 5, 10, 20].map(function (n) {
+          return '<option value="' + n + '"' + (cacheCh === n ? " selected" : "") + ">" + (n === 0 ? "关闭预缓存" : ("后续 " + n + " 章")) + "</option>";
+        }).join("") + "</select></div></div>" +
+      '<div class="row"><div class="info"><b>打开阅读书架与书源管理</b></div>' +
+      '<div class="ctl"><button class="btn" data-view="reader">去阅读页 ›</button>' +
+        '<button class="btn ghost" data-reader-set="openFolder">打开书源目录</button></div></div></div>';
+  }
+
   function handleSettingsNavClick(target) {
+    if (target.dataset && target.dataset.readerSet === "openFolder") {
+      send({ cmd: "reader", action: "openSourcesFolder" });
+      return true;
+    }
     if (target.dataset && target.dataset.videoSet) {
       var act = target.dataset.videoSet;
       if (act === "pickExt") send({ cmd: "video", action: "pickExternalPlayer" });
