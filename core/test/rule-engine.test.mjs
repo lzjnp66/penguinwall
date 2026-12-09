@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import {
   assertUrlAllowed,
   evalJsonPath,
@@ -10,6 +11,7 @@ import {
   isPrivateOrLoopbackHost,
   normalizeAllowedHosts,
   renderUrlTemplate,
+  resolveHttpProxy,
   selectHtml,
   splitFallback,
 } from '../rule-engine.mjs';
@@ -125,4 +127,90 @@ test('轻量 HTML/CSS 选择器：tag / .class / #id / [attr] / 后代 / > / :nt
 
   const viaEval = await evalRule('@css:li.active a@text', { result: html });
   assert.equal(viaEval, '星际穿越 & 重映');
+});
+
+test('HTTP/HTTPS 代理选择：私网/回环强制直连、NO_PROXY 豁免与 PENGUIN_HTTP_PROXY=off 回滚', () => {
+  const p = resolveHttpProxy('https://www.example.com/lib', {
+    PENGUIN_HTTP_PROXY: 'http://127.0.0.1:7890',
+    HTTPS_PROXY: 'http://127.0.0.1:9999',
+  });
+  assert.equal(p.href, 'http://127.0.0.1:7890/');
+
+  // 回滚开关：PENGUIN_HTTP_PROXY=off 时忽略外部环境变量
+  assert.equal(
+    resolveHttpProxy('https://www.example.com/lib', {
+      PENGUIN_HTTP_PROXY: 'off',
+      HTTPS_PROXY: 'http://127.0.0.1:7890',
+      HTTP_PROXY: 'http://127.0.0.1:7890',
+    }),
+    null
+  );
+
+  // 私网/回环地址绝不走代理
+  const proxyEnv = { PENGUIN_HTTP_PROXY: 'http://127.0.0.1:7890' };
+  assert.equal(resolveHttpProxy('http://127.0.0.1:8080/tts', proxyEnv), null);
+  assert.equal(resolveHttpProxy('http://localhost:3000/api', proxyEnv), null);
+  assert.equal(resolveHttpProxy('http://192.168.1.2/vod', proxyEnv), null);
+
+  // NO_PROXY 豁免
+  assert.equal(
+    resolveHttpProxy('https://sub.internal.example/a', {
+      PENGUIN_HTTP_PROXY: 'http://127.0.0.1:7890',
+      NO_PROXY: 'local.test, .internal.example',
+    }),
+    null
+  );
+});
+
+test('代理通道端到端：HTTP 转发与 HTTPS CONNECT 握手均严格遵守 allowedHosts 白名单', async () => {
+  const seen = [];
+  const srv = http.createServer((req, res) => {
+    seen.push({ type: 'http', method: req.method, url: req.url, auth: req.headers['proxy-authorization'] || '' });
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('PROXY_HTTP_OK:' + req.url);
+  });
+  srv.on('connect', (req, socket) => {
+    seen.push({ type: 'connect', url: req.url });
+    socket.write('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+    socket.destroy();
+  });
+
+  await new Promise((resolve, reject) => {
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => { srv.off('error', reject); resolve(); });
+  });
+
+  const proxyUrl = 'http://user:pass@127.0.0.1:' + srv.address().port;
+  try {
+    // 1. 白名单内 HTTP 请求经代理转发并带 Proxy-Authorization
+    const okRes = await fetchAllowed({
+      url: 'http://books.example.com/list',
+      allowedHosts: ['books.example.com'],
+      proxyUrl,
+    });
+    assert.equal(okRes.statusCode, 200);
+    assert.equal(okRes.body, 'PROXY_HTTP_OK:http://books.example.com/list');
+    assert.equal(seen[0].type, 'http');
+    assert.equal(seen[0].auth, 'Basic dXNlcjpwYXNz');
+
+    // 2. 越界域名在发往代理之前即被 allowedHosts 拦截
+    const countBefore = seen.length;
+    await assert.rejects(
+      () => fetchAllowed({ url: 'http://evil.example.net/list', allowedHosts: ['books.example.com'], proxyUrl }),
+      (err) => err.code === 'HOST_BLOCKED' && err.blockedHost === 'evil.example.net'
+    );
+    assert.equal(seen.length, countBefore, 'blocked host must never reach proxy');
+
+    // 3. HTTPS 经 CONNECT 握手，遇到代理拒绝时干净报错并关闭连接
+    await assert.rejects(
+      () => fetchAllowed({ url: 'https://secure.example.com/ch', allowedHosts: ['secure.example.com'], proxyUrl }),
+      /代理 CONNECT 失败：HTTP 407/
+    );
+    assert.ok(seen.some((x) => x.type === 'connect' && x.url === 'secure.example.com:443'));
+  } finally {
+    await new Promise((done) => {
+      if (srv.closeAllConnections) srv.closeAllConnections();
+      srv.close(done);
+    });
+  }
 });

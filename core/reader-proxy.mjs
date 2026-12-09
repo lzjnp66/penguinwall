@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
-import { assertUrlAllowed } from './rule-engine.mjs';
+import { assertUrlAllowed, requestWithProxy } from './rule-engine.mjs';
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
@@ -309,68 +309,31 @@ async function fetchBinaryWithRedirects(initialUrl, {
   return openBinaryNodeHttp(current, { method, headers, allowedHosts, sourceId, maxBytes, log, lookup, redirects });
 }
 
-function openBinaryNodeHttp(urlObj, { method, headers, allowedHosts, sourceId, maxBytes, log, lookup, redirects }) {
-  return new Promise((resolve, reject) => {
-    const client = urlObj.protocol === 'https:' ? https : http;
-    const opts = { method, headers };
-    if (lookup) opts.lookup = lookup;
-
-    const req = client.request(urlObj, opts, (stream) => {
-      const status = stream.statusCode || 200;
-      if (status >= 300 && status < 400 && stream.headers.location) {
-        stream.resume();
-        if (redirects <= 0) {
-          reject(new Error('重定向次数过多'));
-          return;
-        }
-        let nextUrl;
-        try {
-          nextUrl = assertUrlAllowed(new URL(stream.headers.location, urlObj), allowedHosts, sourceId, log);
-        } catch (err) {
-          reject(err);
-          return;
-        }
-        openBinaryNodeHttp(nextUrl, {
-          method, headers, allowedHosts, sourceId, maxBytes, log, lookup, redirects: redirects - 1,
-        }).then(resolve, reject);
-        return;
-      }
-
-      if (method === 'HEAD') {
-        stream.resume();
-        resolve({
-          url: urlObj.toString(),
-          status,
-          headers: lowerCaseHeaders(stream.headers),
-          body: Buffer.alloc(0),
-        });
-        return;
-      }
-
-      const chunks = [];
-      let total = 0;
-      stream.on('data', (chunk) => {
-        total += chunk.length;
-        if (total > maxBytes) {
-          stream.destroy(new Error(`响应体超出限制（>${maxBytes} 字节）`));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      stream.on('end', () => {
-        resolve({
-          url: urlObj.toString(),
-          status,
-          headers: lowerCaseHeaders(stream.headers),
-          body: Buffer.concat(chunks),
-        });
-      });
-      stream.on('error', reject);
-    });
-    req.setTimeout(REQUEST_TIMEOUT_MS, () => req.destroy(new Error('代理请求超时')));
-    req.on('error', reject);
-    req.end();
+async function openBinaryNodeHttp(urlObj, { method, headers, allowedHosts, sourceId, maxBytes, log, lookup, redirects }) {
+  const res = await requestWithProxy(urlObj, {
+    method,
+    headers,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    lookup,
+    maxBytes,
   });
+  const status = res.statusCode || 200;
+  const resHeaders = lowerCaseHeaders(res.headers || {});
+  if (status >= 300 && status < 400 && resHeaders.location) {
+    if (redirects <= 0) {
+      throw new Error('重定向次数过多');
+    }
+    const nextUrl = assertUrlAllowed(new URL(resHeaders.location, urlObj), allowedHosts, sourceId, log);
+    return openBinaryNodeHttp(nextUrl, {
+      method, headers, allowedHosts, sourceId, maxBytes, log, lookup, redirects: redirects - 1,
+    });
+  }
+  return {
+    url: urlObj.toString(),
+    status,
+    headers: resHeaders,
+    body: Buffer.isBuffer(res.body) ? res.body : Buffer.from(res.body || ''),
+  };
 }
 
 function readMagicBytes(filePath, count) {

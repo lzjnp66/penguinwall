@@ -95,6 +95,9 @@ namespace PenguinWall
         /// <summary>ini reader_tts_http（默认空）：可选自定义 HTTP TTS URL 模板。</summary>
         public string ReaderTtsHttp = "";
 
+        /// <summary>ini core_proxy（默认 system）：system 自动跟随 Windows 系统代理/环境变量，off 禁用，或填 http://127.0.0.1:7890。</summary>
+        public string CoreProxy = "system";
+
         public event Action ReadyChanged;
 
         public CoreSidecar(Settings config)
@@ -1099,6 +1102,14 @@ namespace PenguinWall
             info.StandardErrorEncoding = Encoding.UTF8;
             info.WorkingDirectory = Path.GetDirectoryName(_script);
 
+            string resolvedProxy = ResolveCoreProxy(CoreProxy);
+            if (!string.IsNullOrEmpty(resolvedProxy))
+            {
+                info.EnvironmentVariables["PENGUIN_HTTP_PROXY"] = resolvedProxy;
+                if (!string.Equals(resolvedProxy, "off", StringComparison.OrdinalIgnoreCase))
+                    Log.Write("core: proxy=" + SanitizeProxyForLog(resolvedProxy));
+            }
+
             Process process = new Process();
             process.StartInfo = info;
             process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
@@ -1414,6 +1425,64 @@ namespace PenguinWall
             }
             catch (Exception) { }
             return null;
+        }
+
+        private static string ResolveCoreProxy(string configured)
+        {
+            string raw = (configured ?? "").Trim();
+            if (string.Equals(raw, "off", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(raw, "none", StringComparison.OrdinalIgnoreCase)
+                || raw == "0")
+            {
+                return "off";
+            }
+
+            if (raw.Length > 0 && !string.Equals(raw, "system", StringComparison.OrdinalIgnoreCase))
+            {
+                string cand = raw.Contains("://") ? raw : ("http://" + raw);
+                Uri explicitUri;
+                if (Uri.TryCreate(cand, UriKind.Absolute, out explicitUri) && explicitUri.Scheme == Uri.UriSchemeHttp)
+                    return explicitUri.AbsoluteUri;
+                return "";
+            }
+
+            string[] envNames = new string[] { "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy" };
+            for (int i = 0; i < envNames.Length; i++)
+            {
+                string v = (Environment.GetEnvironmentVariable(envNames[i]) ?? "").Trim();
+                if (v.Length == 0) continue;
+                string cand = v.Contains("://") ? v : ("http://" + v);
+                Uri envUri;
+                if (Uri.TryCreate(cand, UriKind.Absolute, out envUri) && envUri.Scheme == Uri.UriSchemeHttp)
+                    return envUri.AbsoluteUri;
+            }
+
+            try
+            {
+                IWebProxy sys = WebRequest.GetSystemWebProxy();
+                if (sys != null)
+                {
+                    Uri probe = new Uri("https://www.example.com/");
+                    if (!sys.IsBypassed(probe))
+                    {
+                        Uri p = sys.GetProxy(probe);
+                        if (p != null && p.Scheme == Uri.UriSchemeHttp
+                            && !string.Equals(p.Host, probe.Host, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return p.AbsoluteUri;
+                        }
+                    }
+                }
+            }
+            catch (Exception) { }
+            return "";
+        }
+
+        private static string SanitizeProxyForLog(string raw)
+        {
+            Uri u;
+            if (!Uri.TryCreate(raw, UriKind.Absolute, out u)) return "(proxy)";
+            return u.Scheme + "://" + u.Host + (u.IsDefaultPort ? "" : ":" + u.Port.ToString(CultureInfo.InvariantCulture));
         }
     }
 }

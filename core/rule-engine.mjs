@@ -12,6 +12,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
+import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -215,6 +216,7 @@ export async function fetchAllowed({
   transport = null,
   timeoutMs = DEFAULT_HTTP_TIMEOUT_MS,
   maxRedirects = DEFAULT_MAX_REDIRECTS,
+  proxyUrl = undefined,
 }) {
   let current = assertUrlAllowed(url, allowedHosts, sourceId, log);
   let redirectsLeft = maxRedirects;
@@ -228,7 +230,7 @@ export async function fetchAllowed({
     );
     const res = transport
       ? await transport(current.toString(), { method: currentMethod, headers: reqHeaders, body: currentBody, timeoutMs, lookup })
-      : await nodeHttpRequest(current, { method: currentMethod, headers: reqHeaders, body: currentBody, timeoutMs, lookup });
+      : await nodeHttpRequest(current, { method: currentMethod, headers: reqHeaders, body: currentBody, timeoutMs, lookup, proxyUrl });
 
     const status = Number(res.statusCode) || 0;
     const resHeaders = lowerHeaders(res.headers || {});
@@ -287,41 +289,301 @@ function decodeHttpBuffer(buffer, contentType) {
   }
 }
 
-function nodeHttpRequest(targetUrl, { method, headers, body, timeoutMs, lookup }) {
-  return new Promise((resolve, reject) => {
-    const client = targetUrl.protocol === 'https:' ? https : http;
-    const opts = { method, headers };
-    if (lookup) opts.lookup = lookup;
+function parseProxyUrl(raw) {
+  let s = String(raw == null ? '' : raw).trim();
+  if (!s) return null;
+  const low = s.toLowerCase();
+  if (low === 'off' || low === 'none' || low === '0' || low === 'false') return null;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) {
+    if (/^[a-zA-Z0-9.-]+:\d+$/.test(s)) s = 'http://' + s;
+    else return null;
+  }
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' || !u.hostname) return null;
+    return u;
+  } catch {
+    return null;
+  }
+}
 
-    const req = client.request(targetUrl, opts, (res) => {
-      const chunks = [];
-      let total = 0;
-      res.on('data', (chunk) => {
-        total += chunk.length;
-        if (total > MAX_BODY_BYTES) {
-          res.destroy(new Error('响应体超过 8MB 限制'));
+function isNoProxyHost(hostname, env) {
+  const raw = String((env && (env.NO_PROXY || env.no_proxy)) || '').trim();
+  if (!raw) return false;
+  const host = normalizeHostname(hostname);
+  if (!host) return false;
+  const parts = raw.split(/[\s,;]+/).filter(Boolean);
+  for (const part of parts) {
+    const item = part.trim().toLowerCase();
+    if (!item) continue;
+    if (item === '*') return true;
+    const clean = item.replace(/^\.+/, '');
+    if (!clean) continue;
+    if (host === clean || host.endsWith('.' + clean)) return true;
+  }
+  return false;
+}
+
+export function resolveHttpProxy(targetUrl, env = process.env) {
+  let parsed;
+  try {
+    parsed = targetUrl instanceof URL ? targetUrl : new URL(String(targetUrl || ''));
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (isPrivateOrLoopbackHost(parsed.hostname)) return null;
+  if (isNoProxyHost(parsed.hostname, env)) return null;
+
+  const sourceEnv = env || {};
+  if (sourceEnv.PENGUIN_HTTP_PROXY !== undefined) {
+    const rawPenguin = String(sourceEnv.PENGUIN_HTTP_PROXY || '').trim();
+    const low = rawPenguin.toLowerCase();
+    if (low === 'off' || low === 'none' || low === '0') return null;
+    if (rawPenguin) return parseProxyUrl(rawPenguin);
+  }
+
+  const candidate = (parsed.protocol === 'https:' ? (sourceEnv.HTTPS_PROXY || sourceEnv.https_proxy) : '')
+    || sourceEnv.HTTP_PROXY
+    || sourceEnv.http_proxy
+    || '';
+  return parseProxyUrl(candidate);
+}
+
+function proxyAuthHeader(proxyUrl) {
+  if (!proxyUrl || (!proxyUrl.username && !proxyUrl.password)) return '';
+  const user = decodeURIComponent(proxyUrl.username || '');
+  const pass = decodeURIComponent(proxyUrl.password || '');
+  return 'Basic ' + Buffer.from(user + ':' + pass, 'utf8').toString('base64');
+}
+
+export function requestWithProxy(targetUrl, {
+  method = 'GET',
+  headers = {},
+  body = null,
+  timeoutMs = DEFAULT_HTTP_TIMEOUT_MS,
+  lookup = null,
+  maxBytes = MAX_BODY_BYTES,
+  proxyUrl = undefined,
+} = {}) {
+  const urlObj = targetUrl instanceof URL ? targetUrl : new URL(String(targetUrl || ''));
+  const upperMethod = String(method || 'GET').toUpperCase();
+  const limitBytes = Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0 ? Number(maxBytes) : MAX_BODY_BYTES;
+  const effectiveTimeout = Math.max(1000, Math.min(timeoutMs || DEFAULT_HTTP_TIMEOUT_MS, 25000));
+
+  const effectiveEnv = proxyUrl !== undefined
+    ? { PENGUIN_HTTP_PROXY: proxyUrl ? String(proxyUrl) : 'off', NO_PROXY: process.env.NO_PROXY || process.env.no_proxy || '' }
+    : process.env;
+  const proxy = resolveHttpProxy(urlObj, effectiveEnv);
+
+  if (!proxy) {
+    return new Promise((resolve, reject) => {
+      const client = urlObj.protocol === 'https:' ? https : http;
+      const opts = { method: upperMethod, headers };
+      if (lookup) opts.lookup = lookup;
+
+      const req = client.request(urlObj, opts, (res) => {
+        if (upperMethod === 'HEAD') {
+          res.resume();
+          resolve({ statusCode: res.statusCode, headers: res.headers, body: Buffer.alloc(0) });
           return;
         }
-        chunks.push(chunk);
-      });
-      res.on('end', () => {
-        resolve({
-          statusCode: res.statusCode,
-          headers: res.headers,
-          body: Buffer.concat(chunks),
+        const chunks = [];
+        let total = 0;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total > limitBytes) {
+            res.destroy(new Error(`响应体超过 ${Math.round(limitBytes / (1024 * 1024))}MB 限制`));
+            return;
+          }
+          chunks.push(chunk);
         });
+        res.on('end', () => {
+          resolve({
+            statusCode: res.statusCode,
+            headers: res.headers,
+            body: Buffer.concat(chunks),
+          });
+        });
+        res.on('error', reject);
       });
-      res.on('error', reject);
+      req.setTimeout(effectiveTimeout, () => {
+        req.destroy(new Error('请求超时'));
+      });
+      req.on('error', reject);
+      if (body !== null && body !== undefined && upperMethod !== 'GET' && upperMethod !== 'HEAD') {
+        req.write(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+      }
+      req.end();
     });
-    req.setTimeout(Math.max(1000, Math.min(timeoutMs || DEFAULT_HTTP_TIMEOUT_MS, 25000)), () => {
-      req.destroy(new Error('请求超时'));
+  }
+
+  const auth = proxyAuthHeader(proxy);
+  const proxyPort = Number(proxy.port) || 80;
+
+  if (urlObj.protocol === 'http:') {
+    return new Promise((resolve, reject) => {
+      const fwdHeaders = Object.assign({}, headers, { host: urlObj.host });
+      if (auth) fwdHeaders['proxy-authorization'] = auth;
+      const req = http.request({
+        hostname: proxy.hostname,
+        port: proxyPort,
+        method: upperMethod,
+        path: urlObj.toString(),
+        headers: fwdHeaders,
+        agent: false,
+      }, (res) => {
+        if (upperMethod === 'HEAD') {
+          res.resume();
+          resolve({ statusCode: res.statusCode, headers: res.headers, body: Buffer.alloc(0) });
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total > limitBytes) {
+            res.destroy(new Error(`响应体超过 ${Math.round(limitBytes / (1024 * 1024))}MB 限制`));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => {
+          resolve({ statusCode: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) });
+        });
+        res.on('error', reject);
+      });
+      req.setTimeout(effectiveTimeout, () => req.destroy(new Error('请求超时')));
+      req.on('error', reject);
+      if (body !== null && body !== undefined && upperMethod !== 'GET' && upperMethod !== 'HEAD') {
+        req.write(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+      }
+      req.end();
     });
-    req.on('error', reject);
-    if (body !== null && body !== undefined && method !== 'GET' && method !== 'HEAD') {
-      req.write(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+  }
+
+  // HTTPS via HTTP CONNECT tunnel
+  return new Promise((resolve, reject) => {
+    const authority = `${urlObj.hostname}:${urlObj.port || 443}`;
+    const connectHeaders = { host: authority };
+    if (auth) connectHeaders['proxy-authorization'] = auth;
+
+    let settled = false;
+    let proxyReq = null;
+    let innerReq = null;
+    let rawSocket = null;
+    let tlsSocket = null;
+
+    const cleanup = () => {
+      try { if (innerReq) innerReq.destroy(); } catch { /* ignore */ }
+      try { if (tlsSocket) tlsSocket.destroy(); } catch { /* ignore */ }
+      try { if (rawSocket) rawSocket.destroy(); } catch { /* ignore */ }
+      try { if (proxyReq) proxyReq.destroy(); } catch { /* ignore */ }
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      reject(err instanceof Error ? err : new Error(String(err || '代理请求失败')));
+    };
+
+    const succeed = (val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { if (tlsSocket) tlsSocket.destroy(); } catch { /* ignore */ }
+      try { if (rawSocket) rawSocket.destroy(); } catch { /* ignore */ }
+      resolve(val);
+    };
+
+    const timer = setTimeout(() => fail(new Error('请求超时')), effectiveTimeout);
+
+    try {
+      proxyReq = http.request({
+        hostname: proxy.hostname,
+        port: proxyPort,
+        method: 'CONNECT',
+        path: authority,
+        headers: connectHeaders,
+        agent: false,
+      });
+    } catch (err) {
+      fail(err);
+      return;
     }
-    req.end();
+
+    proxyReq.on('connect', (proxyRes, socket, head) => {
+      rawSocket = socket;
+      socket.on('error', fail);
+      if (proxyRes.statusCode !== 200) {
+        fail(new Error('代理 CONNECT 失败：HTTP ' + proxyRes.statusCode));
+        return;
+      }
+      if (head && head.length) socket.unshift(head);
+
+      try {
+        tlsSocket = tls.connect({
+          socket,
+          servername: urlObj.hostname,
+        });
+      } catch (err) {
+        fail(err);
+        return;
+      }
+      tlsSocket.on('error', fail);
+
+      try {
+        innerReq = https.request(urlObj, {
+          method: upperMethod,
+          headers,
+          agent: false,
+          createConnection: () => tlsSocket,
+        }, (res) => {
+          if (upperMethod === 'HEAD') {
+            res.resume();
+            succeed({ statusCode: res.statusCode, headers: res.headers, body: Buffer.alloc(0) });
+            return;
+          }
+          const chunks = [];
+          let total = 0;
+          res.on('data', (chunk) => {
+            total += chunk.length;
+            if (total > limitBytes) {
+              const err = new Error(`响应体超过 ${Math.round(limitBytes / (1024 * 1024))}MB 限制`);
+              res.destroy(err);
+              fail(err);
+              return;
+            }
+            chunks.push(chunk);
+          });
+          res.on('end', () => {
+            succeed({
+              statusCode: res.statusCode,
+              headers: res.headers,
+              body: Buffer.concat(chunks),
+            });
+          });
+          res.on('error', fail);
+        });
+        innerReq.on('error', fail);
+        if (body !== null && body !== undefined && upperMethod !== 'GET' && upperMethod !== 'HEAD') {
+          innerReq.write(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+        }
+        innerReq.end();
+      } catch (err) {
+        fail(err);
+      }
+    });
+
+    proxyReq.on('error', fail);
+    proxyReq.end();
   });
+}
+
+function nodeHttpRequest(targetUrl, { method, headers, body, timeoutMs, lookup, proxyUrl }) {
+  return requestWithProxy(targetUrl, { method, headers, body, timeoutMs, lookup, proxyUrl });
 }
 
 // ---------------------------------------------------------------- 模板与 URL 工具
