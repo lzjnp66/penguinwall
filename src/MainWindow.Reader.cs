@@ -399,6 +399,10 @@ namespace PenguinWall
                     LoadExampleBookSourceTemplate();
                     return;
 
+                case "aiAssist":
+                    HandleReaderAiAssist(message);
+                    return;
+
                 case "ttsVoices":
                 {
                     ReaderTtsEngine tts = EnsureReaderTts();

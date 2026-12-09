@@ -250,6 +250,7 @@
     if (st.detail) tabs.push(["detail", "书籍详情"]);
     if (st.book) tabs.push(["read", "正在读"]);
     tabs.push(["sources", "书源 (" + st.sources.length + ")"]);
+    tabs.push(["studio", "写源工作台"]);
     tabs.push(["replace", "正文净化 (" + st.replaceRules.length + ")"]);
     return '<div class="sub-tabs" role="tablist" aria-label="阅读分区">' +
       tabs.map(function (t) {
@@ -406,12 +407,14 @@
         return '<div class="rd-src-card">' +
           '<div class="rd-src-head">' +
             '<b>' + esc(s.name) + ' <span class="rd-card-sub">[' + esc(s.type === "comic" ? "漫画" : "文字") + " · " + esc(s.group || "小说") + "]</span> " +
-            (rw > 0 ? '<span class="rd-warn-tag">含 ' + rw + ' 项需改写规则（R4）</span>' : "") + "</b>" +
+            (rw > 0 ? '<span class="rd-warn-tag">含 ' + rw + ' 项需改写规则</span>' : "") + "</b>" +
             PW.switchHtml("rdSrc_" + esc(s.id), !!s.enabled, true, 'data-rd-src-toggle="' + esc(s.id) + '"') +
           "</div>" +
           '<div class="rd-src-meta">' + esc(s.baseUrl) + " · 白名单: " + esc((s.allowedHosts || []).join(", ")) + "</div>" +
           '<div class="rd-src-foot"><span class="rd-card-sub">' + esc(s.pingNote || ("id: " + s.id)) + "</span>" +
             '<div class="rd-ctrl-group">' +
+              (rw > 0 ? '<button class="btn tiny primary" data-rd-act="rewriteSrc" data-rd-id="' + esc(s.id) + '">AI 改写</button>' : "") +
+              '<button class="btn tiny ghost" data-rd-act="editSrc" data-rd-id="' + esc(s.id) + '">调试</button>' +
               '<button class="btn tiny ghost" data-rd-act="pingSrc" data-rd-id="' + esc(s.id) + '">测速</button>' +
               '<button class="btn tiny danger" data-rd-act="delSrc" data-rd-id="' + esc(s.id) + '">删除</button>' +
             "</div></div></div>";
@@ -466,6 +469,7 @@
     else if (st.subTab === "detail") html += detailHtml();
     else if (st.subTab === "read") html += PW.renderReaderPage();
     else if (st.subTab === "replace") html += replaceRulesHtml();
+    else if (st.subTab === "studio") html += PW.readerStudioHtml();
     else html += sourcesHtml();
     html += "</div>";
     box.innerHTML = html;
@@ -540,6 +544,7 @@
 
   function handleReaderClick(target) {
     if (PW.handleReaderMediaClick && PW.handleReaderMediaClick(target)) return true;
+    if (PW.handleReaderStudioClick && PW.handleReaderStudioClick(target)) return true;
     var st = rd();
     if (target.dataset.rdTab) {
       st.subTab = target.dataset.rdTab;
@@ -682,6 +687,11 @@
       });
       return true;
     }
+    if (act === "editSrc" || act === "rewriteSrc") {
+      var hitSrc = st.sources.find(function (s) { return s.id === target.dataset.rdId; });
+      if (PW.readerStudioOpenSource) PW.readerStudioOpenSource(hitSrc || null, { aiMode: act === "rewriteSrc" ? "rewrite" : "" });
+      return true;
+    }
     if (act === "delSrc") {
       readerApi("/v1/reader/sources/delete", { method: "POST", body: { id: target.dataset.rdId } }).then(function (r) {
         if (r && r.ok) { st.sources = r.sources || []; renderReader(); }
@@ -726,6 +736,7 @@
 
   function handleReaderChange(target) {
     if (PW.handleReaderMediaChange && PW.handleReaderMediaChange(target)) return true;
+    if (PW.handleReaderStudioChange && PW.handleReaderStudioChange(target)) return true;
     var st = rd();
     if (target.id === "rdExploreSource") { fetchExplore(target.value, "", 1); return true; }
     if (target.id === "rdFontSel") { st.fontFamily = target.value; PW.saveReaderPrefs(); renderReader(); return true; }
@@ -746,6 +757,7 @@
   }
 
   function handleReaderInput(target) {
+    if (PW.handleReaderStudioInput && PW.handleReaderStudioInput(target)) return true;
     var st = rd();
     if (target.id === "rdQuickSearch" || target.id === "rdSearchInput") { st.searchQuery = target.value; return true; }
     if (target.id === "rdTocSearch") { st.tocQuery = target.value; renderReader(); return true; }
@@ -785,6 +797,7 @@
   function handleReaderMessage(message) {
     if (!message || !message.type) return false;
     if (PW.handleReaderMediaMessage && PW.handleReaderMediaMessage(message)) return true;
+    if (PW.handleReaderStudioMessage && PW.handleReaderStudioMessage(message)) return true;
     var st = rd();
     if (message.type === "readerPickedBooks" || message.type === "readerDroppedBooks") {
       st.subTab = "shelf";

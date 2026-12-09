@@ -698,6 +698,12 @@ namespace PenguinWall
             LlmPost("/v1/llm/video-source", request, done);
         }
 
+        /// <summary>§3.6 R4 书源工作台 AI 写/修源与 Legado 复杂规则改写，走 /v1/llm/book-source。</summary>
+        public void GenerateBookSource(Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
+        {
+            LlmPost("/v1/llm/book-source", request, done);
+        }
+
         private void LlmPost(string route, Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
         {
             string payload = _json.Serialize(request);
@@ -727,7 +733,7 @@ namespace PenguinWall
                 // Last round a 536.7 s first Pass 2 request plus its quality retry hit the
                 // old 660.1 s window and the kernel gave up while the sidecar was still fine.
                 int attempts = 1;
-                if (route == "/v1/llm/animation" || route == "/v1/llm/video-source")
+                if (route == "/v1/llm/animation" || route == "/v1/llm/video-source" || route == "/v1/llm/book-source")
                 {
                     attempts = 2;   // M24 quality retry: at most one extra request
                     object retryRaw, modelsRaw, modelRaw;

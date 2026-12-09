@@ -22,6 +22,7 @@ import {
   resolveUrl,
 } from './rule-engine.mjs';
 import { createReaderProxy } from './reader-proxy.mjs';
+import { createReaderDebugger } from './reader-studio.mjs';
 import {
   BOOK_SOURCE_SCHEMA,
   convertLegadoBatch,
@@ -63,6 +64,14 @@ export function createReader({
     log,
     lookup,
     transport,
+  });
+
+  const readerDebugger = createReaderDebugger({
+    reader: { isEnabled: () => !!enabled, listSources },
+    runner,
+    lookup,
+    transport,
+    log,
   });
 
   function assertEnabled() {
@@ -1275,6 +1284,7 @@ export function createReader({
     toggleReplaceRule,
     deleteReplaceRule,
     importReplaceRules,
+    debugSource: (opts) => readerDebugger.debugSource(opts),
     close: () => {
       try { runner.close(); } catch { /* already closed */ }
     },

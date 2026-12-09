@@ -670,3 +670,29 @@ dialog.rd-dialog::backdrop {
   background: rgba(114, 180, 255, 0.22);
   box-shadow: 0 0 0 4px rgba(114, 180, 255, 0.12);
 }
+
+.rd-rewrite-banner {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(246, 178, 74, 0.45);
+  background: rgba(246, 178, 74, 0.12);
+  color: #ffd996;
+  font-size: 12px;
+}
+
+.rd-rewrite-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.rd-rewrite-item {
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+.rd-rewrite-rule {
+  opacity: 0.85;
+  font-size: 11px;
+}

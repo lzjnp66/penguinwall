@@ -14,6 +14,40 @@ export const BOOK_SOURCE_SCHEMA = 'penguin.book.source/1';
 
 const COMPLEX_JS_RE = /\b(?:java|Packages|org\.jsoup|Jsoup|cookie|cache|source)\s*\./i;
 
+export function scanBookSourceNeedsRewrite(source) {
+  const needsRewrite = [];
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return needsRewrite;
+  const checkField = (fieldPath, rawRule) => {
+    if (typeof rawRule !== 'string') return;
+    const rule = rawRule.trim();
+    if (!rule) return;
+    if (/^@XPath:/i.test(rule) || /^\/\//.test(rule)) {
+      needsRewrite.push({ field: fieldPath, reason: 'XPath 规则需改写为 @css: 或 JSONPath', rule });
+      return;
+    }
+    if (/@put:\s*\{|@get:\s*\{/i.test(rule)) {
+      needsRewrite.push({ field: fieldPath, reason: '@put/@get 跨规则状态需改写', rule });
+      return;
+    }
+    if (/(?:<js>|@js:)/i.test(rule) && COMPLEX_JS_RE.test(rule)) {
+      needsRewrite.push({ field: fieldPath, reason: '脚本依赖 Rhino/java.*/Jsoup API，需改写为 pw.* 沙箱脚本', rule });
+    }
+  };
+  const sections = {
+    explore: ['url', 'list', 'name', 'author', 'cover', 'detailUrl'],
+    search: ['url', 'list', 'name', 'author', 'cover', 'detailUrl'],
+    detail: ['name', 'author', 'cover', 'intro', 'tocUrl'],
+    toc: ['list', 'name', 'url', 'nextPage'],
+    content: ['text', 'images', 'nextPage'],
+  };
+  for (const [secName, keys] of Object.entries(sections)) {
+    const sec = source[secName];
+    if (!sec || typeof sec !== 'object' || Array.isArray(sec)) continue;
+    for (const k of keys) checkField(`${secName}.${k}`, sec[k]);
+  }
+  return needsRewrite;
+}
+
 function sanitizeId(raw) {
   const s = String(raw || '').trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
   if (s) return s;
@@ -229,18 +263,19 @@ export function convertLegadoSource(raw) {
     return { ok: false, status: 'failed', error: '条目不是 JSON 对象' };
   }
 
-  // 若已是 penguin.book.source/1，直接规范化输出
+  // 若已是 penguin.book.source/1，直接规范化输出并实时扫描需改写规则
   if (raw.schema === BOOK_SOURCE_SCHEMA) {
     const allowedHosts = normalizeAllowedHosts(raw);
+    const scanned = scanBookSourceNeedsRewrite(raw);
     return {
       ok: true,
-      status: 'converted',
+      status: scanned.length > 0 ? 'needs_rewrite' : 'converted',
       source: {
         ...raw,
         allowedHosts,
-        needsRewrite: Array.isArray(raw.needsRewrite) ? raw.needsRewrite : [],
+        needsRewrite: scanned,
       },
-      needsRewrite: Array.isArray(raw.needsRewrite) ? raw.needsRewrite : [],
+      needsRewrite: scanned,
       allowedHosts,
     };
   }

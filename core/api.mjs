@@ -1660,6 +1660,20 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        case '/v1/reader/debug': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 2 * 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const result = await reader.debugSource(body);
+            send(res, 200, result);
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
         case '/v1/llm/video-source': {
           if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
           if (!videoEnabled || (video && typeof video.isEnabled === 'function' && !video.isEnabled())) {
@@ -1682,6 +1696,35 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             send(res, 200, { ok: true, ...result, ms: Date.now() - started });
           } catch (error) {
             console.error('video-ai: failed: ' + ((error && error.message) || error));
+            const failed = { ok: false, error: String((error && error.message) || error) };
+            if (error && Array.isArray(error.attempts)) failed.attempts = error.attempts;
+            send(res, 502, failed);
+          }
+          return;
+        }
+
+        case '/v1/llm/book-source': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!readerEnabled || (reader && typeof reader.isEnabled === 'function' && !reader.isEnabled())) {
+            send(res, 503, { ok: false, disabled: true, error: '阅读功能已关闭（reader_enabled=0）' });
+            return;
+          }
+          if (!videoAiAssist) {
+            send(res, 503, { ok: false, aiAssistDisabled: true, error: 'AI 辅助写源已关闭（video_ai_assist=0）' });
+            return;
+          }
+          if (!llm || typeof llm.generateBookSource !== 'function') {
+            send(res, 503, { ok: false, error: '大模型写/改写书源接口未启用' });
+            return;
+          }
+          const request = await readJson(req, 4 * 1024 * 1024);
+          if (!request) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          const started = Date.now();
+          try {
+            const result = await llm.generateBookSource(request);
+            send(res, 200, { ok: true, ...result, ms: Date.now() - started });
+          } catch (error) {
+            console.error('book-ai: failed: ' + ((error && error.message) || error));
             const failed = { ok: false, error: String((error && error.message) || error) };
             if (error && Array.isArray(error.attempts)) failed.attempts = error.attempts;
             send(res, 502, failed);

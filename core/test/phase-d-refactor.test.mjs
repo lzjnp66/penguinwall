@@ -99,6 +99,7 @@ test('D2: ui/app.js 按域拆分为 ui/js/*.js，交叉引用零缺失且全视�
     'js/views-video.js',
     'js/views-reader-media.js',
     'js/views-reader-page.js',
+    'js/views-reader-studio.js',
     'js/views-reader.js',
     'app.js',
   ]);
