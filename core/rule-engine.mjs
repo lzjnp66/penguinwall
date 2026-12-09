@@ -14,12 +14,23 @@ import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
-const DEFAULT_HTTP_TIMEOUT_MS = 12000;
+export const DEFAULT_HTTP_TIMEOUT_MS = 15000;
+export const MIN_HTTP_TIMEOUT_MS = 1000;
+export const MAX_HTTP_TIMEOUT_MS = 60000;
 const DEFAULT_MAX_REDIRECTS = 4;
+
+export function normalizeHttpTimeoutMs(raw, ...rest) {
+  const fallback = rest.length > 0 ? rest[0] : DEFAULT_HTTP_TIMEOUT_MS;
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(MIN_HTTP_TIMEOUT_MS, Math.min(MAX_HTTP_TIMEOUT_MS, Math.round(n)));
+}
 
 const VOID_TAGS = new Set([
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
@@ -222,15 +233,16 @@ export async function fetchAllowed({
   let redirectsLeft = maxRedirects;
   let currentMethod = String(method || 'GET').toUpperCase();
   let currentBody = body;
+  const effectiveTimeout = normalizeHttpTimeoutMs(timeoutMs, DEFAULT_HTTP_TIMEOUT_MS);
 
   while (true) {
     const reqHeaders = Object.assign(
-      { 'user-agent': DEFAULT_UA, accept: '*/*', 'accept-encoding': 'identity' },
+      { 'user-agent': DEFAULT_UA, accept: '*/*', 'accept-encoding': 'gzip, deflate, br' },
       lowerHeaders(headers)
     );
     const res = transport
-      ? await transport(current.toString(), { method: currentMethod, headers: reqHeaders, body: currentBody, timeoutMs, lookup })
-      : await nodeHttpRequest(current, { method: currentMethod, headers: reqHeaders, body: currentBody, timeoutMs, lookup, proxyUrl });
+      ? await transport(current.toString(), { method: currentMethod, headers: reqHeaders, body: currentBody, timeoutMs: effectiveTimeout, lookup })
+      : await nodeHttpRequest(current, { method: currentMethod, headers: reqHeaders, body: currentBody, timeoutMs: effectiveTimeout, lookup, proxyUrl });
 
     const status = Number(res.statusCode) || 0;
     const resHeaders = lowerHeaders(res.headers || {});
@@ -251,9 +263,10 @@ export async function fetchAllowed({
       continue;
     }
 
-    const buf = Buffer.isBuffer(res.body)
+    const rawBuf = Buffer.isBuffer(res.body)
       ? res.body
       : Buffer.from(res.body == null ? '' : String(res.body), 'utf8');
+    const buf = decompressHttpBuffer(rawBuf, resHeaders['content-encoding']);
     const text = decodeHttpBuffer(buf, resHeaders['content-type']);
     return {
       url: current.toString(),
@@ -262,6 +275,32 @@ export async function fetchAllowed({
       body: text,
       buffer: buf,
     };
+  }
+}
+
+function decompressHttpBuffer(buffer, contentEncoding) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return buffer;
+  const enc = String(contentEncoding || '').toLowerCase().trim();
+  if (!enc || enc === 'identity') return buffer;
+
+  const opts = { maxOutputLength: MAX_BODY_BYTES };
+  try {
+    if (enc.includes('gzip')) return zlib.gunzipSync(buffer, opts);
+    if (enc.includes('br')) return zlib.brotliDecompressSync(buffer, opts);
+    if (enc.includes('deflate')) {
+      try {
+        return zlib.inflateSync(buffer, opts);
+      } catch (err) {
+        if (err && err.code === 'ERR_BUFFER_TOO_LARGE') throw err;
+        return zlib.inflateRawSync(buffer, opts);
+      }
+    }
+    return buffer;
+  } catch (err) {
+    if (err && (err.code === 'ERR_BUFFER_TOO_LARGE' || err.code === 'ERR_OUT_OF_RANGE')) {
+      throw new Error(`响应体超过 ${Math.round(MAX_BODY_BYTES / (1024 * 1024))}MB 限制`);
+    }
+    return buffer;
   }
 }
 
@@ -369,7 +408,7 @@ export function requestWithProxy(targetUrl, {
   const urlObj = targetUrl instanceof URL ? targetUrl : new URL(String(targetUrl || ''));
   const upperMethod = String(method || 'GET').toUpperCase();
   const limitBytes = Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0 ? Number(maxBytes) : MAX_BODY_BYTES;
-  const effectiveTimeout = Math.max(1000, Math.min(timeoutMs || DEFAULT_HTTP_TIMEOUT_MS, 25000));
+  const effectiveTimeout = normalizeHttpTimeoutMs(timeoutMs, DEFAULT_HTTP_TIMEOUT_MS);
 
   const effectiveEnv = proxyUrl !== undefined
     ? { PENGUIN_HTTP_PROXY: proxyUrl ? String(proxyUrl) : 'off', NO_PROXY: process.env.NO_PROXY || process.env.no_proxy || '' }
@@ -408,7 +447,7 @@ export function requestWithProxy(targetUrl, {
         res.on('error', reject);
       });
       req.setTimeout(effectiveTimeout, () => {
-        req.destroy(new Error('请求超时'));
+        req.destroy(new Error(`请求超时（${effectiveTimeout}ms）`));
       });
       req.on('error', reject);
       if (body !== null && body !== undefined && upperMethod !== 'GET' && upperMethod !== 'HEAD') {
@@ -453,7 +492,7 @@ export function requestWithProxy(targetUrl, {
         });
         res.on('error', reject);
       });
-      req.setTimeout(effectiveTimeout, () => req.destroy(new Error('请求超时')));
+      req.setTimeout(effectiveTimeout, () => req.destroy(new Error(`请求超时（${effectiveTimeout}ms）`)));
       req.on('error', reject);
       if (body !== null && body !== undefined && upperMethod !== 'GET' && upperMethod !== 'HEAD') {
         req.write(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
@@ -498,7 +537,7 @@ export function requestWithProxy(targetUrl, {
       resolve(val);
     };
 
-    const timer = setTimeout(() => fail(new Error('请求超时')), effectiveTimeout);
+    const timer = setTimeout(() => fail(new Error(`请求超时（${effectiveTimeout}ms）`)), effectiveTimeout);
 
     try {
       proxyReq = http.request({
@@ -1359,7 +1398,7 @@ export function createRuleRunner({
         log,
         lookup,
         transport,
-        timeoutMs: (msg.options && msg.options.timeout) || DEFAULT_HTTP_TIMEOUT_MS,
+        timeoutMs: normalizeHttpTimeoutMs((msg.options && msg.options.timeout) || (entry && entry.timeoutMs), DEFAULT_HTTP_TIMEOUT_MS),
       });
       reply({ statusCode: res.statusCode, headers: res.headers, body: res.body });
     } catch (err) {
@@ -1378,19 +1417,23 @@ export function createRuleRunner({
     const allowedHosts = normalizeAllowedHosts(ctx.allowedHosts || ctx.baseUrl || []);
     const sourceId = ctx.sourceId || '';
     const headers = ctx.headers || {};
+    const sourceTimeoutMs = normalizeHttpTimeoutMs(ctx.timeoutMs, undefined);
+    const effectiveAskTimeout = sourceTimeoutMs
+      ? Math.max(askTimeoutMs, Math.min(sourceTimeoutMs + 5000, MAX_HTTP_TIMEOUT_MS + 10000))
+      : askTimeoutMs;
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
-        if (typeof log === 'function') log(`rule-host: exec #${id} timed out (${askTimeoutMs}ms), killing`);
+        if (typeof log === 'function') log(`rule-host: exec #${id} timed out (${effectiveAskTimeout}ms), killing`);
         try { proc.kill(); } catch { /* gone */ }
         if (child === proc) child = null;
-        const err = new Error(`规则脚本执行超时（${Math.round(askTimeoutMs / 1000)} 秒）`);
+        const err = new Error(`规则脚本执行超时（${Math.round(effectiveAskTimeout / 1000)} 秒）`);
         err.code = 'RULE_TIMEOUT';
         reject(err);
-      }, askTimeoutMs);
+      }, effectiveAskTimeout);
 
-      pending.set(id, { proc, resolve, reject, timer, allowedHosts, sourceId, headers });
+      pending.set(id, { proc, resolve, reject, timer, allowedHosts, sourceId, headers, timeoutMs: sourceTimeoutMs });
       proc.send({
         type: 'exec',
         id,

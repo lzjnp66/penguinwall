@@ -64,6 +64,7 @@ version: book-source-v1
 ```
 
 - 当 `"type": "comic"` 时，`content.text` 设为 `null`，`content.images` 配置为返回图片 URL 数组的选择器或规则（如 `"@css:.comic-pages img@attr:src"` 或 JSONPath/沙箱 `@js:`），并把漫画图床域名全部写入 `allowedHosts`（例如 `img.example.com`）。
+- 可选字段 `"timeoutMs"`：单源 HTTP 请求超时（毫秒，范围 `1000～60000`，默认 `15000`；代理或高延迟/长目录站可按需设为 `30000～60000`）。
 
 # 共享规则引擎语法与 Legado 改写对照表
 

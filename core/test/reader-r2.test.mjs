@@ -68,12 +68,14 @@ test('R2-1: 漫画章节与图片代理白名单/头隔离/302越界拦截/no-st
     ...comicSample,
     id: 'comic-r2',
     name: '漫画R2源',
+    timeoutMs: 28000,
     baseUrl: 'https://comic.r2.test',
     allowedHosts: ['comic.r2.test', 'cdn.r2.test'],
     headers: { Referer: 'https://comic.r2.test/vip', 'X-Comic-Key': 'secret-hdr' },
   };
 
   const seenImgHeaders = [];
+  const seenImgTimeouts = [];
   const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
   const transport = async (targetUrl, opts = {}) => {
     const u = new URL(targetUrl);
@@ -90,6 +92,7 @@ test('R2-1: 漫画章节与图片代理白名单/头隔离/302越界拦截/no-st
     }
     if (u.hostname === 'cdn.r2.test' && u.pathname === '/p1.png') {
       seenImgHeaders.push(opts.headers || {});
+      seenImgTimeouts.push(opts.timeoutMs);
       return {
         statusCode: 200,
         headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' },
@@ -152,6 +155,7 @@ test('R2-1: 漫画章节与图片代理白名单/头隔离/302越界拦截/no-st
     assert.deepEqual(rOk.getBuffer(), fakePng);
     assert.equal(seenImgHeaders[0].referer, 'https://comic.r2.test/vip');
     assert.equal(seenImgHeaders[0]['x-comic-key'], 'secret-hdr');
+    assert.equal(seenImgTimeouts[0], 28000, '图床代理应透传漫画源 timeoutMs');
     assert.ok(!chRes.comicPages[0].proxyPath.includes('secret-hdr'));
 
     // 2. 入口越界图片：直接 403

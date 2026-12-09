@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import zlib from 'node:zlib';
 import {
+  DEFAULT_HTTP_TIMEOUT_MS,
+  MAX_HTTP_TIMEOUT_MS,
+  MIN_HTTP_TIMEOUT_MS,
   assertUrlAllowed,
   evalJsonPath,
   evalRegex,
@@ -10,6 +14,7 @@ import {
   isHostAllowed,
   isPrivateOrLoopbackHost,
   normalizeAllowedHosts,
+  normalizeHttpTimeoutMs,
   renderUrlTemplate,
   resolveHttpProxy,
   selectHtml,
@@ -211,6 +216,77 @@ test('代理通道端到端：HTTP 转发与 HTTPS CONNECT 握手均严格遵守
     await new Promise((done) => {
       if (srv.closeAllConnections) srv.closeAllConnections();
       srv.close(done);
+    });
+  }
+});
+
+test('请求超时规范化（1000～60000ms）与 gzip/br 透明解压', async () => {
+  assert.equal(DEFAULT_HTTP_TIMEOUT_MS, 15000);
+  assert.equal(MIN_HTTP_TIMEOUT_MS, 1000);
+  assert.equal(MAX_HTTP_TIMEOUT_MS, 60000);
+  assert.equal(normalizeHttpTimeoutMs(undefined), 15000);
+  assert.equal(normalizeHttpTimeoutMs(undefined, undefined), undefined);
+  assert.equal(normalizeHttpTimeoutMs(undefined, null), null);
+  assert.equal(normalizeHttpTimeoutMs(''), 15000);
+  assert.equal(normalizeHttpTimeoutMs('bad'), 15000);
+  assert.equal(normalizeHttpTimeoutMs(0), 15000);
+  assert.equal(normalizeHttpTimeoutMs(200), 1000);
+  assert.equal(normalizeHttpTimeoutMs(45000.6), 45001);
+  assert.equal(normalizeHttpTimeoutMs(999999), 60000);
+
+  let seenTimeout = 0;
+  let seenAcceptEncoding = '';
+  const gzRes = await fetchAllowed({
+    url: 'https://api.example.com/gz',
+    allowedHosts: ['api.example.com'],
+    timeoutMs: 45000,
+    transport: async (_u, opts) => {
+      seenTimeout = opts.timeoutMs;
+      seenAcceptEncoding = opts.headers['accept-encoding'];
+      return {
+        statusCode: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8', 'content-encoding': 'gzip' },
+        body: zlib.gzipSync(Buffer.from('<p>压缩正文</p>', 'utf8')),
+      };
+    },
+  });
+  assert.equal(seenTimeout, 45000);
+  assert.match(seenAcceptEncoding, /gzip/);
+  assert.equal(gzRes.body, '<p>压缩正文</p>');
+
+  const brRes = await fetchAllowed({
+    url: 'https://api.example.com/br',
+    allowedHosts: ['api.example.com'],
+    transport: async () => ({
+      statusCode: 200,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'content-encoding': 'br' },
+      body: zlib.brotliCompressSync(Buffer.from('BROTLI_OK', 'utf8')),
+    }),
+  });
+  assert.equal(brRes.body, 'BROTLI_OK');
+
+  // 真实慢回环连接触发 1000ms 超时提示
+  const slowSrv = http.createServer((_req, _res) => {
+    // intentionally delay longer than 1000ms
+  });
+  await new Promise((resolve, reject) => {
+    slowSrv.once('error', reject);
+    slowSrv.listen(0, '127.0.0.1', () => { slowSrv.off('error', reject); resolve(); });
+  });
+  try {
+    const port = slowSrv.address().port;
+    await assert.rejects(
+      () => fetchAllowed({
+        url: `http://127.0.0.1:${port}/slow`,
+        allowedHosts: ['127.0.0.1'],
+        timeoutMs: 1000,
+      }),
+      /请求超时（1000ms）/
+    );
+  } finally {
+    await new Promise((done) => {
+      if (slowSrv.closeAllConnections) slowSrv.closeAllConnections();
+      slowSrv.close(done);
     });
   }
 });

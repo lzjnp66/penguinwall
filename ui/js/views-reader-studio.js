@@ -193,6 +193,13 @@
         ds.parseError = "请补齐 id、name 与 baseUrl";
         return obj;
       }
+      if (obj.timeoutMs !== undefined && obj.timeoutMs !== null && obj.timeoutMs !== "") {
+        var tNum = Number(obj.timeoutMs);
+        if (!isFinite(tNum) || tNum < 1000 || tNum > 60000) {
+          ds.parseError = "timeoutMs 须为 1000～60000 毫秒";
+          return obj;
+        }
+      }
       ds.parseError = "";
       return obj;
     } catch (err) {
@@ -523,6 +530,8 @@
     var fType = (obj && obj.type === "comic") ? "comic" : "text";
     var fBase = obj && obj.baseUrl ? String(obj.baseUrl) : "";
     var fHosts = obj && Array.isArray(obj.allowedHosts) ? obj.allowedHosts.join(", ") : "";
+    var fTimeout = (obj && obj.timeoutMs !== undefined && obj.timeoutMs !== null && obj.timeoutMs !== "")
+      ? String(obj.timeoutMs) : "";
     var needsRewrite = obj ? detectNeedsRewrite(obj) : [];
 
     var loadOptions = '<option value="">载入已有书源…</option>' +
@@ -579,6 +588,8 @@
             '<input class="vid-input" id="rdStudioBaseUrl" type="url" value="' + esc(fBase) + '"></div>' +
           '<div class="vid-studio-field" style="margin-top:6px;"><label for="rdStudioHosts">allowedHosts（逗号分隔，静态白名单）</label>' +
             '<input class="vid-input" id="rdStudioHosts" value="' + esc(fHosts) + '" placeholder="www.example.com, img.example.com"></div>' +
+          '<div class="vid-studio-field" style="margin-top:6px;"><label for="rdStudioTimeout">请求超时（ms，1000-60000，留空默认 15000）</label>' +
+            '<input class="vid-input" id="rdStudioTimeout" type="number" min="1000" max="60000" step="1000" placeholder="15000" value="' + esc(fTimeout) + '"></div>' +
           '<div class="vid-studio-field" style="margin-top:8px;"><label for="rdStudioJson">完整 JSON 规则源码</label>' +
             '<textarea class="vid-textarea vid-studio-code" id="rdStudioJson" spellcheck="false">' + esc(ds.draftText || "") + "</textarea></div>" +
         "</div>" +
@@ -660,6 +671,24 @@
       patchDraftField(function (o) {
         o.allowedHosts = String(target.value || "").split(/[,\s]+/).map(function (x) { return x.trim(); }).filter(Boolean);
       });
+      return true;
+    }
+    if (target.id === "rdStudioTimeout") {
+      var rawTimeout = String(target.value || "").trim();
+      if (!rawTimeout) {
+        patchDraftField(function (o) { delete o.timeoutMs; });
+        return true;
+      }
+      var n = Number(rawTimeout);
+      if (!isFinite(n) || n < 1000 || n > 60000) {
+        toast("请求超时须为 1000～60000 毫秒（1～60 秒）", "warn");
+        if (isFinite(n) && n > 0) {
+          var clamped = Math.max(1000, Math.min(60000, Math.round(n)));
+          patchDraftField(function (o) { o.timeoutMs = clamped; });
+        }
+        return true;
+      }
+      patchDraftField(function (o) { o.timeoutMs = Math.round(n); });
       return true;
     }
     return false;

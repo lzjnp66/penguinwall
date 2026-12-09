@@ -8,11 +8,14 @@
  */
 
 import {
+  MAX_HTTP_TIMEOUT_MS,
+  MIN_HTTP_TIMEOUT_MS,
   assertUrlAllowed,
   createRuleRunner,
   evalRule,
   fetchAllowed,
   normalizeAllowedHosts,
+  normalizeHttpTimeoutMs,
   renderUrlTemplate,
   resolveUrl,
 } from './rule-engine.mjs';
@@ -155,6 +158,16 @@ export function validateBookSourceDraft(rawInput) {
   scanJsSecurity(raw, '', warnings);
   const needsRewrite = scanBookSourceNeedsRewrite(raw);
 
+  let validTimeoutMs;
+  if (raw.timeoutMs !== undefined && raw.timeoutMs !== null && raw.timeoutMs !== '') {
+    const rawTimeout = Number(raw.timeoutMs);
+    if (!Number.isFinite(rawTimeout) || rawTimeout < MIN_HTTP_TIMEOUT_MS || rawTimeout > MAX_HTTP_TIMEOUT_MS) {
+      errors.push(`timeoutMs 须为 ${MIN_HTTP_TIMEOUT_MS}～${MAX_HTTP_TIMEOUT_MS} 之间的毫秒数（1～60 秒）`);
+    } else {
+      validTimeoutMs = Math.round(rawTimeout);
+    }
+  }
+
   if (errors.length > 0) {
     return { ok: false, source: null, errors, warnings, needsRewrite, fromLegado };
   }
@@ -173,6 +186,8 @@ export function validateBookSourceDraft(rawInput) {
     replaceRules: Array.isArray(raw.replaceRules) ? raw.replaceRules : [],
     needsRewrite,
   };
+  if (validTimeoutMs !== undefined) cleanSource.timeoutMs = validTimeoutMs;
+  else delete cleanSource.timeoutMs;
 
   return { ok: true, source: cleanSource, errors: [], warnings, needsRewrite, fromLegado };
 }
@@ -289,10 +304,19 @@ export function createReaderDebugger({
     }
 
     const source = validation.source;
-    pushLog(makeLog('validate', 'schema', 'ok', `源 "${source.name}" (${source.id}, ${source.type}) 校验通过`, {
-      allowedHosts: source.allowedHosts,
-      url: source.baseUrl,
-    }));
+    const effectiveTimeoutMs = normalizeHttpTimeoutMs(
+      opts.timeoutMs !== undefined && opts.timeoutMs !== null && opts.timeoutMs !== ''
+        ? opts.timeoutMs
+        : source.timeoutMs,
+      undefined
+    );
+    pushLog(makeLog('validate', 'schema', 'ok',
+      `源 "${source.name}" (${source.id}, ${source.type}) 校验通过`
+        + (effectiveTimeoutMs ? `（超时 ${effectiveTimeoutMs}ms）` : ''),
+      {
+        allowedHosts: source.allowedHosts,
+        url: source.baseUrl,
+      }));
 
     if (step === 'validate') {
       return buildResult(step, source, validation.warnings, blockedHosts, needsRewrite, logs, {});
@@ -351,6 +375,7 @@ export function createReaderDebugger({
           headers: source.headers,
           allowedHosts: source.allowedHosts,
           sourceId: source.id,
+          timeoutMs: effectiveTimeoutMs,
           log: logMsg,
           lookup,
           transport,
@@ -393,17 +418,21 @@ export function createReaderDebugger({
       }
     };
 
-    const makeCtx = (extra = {}) => ({
-      result: extra.result !== undefined ? extra.result : null,
-      baseUrl: source.baseUrl,
-      allowedHosts: source.allowedHosts,
-      sourceId: source.id,
-      headers: source.headers,
-      key: extra.key || '',
-      page: extra.page != null ? extra.page : 1,
-      categoryId: extra.categoryId != null ? extra.categoryId : '',
-      detailUrl: extra.detailUrl || '',
-    });
+    const makeCtx = (extra = {}) => {
+      const ctx = {
+        result: extra.result !== undefined ? extra.result : null,
+        baseUrl: source.baseUrl,
+        allowedHosts: source.allowedHosts,
+        sourceId: source.id,
+        headers: source.headers,
+        key: extra.key || '',
+        page: extra.page != null ? extra.page : 1,
+        categoryId: extra.categoryId != null ? extra.categoryId : '',
+        detailUrl: extra.detailUrl || '',
+      };
+      if (effectiveTimeoutMs !== undefined) ctx.timeoutMs = effectiveTimeoutMs;
+      return ctx;
+    };
 
     const evalLogged = async (stepName, stageName, rule, ctx, rOpts = {}) => {
       try {
@@ -616,6 +645,7 @@ export function createReaderDebugger({
                     headers: source.headers,
                     allowedHosts: source.allowedHosts,
                     sourceId: source.id,
+                    timeoutMs: effectiveTimeoutMs,
                     log: logMsg,
                     lookup,
                     transport,

@@ -13,11 +13,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getText } from './http.mjs';
 import {
+  MAX_HTTP_TIMEOUT_MS,
+  MIN_HTTP_TIMEOUT_MS,
   assertUrlAllowed,
   createRuleRunner,
   evalRule,
   fetchAllowed,
   normalizeAllowedHosts,
+  normalizeHttpTimeoutMs,
   renderUrlTemplate,
   resolveUrl,
 } from './rule-engine.mjs';
@@ -118,7 +121,15 @@ export function createReader({
 
     const type = normalized.type === 'comic' ? 'comic' : 'text';
     const allowedHosts = normalizeAllowedHosts(normalized);
-    return {
+    let timeoutMs;
+    if (normalized.timeoutMs !== undefined && normalized.timeoutMs !== null && normalized.timeoutMs !== '') {
+      const rawTimeout = Number(normalized.timeoutMs);
+      if (!Number.isFinite(rawTimeout) || rawTimeout <= 0) {
+        throw new Error(`书源 ${id} 的 timeoutMs 无效，须为 ${MIN_HTTP_TIMEOUT_MS}～${MAX_HTTP_TIMEOUT_MS} 毫秒`);
+      }
+      timeoutMs = normalizeHttpTimeoutMs(rawTimeout);
+    }
+    const clean = {
       ...normalized,
       schema: BOOK_SOURCE_SCHEMA,
       id,
@@ -132,6 +143,9 @@ export function createReader({
       replaceRules: Array.isArray(normalized.replaceRules) ? normalized.replaceRules : [],
       needsRewrite: Array.isArray(normalized.needsRewrite) ? normalized.needsRewrite : [],
     };
+    if (timeoutMs !== undefined) clean.timeoutMs = timeoutMs;
+    else delete clean.timeoutMs;
+    return clean;
   }
 
   function scanSourceFiles() {
@@ -377,13 +391,15 @@ export function createReader({
   // ---------------------------------------------------------------- 网络请求与规则求值
 
   function makeCtx(source, extra = {}) {
-    return {
+    const ctx = {
       sourceId: source.id,
       baseUrl: source.baseUrl,
       allowedHosts: source.allowedHosts,
       headers: source.headers,
       ...extra,
     };
+    if (source.timeoutMs !== undefined) ctx.timeoutMs = source.timeoutMs;
+    return ctx;
   }
 
   async function requestSource(source, targetUrl) {
@@ -394,6 +410,7 @@ export function createReader({
       headers: source.headers,
       allowedHosts: source.allowedHosts,
       sourceId: source.id,
+      timeoutMs: source.timeoutMs,
       log,
       lookup,
       transport,

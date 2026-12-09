@@ -115,6 +115,23 @@ test('R4-1: validateBookSourceDraft 扫描 Legado 复杂规则与 debugSource �
   assert.equal(badSchema.ok, false);
   assert.match(badSchema.errors[0], /penguin\.book\.source\/1/);
 
+  const badTimeoutLow = validateBookSourceDraft({
+    schema: 'penguin.book.source/1', id: 't1', name: 'T', baseUrl: 'https://www.example.com', timeoutMs: 200,
+  });
+  assert.equal(badTimeoutLow.ok, false);
+  assert.match(badTimeoutLow.errors.join(' '), /1000～60000/);
+
+  const badTimeoutNan = validateBookSourceDraft({
+    schema: 'penguin.book.source/1', id: 't2', name: 'T', baseUrl: 'https://www.example.com', timeoutMs: 'fast',
+  });
+  assert.equal(badTimeoutNan.ok, false);
+
+  const okTimeout = validateBookSourceDraft({
+    schema: 'penguin.book.source/1', id: 't3', name: 'T', baseUrl: 'https://www.example.com', timeoutMs: 30000,
+  });
+  assert.equal(okTimeout.ok, true);
+  assert.equal(okTimeout.source.timeoutMs, 30000);
+
   // Legado 输入自动转并精准识别 XPath / @put / java.* 需改写字段
   const legadoComplex = validateBookSourceDraft({
     bookSourceName: '复杂 Legado 源',
@@ -137,7 +154,9 @@ test('R4-1: validateBookSourceDraft 扫描 Legado 复杂规则与 debugSource �
   const store = openStore(dbPath);
   const logs = [];
 
-  const mockTransport = async (rawUrl) => {
+  const seenTimeouts = [];
+  const mockTransport = async (rawUrl, reqOpts = {}) => {
+    seenTimeouts.push(reqOpts.timeoutMs);
     const u = new URL(rawUrl);
     if (u.hostname === 'comic.example.com' && u.pathname === '/list/hot') {
       return {
@@ -187,6 +206,7 @@ test('R4-1: validateBookSourceDraft 扫描 Legado 复杂规则与 debugSource �
     id: 'demo-comic-debug',
     name: '调试示例漫',
     type: 'comic',
+    timeoutMs: 32000,
     baseUrl: 'https://comic.example.com',
     allowedHosts: ['comic.example.com', 'img.example.com'],
     explore: {
@@ -213,12 +233,18 @@ test('R4-1: validateBookSourceDraft 扫描 Legado 复杂规则与 debugSource �
 
     // 2. 补入白名单后复跑全绿，且不缓存漫画大图
     comicDraft.allowedHosts.push('cover-cdn.example.net', 'cdn-edge.example.org');
+    seenTimeouts.length = 0;
     const dbg2 = await reader.debugSource({ source: comicDraft, step: 'all', checkImages: true });
     assert.equal(dbg2.ok, true);
     assert.deepEqual(dbg2.blockedHosts, []);
     assert.equal(dbg2.summary.error, 0);
     assert.equal(dbg2.summary.blocked, 0);
     assert.equal(store.listBookChapterCacheIndices('demo').length, 0);
+    assert.ok(seenTimeouts.length > 0 && seenTimeouts.every((t) => t === 32000), 'debugSource 应透传源 timeoutMs=32000');
+
+    seenTimeouts.length = 0;
+    await reader.debugSource({ source: comicDraft, step: 'explore', timeoutMs: 41000 });
+    assert.deepEqual(seenTimeouts, [41000], 'opts.timeoutMs 应覆盖源默认 timeoutMs');
 
     // 3. reader_enabled=0 严格拒绝且零 book_* 建表
     const disabledTmp = makeTempDir('pw-r4-off-');
@@ -481,6 +507,7 @@ test('R4-3: C# 5 严格红线、零内置源与 views-reader-studio.js 沙盒状
     'rdStudioType',
     'rdStudioBaseUrl',
     'rdStudioHosts',
+    'rdStudioTimeout',
     'rdStudioJson',
     'rdStudioQuery',
     'rdStudioCatId',
@@ -535,9 +562,13 @@ test('R4-3: C# 5 严格红线、零内置源与 views-reader-studio.js 沙盒状
   const htmlRw = PW.readerStudioHtml();
   assert.ok(htmlRw.includes('rd-rewrite-banner') && htmlRw.includes('toc.list'));
 
-  // 2. 表单同步 + 一键加入被拦域名
+  // 2. 表单同步 + 请求超时读写 + 一键加入被拦域名
   PW.handleReaderStudioChange({ id: 'rdStudioName', value: '改名后书源' });
   assert.equal(JSON.parse(PW.ui.reader.studio.draftText).name, '改名后书源');
+  PW.handleReaderStudioChange({ id: 'rdStudioTimeout', value: '30000' });
+  assert.equal(JSON.parse(PW.ui.reader.studio.draftText).timeoutMs, 30000);
+  PW.handleReaderStudioChange({ id: 'rdStudioTimeout', value: '' });
+  assert.equal(JSON.parse(PW.ui.reader.studio.draftText).timeoutMs, undefined);
   PW.readerStudioAddBlockedHost('img-new.example.com');
   assert.ok(JSON.parse(PW.ui.reader.studio.draftText).allowedHosts.includes('img-new.example.com'));
 

@@ -310,3 +310,83 @@ test('换源章节匹配规则纯函数：精确匹配 / 章号匹配 / 未命�
   assert.equal(manual.method, 'manual');
   assert.equal(manual.chapter.index, 1);
 });
+
+test('书源 timeoutMs 校验与全链路（ping/发现/搜索/详情/目录/正文）透传及默认 15000ms', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-rd-timeout-'));
+  const store = openStore(':memory:');
+  const seenTimeouts = [];
+  const transport = async (rawUrl, opts = {}) => {
+    seenTimeouts.push({ url: rawUrl, timeoutMs: opts.timeoutMs });
+    const u = new URL(rawUrl);
+    if (u.pathname.startsWith('/explore')) {
+      return { statusCode: 200, headers: { 'content-type': 'text/html' }, body: '<div class="item"><a href="/book/1">书A</a></div>' };
+    }
+    if (u.pathname.startsWith('/search')) {
+      return { statusCode: 200, headers: { 'content-type': 'text/html' }, body: '<div class="item"><a href="/book/1">书A</a></div>' };
+    }
+    if (u.pathname === '/book/1') {
+      return { statusCode: 200, headers: { 'content-type': 'text/html' }, body: '<h1>书A</h1><div class="list"><a href="/ch/1">第1章</a></div>' };
+    }
+    if (u.pathname === '/ch/1') {
+      return { statusCode: 200, headers: { 'content-type': 'text/html' }, body: '<div id="c">正文第一段</div>' };
+    }
+    return { statusCode: 200, headers: { 'content-type': 'text/html' }, body: 'ok' };
+  };
+
+  const reader = createReader({ store, sourcesDir: path.join(tmpDir, 'sources'), enabled: true, transport });
+  try {
+    const baseSrc = {
+      schema: 'penguin.book.source/1',
+      id: 'timeout-custom',
+      name: '慢站源',
+      type: 'text',
+      baseUrl: 'https://slow.example.com',
+      allowedHosts: ['slow.example.com'],
+      timeoutMs: 30000,
+      explore: { url: '{{baseUrl}}/explore', list: '@css:.item', name: '@css:a@text', detailUrl: '@css:a@href' },
+      search: { url: '{{baseUrl}}/search?q={{key}}', list: '@css:.item', name: '@css:a@text', detailUrl: '@css:a@href' },
+      detail: { name: '@css:h1@text', tocUrl: '{{detailUrl}}' },
+      toc: { list: '@css:.list a', name: '@text', url: '@href' },
+      content: { text: '@css:#c@text' },
+    };
+
+    const badRes = reader.importSources({ ...baseSrc, id: 'bad-to', timeoutMs: -5 });
+    assert.equal(badRes.ok, false);
+    assert.match(badRes.errors[0].error, /timeoutMs/);
+
+    const badNan = reader.importSources({ ...baseSrc, id: 'bad-nan', timeoutMs: 'abc' });
+    assert.equal(badNan.ok, false);
+
+    const okImp = reader.importSources(baseSrc);
+    assert.equal(okImp.ok, true);
+    assert.equal(okImp.imported[0].timeoutMs, 30000);
+
+    await reader.pingSource('timeout-custom');
+    await reader.explore({ sourceId: 'timeout-custom', categoryId: '', page: 1 });
+    await reader.search({ query: '书A', sourceIds: ['timeout-custom'], page: 1 });
+    await reader.detail({ sourceId: 'timeout-custom', detailUrl: 'https://slow.example.com/book/1' });
+    const shelfBook = reader.addToShelf({
+      sourceId: 'timeout-custom',
+      name: '书A',
+      detailUrl: 'https://slow.example.com/book/1',
+    });
+    const tocRes = await reader.toc({ bookId: shelfBook.id });
+    await reader.chapter({ bookId: shelfBook.id, chapterIndex: 0, chapterUrl: tocRes.chapters[0].url });
+
+    assert.ok(seenTimeouts.length >= 6);
+    assert.ok(seenTimeouts.every((x) => x.timeoutMs === 30000), '所有阶段必须透传源 timeoutMs=30000');
+
+    // 未配置 timeoutMs 的默认书源回退为 15000ms
+    seenTimeouts.length = 0;
+    const defSrc = { ...baseSrc, id: 'timeout-default' };
+    delete defSrc.timeoutMs;
+    reader.importSources(defSrc);
+    assert.equal(reader.listSources().find((s) => s.id === 'timeout-default').timeoutMs, undefined);
+    await reader.pingSource('timeout-default');
+    assert.equal(seenTimeouts[0].timeoutMs, 15000);
+  } finally {
+    reader.close();
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

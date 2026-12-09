@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
-import { assertUrlAllowed, requestWithProxy } from './rule-engine.mjs';
+import { assertUrlAllowed, normalizeHttpTimeoutMs, requestWithProxy } from './rule-engine.mjs';
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
@@ -105,6 +105,7 @@ export function createReaderProxy({
         allowedHosts: source.allowedHosts,
         sourceId: source.id,
         maxBytes: MAX_IMAGE_BYTES,
+        timeoutMs: source.timeoutMs || REQUEST_TIMEOUT_MS,
         log,
         lookup,
         transport,
@@ -277,16 +278,18 @@ async function fetchBinaryWithRedirects(initialUrl, {
   allowedHosts = [],
   sourceId = '',
   maxBytes = MAX_IMAGE_BYTES,
+  timeoutMs = REQUEST_TIMEOUT_MS,
   log = null,
   lookup = null,
   transport = null,
 }) {
   let current = initialUrl;
   let redirects = MAX_REDIRECTS;
+  const effectiveTimeout = normalizeHttpTimeoutMs(timeoutMs, REQUEST_TIMEOUT_MS);
 
   if (transport) {
     while (true) {
-      const resp = await transport(current.toString(), { method, headers, lookup });
+      const resp = await transport(current.toString(), { method, headers, timeoutMs: effectiveTimeout, lookup });
       const status = Number(resp && resp.statusCode) || 200;
       const hdrs = lowerCaseHeaders(resp && resp.headers);
       if (status >= 300 && status < 400 && hdrs.location) {
@@ -306,14 +309,14 @@ async function fetchBinaryWithRedirects(initialUrl, {
     }
   }
 
-  return openBinaryNodeHttp(current, { method, headers, allowedHosts, sourceId, maxBytes, log, lookup, redirects });
+  return openBinaryNodeHttp(current, { method, headers, allowedHosts, sourceId, maxBytes, timeoutMs: effectiveTimeout, log, lookup, redirects });
 }
 
-async function openBinaryNodeHttp(urlObj, { method, headers, allowedHosts, sourceId, maxBytes, log, lookup, redirects }) {
+async function openBinaryNodeHttp(urlObj, { method, headers, allowedHosts, sourceId, maxBytes, timeoutMs = REQUEST_TIMEOUT_MS, log, lookup, redirects }) {
   const res = await requestWithProxy(urlObj, {
     method,
     headers,
-    timeoutMs: REQUEST_TIMEOUT_MS,
+    timeoutMs,
     lookup,
     maxBytes,
   });
@@ -325,7 +328,7 @@ async function openBinaryNodeHttp(urlObj, { method, headers, allowedHosts, sourc
     }
     const nextUrl = assertUrlAllowed(new URL(resHeaders.location, urlObj), allowedHosts, sourceId, log);
     return openBinaryNodeHttp(nextUrl, {
-      method, headers, allowedHosts, sourceId, maxBytes, log, lookup, redirects: redirects - 1,
+      method, headers, allowedHosts, sourceId, maxBytes, timeoutMs, log, lookup, redirects: redirects - 1,
     });
   }
   return {

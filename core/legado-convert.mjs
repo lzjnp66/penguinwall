@@ -8,7 +8,7 @@
  */
 
 import crypto from 'node:crypto';
-import { normalizeAllowedHosts } from './rule-engine.mjs';
+import { MAX_HTTP_TIMEOUT_MS, MIN_HTTP_TIMEOUT_MS, normalizeAllowedHosts } from './rule-engine.mjs';
 
 export const BOOK_SOURCE_SCHEMA = 'penguin.book.source/1';
 
@@ -267,14 +267,23 @@ export function convertLegadoSource(raw) {
   if (raw.schema === BOOK_SOURCE_SCHEMA) {
     const allowedHosts = normalizeAllowedHosts(raw);
     const scanned = scanBookSourceNeedsRewrite(raw);
+    const cleanSource = {
+      ...raw,
+      allowedHosts,
+      needsRewrite: scanned,
+    };
+    if (raw.timeoutMs === undefined || raw.timeoutMs === null || raw.timeoutMs === '') {
+      delete cleanSource.timeoutMs;
+    } else {
+      const tNum = Number(raw.timeoutMs);
+      if (Number.isFinite(tNum) && tNum >= MIN_HTTP_TIMEOUT_MS && tNum <= MAX_HTTP_TIMEOUT_MS) {
+        cleanSource.timeoutMs = Math.round(tNum);
+      }
+    }
     return {
       ok: true,
       status: scanned.length > 0 ? 'needs_rewrite' : 'converted',
-      source: {
-        ...raw,
-        allowedHosts,
-        needsRewrite: scanned,
-      },
+      source: cleanSource,
       needsRewrite: scanned,
       allowedHosts,
     };

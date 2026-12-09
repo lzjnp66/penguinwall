@@ -410,7 +410,7 @@
             (rw > 0 ? '<span class="rd-warn-tag">含 ' + rw + ' 项需改写规则</span>' : "") + "</b>" +
             PW.switchHtml("rdSrc_" + esc(s.id), !!s.enabled, true, 'data-rd-src-toggle="' + esc(s.id) + '"') +
           "</div>" +
-          '<div class="rd-src-meta">' + esc(s.baseUrl) + " · 白名单: " + esc((s.allowedHosts || []).join(", ")) + "</div>" +
+          '<div class="rd-src-meta">' + esc(s.baseUrl) + " · 白名单: " + esc((s.allowedHosts || []).join(", ")) + (s.timeoutMs ? " · 超时: " + esc(String(s.timeoutMs)) + "ms" : "") + "</div>" +
           '<div class="rd-src-foot"><span class="rd-card-sub">' + esc(s.pingNote || ("id: " + s.id)) + "</span>" +
             '<div class="rd-ctrl-group">' +
               (rw > 0 ? '<button class="btn tiny primary" data-rd-act="rewriteSrc" data-rd-id="' + esc(s.id) + '">AI 改写</button>' : "") +
