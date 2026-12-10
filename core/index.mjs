@@ -111,6 +111,16 @@ const videoAdFilter = !args['no-video-ad-filter'];
 const videoSniff = !args['no-video-sniff'];
 const videoAiAssist = !args['no-video-ai-assist'];
 const videoDanmakuApi = typeof args['video-danmaku-api'] === 'string' ? args['video-danmaku-api'] : '';
+const readerEnabled = !args['no-reader'];
+const readerCacheChapters = args['reader-cache-chapters'] !== undefined ? Number(args['reader-cache-chapters']) : 3;
+const readerTtsHttp = typeof args['reader-tts-http'] === 'string' ? args['reader-tts-http'] : '';
+const webviewBridge = ((readerEnabled || videoEnabled) && process.env.PENGUIN_WEBVIEW_FETCH_URL && process.env.PENGUIN_WEBVIEW_FETCH_TOKEN)
+  ? createWebViewBridge({
+    url: process.env.PENGUIN_WEBVIEW_FETCH_URL,
+    token: process.env.PENGUIN_WEBVIEW_FETCH_TOKEN,
+    log,
+  })
+  : null;
 const video = createVideo({
   store,
   sourcesDir: args['video-dir'] || path.join(defaultFolder(), 'video', 'sources'),
@@ -120,17 +130,8 @@ const video = createVideo({
   danmakuApi: videoDanmakuApi,
   lookup: resolver.lookup,
   log,
+  webviewBridge,
 });
-const readerEnabled = !args['no-reader'];
-const readerCacheChapters = args['reader-cache-chapters'] !== undefined ? Number(args['reader-cache-chapters']) : 3;
-const readerTtsHttp = typeof args['reader-tts-http'] === 'string' ? args['reader-tts-http'] : '';
-const webviewBridge = (readerEnabled && process.env.PENGUIN_WEBVIEW_FETCH_URL && process.env.PENGUIN_WEBVIEW_FETCH_TOKEN)
-  ? createWebViewBridge({
-    url: process.env.PENGUIN_WEBVIEW_FETCH_URL,
-    token: process.env.PENGUIN_WEBVIEW_FETCH_TOKEN,
-    log,
-  })
-  : null;
 const reader = createReader({
   store,
   sourcesDir: args['books-dir'] || path.join(defaultFolder(), 'books', 'sources'),

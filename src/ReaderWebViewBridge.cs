@@ -5,6 +5,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -64,8 +65,25 @@ namespace PenguinWall
         {
             "challenges.cloudflare.com",
             "*.challenges.cloudflare.com",
-            "static.cloudflareinsights.com"
+            "static.cloudflareinsights.com",
+            "hcaptcha.com",
+            "*.hcaptcha.com",
+            "www.recaptcha.net",
+            "www.gstatic.com",
+            "*.geetest.com",
+            "*.captcha.qq.com",
+            "*.captcha.gtimg.com",
+            "g.alicdn.com",
+            "aeis.alicdn.com"
         };
+
+        private static readonly Regex TitleTagRegex = new Regex(
+            @"<title[^>]*>([^<]{1,120})</title>",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex HumanVerifyTitleRegex = new Regex(
+            @"^(?:人机(?:身份)?验证|正在进行人机验证|安全(?:验证|校验|检查)|访问(?:安全)?验证|防刷验证|滑动验证|行为验证|human verification|verify you are human|bot verification|security verification)(?:\s*[-–—|·_].*)?$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly string[] ChallengeBodyMarkers = new string[]
         {
@@ -167,12 +185,30 @@ namespace PenguinWall
             return false;
         }
 
+        private static bool IsHtmlContentType(string ct)
+        {
+            string s = (ct ?? "").Trim().ToLowerInvariant();
+            if (s.Length == 0) return true;
+            return s.IndexOf("text/html", StringComparison.Ordinal) >= 0
+                || s.IndexOf("application/xhtml", StringComparison.Ordinal) >= 0;
+        }
+
+        private static bool HasHumanVerifyTitle(string headRaw)
+        {
+            if (string.IsNullOrEmpty(headRaw)) return false;
+            Match m = TitleTagRegex.Match(headRaw);
+            if (!m.Success) return false;
+            string title = Regex.Replace(m.Groups[1].Value, @"\s+", " ").Trim();
+            return title.Length > 0 && HumanVerifyTitleRegex.IsMatch(title);
+        }
+
         public static bool IsCloudflareChallengeResponse(int statusCode, IDictionary<string, string> headers, byte[] bodyBytes)
         {
-            if (statusCode != 403 && statusCode != 503 && statusCode != 429) return false;
+            if (statusCode != 200 && statusCode != 403 && statusCode != 503 && statusCode != 429) return false;
 
             string cfMitigated = "";
             string server = "";
+            string contentType = "";
             if (headers != null)
             {
                 foreach (KeyValuePair<string, string> kv in headers)
@@ -181,14 +217,20 @@ namespace PenguinWall
                         cfMitigated = kv.Value ?? "";
                     else if (string.Equals(kv.Key, "server", StringComparison.OrdinalIgnoreCase))
                         server = kv.Value ?? "";
+                    else if (string.Equals(kv.Key, "content-type", StringComparison.OrdinalIgnoreCase))
+                        contentType = kv.Value ?? "";
                 }
             }
 
-            if (cfMitigated.IndexOf("challenge", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (statusCode != 200 && cfMitigated.IndexOf("challenge", StringComparison.OrdinalIgnoreCase) >= 0) return true;
 
             if (bodyBytes == null || bodyBytes.Length == 0) return false;
             int sampleLen = Math.Min(bodyBytes.Length, 8192);
-            string head = Encoding.UTF8.GetString(bodyBytes, 0, sampleLen).ToLowerInvariant();
+            string headRaw = Encoding.UTF8.GetString(bodyBytes, 0, sampleLen);
+            if (IsHtmlContentType(contentType) && HasHumanVerifyTitle(headRaw)) return true;
+            if (statusCode == 200) return false;
+
+            string head = headRaw.ToLowerInvariant();
             bool hasCfServer = server.IndexOf("cloudflare", StringComparison.OrdinalIgnoreCase) >= 0;
             bool hasMarker = false;
             for (int i = 0; i < ChallengeBodyMarkers.Length; i++)
@@ -1258,7 +1300,7 @@ namespace PenguinWall
             btns.Children.Add(btnCancel);
 
             TextBlock tip = new TextBlock();
-            tip.Text = "检测到 Cloudflare 人机验证，请在下方手动完成点击；验证通过后会自动关闭并继续抓取。";
+            tip.Text = "检测到网站人机验证，请在下方手动完成验证；验证通过后会自动关闭并继续抓取。";
             tip.VerticalAlignment = VerticalAlignment.Center;
             tip.TextWrapping = TextWrapping.Wrap;
             tip.Margin = new Thickness(0, 0, 12, 0);
@@ -1381,8 +1423,11 @@ namespace PenguinWall
                         if (!VideoSniffer.IsHostAllowed(curHost, req.AllowedHosts)) return;
 
                         string probeScript = "(function(){"
-                            + "var t=(document.title||'').toLowerCase();"
-                            + "var hasChl=!!(document.getElementById('challenge-running')"
+                            + "var rawTitle=(document.title||'').replace(/\\s+/g,' ').trim();"
+                            + "var t=rawTitle.toLowerCase();"
+                            + "var titleChl=/^(?:人机(?:身份)?验证|正在进行人机验证|安全(?:验证|校验|检查)|访问(?:安全)?验证|防刷验证|滑动验证|行为验证|human verification|verify you are human|bot verification|security verification)(?:\\s*[-–—|·_].*)?$/i.test(rawTitle);"
+                            + "var hasChl=!!(titleChl"
+                            + "||document.getElementById('challenge-running')"
                             + "||document.getElementById('challenge-form')"
                             + "||document.querySelector('iframe[src*=\"challenges.cloudflare.com\"]')"
                             + "||typeof window._cf_chl_opt!=='undefined'"

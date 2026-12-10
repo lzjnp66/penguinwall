@@ -302,10 +302,17 @@
           "</div></div>"
       : "";
 
+    var cfHtml = res.cfChallenge
+      ? '<div class="vid-blocked-banner">' +
+          '<div><b>检测到人机验证：</b>' + esc(res.challengeHost || res.challengeUrl || "目标站点") + "</div>" +
+          '<button class="btn tiny primary" data-studio-action="shieldAndDebug">点击过盾并重新调试</button>' +
+        "</div>"
+      : "";
+
     var sum = res.summary || { total: 0, ok: 0, warn: 0, error: 0, blocked: 0 };
     var summaryBar = '<div class="vid-dbg-summary">' +
-      '<span class="vid-status-pill ' + (res.ok ? "ok" : (sum.blocked > 0 ? "blocked" : "err")) + '">' +
-        (res.ok ? "全部通过" : (sum.blocked > 0 ? ("拦截 " + sum.blocked + " 项") : ("异常 " + sum.error + " 项"))) +
+      '<span class="vid-status-pill ' + (res.ok ? "ok" : (res.cfChallenge ? "warn" : (sum.blocked > 0 ? "blocked" : "err"))) + '">' +
+        (res.ok ? "全部通过" : (res.cfChallenge ? "需过盾" : (sum.blocked > 0 ? ("拦截 " + sum.blocked + " 项") : ("异常 " + sum.error + " 项")))) +
       "</span>" +
       '<span class="vid-card-sub">共 ' + sum.total + " 步 · 成功 " + sum.ok + " · 警告 " + sum.warn + " · 失败 " + sum.error + " · 拦截 " + sum.blocked + "</span>" +
     "</div>";
@@ -335,7 +342,7 @@
       "</div>";
     }).join("");
 
-    return blockedHtml + summaryBar + '<div class="vid-dbg-list">' + rows + "</div>";
+    return blockedHtml + cfHtml + summaryBar + '<div class="vid-dbg-list">' + rows + "</div>";
   }
 
   function aiAssistPanelHtml(ds) {
@@ -444,6 +451,7 @@
           '<div class="vid-ctrl-row"><b>分步调试日志器</b>' +
             '<div class="vid-ctrl-group">' +
               '<select class="vid-select" id="vidStudioStep" aria-label="调试步骤">' + stepOptions + "</select>" +
+              '<button class="btn tiny ghost" data-studio-action="openShield">网页过盾</button>' +
               '<button class="btn tiny primary" data-studio-action="runDebug"' + (ds.debugBusy ? " disabled" : "") + ">" + (ds.debugBusy ? "调试中…" : "开始调试") + "</button>" +
             "</div>" +
           "</div>" +
@@ -488,6 +496,20 @@
     }
     if (act === "save") { saveStudioDraft(); return true; }
     if (act === "runDebug") { runDebug(); return true; }
+    if (act === "openShield" || act === "shieldAndDebug") {
+      var shieldObj = parseDraft();
+      if (!shieldObj) {
+        toast(ds.parseError || "草稿 JSON 语法有误，无法打开过盾", "warn");
+        return true;
+      }
+      var targetUrl = (ds.debugResult && ds.debugResult.challengeUrl) || "";
+      if (PW.openVideoShield) {
+        PW.openVideoShield({ source: shieldObj, url: targetUrl }, function () {
+          if (act === "shieldAndDebug") runDebug();
+        });
+      }
+      return true;
+    }
     if (act === "runAi") { triggerAiAssist(); return true; }
     return false;
   }

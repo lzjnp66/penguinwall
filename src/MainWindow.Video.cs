@@ -184,6 +184,7 @@ namespace PenguinWall
                     if (_engine.Core != null)
                     {
                         _engine.Core.VideoEnabled = on;
+                        _engine.SyncReaderBridgeForCore();
                         RestartCore();
                     }
                     Log.Write("video: video_enabled -> " + (on ? "1" : "0"));

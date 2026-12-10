@@ -2787,7 +2787,7 @@ namespace PenguinWall
         public void SyncReaderBridgeForCore()
         {
             if (_disposed || Core == null) return;
-            if (Core.ReaderEnabled)
+            if (Core.ReaderEnabled || Core.VideoEnabled)
             {
                 if (ReaderBridge == null)
                 {

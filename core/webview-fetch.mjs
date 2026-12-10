@@ -28,6 +28,9 @@ const CHALLENGE_BODY_MARKERS = [
   '<title>attention required!',
 ];
 
+const TITLE_TAG_RE = /<title[^>]*>([^<]{1,120})<\/title>/i;
+const HUMAN_VERIFY_TITLE_RE = /^(?:人机(?:身份)?验证|正在进行人机验证|安全(?:验证|校验|检查)|访问(?:安全)?验证|防刷验证|滑动验证|行为验证|human verification|verify you are human|bot verification|security verification)(?:\s*[-–—|·_].*)?$/i;
+
 const STRIP_RESPONSE_HEADERS = new Set([
   'content-encoding',
   'content-length',
@@ -56,23 +59,42 @@ function sanitizeBridgeHeaders(hdrs) {
   return clean;
 }
 
+function isHtmlResponseHeaders(headers) {
+  const ct = String((headers && headers['content-type']) || '').trim().toLowerCase();
+  if (!ct) return true;
+  return ct.includes('text/html') || ct.includes('application/xhtml');
+}
+
+function hasHumanVerifyTitle(headRaw) {
+  const m = TITLE_TAG_RE.exec(String(headRaw || ''));
+  if (!m) return false;
+  const title = m[1].replace(/\s+/g, ' ').trim();
+  return !!(title && HUMAN_VERIFY_TITLE_RE.test(title));
+}
+
 export function isCloudflareChallenge(res) {
   if (!res || typeof res !== 'object') return false;
   const status = Number(res.statusCode) || 0;
-  if (status !== 403 && status !== 503 && status !== 429) return false;
+  if (status !== 200 && status !== 403 && status !== 503 && status !== 429) return false;
 
   const headers = lowerHeaderMap(res.headers);
   const cfMitigated = headers['cf-mitigated'] || '';
-  if (cfMitigated.toLowerCase().includes('challenge')) return true;
+  if (status !== 200 && cfMitigated.toLowerCase().includes('challenge')) return true;
 
-  let head = '';
+  let headRaw = '';
   if (Buffer.isBuffer(res.buffer) && res.buffer.length > 0) {
-    head = res.buffer.subarray(0, 8192).toString('utf8').toLowerCase();
+    headRaw = res.buffer.subarray(0, 8192).toString('utf8');
   } else if (typeof res.body === 'string' && res.body.length > 0) {
-    head = res.body.slice(0, 8192).toLowerCase();
+    headRaw = res.body.slice(0, 8192);
   }
-  if (!head) return false;
+  if (!headRaw) return false;
 
+  if (isHtmlResponseHeaders(headers) && hasHumanVerifyTitle(headRaw)) {
+    return true;
+  }
+  if (status === 200) return false;
+
+  const head = headRaw.toLowerCase();
   const server = (headers.server || '').toLowerCase();
   const hasCfSignal = server.includes('cloudflare') || head.includes('cloudflare');
   if (!hasCfSignal) return false;
@@ -96,7 +118,7 @@ export function createCloudflareChallengeError({
   }
   const msg = message || (shieldCancelled
     ? `已取消 ${resolvedHost || '目标站'} 的人机验证，可稍后点击「过盾」重试`
-    : `目标站 ${resolvedHost || '未知域名'} 开启了 Cloudflare 人机验证，请点击「过盾」在弹窗中完成验证`);
+    : `目标站 ${resolvedHost || '未知域名'} 开启了人机验证，请点击「过盾」在弹窗中完成验证`);
   const err = new Error(msg);
   err.code = 'CF_CHALLENGE';
   err.cfChallenge = true;
@@ -355,7 +377,7 @@ export function createWebViewBridge({
     }
 
     if (typeof log === 'function') {
-      log(`reader: hit Cloudflare challenge on ${extractHost(targetUrl)}, switching to WebView2 bridge`);
+      log(`webview-fetch: hit human verification challenge on ${extractHost(targetUrl)}, switching to WebView2 bridge`);
     }
 
     return fetchViaBridge({

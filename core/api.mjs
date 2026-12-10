@@ -1263,6 +1263,20 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        case '/v1/video/shield': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const result = await video.openShield(body);
+            send(res, 200, result);
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
         // ---- 阅读栏目（§3.6 R1/R2）：书源/Legado转换、发现/搜索/正文/漫画与PDF代理/HTTP TTS ----
         case '/v1/reader/status': {
           const on = !!(readerEnabled && reader && (!reader.isEnabled || reader.isEnabled()));
@@ -1898,6 +1912,18 @@ function checkVideoReady(res, videoEnabled, service) {
 }
 
 function sendVideoError(res, err) {
+  if (err && err.code === 'CF_CHALLENGE') {
+    send(res, 403, {
+      ok: false,
+      cfChallenge: true,
+      shieldCancelled: !!err.shieldCancelled,
+      sourceId: err.sourceId || '',
+      host: err.host || '',
+      challengeUrl: err.challengeUrl || '',
+      error: err.message,
+    });
+    return;
+  }
   if (err && err.code === 'HOST_BLOCKED') {
     send(res, 403, {
       ok: false,

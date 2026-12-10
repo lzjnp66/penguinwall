@@ -17,6 +17,7 @@ import {
 } from './rule-engine.mjs';
 import { rewriteM3u8 } from './video-proxy.mjs';
 import { parseDanmakuPayload } from './video-v2.mjs';
+import { isCloudflareChallenge } from './webview-fetch.mjs';
 
 export const VIDEO_SOURCE_SCHEMA = 'penguin.video.source/1';
 const VALID_PLAY_MODES = new Set(['direct', 'parse', 'sniff']);
@@ -169,10 +170,11 @@ export function createVideoDebugger({
   runner = null,
   lookup = null,
   transport = null,
+  webviewBridge = null,
   log = null,
 } = {}) {
   const ownsRunner = !runner;
-  const effectiveRunner = runner || createRuleRunner({ log, lookup, transport });
+  const effectiveRunner = runner || createRuleRunner({ log, lookup, transport, webviewBridge });
 
   function logMsg(msg) {
     if (typeof log === 'function') log(msg);
@@ -268,37 +270,69 @@ export function createVideoDebugger({
     const runPlay = step === 'all' || step === 'play';
     const runDanmaku = step === 'all' || step === 'danmaku';
 
+    let cfChallengeUrl = '';
+    let cfChallengeHost = '';
+
     const runRule = (rule, ctx, rOpts = {}) => evalRule(rule, ctx, { ...rOpts, ruleRunner: effectiveRunner });
 
     const doFetch = async (stepName, stageName, rawUrl, ruleText = '') => {
       const started = Date.now();
       try {
-        const res = await fetchAllowed({
+        const reqOpts = {
           url: rawUrl,
           method: 'GET',
           headers: source.headers,
           allowedHosts: source.allowedHosts,
           sourceId: source.id,
+          sourceName: source.name,
           log: logMsg,
           lookup,
           transport,
-        });
+        };
+        const res = webviewBridge && typeof webviewBridge.fetchWithShield === 'function'
+          ? await webviewBridge.fetchWithShield({
+            ...reqOpts,
+            interactive: opts.interactive !== false,
+            fetchAllowedFn: fetchAllowed,
+          })
+          : await fetchAllowed(reqOpts);
+        const isCf = !!res.cfChallenge || isCloudflareChallenge(res);
         const parsed = tryJson(res.body);
         const ms = Date.now() - started;
-        pushLog(makeLog(stepName, stageName, res.statusCode >= 400 ? 'warn' : 'ok',
-          `HTTP ${res.statusCode} · ${ms}ms`, {
+        if (isCf) {
+          if (!cfChallengeUrl) cfChallengeUrl = res.url || String(rawUrl || '');
+          if (!cfChallengeHost) cfChallengeHost = hostOf(cfChallengeUrl);
+          const cfMsg = res.shieldCancelled
+            ? `HTTP ${res.statusCode} · ${ms}ms（已取消 ${cfChallengeHost || '目标站'} 的人机验证）`
+            : `HTTP ${res.statusCode} · ${ms}ms（命中人机验证，请点击「网页过盾」手动验证）`;
+          pushLog(makeLog(stepName, stageName, 'warn', cfMsg, {
             url: res.url,
             statusCode: res.statusCode,
             ms,
             rule: ruleText,
             rawSnippet: truncate(res.body, MAX_SNIPPET_CHARS),
+            cfChallenge: true,
+            viaWebView: !!res.viaWebView,
           }));
+        } else {
+          pushLog(makeLog(stepName, stageName, res.statusCode >= 400 ? 'warn' : 'ok',
+            `HTTP ${res.statusCode} · ${ms}ms${res.viaWebView ? '（WebView2 代抓）' : ''}`, {
+              url: res.url,
+              statusCode: res.statusCode,
+              ms,
+              rule: ruleText,
+              rawSnippet: truncate(res.body, MAX_SNIPPET_CHARS),
+              viaWebView: !!res.viaWebView,
+            }));
+        }
         return {
           url: res.url,
           statusCode: res.statusCode,
           ms,
           text: res.body,
           data: parsed !== undefined ? parsed : res.body,
+          cfChallenge: isCf,
+          viaWebView: !!res.viaWebView,
         };
       } catch (err) {
         const ms = Date.now() - started;
@@ -674,8 +708,12 @@ export function createVideoDebugger({
     }
 
     const summary = summarizeLogs(logs);
-    const ok = summary.error === 0 && summary.blocked === 0;
-    return buildResult(ok, step, source, validation.warnings, blockedHosts, logs, artifacts, summary);
+    const ok = summary.error === 0 && summary.blocked === 0 && !cfChallengeUrl;
+    return buildResult(ok, step, source, validation.warnings, blockedHosts, logs, artifacts, summary, {
+      cfChallenge: !!cfChallengeUrl,
+      challengeUrl: cfChallengeUrl,
+      challengeHost: cfChallengeHost,
+    });
   }
 
   async function extractCardsLogged(stepName, source, ruleSet, bodyData, ctxVars, evalLogged) {
@@ -720,7 +758,7 @@ export function createVideoDebugger({
   return { debugSource, close };
 }
 
-function buildResult(ok, step, source, warnings, blockedHosts, logs, artifacts, summary = null) {
+function buildResult(ok, step, source, warnings, blockedHosts, logs, artifacts, summary = null, extra = {}) {
   return {
     ok,
     step,
@@ -731,6 +769,9 @@ function buildResult(ok, step, source, warnings, blockedHosts, logs, artifacts, 
     logs,
     summary: summary || summarizeLogs(logs),
     artifacts,
+    cfChallenge: !!extra.cfChallenge,
+    challengeUrl: extra.challengeUrl || '',
+    challengeHost: extra.challengeHost || '',
   };
 }
 
@@ -750,6 +791,8 @@ function makeLog(step, stage, level, message, extra = {}) {
     rawSnippet: extra.rawSnippet || '',
     extractedPreview: extra.extractedPreview || '',
     count: extra.count !== undefined ? extra.count : null,
+    cfChallenge: !!extra.cfChallenge,
+    viaWebView: !!extra.viaWebView,
   };
 }
 

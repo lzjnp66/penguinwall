@@ -19,6 +19,7 @@ import {
   resolveUrl,
 } from './rule-engine.mjs';
 import { createVideoProxy } from './video-proxy.mjs';
+import { createCloudflareChallengeError, isCloudflareChallenge } from './webview-fetch.mjs';
 import {
   buildThirdPartyDanmakuUrl,
   normalizeGenericDanmakuRow,
@@ -43,10 +44,11 @@ export function createVideo({
   transport = null,
   videoProxy = null,
   ruleRunner = null,
+  webviewBridge = null,
 } = {}) {
   const dir = sourcesDir || path.join(process.env.LOCALAPPDATA || process.cwd(), 'penguin-wall', 'video', 'sources');
   const proxy = videoProxy || createVideoProxy({ log, lookup, transport, adFilterEnabled });
-  const runner = ruleRunner || createRuleRunner({ log, lookup, transport });
+  const runner = ruleRunner || createRuleRunner({ log, lookup, transport, webviewBridge });
   let runtimeSniffEnabled = !!sniffEnabled;
   let runtimeDanmakuApi = String(danmakuApi || '').trim();
 
@@ -320,18 +322,33 @@ export function createVideo({
 
   // ---------------------------------------------------------------- 请求与规则执行辅助
 
-  async function requestSource(source, rawUrl) {
+  async function requestSource(source, rawUrl, { interactive = true, throwOnChallenge = true } = {}) {
+    const absUrl = resolveUrl(rawUrl, source.baseUrl);
     const started = Date.now();
-    const res = await fetchAllowed({
-      url: rawUrl,
+    const reqOpts = {
+      url: absUrl,
       method: 'GET',
       headers: source.headers,
       allowedHosts: source.allowedHosts,
       sourceId: source.id,
+      sourceName: source.name,
       log: logMsg,
       lookup,
       transport,
-    });
+    };
+    const res = webviewBridge && typeof webviewBridge.fetchWithShield === 'function'
+      ? await webviewBridge.fetchWithShield({ ...reqOpts, interactive, fetchAllowedFn: fetchAllowed })
+      : await fetchAllowed(reqOpts);
+    const cfChallenge = !!res.cfChallenge || isCloudflareChallenge(res);
+    if (cfChallenge && throwOnChallenge) {
+      throw createCloudflareChallengeError({
+        url: res.url || absUrl,
+        sourceId: source.id,
+        host: hostLabel(res.url || absUrl),
+        shieldCancelled: !!res.shieldCancelled,
+        message: res.error || '',
+      });
+    }
     const parsed = tryJson(res.body);
     return {
       url: res.url,
@@ -339,6 +356,9 @@ export function createVideo({
       ms: Date.now() - started,
       text: res.body,
       data: parsed !== undefined ? parsed : res.body,
+      cfChallenge,
+      shieldCancelled: !!res.shieldCancelled,
+      viaWebView: !!res.viaWebView,
     };
   }
 
@@ -395,7 +415,22 @@ export function createVideo({
       : source.baseUrl;
     const started = Date.now();
     try {
-      const res = await requestSource(source, target);
+      const res = await requestSource(source, target, { interactive: true, throwOnChallenge: false });
+      const host = hostLabel(res.url || target);
+      if (res.cfChallenge) {
+        return {
+          ok: false,
+          sourceId: source.id,
+          statusCode: res.statusCode,
+          ms: res.ms,
+          error: res.shieldCancelled ? `已取消 ${host} 人机验证` : '需人机验证，请点击「过盾」',
+          blockedHost: '',
+          cfChallenge: true,
+          shieldCancelled: !!res.shieldCancelled,
+          viaWebView: !!res.viaWebView,
+          host,
+        };
+      }
       return {
         ok: res.statusCode >= 200 && res.statusCode < 400,
         sourceId: source.id,
@@ -403,6 +438,9 @@ export function createVideo({
         ms: res.ms,
         error: res.statusCode >= 400 ? `HTTP ${res.statusCode}` : '',
         blockedHost: '',
+        cfChallenge: false,
+        viaWebView: !!res.viaWebView,
+        host,
       };
     } catch (err) {
       return {
@@ -412,6 +450,9 @@ export function createVideo({
         ms: Date.now() - started,
         error: String((err && err.message) || err),
         blockedHost: (err && err.blockedHost) || '',
+        cfChallenge: !!(err && err.cfChallenge),
+        viaWebView: false,
+        host: (err && err.host) || hostLabel(target),
       };
     }
   }
@@ -505,7 +546,7 @@ export function createVideo({
             key,
             page: pg,
           });
-          const resp = await requestSource(source, searchUrl);
+          const resp = await requestSource(source, searchUrl, { interactive: false });
           const items = await extractCards(source, source.search, resp.data, { key, page: pg });
           perSource[idx] = {
             items,
@@ -517,6 +558,8 @@ export function createVideo({
               count: items.length,
               error: '',
               blockedHost: '',
+              cfChallenge: false,
+              viaWebView: !!resp.viaWebView,
             },
           };
         } catch (err) {
@@ -530,6 +573,9 @@ export function createVideo({
               count: 0,
               error: String((err && err.message) || err),
               blockedHost: (err && err.blockedHost) || '',
+              cfChallenge: !!(err && err.cfChallenge),
+              shieldCancelled: !!(err && err.shieldCancelled),
+              host: (err && err.host) || '',
             },
           };
         }
@@ -943,6 +989,63 @@ export function createVideo({
     return studioDebugger.debugSource(opts);
   }
 
+  async function openShield({ sourceId = '', url = '', source = null } = {}) {
+    assertEnabled();
+    let src;
+    if (source && typeof source === 'object') {
+      src = validateSource(source);
+    } else if (sourceId) {
+      src = getSource(sourceId).source;
+    } else {
+      throw new Error('缺少 sourceId 或影视源草稿');
+    }
+
+    if (!webviewBridge || typeof webviewBridge.isAvailable !== 'function' || !webviewBridge.isAvailable()) {
+      throw new Error('桌面端 WebView2 过盾服务未就绪（请在企鹅壁纸桌面客户端内使用）');
+    }
+
+    let targetUrl = String(url || '').trim();
+    if (!targetUrl) {
+      const tpl = (src.explore && (src.explore.listUrl || src.explore.url)) || '';
+      if (tpl) {
+        targetUrl = renderUrlTemplate(tpl, {
+          baseUrl: src.baseUrl,
+          categoryId: '',
+          page: 1,
+        });
+      }
+      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+        targetUrl = src.baseUrl;
+      }
+    }
+    targetUrl = resolveUrl(targetUrl, src.baseUrl);
+
+    const res = await webviewBridge.fetchViaBridge({
+      url: targetUrl,
+      method: 'GET',
+      headers: src.headers,
+      allowedHosts: src.allowedHosts,
+      sourceId: src.id,
+      sourceName: src.name,
+      interactive: true,
+      forceInteractive: true,
+    });
+
+    const host = hostLabel(res.url || targetUrl);
+    const ok = !res.cfChallenge && res.statusCode >= 200 && res.statusCode < 400;
+    return {
+      ok,
+      sourceId: src.id,
+      host,
+      url: res.url || targetUrl,
+      statusCode: res.statusCode,
+      cfChallenge: !!res.cfChallenge,
+      shieldCancelled: !!res.shieldCancelled,
+      viaWebView: true,
+      error: ok ? '' : (res.error || (res.cfChallenge ? '人机验证未完成' : `HTTP ${res.statusCode}`)),
+    };
+  }
+
   function close() {
     try { runner.close(); } catch { /* already closed */ }
   }
@@ -978,6 +1081,7 @@ export function createVideo({
     listFavorites,
     toggleFavorite,
     debugSource,
+    openShield,
     close,
   };
 
@@ -986,6 +1090,7 @@ export function createVideo({
     runner,
     lookup,
     transport,
+    webviewBridge,
     log,
   });
 

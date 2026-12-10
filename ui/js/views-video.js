@@ -56,6 +56,7 @@
     st.exploreLoading = true;
     st.exploreError = "";
     st.exploreBlockedHost = "";
+    st.exploreCfChallenge = false;
     if (ui.view === "video") renderVideo();
 
     var q = "/v1/video/explore?sourceId=" + encodeURIComponent(sourceId)
@@ -67,10 +68,12 @@
         st.exploreCategories = res.categories || [];
         st.exploreCategoryId = res.categoryId || st.exploreCategoryId;
         st.exploreItems = res.items || [];
+        st.exploreCfChallenge = false;
       } else {
         st.exploreItems = [];
         st.exploreError = (res && res.error) || "发现页加载失败";
         st.exploreBlockedHost = (res && res.blockedHost) || "";
+        st.exploreCfChallenge = !!(res && res.cfChallenge);
       }
       if (ui.view === "video") renderVideo();
     });
@@ -115,6 +118,7 @@
           name: "详情加载失败",
           intro: (res && res.error) || "",
           blockedHost: (res && res.blockedHost) || "",
+          cfChallenge: !!(res && res.cfChallenge),
           lines: [],
           episodes: [],
         };
@@ -226,7 +230,9 @@
     } else if (st.exploreBlockedHost || st.exploreError) {
       body = '<div class="vid-blocked-banner"><span>' +
         (st.exploreBlockedHost ? "<b>白名单拦截：</b>" + esc(st.exploreBlockedHost) + " · " : "") +
-        esc(st.exploreError) + "</span></div>";
+        esc(st.exploreError) + "</span>" +
+        (st.exploreCfChallenge ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-action="shieldExplore">点击过盾并重试</button>' : "") +
+        "</div>";
     } else if (!st.exploreItems.length) {
       body = '<div class="empty-state"><p>该分类下暂无片源</p></div>';
     } else {
@@ -261,7 +267,8 @@
       ? '<div class="vid-status-strip">' + st.searchStatus.map(function (s) {
         var cls = s.blockedHost ? "blocked" : (s.ok ? "ok" : "err");
         var txt = s.sourceName + " · " + (s.blockedHost ? ("拦截 " + s.blockedHost) : (s.ok ? (s.count + " 条 · " + s.ms + "ms") : s.error));
-        return '<span class="vid-status-pill ' + cls + '">' + esc(txt) + "</span>";
+        return '<span class="vid-status-pill ' + cls + '">' + esc(txt) + "</span>" +
+          (s.cfChallenge ? '<button class="btn tiny primary" data-video-action="shieldSearchSrc" data-video-source="' + esc(s.sourceId) + '">过盾</button>' : "");
       }).join("") + "</div>"
       : "";
 
@@ -296,7 +303,16 @@
       }).join("") + "</div>"
       : '<p class="vid-card-sub">当前线路暂无剧集</p>';
 
+    var challengeBanner = (d.cfChallenge || d.blockedHost)
+      ? '<div class="vid-blocked-banner"><span>' +
+          (d.blockedHost ? "<b>白名单拦截：</b>" + esc(d.blockedHost) + " · " : "") +
+          esc(d.intro || "页面需要人机验证") + "</span>" +
+          (d.cfChallenge ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-action="shieldDetail">点击过盾并重试</button>' : "") +
+        "</div>"
+      : "";
+
     return PW.videoPlayerStageHtml() +
+      challengeBanner +
       '<div class="vid-detail-meta">' +
         '<div class="vid-detail-top">' +
           '<div style="flex:1;min-width:220px;">' +
@@ -382,6 +398,7 @@
             '<div class="vid-ctrl-group">' +
               '<button class="btn tiny ghost" data-video-edit="' + esc(s.id) + '">编辑/调试</button>' +
               '<button class="btn tiny ghost" data-video-ping="' + esc(s.id) + '">测速</button>' +
+              '<button class="btn tiny ghost" data-video-action="shieldSrc" data-video-source="' + esc(s.id) + '">过盾</button>' +
               '<button class="btn tiny danger" data-video-src-del="' + esc(s.id) + '">删除</button>' +
             "</div>" +
           "</div>" +
@@ -552,7 +569,8 @@
       var noteEl = $("vidPing_" + sid);
       if (noteEl) noteEl.textContent = "测速中…";
       PW.videoApi("/v1/video/sources/ping", { method: "POST", body: { id: sid } }).then(function (res) {
-        var msg = res && res.ok ? ("连通 · " + res.ms + "ms") : ("失败 · " + ((res && (res.blockedHost || res.error)) || "超时"));
+        var msg = res && res.ok ? ("连通 · " + res.ms + "ms")
+          : (res && res.cfChallenge ? "需人机验证（点过盾）" : ("失败 · " + ((res && (res.blockedHost || res.error)) || "超时")));
         for (var i = 0; i < st.sources.length; i++) {
           if (st.sources[i].id === sid) st.sources[i].pingNote = msg;
         }
@@ -598,6 +616,32 @@
     var act = target.dataset.videoAction;
     if (!act) return false;
     if (act === "refreshExplore") { fetchExplore(st.exploreSourceId, st.exploreCategoryId, st.explorePage); return true; }
+    if (act === "shieldExplore") {
+      openVideoShield({ sourceId: st.exploreSourceId }, function () {
+        fetchExplore(st.exploreSourceId, st.exploreCategoryId, st.explorePage);
+      });
+      return true;
+    }
+    if (act === "shieldSearchSrc") {
+      openVideoShield({ sourceId: target.dataset.videoSource || "" }, function () {
+        runVideoSearch(st.searchQuery);
+      });
+      return true;
+    }
+    if (act === "shieldDetail" && st.detail) {
+      openVideoShield({ sourceId: st.detail.sourceId, detailId: st.detail.detailId }, function () {
+        openVideoDetail(st.detail.sourceId, st.detail.detailId);
+      });
+      return true;
+    }
+    if (act === "shieldSrc") {
+      var shieldSid = target.dataset.videoSource || "";
+      openVideoShield({ sourceId: shieldSid }, function () {
+        st.sources.forEach(function (s) { if (s.id === shieldSid) s.pingNote = "已过盾 · WebView2 代抓就绪"; });
+        if (ui.view === "video") renderVideo();
+      });
+      return true;
+    }
     if (act === "search") { runVideoSearch(($("vidQuickSearch") && $("vidQuickSearch").value) || ""); return true; }
     if (act === "searchRun") { runVideoSearch(($("vidSearchInput") && $("vidSearchInput").value) || ""); return true; }
     if (act === "toggleFav" && st.detail) {
@@ -739,10 +783,27 @@
     return false;
   }
 
+  function openVideoShield(opts, onSuccess) {
+    toast("正在打开网页过盾窗口，请在弹窗内完成人机验证…");
+    return PW.videoApi("/v1/video/shield", {
+      method: "POST",
+      body: opts || {},
+    }).then(function (res) {
+      if (res && res.ok) {
+        toast("过盾成功（已启用 WebView2 代抓）");
+        if (typeof onSuccess === "function") onSuccess(res);
+      } else {
+        toast((res && res.error) || "人机验证未通过", "warn");
+      }
+      return res;
+    });
+  }
+
   PW.ensureVideoInit = ensureVideoInit;
   PW.handleVideoChange = handleVideoChange;
   PW.handleVideoClick = handleVideoClick;
   PW.handleVideoInput = handleVideoInput;
   PW.handleVideoMessage = handleVideoMessage;
+  PW.openVideoShield = openVideoShield;
   PW.renderVideo = renderVideo;
 })();

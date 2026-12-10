@@ -1113,7 +1113,7 @@ namespace PenguinWall
                 if (!string.IsNullOrEmpty(resolvedProxy) && !string.Equals(resolvedProxy, "off", StringComparison.OrdinalIgnoreCase))
                     Log.Write("core: proxy=" + SanitizeProxyForLog(resolvedProxy));
             }
-            if (ReaderEnabled && !string.IsNullOrEmpty(WebViewFetchUrl) && !string.IsNullOrEmpty(WebViewFetchToken))
+            if ((ReaderEnabled || VideoEnabled) && !string.IsNullOrEmpty(WebViewFetchUrl) && !string.IsNullOrEmpty(WebViewFetchToken))
             {
                 info.EnvironmentVariables["PENGUIN_WEBVIEW_FETCH_URL"] = WebViewFetchUrl;
                 info.EnvironmentVariables["PENGUIN_WEBVIEW_FETCH_TOKEN"] = WebViewFetchToken;

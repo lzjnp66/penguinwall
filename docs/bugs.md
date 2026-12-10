@@ -17,7 +17,7 @@
 | **BUG-011** | §3.4B / §3.4A 灵动岛与收纳盒 | 从灵动岛和收纳盒里打开软件时，鼠标会不受控制且自动关闭壁纸软件，同时目标软件本身也打不开 | 点击灵动岛或收纳盒中的软件条目能正常启动目标软件，鼠标控制权正常且企鹅壁纸软件不自动退出 | 2026-12-06 | 🟢 **已编码待验** |
 | **BUG-013** | §3.6 阅读器目录分页 | 搜索《夜无疆》目录只有 200 章，而原网站实际有 800 多章 | 支持完整拉取多页目录（提升页数上限、多页并发抓取与防重复/异常容错），800+ 章长篇书目不再被截断在 200 章 | 2026-12-10 | 🟢 **已编码待验** |
 | **BUG-014** | §3.5 影视嗅探 / HLS 播放 | 播放部分线路时黑屏并报错 `HLS 播放失败：manifestParsingError`（`00:00 / 00:00`） | 嗅探器不把带 `.m3u8` 查询参数的解析页 HTML 误判为媒体流，代理与 `hls.js` 正常解析并起播 | 2026-12-10 | 🟢 **已编码待验** |
-| **BUG-015** | §3.5 影视源过盾 / 人机验证 | 影视模块未接入手过人机验证（过盾）弹窗，且过盾检测不支持 HTTP 200 的 `<title>人机验证</title>` 拦截页（如 `kankanya.me`） | 影视发现/搜索/详情/调试器遇盾时与阅读器一致支持「点击过盾并重试」弹窗，且识别站内人机验证页并复用 Cookie/同内核代抓 | 2026-12-10 | 🔴 **待修复（P2 · 排期第 3 位）** |
+| **BUG-015** | §3.5 影视源过盾 / 人机验证 | 影视模块未接入手过人机验证（过盾）弹窗，且过盾检测不支持 HTTP 200 的 `<title>人机验证</title>` 拦截页（如 `kankanya.me`） | 影视发现/搜索/详情/调试器遇盾时与阅读器一致支持「点击过盾并重试」弹窗，且识别站内人机验证页并复用 Cookie/同内核代抓 | 2026-12-10 | 🟢 **已编码待验** |
 
 ---
 
@@ -103,7 +103,12 @@
 - **已实证线索**：
   - [webview-fetch.mjs](file:///e:/workspace/penguin-wall2/core/webview-fetch.mjs) 与 [ReaderWebViewBridge.cs](file:///e:/workspace/penguin-wall2/src/ReaderWebViewBridge.cs) 目前仅接入 [reader.mjs](file:///e:/workspace/penguin-wall2/core/reader.mjs)、[reader-studio.mjs](file:///e:/workspace/penguin-wall2/core/reader-studio.mjs) 与 [views-reader.js](file:///e:/workspace/penguin-wall2/ui/js/views-reader.js)；影视侧 [video.mjs](file:///e:/workspace/penguin-wall2/core/video.mjs)、[video-studio.mjs](file:///e:/workspace/penguin-wall2/core/video-studio.mjs) 与 [views-video.js](file:///e:/workspace/penguin-wall2/ui/js/views-video.js) 仍只走 `fetchAllowed`，未接 `CF_CHALLENGE` 协议与「点击过盾并重试」交互。
   - [webview-fetch.mjs](file:///e:/workspace/penguin-wall2/core/webview-fetch.mjs#L59-L80) 中 `isCloudflareChallenge` 仅拦截 HTTP `403/503/429` 且带 `Cloudflare` 特征的响应，未覆盖 HTTP `200` 返回 `<title>人机验证</title>` 等站内人机验证拦截页。
-- **排期建议**：**P2（排期第 3 位，在 BUG-013、BUG-014 之后处理）** — 需跨边车 `webview-fetch` 挑战识别 + 影视后端/前端过盾交互，并复用现有 `ReaderWebViewBridge`。
+- **修复要点**：
+  - [webview-fetch.mjs](file:///e:/workspace/penguin-wall2/core/webview-fetch.mjs)、[ReaderWebViewBridge.cs](file:///e:/workspace/penguin-wall2/src/ReaderWebViewBridge.cs)：双端同构新增 `TITLE_TAG_RE` / `HUMAN_VERIFY_TITLE_RE` 与 HTML `Content-Type` 校验，支持识别 HTTP `200`/`403`/`503`/`429` 返回的 `<title>人机验证</title>` 等站内人机验证拦截页（同时保留 HTTP `200` Cloudflare `Just a moment...` 为负样本不误判），扩展常见验证码静态资源域，并在 `ShowInteractiveShieldOnUiAsync` 的 `probeScript` 中同步拦截验证标题防止弹窗误判秒关；
+  - [Engine.cs](file:///e:/workspace/penguin-wall2/src/Engine.cs)、[Core.cs](file:///e:/workspace/penguin-wall2/src/Core.cs)、[MainWindow.Video.cs](file:///e:/workspace/penguin-wall2/src/MainWindow.Video.cs)、[index.mjs](file:///e:/workspace/penguin-wall2/core/index.mjs)：将 `ReaderWebViewBridge` 启动条件扩展为 `ReaderEnabled || VideoEnabled`（`video_enabled` 热切换亦同步桥状态），使影视与阅读器共享同一回环桥与 WebView2 Cookie/TLS；
+  - [video.mjs](file:///e:/workspace/penguin-wall2/core/video.mjs)、[video-studio.mjs](file:///e:/workspace/penguin-wall2/core/video-studio.mjs)、[api.mjs](file:///e:/workspace/penguin-wall2/core/api.mjs)：`requestSource` / `pingSource` / `search` / `createVideoDebugger` 接入 `webviewBridge.fetchWithShield` 与 `CF_CHALLENGE`（多源并发 `search` 传 `interactive: false`，发现/详情传 `interactive: true`），新增 `video.openShield` 与 `POST /v1/video/shield` 路由，`sendVideoError` 支持返回 403 `cfChallenge` JSON；
+  - [views-video.js](file:///e:/workspace/penguin-wall2/ui/js/views-video.js)、[views-video-studio.js](file:///e:/workspace/penguin-wall2/ui/js/views-video-studio.js)：发现/聚合搜索/详情/影视源卡片/写源工作台全链路接入「点击过盾并重试」「网页过盾」交互并复用 `ui/app.js` 既有委托属性，两文件均控制在 `850` 行内；
+  - [bug-015.test.mjs](file:///e:/workspace/penguin-wall2/core/test/bug-015.test.mjs)：覆盖 HTTP 200 人机验证识别、影视前后台过盾与 API、写源调试器恢复、前端沙盒交互及 C# 5 静态契约。
 - **验收判据**：影视发现/搜索/详情/写源调试器遇到 Cloudflare 盾或 HTTP 200 `<title>人机验证</title>` 页面时，均能返回待过盾状态并支持点击弹窗由用户手过验证后自动重抓。
 
 ---
