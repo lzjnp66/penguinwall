@@ -15,7 +15,9 @@
 | **BUG-009** | §3.4B 顶部灵动岛 | 灵动岛展开大岛中「常用应用」区域占位置过小，与下方文件中转搁板空间比例失衡 | 调整展开大岛布局，让「常用应用」区与「文件中转搁板」各占约一半空间，展示更均衡舒展 | 2026-12-05 | 🟢 **已编码待验** |
 | **BUG-010** | §3.4B / §3.4A 常用应用 | 灵动岛与收纳体系中的「常用应用」列表不支持用户自行编辑 | 支持用户自定义添加、删除、排序或重置「常用应用」条目，并持久化保存 | 2026-12-05 | 🟢 **已编码待验** |
 | **BUG-011** | §3.4B / §3.4A 灵动岛与收纳盒 | 从灵动岛和收纳盒里打开软件时，鼠标会不受控制且自动关闭壁纸软件，同时目标软件本身也打不开 | 点击灵动岛或收纳盒中的软件条目能正常启动目标软件，鼠标控制权正常且企鹅壁纸软件不自动退出 | 2026-12-06 | 🟢 **已编码待验** |
-| **BUG-012** | 阅读器书源调试器 & 影视源调试器 | 阅读器书源调试器与影视源调试器均疑似不工作 | 两个调试器各步骤均可正常触发执行并输出调试结果与日志 | 2026-12-10 | 🟢 **已编码待验** |
+| **BUG-013** | §3.6 阅读器目录分页 | 搜索《夜无疆》目录只有 200 章，而原网站实际有 800 多章 | 支持完整拉取多页目录（提升页数上限、多页并发抓取与防重复/异常容错），800+ 章长篇书目不再被截断在 200 章 | 2026-12-10 | 🟢 **已编码待验** |
+| **BUG-014** | §3.5 影视嗅探 / HLS 播放 | 播放部分线路时黑屏并报错 `HLS 播放失败：manifestParsingError`（`00:00 / 00:00`） | 嗅探器不把带 `.m3u8` 查询参数的解析页 HTML 误判为媒体流，代理与 `hls.js` 正常解析并起播 | 2026-12-10 | 🔴 **待修复（P1 · 排期第 2 位）** |
+| **BUG-015** | §3.5 影视源过盾 / 人机验证 | 影视模块未接入手过人机验证（过盾）弹窗，且过盾检测不支持 HTTP 200 的 `<title>人机验证</title>` 拦截页（如 `kankanya.me`） | 影视发现/搜索/详情/调试器遇盾时与阅读器一致支持「点击过盾并重试」弹窗，且识别站内人机验证页并复用 Cookie/同内核代抓 | 2026-12-10 | 🔴 **待修复（P2 · 排期第 3 位）** |
 
 ---
 
@@ -65,18 +67,38 @@
   - [DesktopShelfWindows.cs](file:///e:/workspace/penguin-wall2/src/DesktopShelfWindows.cs)、[DynamicIslandWindow.cs](file:///e:/workspace/penguin-wall2/src/DynamicIslandWindow.cs)：拖出阈值由 6px 提升至 12px（`144.0`），在收起/关闭动画启动时立即禁用 `IsHitTestVisible` 并清理磁贴按压状态，先收起再异步进程外拉起。
 - **验收判据**：从灵动岛与收纳盒点击（含快速双击）打开任意已配置软件（`.exe` / `.lnk` / 目录 / 文档）时，目标软件正常拉起，鼠标指针与输入控制完全正常，壁纸软件不崩溃、不触发异常退出。
 
-### BUG-012 · 阅读器书源调试器与影视源调试器均疑似不工作
+### BUG-013 · 阅读器长篇目录被截断为 200 章（《夜无疆》原站 800+ 章）
 
-- **用户反馈**：阅读器书源调试器与影视源调试器均疑似不工作。
+- **用户反馈**：搜索并打开《夜无疆》目录时只有 200 章，但原网站实际有 800 多章。
 - **已实证根因**：
-  - [app.js](file:///e:/workspace/penguin-wall2/ui/app.js#L187-L195) 全局 `document.addEventListener("click", ...)` 在分发给 `PW.handleVideoClick` / `PW.handleReaderClick` 之前，使用了一串硬编码的 `event.target.closest("...")` 选择器白名单，未命中直接 `return`；
-  - 该白名单遗漏了阅读器工作台/调试器（`[data-rdstudio-action]`、`[data-rdstudio-allow-host]`、`[data-rdstudio-aimode]`）、影视工作台/调试器（`[data-studio-action]`、`[data-studio-allow-host]`、`[data-studio-aimode]`、`[data-video-edit]`）以及同类点击属性（`[data-video-overlay]`、`[data-video-set]`、`[data-rd-para]`），导致真机点击按钮时事件在顶层即被丢弃；此前单测绕过 `app.js` 直接调用 `handle*StudioClick`，未能覆盖该链路；
-  - 此外 `runDebug()` 在草稿 JSON 语法错误时缺少 `toast` 提示，且 `/v1/reader/debug` / `/v1/video/debug` 异步调用缺少 `.catch` 兜底（若发生异常会卡在 `debugBusy = true`）。
+  - [reader.mjs](file:///e:/workspace/penguin-wall2/core/reader.mjs#L45) 原硬编码 `const MAX_TOC_PAGES = 10;`；苦读书（`kudushu.json`）等书源采用移动端分页目录（每页 20 章），`10 × 20 = 200` 章即被截断；
+  - `extractTocPages` 此前仅把 `toc.nextPage` 当单字符串处理，未过滤 `javascript:`/`#` 等伪链接、未剥离 `#hash` 判重，也不支持多页数组并发抓取与后续页抖动容错，且 `detail()` 后接续 `toc()` 无短时缓存会重复抓全目录；
+  - [views-reader.js](file:///e:/workspace/penguin-wall2/ui/js/views-reader.js#L399) 详情页目录网格硬编码 `chs.slice(0, 120)`，前端亦截断在 120 章。
 - **修复要点**：
-  - [app.js](file:///e:/workspace/penguin-wall2/ui/app.js#L188)：补全 `event.target.closest(...)` 点击白名单，纳入上述全部工作台、调试器及同类遗漏属性；
-  - [views-reader-studio.js](file:///e:/workspace/penguin-wall2/ui/js/views-reader-studio.js#L281-L345)、[views-video-studio.js](file:///e:/workspace/penguin-wall2/ui/js/views-video-studio.js#L167-L226)：`runDebug()` 增加 JSON 解析失败 `toast(..., "warn")` 提示与 `.catch(...)` 异常兜底（复位 `debugBusy = false` 并写入错误日志）；
-  - [bug-012.test.mjs](file:///e:/workspace/penguin-wall2/core/test/bug-012.test.mjs)：新增 `app.js` click 委托静态完整性审计与端到端沙盒回归测试。
-- **验收判据**：在控制面板「阅读 → 写源工作台」与「影视 → 写源工作台」（及影视源列表「编辑/调试」）点击「开始调试」、白名单一键加入、AI 模式切换等按钮时，均可正常发起 `/v1/reader/debug` 与 `/v1/video/debug` 请求并返回每步解析结果与日志，异常时不卡死。
+  - [reader.mjs](file:///e:/workspace/penguin-wall2/core/reader.mjs)：将 `MAX_TOC_PAGES` 提升至 `200`（支持 `toc.maxPages` 覆盖、封顶 `500`）；升级 `extractTocPagesWithMeta` 支持单链串行与多页数组 `TOC_CONCURRENCY = 4` 并发抓取、过滤伪链接与 `#hash`、按章节 URL 去重、空页/回环自动停机、后续页重试 1 次及温和截断返回 `tocTruncated`；新增 5 分钟短时内存目录缓存（源变更时失效）；
+  - [api.mjs](file:///e:/workspace/penguin-wall2/core/api.mjs#L1456-L1462)：`/v1/reader/toc` 透传 `refresh=1` 强制刷新参数；
+  - [views-reader.js](file:///e:/workspace/penguin-wall2/ui/js/views-reader.js#L395-L402)：移除 `chs.slice(0, 120)` 截断并展示 `（已加载部分）` 提示；
+  - [bug-013.test.mjs](file:///e:/workspace/penguin-wall2/core/test/bug-013.test.mjs)：新增 45 页 900 章单链分页、多页数组并发、`#hash`/回环去重、抖动重试与温和截断、目录缓存与静态契约回归测试。
+- **验收判据**：《夜无疆》等 800+ 章多页目录书目在详情页与阅读抽屉均可完整抓取并展示全部章节（不因 10 页或 120 章截断），翻页死循环仍有安全上限与去重保护。
+
+### BUG-014 · 影视播放报错 `HLS 播放失败：manifestParsingError`
+
+- **用户反馈**：播放影视剧集时黑屏（`00:00 / 00:00`），播放器底部报错 `HLS 播放失败：manifestParsingError`。
+- **已实证线索（`penguin-wall.log`）**：
+  - `20:53:00.417 video: sniff hit https://jx.lxyy.club/index.php?url=https://jimaoys94.com/public/playback/.../smart.m3u8 (source time1080-tv)`
+  - 源匹配正则 `\\.(?:m3u8|mp4)(?:\\?|$)` 命中了**解析页 URL 的查询参数尾部**（`?url=https://.../smart.m3u8`），导致 [VideoSniffer.cs](file:///e:/workspace/penguin-wall2/src/VideoSniffer.cs) 将解析页 HTML 本身当作 `.m3u8` 媒体流截获返回；随后 `hls.js` 把 HTML 文档当成 M3U8 清单解析，触发 `manifestParsingError`。
+  - 关联文件：[VideoSniffer.cs](file:///e:/workspace/penguin-wall2/src/VideoSniffer.cs)（`WebResourceRequested` / 路径 vs 查询串匹配及 `Content-Type` 校验）、[video-proxy.mjs](file:///e:/workspace/penguin-wall2/core/video-proxy.mjs)、[views-video-player.js](file:///e:/workspace/penguin-wall2/ui/js/views-video-player.js)。
+- **排期建议**：**P1（紧随 BUG-013 后处理，同轮修复）** — 凡是把 `.m3u8` 作为 `?url=` 参数传给解析页的站点均会稳定复现。
+- **验收判据**：嗅探仅匹配 URL 路径部分（或结合资源请求类型/响应 `Content-Type` 校验非 `text/html`），不再把 `?url=...m3u8` 解析页误判为媒体流；同类线路可正常嗅探到真实媒体流并顺利起播。
+
+### BUG-015 · 影视模块未接入手过人机验证（过盾）且不识别 HTTP 200 人机验证页
+
+- **用户反馈**：测试 `https://www.kankanya.me/` 写影视源时返回 `<title>人机验证</title>`，软件阅读器已有手动过盾机制，但影视模块无法弹窗手过人机验证。
+- **已实证线索**：
+  - [webview-fetch.mjs](file:///e:/workspace/penguin-wall2/core/webview-fetch.mjs) 与 [ReaderWebViewBridge.cs](file:///e:/workspace/penguin-wall2/src/ReaderWebViewBridge.cs) 目前仅接入 [reader.mjs](file:///e:/workspace/penguin-wall2/core/reader.mjs)、[reader-studio.mjs](file:///e:/workspace/penguin-wall2/core/reader-studio.mjs) 与 [views-reader.js](file:///e:/workspace/penguin-wall2/ui/js/views-reader.js)；影视侧 [video.mjs](file:///e:/workspace/penguin-wall2/core/video.mjs)、[video-studio.mjs](file:///e:/workspace/penguin-wall2/core/video-studio.mjs) 与 [views-video.js](file:///e:/workspace/penguin-wall2/ui/js/views-video.js) 仍只走 `fetchAllowed`，未接 `CF_CHALLENGE` 协议与「点击过盾并重试」交互。
+  - [webview-fetch.mjs](file:///e:/workspace/penguin-wall2/core/webview-fetch.mjs#L59-L80) 中 `isCloudflareChallenge` 仅拦截 HTTP `403/503/429` 且带 `Cloudflare` 特征的响应，未覆盖 HTTP `200` 返回 `<title>人机验证</title>` 等站内人机验证拦截页。
+- **排期建议**：**P2（排期第 3 位，在 BUG-013、BUG-014 之后处理）** — 需跨边车 `webview-fetch` 挑战识别 + 影视后端/前端过盾交互，并复用现有 `ReaderWebViewBridge`。
+- **验收判据**：影视发现/搜索/详情/写源调试器遇到 Cloudflare 盾或 HTTP 200 `<title>人机验证</title>` 页面时，均能返回待过盾状态并支持点击弹窗由用户手过验证后自动重抓。
 
 ---
 
@@ -93,3 +115,4 @@
 | **BUG-004** | §3.4A / §3.4B 清晰度 | 收纳盒与灵动岛在高 DPI 下文字、描边与图标发虚（已分离光晕层、启用 Display 文本模式并升级 `SHIL_JUMBO`/`EXTRALARGE`） | `ae8b1f9` | ✅ 已修复 |
 | **BUG-005** | §3.4A / §3.4B UI 交互 | 一级入口形态、自适应扇形展开与灵动岛大卡片视觉重做（已完成纯图标总入口、5 象限扇形展开、4 动画二级分类及灵动岛大卡片中转搁板） | `ae8b1f9` | ✅ 已修复 |
 | **BUG-006** | §3.4B 顶部灵动岛 | 灵动岛缺少微信等消息提醒能力（已支持微信 3.x/4.x `Weixin.exe` 多路监听、隐私遮罩、点击拉起窗口与零开销开关） | `ae8b1f9` / `a48cab6` | ✅ 已修复 |
+| **BUG-012** | 阅读器 & 影视源调试器 | 写源工作台与调试器点击按钮无响应（已补全 `ui/app.js` 全局 click `closest(...)` 白名单，并加固 `runDebug()` JSON 校验提示与 `.catch` 兜底） | `508f6c4` | ✅ 已修复 |

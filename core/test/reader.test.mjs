@@ -370,7 +370,7 @@ test('书源 timeoutMs 校验与全链路（ping/发现/搜索/详情/目录/正
       name: '书A',
       detailUrl: 'https://slow.example.com/book/1',
     });
-    const tocRes = await reader.toc({ bookId: shelfBook.id });
+    const tocRes = await reader.toc({ bookId: shelfBook.id, refresh: true });
     await reader.chapter({ bookId: shelfBook.id, chapterIndex: 0, chapterUrl: tocRes.chapters[0].url });
 
     assert.ok(seenTimeouts.length >= 6);

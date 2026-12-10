@@ -392,11 +392,11 @@
     }
     var chs = d.chapters || [];
     return '<div class="rd-src-card">' +
-      '<div class="rd-src-head"><div><h2 style="margin:0 0 6px;">' + esc(d.name) + '</h2><div class="rd-src-meta">' + esc((d.author || "未知作者") + " · " + (d.sourceName || d.sourceId) + " · 共 " + chs.length + " 章") + "</div></div>" +
+      '<div class="rd-src-head"><div><h2 style="margin:0 0 6px;">' + esc(d.name) + '</h2><div class="rd-src-meta">' + esc((d.author || "未知作者") + " · " + (d.sourceName || d.sourceId) + " · 共 " + chs.length + " 章" + (d.tocTruncated ? "（已加载部分）" : "")) + "</div></div>" +
       '<div class="rd-ctrl-group"><button class="btn primary" data-rd-act="addAndRead">加入书架并阅读</button></div></div>' +
       (d.intro ? '<p style="margin:6px 0;font-size:13px;line-height:1.6;">' + esc(d.intro) + "</p>" : "") +
       '<div style="max-height:320px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px;margin-top:8px;">' +
-        chs.slice(0, 120).map(function (c) {
+        chs.map(function (c) {
           return '<button class="rd-toc-item" data-rd-act="addAndReadCh" data-rd-val="' + c.index + '">' + esc(c.title) + "</button>";
         }).join("") +
       "</div></div>";

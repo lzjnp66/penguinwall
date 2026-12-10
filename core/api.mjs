@@ -1458,6 +1458,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
               sourceId: url.searchParams.get('sourceId') || '',
               tocUrl: url.searchParams.get('tocUrl') || '',
               detailUrl: url.searchParams.get('detailUrl') || '',
+              refresh: url.searchParams.get('refresh') === '1',
             });
             send(res, 200, result);
           } catch (err) {
