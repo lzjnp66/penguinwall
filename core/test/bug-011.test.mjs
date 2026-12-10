@@ -99,6 +99,6 @@ test('BUG-011：收纳盒与灵动岛防误触拖出、收起禁命中与按压�
     'DynamicIslandSelfTest covers BUG-011 path normalization and debounce');
 
   const bugsMd = read('docs/bugs.md');
-  assert.ok(bugsMd.includes('BUG-011') && bugsMd.includes('已编码待验'),
-    'BUG-011 marked as 已编码待验 in docs/bugs.md');
+  assert.ok(/\*\*BUG-011\*\*[^\n]*(?:已编码待验|已修复)/.test(bugsMd),
+    'BUG-011 marked as 已编码待验 or 已修复 in docs/bugs.md');
 });

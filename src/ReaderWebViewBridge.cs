@@ -844,7 +844,13 @@ namespace PenguinWall
                 if (!IsSubresourceAllowed(host, op.AllowedHosts))
                 {
                     e.Response = _offscreenEnv.CreateWebResourceResponse(null, 403, "Blocked", "");
-                    if (string.IsNullOrEmpty(op.BlockedHost)) op.BlockedHost = host;
+                    bool isPrimaryTarget = op.IsNavMode
+                        ? (e.ResourceContext == CoreWebView2WebResourceContext.Document
+                            || (op.IsBinaryTarget && e.ResourceContext == CoreWebView2WebResourceContext.Image))
+                        : (e.ResourceContext == CoreWebView2WebResourceContext.Fetch
+                            || e.ResourceContext == CoreWebView2WebResourceContext.XmlHttpRequest);
+                    if (isPrimaryTarget && string.IsNullOrEmpty(op.BlockedHost))
+                        op.BlockedHost = host;
                     return;
                 }
 
@@ -1035,6 +1041,16 @@ namespace PenguinWall
                     return null;
 
                 string msgJson = await op.FetchMsgTcs.Task;
+                if (!string.IsNullOrEmpty(op.BlockedHost))
+                {
+                    return new WebViewFetchResponse
+                    {
+                        Ok = false,
+                        Url = req.Url,
+                        BlockedHost = op.BlockedHost,
+                        Error = "白名单拦截重定向域名：" + op.BlockedHost
+                    };
+                }
                 ser.MaxJsonLength = 32 * 1024 * 1024;
                 Dictionary<string, object> parsed = ser.DeserializeObject(msgJson) as Dictionary<string, object>;
                 if (parsed == null || !GetBool(parsed, "ok", false))

@@ -457,9 +457,10 @@ test('BUG-015-5: C# 5 语法红线与共享 WebView2 桥接静态契约', () => 
   }
 
   const bridgeCs = read('src/ReaderWebViewBridge.cs');
-  for (const sym of ['TitleTagRegex', 'HumanVerifyTitleRegex', 'IsHtmlContentType', 'HasHumanVerifyTitle']) {
+  for (const sym of ['TitleTagRegex', 'HumanVerifyTitleRegex', 'IsHtmlContentType', 'HasHumanVerifyTitle', 'isPrimaryTarget']) {
     assert.ok(bridgeCs.includes(sym), 'ReaderWebViewBridge.cs missing ' + sym);
   }
+  assert.ok(bridgeCs.includes('FetchViaInPageScriptAsync') && bridgeCs.includes('!string.IsNullOrEmpty(op.BlockedHost)'));
   assert.ok(!/\.click\s*\(/i.test(bridgeCs), '严禁自动点击验证码元素');
 
   const engineCs = read('src/Engine.cs');

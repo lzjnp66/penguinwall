@@ -151,7 +151,7 @@ test('BUG-010：常用应用支持面板与大岛直接编辑、拖入、排序�
     && appJs.includes('data-island-quick-remove'),
     'ui/app.js delegates quickApps edit buttons');
   for (const id of ['BUG-007', 'BUG-008', 'BUG-009', 'BUG-010']) {
-    assert.ok(bugsMd.includes(id) && bugsMd.includes('已编码待验'),
-      `${id} marked as 已编码待验 in docs/bugs.md`);
+    assert.ok(new RegExp(`\\*\\*${id}\\*\\*[^\\n]*(?:已编码待验|已修复)`).test(bugsMd),
+      `${id} marked as 已编码待验 or 已修复 in docs/bugs.md`);
   }
 });

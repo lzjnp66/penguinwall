@@ -334,5 +334,5 @@ test('BUG-013-4: 前端详情目录移除 120 章截断并校验行上限与 bug
 
   const bugsMd = read('docs/bugs.md');
   assert.ok(bugsMd.includes('**BUG-012**') && bugsMd.includes('508f6c4'), 'docs/bugs.md should archive BUG-012 with commit 508f6c4');
-  assert.ok(bugsMd.includes('**BUG-013**') && bugsMd.includes('已编码待验'), 'docs/bugs.md should mark BUG-013 as 已编码待验');
+  assert.ok(/\*\*BUG-013\*\*[^\n]*(?:已编码待验|已修复)/.test(bugsMd), 'docs/bugs.md should mark BUG-013 as 已编码待验 or 已修复');
 });
