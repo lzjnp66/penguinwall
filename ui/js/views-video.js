@@ -518,7 +518,7 @@
     if (target.dataset.videoLineIdx !== undefined) {
       st.lineIndex = parseInt(target.dataset.videoLineIdx, 10) || 0;
       var eps = (st.detail && st.detail.episodes && st.detail.episodes[st.lineIndex]) || [];
-      if (eps.length) PW.videoPlayEpisode(Math.min(st.epIndex, eps.length - 1), { lineIndex: st.lineIndex });
+      if (eps.length) PW.videoPlayEpisode(Math.min(st.epIndex, eps.length - 1), { lineIndex: st.lineIndex, seekToSec: st.currentTime || 0 });
       else renderVideo();
       return true;
     }

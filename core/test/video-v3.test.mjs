@@ -237,4 +237,15 @@ test('V3: views-video-player.js 沙盒状态机（托盘策略、遥控消息与
   assert.equal(st.pendingSeekSec, 98);
   assert.ok(renderCalls >= 1);
   assert.equal(playCalls, 0);
+
+  // 6. 播放器控制栏切换线路 (#vidLine) 保留当前进度
+  st.detail.lines = ['官采 · youku', '巨量 · 线路1'];
+  st.detail.episodes.push([{ name: '第1集', url: 'https://cdn.example.com/line2-1.m3u8' }]);
+  const html = PW.videoPlayerStageHtml();
+  assert.ok(html.includes('id="vidLine"') && html.includes('巨量 · 线路1'));
+  st.currentTime = 42;
+  assert.equal(PW.handleVideoPlayerChange({ id: 'vidLine', value: '1' }), true);
+  assert.equal(st.lineIndex, 1);
+  assert.equal(st.epIndex, 0);
+  assert.equal(st.pendingSeekSec, 42);
 });

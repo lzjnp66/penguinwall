@@ -461,12 +461,7 @@
     var aspectClass = st.aspect === "cover" ? "aspect-cover"
       : (st.aspect === "16:9" ? "aspect-16x9" : (st.aspect === "4:3" ? "aspect-4x3" : ""));
     var rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
-    var aspects = [
-      ["contain", "适应"],
-      ["cover", "填充"],
-      ["16:9", "16:9"],
-      ["4:3", "4:3"],
-    ];
+    var aspects = [["contain", "适应"], ["cover", "填充"], ["16:9", "16:9"], ["4:3", "4:3"]];
 
     var blockedBanner = st.blockedHost
       ? '<div class="vid-blocked-banner"><span><b>白名单拦截：</b>域名 <code>' + esc(st.blockedHost) +
@@ -501,6 +496,13 @@
         "</select>"
       : "";
 
+    var lines = (st.detail && Array.isArray(st.detail.lines)) ? st.detail.lines : [];
+    var lineSelect = lines.length > 1
+      ? '<select class="vid-select" id="vidLine" title="切换线路">' + lines.map(function (ln, idx) {
+          return '<option value="' + idx + '"' + (idx === (Number(st.lineIndex) || 0) ? " selected" : "") + ">" + esc(ln) + "</option>";
+        }).join("") + "</select>"
+      : "";
+
     var castBtn = !(S.settings && S.settings.videoCastEnabled === false)
       ? '<button class="btn tiny ' + (st.detachedMode === "cast" ? "primary" : "ghost") + '" data-video-player="cast">' + (st.detachedMode === "cast" ? "退出投放" : "桌面投放") + "</button>"
       : "";
@@ -533,6 +535,7 @@
             '<button class="btn tiny ' + (st.detachedMode === "mini" ? "primary" : "ghost") + '" data-video-player="mini">' + (st.detachedMode === "mini" ? "关闭小窗" : "置顶小窗") + "</button>" +
             screenSelect +
             castBtn +
+            lineSelect +
             '<select class="vid-select" id="vidRate" title="倍速">' +
               rates.map(function (r) {
                 return '<option value="' + r + '"' + (Number(st.rate) === r ? " selected" : "") + ">" + r + "x</option>";
@@ -672,33 +675,24 @@
   function handleVideoPlayerChange(target) {
     var st = vs();
     var vid = $("vidVideo");
-    if (target.id === "vidRate") {
-      st.rate = Number(target.value) || 1;
-      if (st.detachedMode && st.detachedMode !== "none") send({ cmd: "video", action: "control", ctrlAction: "setRate", value: st.rate });
-      else if (vid) vid.playbackRate = st.rate;
+    if (target.id === "vidLine") {
+      var nextLine = parseInt(target.value, 10) || 0; st.lineIndex = nextLine;
+      var eps = (st.detail && st.detail.episodes && st.detail.episodes[nextLine]) || [];
+      var curPos = (vid && isFinite(vid.currentTime) && boundVideoEl === vid) ? Number(vid.currentTime) : (Number(st.currentTime) || 0);
+      if (eps.length) videoPlayEpisode(Math.min(Number(st.epIndex) || 0, eps.length - 1), { lineIndex: nextLine, seekToSec: curPos });
+      else if (PW.renderVideo) PW.renderVideo();
       return true;
     }
+    if (target.id === "vidRate") { st.rate = Number(target.value) || 1; if (st.detachedMode && st.detachedMode !== "none") send({ cmd: "video", action: "control", ctrlAction: "setRate", value: st.rate }); else if (vid) vid.playbackRate = st.rate; return true; }
     if (target.id === "vidAspect") {
       st.aspect = target.value || "contain";
       if (st.detachedMode && st.detachedMode !== "none") send({ cmd: "video", action: "control", ctrlAction: "setAspect", value: st.aspect });
       var stage = $("vidStage");
-      if (stage) {
-        stage.className = "vid-stage" +
-          (st.aspect === "cover" ? " aspect-cover" : (st.aspect === "16:9" ? " aspect-16x9" : (st.aspect === "4:3" ? " aspect-4x3" : "")));
-      }
+      if (stage) stage.className = "vid-stage" + (st.aspect === "cover" ? " aspect-cover" : (st.aspect === "16:9" ? " aspect-16x9" : (st.aspect === "4:3" ? " aspect-4x3" : "")));
       return true;
     }
-    if (target.id === "vidCastScreen") {
-      st.castScreen = target.value || "";
-      if (st.detachedMode === "cast" && st.proxyUrl) {
-        send({ cmd: "video", action: "startCast", spec: buildDetachedSpec(st.paused) });
-      }
-      return true;
-    }
-    if (target.id === "vidAutoNext") {
-      st.autoNext = !!target.checked;
-      return true;
-    }
+    if (target.id === "vidCastScreen") { st.castScreen = target.value || ""; if (st.detachedMode === "cast" && st.proxyUrl) send({ cmd: "video", action: "startCast", spec: buildDetachedSpec(st.paused) }); return true; }
+    if (target.id === "vidAutoNext") { st.autoNext = !!target.checked; return true; }
     return false;
   }
 
@@ -829,19 +823,9 @@
     return true;
   }
 
-  PW.formatVideoSec = formatSec;
-  PW.handleVideoKeydown = handleVideoKeydown;
-  PW.handleVideoLinkMessage = handleVideoLinkMessage;
-  PW.handleVideoPlayerChange = handleVideoPlayerChange;
-  PW.handleVideoPlayerClick = handleVideoPlayerClick;
-  PW.handleVideoPlayerInput = handleVideoPlayerInput;
-  PW.handleVideoSniffResult = handleVideoSniffResult;
-  PW.videoApi = videoApi;
-  PW.videoDestroyPlayer = videoDestroyPlayer;
-  PW.videoMountPlayer = videoMountPlayer;
-  PW.videoOnTrayHide = videoOnTrayHide;
-  PW.videoPlayEpisode = videoPlayEpisode;
-  PW.videoPlayerStageHtml = videoPlayerStageHtml;
-  PW.videoSaveProgressNow = videoSaveProgressNow;
-  PW.videoSyncDetachedOverlays = videoSyncDetachedOverlays;
+  PW.formatVideoSec = formatSec; PW.handleVideoKeydown = handleVideoKeydown; PW.handleVideoLinkMessage = handleVideoLinkMessage;
+  PW.handleVideoPlayerChange = handleVideoPlayerChange; PW.handleVideoPlayerClick = handleVideoPlayerClick; PW.handleVideoPlayerInput = handleVideoPlayerInput;
+  PW.handleVideoSniffResult = handleVideoSniffResult; PW.videoApi = videoApi; PW.videoDestroyPlayer = videoDestroyPlayer;
+  PW.videoMountPlayer = videoMountPlayer; PW.videoOnTrayHide = videoOnTrayHide; PW.videoPlayEpisode = videoPlayEpisode;
+  PW.videoPlayerStageHtml = videoPlayerStageHtml; PW.videoSaveProgressNow = videoSaveProgressNow; PW.videoSyncDetachedOverlays = videoSyncDetachedOverlays;
 })();
