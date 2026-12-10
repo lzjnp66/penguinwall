@@ -1211,6 +1211,7 @@ namespace PenguinWall
             msg["reqId"] = res.ReqId ?? "";
             msg["ok"] = res.Ok;
             msg["url"] = res.Url ?? "";
+            msg["contentType"] = res.ContentType ?? "";
             msg["headers"] = res.Headers ?? new Dictionary<string, string>();
             msg["error"] = res.Error ?? "";
             msg["blockedHost"] = res.BlockedHost ?? "";

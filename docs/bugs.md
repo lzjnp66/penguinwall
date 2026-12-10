@@ -16,7 +16,7 @@
 | **BUG-010** | §3.4B / §3.4A 常用应用 | 灵动岛与收纳体系中的「常用应用」列表不支持用户自行编辑 | 支持用户自定义添加、删除、排序或重置「常用应用」条目，并持久化保存 | 2026-12-05 | 🟢 **已编码待验** |
 | **BUG-011** | §3.4B / §3.4A 灵动岛与收纳盒 | 从灵动岛和收纳盒里打开软件时，鼠标会不受控制且自动关闭壁纸软件，同时目标软件本身也打不开 | 点击灵动岛或收纳盒中的软件条目能正常启动目标软件，鼠标控制权正常且企鹅壁纸软件不自动退出 | 2026-12-06 | 🟢 **已编码待验** |
 | **BUG-013** | §3.6 阅读器目录分页 | 搜索《夜无疆》目录只有 200 章，而原网站实际有 800 多章 | 支持完整拉取多页目录（提升页数上限、多页并发抓取与防重复/异常容错），800+ 章长篇书目不再被截断在 200 章 | 2026-12-10 | 🟢 **已编码待验** |
-| **BUG-014** | §3.5 影视嗅探 / HLS 播放 | 播放部分线路时黑屏并报错 `HLS 播放失败：manifestParsingError`（`00:00 / 00:00`） | 嗅探器不把带 `.m3u8` 查询参数的解析页 HTML 误判为媒体流，代理与 `hls.js` 正常解析并起播 | 2026-12-10 | 🔴 **待修复（P1 · 排期第 2 位）** |
+| **BUG-014** | §3.5 影视嗅探 / HLS 播放 | 播放部分线路时黑屏并报错 `HLS 播放失败：manifestParsingError`（`00:00 / 00:00`） | 嗅探器不把带 `.m3u8` 查询参数的解析页 HTML 误判为媒体流，代理与 `hls.js` 正常解析并起播 | 2026-12-10 | 🟢 **已编码待验** |
 | **BUG-015** | §3.5 影视源过盾 / 人机验证 | 影视模块未接入手过人机验证（过盾）弹窗，且过盾检测不支持 HTTP 200 的 `<title>人机验证</title>` 拦截页（如 `kankanya.me`） | 影视发现/搜索/详情/调试器遇盾时与阅读器一致支持「点击过盾并重试」弹窗，且识别站内人机验证页并复用 Cookie/同内核代抓 | 2026-12-10 | 🔴 **待修复（P2 · 排期第 3 位）** |
 
 ---
@@ -88,7 +88,13 @@
   - `20:53:00.417 video: sniff hit https://jx.lxyy.club/index.php?url=https://jimaoys94.com/public/playback/.../smart.m3u8 (source time1080-tv)`
   - 源匹配正则 `\\.(?:m3u8|mp4)(?:\\?|$)` 命中了**解析页 URL 的查询参数尾部**（`?url=https://.../smart.m3u8`），导致 [VideoSniffer.cs](file:///e:/workspace/penguin-wall2/src/VideoSniffer.cs) 将解析页 HTML 本身当作 `.m3u8` 媒体流截获返回；随后 `hls.js` 把 HTML 文档当成 M3U8 清单解析，触发 `manifestParsingError`。
   - 关联文件：[VideoSniffer.cs](file:///e:/workspace/penguin-wall2/src/VideoSniffer.cs)（`WebResourceRequested` / 路径 vs 查询串匹配及 `Content-Type` 校验）、[video-proxy.mjs](file:///e:/workspace/penguin-wall2/core/video-proxy.mjs)、[views-video-player.js](file:///e:/workspace/penguin-wall2/ui/js/views-video-player.js)。
-- **排期建议**：**P1（紧随 BUG-013 后处理，同轮修复）** — 凡是把 `.m3u8` 作为 `?url=` 参数传给解析页的站点均会稳定复现。
+- **修复要点**：
+  - [VideoSniffer.cs](file:///e:/workspace/penguin-wall2/src/VideoSniffer.cs)：新增 `StripQueryAndFragment`、`IsMediaContentType`、`IsDisallowedContentType`、`IsNonMediaResourceContext`、`IsSamePageWithoutFragment`，使 `MatchesMediaUrl` 仅匹配 URL 路径部分（忽略 `?query`/`#fragment`）并拦截 `text/html` / `json` / `js` 等非媒体 MIME；允许域名的嗅探命中统一收口到 `WebResourceResponseReceived`（校验 `GET`、2xx/304 状态码、非初始解析页及 `Content-Type`）并携带 `ContentType`；
+  - [MainWindow.Video.cs](file:///e:/workspace/penguin-wall2/src/MainWindow.Video.cs)：`SendVideoSniffResult` 透传 `contentType`；
+  - [video-proxy.mjs](file:///e:/workspace/penguin-wall2/core/video-proxy.mjs)、[api.mjs](file:///e:/workspace/penguin-wall2/core/api.mjs)：新增 `isM3u8Url` 仅按 `pathname` 匹配 `.m3u8`（`createSession` / `handle` 兼容 `contentType` 含 `mpegurl` 的动态 PHP 播放地址），且 `handleWithTransport` 仅在真实 `#EXTM3U` 响应时才进入 `rewriteM3u8`；
+  - [video-studio.mjs](file:///e:/workspace/penguin-wall2/core/video-studio.mjs)：写源调试 `m3u8-check` 仅对 `#EXTM3U` 正文执行改写，真实 `.m3u8` 路径返回 HTML 时给出 `warn` 日志；
+  - [views-video-player.js](file:///e:/workspace/penguin-wall2/ui/js/views-video-player.js)：`/v1/video/session` 透传 `contentType`，并将 `manifestParsingError` 转为可读中文提示；
+  - [bug-014.test.mjs](file:///e:/workspace/penguin-wall2/core/test/bug-014.test.mjs)：覆盖代理/API/调试器/前端沙盒与 C# 静态契约回归测试。
 - **验收判据**：嗅探仅匹配 URL 路径部分（或结合资源请求类型/响应 `Content-Type` 校验非 `text/html`），不再把 `?url=...m3u8` 解析页误判为媒体流；同类线路可正常嗅探到真实媒体流并顺利起播。
 
 ### BUG-015 · 影视模块未接入手过人机验证（过盾）且不识别 HTTP 200 人机验证页

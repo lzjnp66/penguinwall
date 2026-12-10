@@ -27,6 +27,7 @@ namespace PenguinWall
         public string ReqId = "";
         public bool Ok;
         public string Url = "";
+        public string ContentType = "";
         public Dictionary<string, string> Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public string Error = "";
         public string BlockedHost = "";
@@ -174,23 +175,95 @@ namespace PenguinWall
             return false;
         }
 
+        public static string StripQueryAndFragment(string url)
+        {
+            string u = (url ?? "").Trim();
+            if (u.Length == 0) return "";
+            Uri parsed;
+            if (Uri.TryCreate(u, UriKind.Absolute, out parsed))
+                return parsed.GetLeftPart(UriPartial.Path);
+            int cut = u.IndexOfAny(new char[] { '?', '#' });
+            return cut >= 0 ? u.Substring(0, cut) : u;
+        }
+
+        private static string NormalizeMediaType(string contentType)
+        {
+            string ct = (contentType ?? "").Trim().ToLowerInvariant();
+            if (ct.Length == 0) return "";
+            int semi = ct.IndexOf(';');
+            if (semi >= 0) ct = ct.Substring(0, semi).Trim();
+            return ct;
+        }
+
+        public static bool IsMediaContentType(string contentType)
+        {
+            string ct = NormalizeMediaType(contentType);
+            if (ct.Length == 0) return false;
+            return ct.Contains("mpegurl")
+                || ct == "video/mp4"
+                || ct == "video/x-flv"
+                || ct == "video/webm";
+        }
+
+        public static bool IsDisallowedContentType(string contentType)
+        {
+            string ct = NormalizeMediaType(contentType);
+            if (ct.Length == 0) return false;
+            if (ct == "text/html"
+                || ct == "application/xhtml+xml"
+                || ct == "text/css"
+                || ct == "application/json"
+                || ct.EndsWith("+json", StringComparison.Ordinal)
+                || ct.Contains("javascript")
+                || ct.Contains("ecmascript")
+                || ct.StartsWith("image/", StringComparison.Ordinal)
+                || ct.StartsWith("font/", StringComparison.Ordinal)
+                || ct == "application/xml"
+                || ct == "text/xml")
+                return true;
+            return false;
+        }
+
+        private static bool IsNonMediaResourceContext(CoreWebView2WebResourceContext ctx)
+        {
+            return ctx == CoreWebView2WebResourceContext.Document
+                || ctx == CoreWebView2WebResourceContext.Stylesheet
+                || ctx == CoreWebView2WebResourceContext.Script
+                || ctx == CoreWebView2WebResourceContext.Image
+                || ctx == CoreWebView2WebResourceContext.Font;
+        }
+
+        private static bool IsSamePageWithoutFragment(string a, string b)
+        {
+            string sa = (a ?? "").Trim();
+            string sb = (b ?? "").Trim();
+            int ha = sa.IndexOf('#');
+            if (ha >= 0) sa = sa.Substring(0, ha);
+            int hb = sb.IndexOf('#');
+            if (hb >= 0) sb = sb.Substring(0, hb);
+            return string.Equals(sa, sb, StringComparison.Ordinal);
+        }
+
         public static bool MatchesMediaUrl(string url, string contentType, string matchPattern)
         {
-            string ct = (contentType ?? "").ToLowerInvariant();
-            if (ct.Contains("mpegurl") || ct.Contains("video/mp4") || ct.Contains("video/x-flv"))
+            if (IsDisallowedContentType(contentType))
+                return false;
+            if (IsMediaContentType(contentType))
                 return true;
 
             string u = (url ?? "").Trim();
             if (u.Length == 0) return false;
+            string pathUrl = StripQueryAndFragment(u);
+            if (pathUrl.Length == 0) return false;
             if (!string.IsNullOrEmpty(matchPattern))
             {
                 try
                 {
-                    if (Regex.IsMatch(u, matchPattern, RegexOptions.IgnoreCase)) return true;
+                    if (Regex.IsMatch(pathUrl, matchPattern, RegexOptions.IgnoreCase)) return true;
                 }
                 catch (Exception) { }
             }
-            return DefaultMediaUrlRegex.IsMatch(u);
+            return DefaultMediaUrlRegex.IsMatch(pathUrl);
         }
 
         private static bool IsNetworkScheme(Uri uri)
@@ -371,7 +444,10 @@ namespace PenguinWall
                         e.Response = env.CreateWebResourceResponse(null, 403, "Blocked", "");
                         if (string.IsNullOrEmpty(firstBlockedHost)) firstBlockedHost = host;
                         Log.Write("video: sniff blocked host " + host + " (source " + sourceId + ")");
-                        if (MatchesMediaUrl(url, "", matchPattern))
+                        string reqMethod = e.Request != null ? (e.Request.Method ?? "") : "";
+                        if (!IsNonMediaResourceContext(e.ResourceContext)
+                            && !string.Equals(reqMethod, "OPTIONS", StringComparison.OrdinalIgnoreCase)
+                            && MatchesMediaUrl(url, "", matchPattern))
                         {
                             Complete(gen, new VideoSniffResult
                             {
@@ -382,19 +458,6 @@ namespace PenguinWall
                             });
                         }
                         return;
-                    }
-
-                    if (MatchesMediaUrl(url, "", matchPattern))
-                    {
-                        Dictionary<string, string> captured = ExtractCapturedHeaders(e.Request.Headers, req.Headers);
-                        Log.Write("video: sniff hit " + url + " (source " + sourceId + ")");
-                        Complete(gen, new VideoSniffResult
-                        {
-                            ReqId = reqId,
-                            Ok = true,
-                            Url = url,
-                            Headers = captured
-                        });
                     }
                 };
 
@@ -407,6 +470,14 @@ namespace PenguinWall
                     string host = NormalizeHost(resUri.Host);
                     if (!IsHostAllowed(host, allowedHosts)) return;
 
+                    string method = e.Request != null ? (e.Request.Method ?? "") : "";
+                    if (!string.IsNullOrEmpty(method) && !string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
+                        return;
+
+                    int statusCode = e.Response != null ? e.Response.StatusCode : 0;
+                    if (!((statusCode >= 200 && statusCode < 300) || statusCode == 304))
+                        return;
+
                     string ct = "";
                     try
                     {
@@ -415,15 +486,19 @@ namespace PenguinWall
                     }
                     catch (Exception) { }
 
+                    if (IsSamePageWithoutFragment(url, startUri.ToString()) && !IsMediaContentType(ct))
+                        return;
+
                     if (MatchesMediaUrl(url, ct, matchPattern))
                     {
                         Dictionary<string, string> captured = ExtractCapturedHeaders(e.Request.Headers, req.Headers);
-                        Log.Write("video: sniff hit response " + url + " (ct=" + ct + ")");
+                        Log.Write("video: sniff hit response " + url + " (status=" + statusCode + ", ct=" + ct + ")");
                         Complete(gen, new VideoSniffResult
                         {
                             ReqId = reqId,
                             Ok = true,
                             Url = url,
+                            ContentType = ct,
                             Headers = captured
                         });
                     }

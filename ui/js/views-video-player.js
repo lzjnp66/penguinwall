@@ -270,6 +270,7 @@
       body: {
         sourceId: st.detail ? st.detail.sourceId : "",
         url: msg.url,
+        contentType: msg.contentType || "",
         headers: msg.headers || {},
       },
     }).then(function (sess) {
@@ -441,7 +442,9 @@
           hls.recoverMediaError();
           return;
         }
-        st.playerError = "HLS 播放失败：" + (data.details || data.type || "未知错误");
+        st.playerError = data.details === "manifestParsingError"
+          ? "HLS 播放失败：清单解析失败（上游返回的不是有效 m3u8，可能为解析页或线路失效，请切换线路）"
+          : ("HLS 播放失败：" + (data.details || data.type || "未知错误"));
         if (PW.renderVideo) PW.renderVideo();
       });
       hls.loadSource(st.proxyUrl);

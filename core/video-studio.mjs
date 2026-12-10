@@ -580,8 +580,14 @@ export function createVideoDebugger({
 
             if (opts.checkStream !== false) {
               const streamResp = await doFetch('play', 'stream-probe', absStreamUrl);
-              const isM3u8 = /\.m3u8(\?|$)/i.test(streamResp.url) || /^\s*#EXTM3U\b/m.test(streamResp.text || '');
-              if (isM3u8) {
+              const isExtM3u = /^\s*#EXTM3U\b/m.test(streamResp.text || '');
+              let pathIsM3u8 = false;
+              try {
+                pathIsM3u8 = /\.m3u8$/i.test(new URL(streamResp.url || absStreamUrl).pathname);
+              } catch {
+                pathIsM3u8 = /\.m3u8$/i.test(String(streamResp.url || absStreamUrl).split(/[?#]/, 1)[0]);
+              }
+              if (isExtM3u) {
                 try {
                   const rewritten = rewriteM3u8(streamResp.text, streamResp.url, {
                     proxyPrefix: '/v1/video/hls?sid=debug',
@@ -604,6 +610,12 @@ export function createVideoDebugger({
                       allowedHosts: source.allowedHosts,
                     }));
                 }
+              } else if (pathIsM3u8) {
+                pushLog(makeLog('play', 'm3u8-check', 'warn',
+                  '上游返回的不是有效 #EXTM3U 清单（可能为防盗链或解析页 HTML）', {
+                    url: streamResp.url,
+                    statusCode: streamResp.statusCode,
+                  }));
               }
             }
           } catch (err) {

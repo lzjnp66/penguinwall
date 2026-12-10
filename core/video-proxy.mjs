@@ -302,7 +302,15 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
     }
   }
 
-  function createSession({ sourceId = '', url, headers = {}, allowedHosts = [], adFilter = null }) {
+  function createSession({
+    sourceId = '',
+    url,
+    headers = {},
+    allowedHosts = [],
+    adFilter = null,
+    contentType = '',
+    isHls: explicitIsHls = null,
+  }) {
     const normalizedHosts = normalizeAllowedHosts(allowedHosts);
     if (!normalizedHosts.length && url) {
       try { normalizedHosts.push(new URL(url).hostname.toLowerCase()); } catch { /* ignore */ }
@@ -311,6 +319,10 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
 
     pruneSessions();
     const sessionId = crypto.randomBytes(12).toString('hex');
+    const ct = String(contentType || '').toLowerCase();
+    const isHls = typeof explicitIsHls === 'boolean'
+      ? explicitIsHls
+      : (isM3u8Url(url) || ct.includes('mpegurl'));
     sessions.set(sessionId, {
       id: sessionId,
       sourceId: String(sourceId || ''),
@@ -318,9 +330,9 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
       headers: sanitizeHeaders(headers),
       allowedHosts: normalizedHosts,
       adFilter: adFilter || null,
+      isHls,
       createdAt: Date.now(),
     });
-    const isHls = /\.m3u8(\?|$)/i.test(url);
     return {
       sessionId,
       proxyPath: `/v1/video/hls?sid=${encodeURIComponent(sessionId)}`,
@@ -335,7 +347,9 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
       return sendJsonError(res, 404, { ok: false, error: '播放代理会话不存在或已过期' });
     }
 
-    const rawTarget = reqUrl.searchParams.get('u') || session.url;
+    const rawParamUrl = reqUrl.searchParams.get('u');
+    const rawTarget = rawParamUrl || session.url;
+    const isEntryRequest = !rawParamUrl;
     let targetUrl;
     try {
       targetUrl = assertUrlAllowed(rawTarget, session.allowedHosts, session.sourceId, log);
@@ -343,7 +357,7 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
       return sendBlockedOrError(res, err);
     }
 
-    const isManifestCandidate = /\.m3u8(\?|$)/i.test(targetUrl.pathname + targetUrl.search);
+    const isManifestCandidate = isM3u8Url(targetUrl);
     const reqHeaders = Object.assign(
       { 'user-agent': DEFAULT_UA, accept: '*/*', 'accept-encoding': 'identity' },
       session.headers
@@ -376,7 +390,9 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
     }
 
     const contentType = String(upstream.headers['content-type'] || '').toLowerCase();
-    const treatAsM3u8 = isManifestCandidate || contentType.includes('mpegurl');
+    const treatAsM3u8 = isManifestCandidate
+      || contentType.includes('mpegurl')
+      || (isEntryRequest && !!session.isHls && !isBinaryMediaContentType(contentType));
 
     if (treatAsM3u8 && method === 'GET') {
       let buf;
@@ -440,12 +456,9 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
     const buf = Buffer.isBuffer(resp.body)
       ? resp.body
       : Buffer.from(resp.body == null ? '' : String(resp.body), 'utf8');
-    const ct = String(resp.headers['content-type'] || '').toLowerCase();
-    const isM3u8 = /\.m3u8(\?|$)/i.test(current.pathname + current.search)
-      || ct.includes('mpegurl')
-      || buf.toString('utf8').trimStart().startsWith('#EXTM3U');
+    const isExtM3u = buf.toString('utf8').trimStart().startsWith('#EXTM3U');
 
-    if (isM3u8 && method === 'GET') {
+    if (isExtM3u && method === 'GET') {
       return sendRewrittenM3u8(res, buf.toString('utf8'), current.toString(), session, proxyPrefix);
     }
 
@@ -496,6 +509,31 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
     handle,
     sessionCount: () => sessions.size,
   };
+}
+
+function isM3u8Url(rawUrl) {
+  if (rawUrl instanceof URL) {
+    return /\.m3u8$/i.test(rawUrl.pathname);
+  }
+  const raw = String(rawUrl || '').trim();
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return /\.m3u8$/i.test(u.pathname);
+  } catch {
+    const clean = raw.split(/[?#]/, 1)[0];
+    return /\.m3u8$/i.test(clean);
+  }
+}
+
+function isBinaryMediaContentType(contentType) {
+  const ct = String(contentType || '').trim().toLowerCase().split(';', 1)[0].trim();
+  if (!ct) return false;
+  return ct.startsWith('video/')
+    || ct.startsWith('audio/')
+    || ct.startsWith('image/')
+    || ct.startsWith('font/')
+    || ct === 'application/octet-stream';
 }
 
 function sanitizeHeaders(raw) {

@@ -1116,13 +1116,16 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
                 if (!body.adFilter) adFilter = found.adFilter;
               }
             }
-            const sess = vp.createSession({
+            const sessPayload = {
               sourceId: body.sourceId || '',
               url: body.url,
               headers,
               allowedHosts: allowedHosts || [],
               adFilter,
-            });
+              contentType: body.contentType || '',
+            };
+            if (typeof body.isHls === 'boolean') sessPayload.isHls = body.isHls;
+            const sess = vp.createSession(sessPayload);
             send(res, 200, { ok: true, ...sess });
           } catch (err) {
             sendVideoError(res, err);
