@@ -235,6 +235,8 @@ namespace PenguinWall
         public Audio Audio { get; private set; }
         /// <summary>The Node sidecar (sources, proxy, lyrics), null when it is switched off.</summary>
         public CoreSidecar Core { get; private set; }
+        /// <summary>§3.6 阅读书源 Cloudflare 过盾与同内核代抓回环桥（仅 reader_enabled=1 时启动）。</summary>
+        public ReaderWebViewBridge ReaderBridge { get; private set; }
         public List<WallpaperItem> Items { get; private set; }
         public List<LibraryFolder> Folders { get; private set; }
         public Playlist Playlist { get { return _playlist; } }
@@ -575,6 +577,7 @@ namespace PenguinWall
                 Core.ReaderCacheChapters = rCache;
                 Core.ReaderTtsHttp = (Config.Get("reader_tts_http", "") ?? "").Trim();
                 Core.CoreProxy = (Config.Get("core_proxy", "system") ?? "system").Trim();
+                SyncReaderBridgeForCore();
                 Core.Start();
             }
             Audio.Attach(Core);
@@ -2781,6 +2784,31 @@ namespace PenguinWall
             if (Changed != null) Changed();
         }
 
+        public void SyncReaderBridgeForCore()
+        {
+            if (_disposed || Core == null) return;
+            if (Core.ReaderEnabled)
+            {
+                if (ReaderBridge == null)
+                {
+                    ReaderBridge = new ReaderWebViewBridge(_dispatcher);
+                    ReaderBridge.Start();
+                }
+                Core.WebViewFetchUrl = ReaderBridge.EndpointUrl;
+                Core.WebViewFetchToken = ReaderBridge.Token;
+            }
+            else
+            {
+                Core.WebViewFetchUrl = "";
+                Core.WebViewFetchToken = "";
+                if (ReaderBridge != null)
+                {
+                    ReaderBridge.Dispose();
+                    ReaderBridge = null;
+                }
+            }
+        }
+
         public void Dispose()
         {
             _disposed = true;
@@ -2803,6 +2831,11 @@ namespace PenguinWall
             if (DesktopIcons != null) DesktopIcons.Dispose();
             if (Audio != null) Audio.Dispose();
             if (Core != null) Core.Dispose();
+            if (ReaderBridge != null)
+            {
+                ReaderBridge.Dispose();
+                ReaderBridge = null;
+            }
             if (Music != null) Music.Dispose();
             // 退出前先把歌词画布清空：注入式歌词是画在壁纸页面上的，进程一走没人重绘，
             // 最后一帧就留在桌面上（"残影"）。仅在确有歌词层时推一份空文档 + 给一帧时间。

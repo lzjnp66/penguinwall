@@ -26,6 +26,7 @@ import {
 } from './rule-engine.mjs';
 import { createReaderProxy } from './reader-proxy.mjs';
 import { createReaderDebugger } from './reader-studio.mjs';
+import { createCloudflareChallengeError, isCloudflareChallenge } from './webview-fetch.mjs';
 import {
   BOOK_SOURCE_SCHEMA,
   convertLegadoBatch,
@@ -54,9 +55,10 @@ export function createReader({
   log = null,
   transport = null,
   ruleRunner = null,
+  webviewBridge = null,
 } = {}) {
   const dir = sourcesDir || path.join(process.env.LOCALAPPDATA || process.cwd(), 'penguin-wall', 'books', 'sources');
-  const runner = ruleRunner || createRuleRunner({ log, lookup, transport });
+  const runner = ruleRunner || createRuleRunner({ log, lookup, transport, webviewBridge });
   const defaultCacheCount = clampInt(cacheChapters, 0, 20, 3);
   const ttsHttpTemplate = normalizeHttpTemplate(ttsHttpUrl);
 
@@ -67,6 +69,7 @@ export function createReader({
     log,
     lookup,
     transport,
+    webviewBridge,
   });
 
   const readerDebugger = createReaderDebugger({
@@ -74,6 +77,7 @@ export function createReader({
     runner,
     lookup,
     transport,
+    webviewBridge,
     log,
   });
 
@@ -402,21 +406,36 @@ export function createReader({
     return ctx;
   }
 
-  async function requestSource(source, targetUrl) {
+  async function requestSource(source, targetUrl, { interactive = true, throwOnChallenge = true } = {}) {
     const absUrl = resolveUrl(targetUrl, source.baseUrl);
     const started = Date.now();
-    const res = await fetchAllowed({
+    const reqOpts = {
       url: absUrl,
       headers: source.headers,
       allowedHosts: source.allowedHosts,
       sourceId: source.id,
+      sourceName: source.name,
       timeoutMs: source.timeoutMs,
       log,
       lookup,
       transport,
-    });
+    };
+    const res = webviewBridge && typeof webviewBridge.fetchWithShield === 'function'
+      ? await webviewBridge.fetchWithShield({ ...reqOpts, interactive, fetchAllowedFn: fetchAllowed })
+      : await fetchAllowed(reqOpts);
+    const cfChallenge = !!res.cfChallenge || isCloudflareChallenge(res);
+    if (cfChallenge && throwOnChallenge) {
+      throw createCloudflareChallengeError({
+        url: res.url || absUrl,
+        sourceId: source.id,
+        host: safeHost(res.url || absUrl),
+        shieldCancelled: !!res.shieldCancelled,
+        message: res.error || '',
+      });
+    }
     return {
       ...res,
+      cfChallenge,
       ms: Date.now() - started,
       data: tryParseJsonOrText(res.body),
     };
@@ -465,7 +484,22 @@ export function createReader({
       : source.baseUrl;
     const started = Date.now();
     try {
-      const res = await requestSource(source, target);
+      const res = await requestSource(source, target, { interactive: true, throwOnChallenge: false });
+      const host = safeHost(res.url || target);
+      if (res.cfChallenge) {
+        return {
+          ok: false,
+          sourceId: source.id,
+          statusCode: res.statusCode,
+          ms: res.ms,
+          error: res.shieldCancelled ? `已取消 ${host} 人机验证` : '需 Cloudflare 人机验证，请点击「过盾」',
+          blockedHost: '',
+          cfChallenge: true,
+          shieldCancelled: !!res.shieldCancelled,
+          viaWebView: !!res.viaWebView,
+          host,
+        };
+      }
       return {
         ok: res.statusCode >= 200 && res.statusCode < 400,
         sourceId: source.id,
@@ -473,6 +507,9 @@ export function createReader({
         ms: res.ms,
         error: res.statusCode >= 400 ? `HTTP ${res.statusCode}` : '',
         blockedHost: '',
+        cfChallenge: false,
+        viaWebView: !!res.viaWebView,
+        host,
       };
     } catch (err) {
       return {
@@ -482,6 +519,9 @@ export function createReader({
         ms: Date.now() - started,
         error: String((err && err.message) || err),
         blockedHost: (err && err.blockedHost) || '',
+        cfChallenge: !!(err && err.cfChallenge),
+        viaWebView: false,
+        host: (err && err.host) || safeHost(target),
       };
     }
   }
@@ -513,7 +553,7 @@ export function createReader({
       categoryId: activeCat,
       page: pg,
     });
-    const resp = await requestSource(source, targetUrl);
+    const resp = await requestSource(source, targetUrl, { interactive: true });
     const items = await extractBookCards(source, rule, resp.data, { categoryId: activeCat, page: pg });
 
     return {
@@ -528,7 +568,7 @@ export function createReader({
     };
   }
 
-  async function search({ query = '', sourceIds = null, page = 1, bookType = '' } = {}) {
+  async function search({ query = '', sourceIds = null, page = 1, bookType = '', interactive = undefined } = {}) {
     assertEnabled();
     const key = String(query || '').trim();
     if (!key) throw new Error('请输入搜索关键词');
@@ -544,6 +584,7 @@ export function createReader({
       return { ok: true, query: key, page: pg, results: [], sourceStatus: [] };
     }
 
+    const allowInteractive = interactive !== undefined ? !!interactive : (targets.length === 1);
     const perSource = new Array(targets.length);
     let cursor = 0;
 
@@ -558,7 +599,7 @@ export function createReader({
             key,
             page: pg,
           });
-          const resp = await requestSource(source, searchUrl);
+          const resp = await requestSource(source, searchUrl, { interactive: allowInteractive });
           const items = await extractBookCards(source, source.search, resp.data, { key, page: pg });
           perSource[idx] = {
             items,
@@ -570,6 +611,8 @@ export function createReader({
               count: items.length,
               error: '',
               blockedHost: '',
+              cfChallenge: false,
+              host: safeHost(resp.url || searchUrl),
             },
           };
         } catch (err) {
@@ -583,6 +626,8 @@ export function createReader({
               count: 0,
               error: String((err && err.message) || err),
               blockedHost: (err && err.blockedHost) || '',
+              cfChallenge: !!(err && err.cfChallenge),
+              host: (err && err.host) || safeHost(source.baseUrl),
             },
           };
         }
@@ -613,7 +658,7 @@ export function createReader({
     const absDetail = resolveUrl(String(detailUrl || '').trim(), source.baseUrl);
     if (!absDetail) throw new Error('缺少 detailUrl');
 
-    const resp = await requestSource(source, absDetail);
+    const resp = await requestSource(source, absDetail, { interactive: true });
     const rule = source.detail || {};
     const ctx = makeCtx(source, { result: resp.data, detailUrl: absDetail });
 
@@ -625,8 +670,8 @@ export function createReader({
     tocUrl = tocUrl ? resolveUrl(tocUrl, absDetail) : absDetail;
 
     const chapters = tocUrl === absDetail
-      ? await extractTocPages(source, tocUrl, resp.data)
-      : await fetchTocChapters(source, tocUrl);
+      ? await extractTocPages(source, tocUrl, resp.data, { interactive: true })
+      : await fetchTocChapters(source, tocUrl, { interactive: true });
 
     return {
       ok: true,
@@ -664,7 +709,7 @@ export function createReader({
     return out;
   }
 
-  async function extractTocPages(source, firstUrl, firstData) {
+  async function extractTocPages(source, firstUrl, firstData, { interactive = true } = {}) {
     const chapters = [];
     const seenUrls = new Set();
     let curUrl = firstUrl;
@@ -675,7 +720,7 @@ export function createReader({
       if (!curUrl || seenUrls.has(curUrl)) break;
       seenUrls.add(curUrl);
       if (page > 0) {
-        const resp = await requestSource(source, curUrl);
+        const resp = await requestSource(source, curUrl, { interactive });
         curData = resp.data;
       }
       const items = await extractTocItems(source, curData, curUrl);
@@ -691,11 +736,11 @@ export function createReader({
     return chapters;
   }
 
-  async function fetchTocChapters(source, tocUrl) {
+  async function fetchTocChapters(source, tocUrl, { interactive = true } = {}) {
     const absToc = resolveUrl(tocUrl, source.baseUrl);
     if (!absToc) return [];
-    const resp = await requestSource(source, absToc);
-    return extractTocPages(source, absToc, resp.data);
+    const resp = await requestSource(source, absToc, { interactive });
+    return extractTocPages(source, absToc, resp.data, { interactive });
   }
 
   async function toc({ bookId = '', sourceId = '', tocUrl = '', detailUrl = '' } = {}) {
@@ -781,7 +826,7 @@ export function createReader({
     return out;
   }
 
-  async function fetchOnlineChapterRaw(source, chapterUrl) {
+  async function fetchOnlineChapterRaw(source, chapterUrl, { interactive = true } = {}) {
     const contentRule = source.content || {};
     const absUrl = resolveUrl(chapterUrl, source.baseUrl);
     if (!absUrl) throw new Error('缺少章节 URL');
@@ -794,7 +839,7 @@ export function createReader({
       for (let page = 0; page < MAX_CONTENT_PAGES; page++) {
         if (!curUrl || visited.has(curUrl)) break;
         visited.add(curUrl);
-        const resp = await requestSource(source, curUrl);
+        const resp = await requestSource(source, curUrl, { interactive });
         const rawImgs = await runRule(contentRule.images, makeCtx(source, { result: resp.data }), { list: true });
         const arr = Array.isArray(rawImgs) ? rawImgs : (rawImgs ? [rawImgs] : []);
         for (const img of arr) {
@@ -814,7 +859,7 @@ export function createReader({
     for (let page = 0; page < MAX_CONTENT_PAGES; page++) {
       if (!curUrl || visited.has(curUrl)) break;
       visited.add(curUrl);
-      const resp = await requestSource(source, curUrl);
+      const resp = await requestSource(source, curUrl, { interactive });
       const txt = toStr(await runRule(contentRule.text, makeCtx(source, { result: resp.data })));
       if (txt) parts.push(txt.trim());
       if (!contentRule.nextPage) break;
@@ -992,7 +1037,7 @@ export function createReader({
 
     const n = clampInt(count, 1, 50, defaultCacheCount);
     const { source } = getSource(book.sourceId);
-    const chapters = await fetchTocChapters(source, book.tocUrl || book.detailUrl);
+    const chapters = await fetchTocChapters(source, book.tocUrl || book.detailUrl, { interactive: false });
     const existing = new Set(store.listBookChapterCacheIndices(bookId));
     const start = Math.max(0, Number(startIndex) || 0);
     const end = Math.min(chapters.length, start + n);
@@ -1002,7 +1047,7 @@ export function createReader({
       if (existing.has(i)) continue;
       const ch = chapters[i];
       if (!ch || !ch.url) continue;
-      const fetched = await fetchOnlineChapterRaw(source, ch.url);
+      const fetched = await fetchOnlineChapterRaw(source, ch.url, { interactive: false });
       store.putBookChapterCache({
         bookId,
         chapterIndex: i,
@@ -1146,6 +1191,7 @@ export function createReader({
       sourceIds: allSources.map((s) => s.id),
       page: 1,
       bookType,
+      interactive: false,
     });
 
     const targetKey = normalizeBookKey(cleanName);
@@ -1264,6 +1310,66 @@ export function createReader({
     return { ok: true, importedCount: converted.length, rules: listReplaceRules() };
   }
 
+  async function openShield({ sourceId = '', url = '', source = null } = {}) {
+    assertEnabled();
+    let src;
+    if (source && typeof source === 'object') {
+      src = validateSource(source);
+    } else if (sourceId) {
+      src = getSource(sourceId).source;
+    } else {
+      throw new Error('缺少 sourceId 或书源草稿');
+    }
+
+    if (!webviewBridge || typeof webviewBridge.isAvailable !== 'function' || !webviewBridge.isAvailable()) {
+      throw new Error('桌面端 WebView2 过盾服务未就绪（请在企鹅壁纸桌面客户端内使用）');
+    }
+
+    let targetUrl = String(url || '').trim();
+    if (!targetUrl) {
+      if (src.explore && src.explore.url) {
+        const firstCat = Array.isArray(src.explore.categories) && src.explore.categories[0]
+          ? String(src.explore.categories[0].id || src.explore.categories[0].name || '')
+          : '';
+        targetUrl = renderUrlTemplate(src.explore.url, {
+          baseUrl: src.baseUrl,
+          categoryId: firstCat,
+          page: 1,
+        });
+      }
+      if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+        targetUrl = src.baseUrl;
+      }
+    }
+    targetUrl = resolveUrl(targetUrl, src.baseUrl);
+
+    const res = await webviewBridge.fetchViaBridge({
+      url: targetUrl,
+      method: 'GET',
+      headers: src.headers,
+      allowedHosts: src.allowedHosts,
+      sourceId: src.id,
+      sourceName: src.name,
+      timeoutMs: src.timeoutMs,
+      interactive: true,
+      forceInteractive: true,
+    });
+
+    const host = safeHost(res.url || targetUrl);
+    const ok = !res.cfChallenge && res.statusCode >= 200 && res.statusCode < 400;
+    return {
+      ok,
+      sourceId: src.id,
+      host,
+      url: res.url || targetUrl,
+      statusCode: res.statusCode,
+      cfChallenge: !!res.cfChallenge,
+      shieldCancelled: !!res.shieldCancelled,
+      viaWebView: true,
+      error: res.error || (ok ? '' : (res.cfChallenge ? `尚未通过 ${host} 的人机验证，请重试` : `HTTP ${res.statusCode}`)),
+    };
+  }
+
   return {
     isEnabled: () => !!enabled,
     defaultCacheCount,
@@ -1276,6 +1382,8 @@ export function createReader({
     toggleSource,
     deleteSource,
     pingSource,
+    openShield,
+    listShieldedHosts: () => (webviewBridge && typeof webviewBridge.listShieldedHosts === 'function' ? webviewBridge.listShieldedHosts() : []),
     subscribeUrl,
     refreshSubscription,
     listSubscriptions,

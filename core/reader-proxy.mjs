@@ -11,6 +11,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { assertUrlAllowed, normalizeHttpTimeoutMs, requestWithProxy } from './rule-engine.mjs';
+import { isCloudflareChallenge } from './webview-fetch.mjs';
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
@@ -59,6 +60,7 @@ export function createReaderProxy({
   log = null,
   lookup = null,
   transport = null,
+  webviewBridge = null,
 } = {}) {
   async function handleImageProxy(req, res, url) {
     const sourceId = url.searchParams.get('sourceId') || '';
@@ -99,17 +101,46 @@ export function createReaderProxy({
     const method = req && req.method === 'HEAD' ? 'HEAD' : 'GET';
 
     try {
-      const upstream = await fetchBinaryWithRedirects(targetUrl, {
-        method,
-        headers: reqHeaders,
-        allowedHosts: source.allowedHosts,
-        sourceId: source.id,
-        maxBytes: MAX_IMAGE_BYTES,
-        timeoutMs: source.timeoutMs || REQUEST_TIMEOUT_MS,
-        log,
-        lookup,
-        transport,
-      });
+      let upstream;
+      const canBridge = !!(webviewBridge && typeof webviewBridge.isAvailable === 'function' && webviewBridge.isAvailable());
+      if (!transport && canBridge && webviewBridge.isHostShielded(targetUrl.toString())) {
+        const bv = await webviewBridge.fetchViaBridge({
+          url: targetUrl.toString(),
+          method,
+          headers: reqHeaders,
+          allowedHosts: source.allowedHosts,
+          sourceId: source.id,
+          sourceName: source.name,
+          timeoutMs: source.timeoutMs || REQUEST_TIMEOUT_MS,
+          interactive: false,
+        });
+        upstream = { url: bv.url, status: bv.statusCode, headers: bv.headers, body: bv.buffer };
+      } else {
+        upstream = await fetchBinaryWithRedirects(targetUrl, {
+          method,
+          headers: reqHeaders,
+          allowedHosts: source.allowedHosts,
+          sourceId: source.id,
+          maxBytes: MAX_IMAGE_BYTES,
+          timeoutMs: source.timeoutMs || REQUEST_TIMEOUT_MS,
+          log,
+          lookup,
+          transport,
+        });
+        if (canBridge && isCloudflareChallenge({ statusCode: upstream.status, headers: upstream.headers, buffer: upstream.body })) {
+          const bv = await webviewBridge.fetchViaBridge({
+            url: targetUrl.toString(),
+            method,
+            headers: reqHeaders,
+            allowedHosts: source.allowedHosts,
+            sourceId: source.id,
+            sourceName: source.name,
+            timeoutMs: source.timeoutMs || REQUEST_TIMEOUT_MS,
+            interactive: false,
+          });
+          upstream = { url: bv.url, status: bv.statusCode, headers: bv.headers, body: bv.buffer };
+        }
+      }
 
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cache-Control', 'no-store');

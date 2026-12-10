@@ -31,6 +31,7 @@ import { createNeteaseAccount } from './netease-account.mjs';
 import { createQqAccount } from './qq-account.mjs';
 import { createVideo } from './video.mjs';
 import { createReader } from './reader.mjs';
+import { createWebViewBridge } from './webview-fetch.mjs';
 
 const VERSION = 'penguin-core/1';
 const startedAt = Date.now();
@@ -123,6 +124,13 @@ const video = createVideo({
 const readerEnabled = !args['no-reader'];
 const readerCacheChapters = args['reader-cache-chapters'] !== undefined ? Number(args['reader-cache-chapters']) : 3;
 const readerTtsHttp = typeof args['reader-tts-http'] === 'string' ? args['reader-tts-http'] : '';
+const webviewBridge = (readerEnabled && process.env.PENGUIN_WEBVIEW_FETCH_URL && process.env.PENGUIN_WEBVIEW_FETCH_TOKEN)
+  ? createWebViewBridge({
+    url: process.env.PENGUIN_WEBVIEW_FETCH_URL,
+    token: process.env.PENGUIN_WEBVIEW_FETCH_TOKEN,
+    log,
+  })
+  : null;
 const reader = createReader({
   store,
   sourcesDir: args['books-dir'] || path.join(defaultFolder(), 'books', 'sources'),
@@ -131,6 +139,7 @@ const reader = createReader({
   ttsHttpUrl: readerTtsHttp,
   lookup: resolver.lookup,
   log,
+  webviewBridge,
 });
 const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc, video, videoProxy: video.proxy, videoEnabled, videoAiAssist, reader, readerEnabled });
 const server = http.createServer((req, res) => {

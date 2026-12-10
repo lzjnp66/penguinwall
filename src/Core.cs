@@ -95,6 +95,10 @@ namespace PenguinWall
         /// <summary>ini reader_tts_http（默认空）：可选自定义 HTTP TTS URL 模板。</summary>
         public string ReaderTtsHttp = "";
 
+        /// <summary>§3.6 WebView2 过盾代抓回环桥地址与每次启动随机 Token（仅 reader_enabled=1 时注入边车）。</summary>
+        public string WebViewFetchUrl = "";
+        public string WebViewFetchToken = "";
+
         /// <summary>ini core_proxy（默认 system）：system 自动跟随 Windows 系统代理/环境变量，off 禁用，或填 http://127.0.0.1:7890。</summary>
         public string CoreProxy = "system";
 
@@ -1106,8 +1110,13 @@ namespace PenguinWall
             if (!string.IsNullOrEmpty(resolvedProxy))
             {
                 info.EnvironmentVariables["PENGUIN_HTTP_PROXY"] = resolvedProxy;
-                if (!string.Equals(resolvedProxy, "off", StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrEmpty(resolvedProxy) && !string.Equals(resolvedProxy, "off", StringComparison.OrdinalIgnoreCase))
                     Log.Write("core: proxy=" + SanitizeProxyForLog(resolvedProxy));
+            }
+            if (ReaderEnabled && !string.IsNullOrEmpty(WebViewFetchUrl) && !string.IsNullOrEmpty(WebViewFetchToken))
+            {
+                info.EnvironmentVariables["PENGUIN_WEBVIEW_FETCH_URL"] = WebViewFetchUrl;
+                info.EnvironmentVariables["PENGUIN_WEBVIEW_FETCH_TOKEN"] = WebViewFetchToken;
             }
 
             Process process = new Process();

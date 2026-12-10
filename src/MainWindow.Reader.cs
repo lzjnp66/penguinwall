@@ -177,6 +177,7 @@ namespace PenguinWall
                     if (_engine.Core != null)
                     {
                         _engine.Core.ReaderEnabled = on;
+                        _engine.SyncReaderBridgeForCore();
                         RestartCore();
                     }
                     Log.Write("reader: reader_enabled -> " + (on ? "1" : "0"));

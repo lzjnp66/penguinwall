@@ -437,6 +437,12 @@
             }).join("") +
           "</div></div>"
       : "";
+    var cfHtml = res.cfChallenge
+      ? '<div class="vid-blocked-banner">' +
+          '<div><b>检测到 Cloudflare 人机验证：</b>' + esc(res.challengeHost || res.challengeUrl || "目标站点") + "</div>" +
+          '<button class="btn tiny primary" data-rdstudio-action="shieldAndDebug">点击过盾并重新调试</button>' +
+        "</div>"
+      : "";
 
     var sum = res.summary || { total: 0, ok: 0, warn: 0, error: 0, blocked: 0, rewrite: 0 };
     var statusText = res.ok
@@ -474,7 +480,7 @@
       "</div>";
     }).join("");
 
-    return blockedHtml + summaryBar + '<div class="vid-dbg-list">' + rows + "</div>";
+    return blockedHtml + cfHtml + summaryBar + '<div class="vid-dbg-list">' + rows + "</div>";
   }
 
   function aiAssistPanelHtml(ds) {
@@ -598,6 +604,7 @@
           '<div class="vid-ctrl-row"><b>分步调试日志器</b>' +
             '<div class="vid-ctrl-group">' +
               '<select class="vid-select" id="rdStudioStep" aria-label="调试步骤">' + stepOptions + "</select>" +
+              '<button class="btn tiny ghost" data-rdstudio-action="openShield">网页过盾</button>' +
               '<button class="btn tiny primary" data-rdstudio-action="runDebug"' + (ds.debugBusy ? " disabled" : "") + ">" + (ds.debugBusy ? "调试中…" : "开始调试") + "</button>" +
             "</div>" +
           "</div>" +
@@ -644,6 +651,20 @@
     }
     if (act === "save") { saveStudioDraft(); return true; }
     if (act === "runDebug") { runDebug(); return true; }
+    if (act === "openShield" || act === "shieldAndDebug") {
+      var shieldObj = parseDraft();
+      if (!shieldObj) {
+        toast(ds.parseError || "草稿 JSON 语法有误，无法打开过盾", "warn");
+        return true;
+      }
+      var targetUrl = (ds.debugResult && ds.debugResult.challengeUrl) || "";
+      if (PW.openReaderShield) {
+        PW.openReaderShield({ source: shieldObj, url: targetUrl }, function () {
+          if (act === "shieldAndDebug") runDebug();
+        });
+      }
+      return true;
+    }
     if (act === "runAiRewrite") { triggerAiAssist("rewrite"); return true; }
     if (act === "runAi") { triggerAiAssist(); return true; }
     return false;

@@ -1674,6 +1674,20 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        case '/v1/reader/shield': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkReaderReady(res, readerEnabled, reader)) return;
+          const body = await readJson(req, 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const result = await reader.openShield(body);
+            send(res, 200, result);
+          } catch (err) {
+            sendReaderError(res, err);
+          }
+          return;
+        }
+
         case '/v1/llm/video-source': {
           if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
           if (!videoEnabled || (video && typeof video.isEnabled === 'function' && !video.isEnabled())) {
@@ -1913,6 +1927,18 @@ function checkReaderReady(res, readerEnabled, service) {
 }
 
 function sendReaderError(res, err) {
+  if (err && err.code === 'CF_CHALLENGE') {
+    send(res, 403, {
+      ok: false,
+      cfChallenge: true,
+      shieldCancelled: !!err.shieldCancelled,
+      sourceId: err.sourceId || '',
+      host: err.host || '',
+      challengeUrl: err.challengeUrl || '',
+      error: err.message,
+    });
+    return;
+  }
   if (err && err.code === 'HOST_BLOCKED') {
     send(res, 403, {
       ok: false,

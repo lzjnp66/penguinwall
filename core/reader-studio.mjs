@@ -25,6 +25,7 @@ import {
   isLegadoSource,
   scanBookSourceNeedsRewrite,
 } from './legado-convert.mjs';
+import { isCloudflareChallenge } from './webview-fetch.mjs';
 
 export { BOOK_SOURCE_SCHEMA };
 
@@ -220,10 +221,11 @@ export function createReaderDebugger({
   runner = null,
   lookup = null,
   transport = null,
+  webviewBridge = null,
   log = null,
 } = {}) {
   const ownsRunner = !runner;
-  const effectiveRunner = runner || createRuleRunner({ log, lookup, transport });
+  const effectiveRunner = runner || createRuleRunner({ log, lookup, transport, webviewBridge });
 
   function logMsg(msg) {
     if (typeof log === 'function') log(msg);
@@ -340,6 +342,9 @@ export function createReaderDebugger({
     const runToc = step === 'all' || step === 'toc';
     const runContent = step === 'all' || step === 'content';
 
+    let cfChallengeUrl = '';
+    let cfChallengeHost = '';
+
     const runRule = (rule, ctx, rOpts = {}) => evalRule(rule, ctx, { ...rOpts, ruleRunner: effectiveRunner });
 
     const checkUrlWhitelist = (stepName, stageName, rawUrl, label, ruleText = '') => {
@@ -369,33 +374,62 @@ export function createReaderDebugger({
     const doFetch = async (stepName, stageName, rawUrl, ruleText = '') => {
       const started = Date.now();
       try {
-        const res = await fetchAllowed({
+        const reqOpts = {
           url: rawUrl,
           method: 'GET',
           headers: source.headers,
           allowedHosts: source.allowedHosts,
           sourceId: source.id,
+          sourceName: source.name,
           timeoutMs: effectiveTimeoutMs,
           log: logMsg,
           lookup,
           transport,
-        });
+        };
+        const res = webviewBridge && typeof webviewBridge.fetchWithShield === 'function'
+          ? await webviewBridge.fetchWithShield({
+            ...reqOpts,
+            interactive: opts.interactive !== false,
+            fetchAllowedFn: fetchAllowed,
+          })
+          : await fetchAllowed(reqOpts);
+        const isCf = !!res.cfChallenge || isCloudflareChallenge(res);
         const parsed = tryJson(res.body);
         const ms = Date.now() - started;
-        pushLog(makeLog(stepName, stageName, res.statusCode >= 400 ? 'warn' : 'ok',
-          `HTTP ${res.statusCode} · ${ms}ms`, {
+        if (isCf) {
+          if (!cfChallengeUrl) cfChallengeUrl = res.url || String(rawUrl || '');
+          if (!cfChallengeHost) cfChallengeHost = hostOf(cfChallengeUrl);
+          const cfMsg = res.shieldCancelled
+            ? `HTTP ${res.statusCode} · ${ms}ms（已取消 ${cfChallengeHost || '目标站'} 的 Cloudflare 人机验证）`
+            : `HTTP ${res.statusCode} · ${ms}ms（命中 Cloudflare 人机验证，请点击「网页过盾」手动验证）`;
+          pushLog(makeLog(stepName, stageName, 'warn', cfMsg, {
             url: res.url,
             statusCode: res.statusCode,
             ms,
             rule: ruleText,
             rawSnippet: truncate(res.body, MAX_SNIPPET_CHARS),
+            cfChallenge: true,
+            viaWebView: !!res.viaWebView,
           }));
+        } else {
+          pushLog(makeLog(stepName, stageName, res.statusCode >= 400 ? 'warn' : 'ok',
+            `HTTP ${res.statusCode} · ${ms}ms${res.viaWebView ? '（WebView2 代抓）' : ''}`, {
+              url: res.url,
+              statusCode: res.statusCode,
+              ms,
+              rule: ruleText,
+              rawSnippet: truncate(res.body, MAX_SNIPPET_CHARS),
+              viaWebView: !!res.viaWebView,
+            }));
+        }
         return {
           url: res.url,
           statusCode: res.statusCode,
           ms,
           text: res.body,
           data: parsed !== undefined ? parsed : res.body,
+          cfChallenge: isCf,
+          viaWebView: !!res.viaWebView,
         };
       } catch (err) {
         const ms = Date.now() - started;
@@ -639,21 +673,26 @@ export function createReaderDebugger({
                 }));
               if (opts.checkImages !== false && allowedImgs.length > 0) {
                 try {
-                  const imgRes = await fetchAllowed({
+                  const imgReq = {
                     url: allowedImgs[0],
                     method: 'GET',
                     headers: source.headers,
                     allowedHosts: source.allowedHosts,
                     sourceId: source.id,
+                    sourceName: source.name,
                     timeoutMs: effectiveTimeoutMs,
                     log: logMsg,
                     lookup,
                     transport,
-                  });
+                  };
+                  const imgRes = webviewBridge && typeof webviewBridge.fetchWithShield === 'function'
+                    ? await webviewBridge.fetchWithShield({ ...imgReq, interactive: false, fetchAllowedFn: fetchAllowed })
+                    : await fetchAllowed(imgReq);
                   pushLog(makeLog('content', 'image-probe', imgRes.statusCode >= 400 ? 'warn' : 'ok',
-                    `首图连通预检 HTTP ${imgRes.statusCode}（未缓存图片）`, {
+                    `首图连通预检 HTTP ${imgRes.statusCode}${imgRes.viaWebView ? '（WebView2 代抓，未缓存图片）' : '（未缓存图片）'}`, {
                       url: imgRes.url,
                       statusCode: imgRes.statusCode,
+                      viaWebView: !!imgRes.viaWebView,
                     }));
                 } catch (imgErr) {
                   if (imgErr && imgErr.code === 'HOST_BLOCKED') {
@@ -694,7 +733,11 @@ export function createReaderDebugger({
       }
     }
 
-    return buildResult(step, source, validation.warnings, blockedHosts, needsRewrite, logs, artifacts);
+    return buildResult(step, source, validation.warnings, blockedHosts, needsRewrite, logs, artifacts, {
+      cfChallenge: !!cfChallengeUrl,
+      challengeUrl: cfChallengeUrl,
+      challengeHost: cfChallengeHost,
+    });
   }
 
   function close() {
@@ -706,9 +749,9 @@ export function createReaderDebugger({
   return { debugSource, close };
 }
 
-function buildResult(step, source, warnings, blockedHosts, needsRewrite, logs, artifacts) {
+function buildResult(step, source, warnings, blockedHosts, needsRewrite, logs, artifacts, extra = {}) {
   const summary = summarizeLogs(logs, needsRewrite.length);
-  const ok = summary.error === 0 && summary.blocked === 0 && needsRewrite.length === 0;
+  const ok = summary.error === 0 && summary.blocked === 0 && needsRewrite.length === 0 && !extra.cfChallenge;
   return {
     ok,
     step,
@@ -720,6 +763,9 @@ function buildResult(step, source, warnings, blockedHosts, needsRewrite, logs, a
     logs,
     summary,
     artifacts,
+    cfChallenge: !!extra.cfChallenge,
+    challengeUrl: extra.challengeUrl || '',
+    challengeHost: extra.challengeHost || '',
   };
 }
 
@@ -740,6 +786,8 @@ function makeLog(step, stage, level, message, extra = {}) {
     rawSnippet: extra.rawSnippet || '',
     extractedPreview: extra.extractedPreview || '',
     count: extra.count !== undefined ? extra.count : null,
+    cfChallenge: !!extra.cfChallenge,
+    viaWebView: !!extra.viaWebView,
   };
 }
 

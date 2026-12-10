@@ -313,7 +313,7 @@ function lowerHeaders(hdrs) {
   return out;
 }
 
-function decodeHttpBuffer(buffer, contentType) {
+export function decodeHttpBuffer(buffer, contentType) {
   let match = /charset\s*=\s*"?([\w.:-]+)"?/i.exec(contentType || '');
   if (!match) {
     const head = buffer.subarray(0, 2048).toString('latin1');
@@ -1314,6 +1314,7 @@ export function createRuleRunner({
   log = null,
   lookup = null,
   transport = null,
+  webviewBridge = null,
   syncTimeoutMs = 10000,
   askTimeoutMs = 25000,
 } = {}) {
@@ -1388,7 +1389,7 @@ export function createRuleRunner({
         entry && entry.headers ? entry.headers : {},
         msg.options && msg.options.headers ? msg.options.headers : {}
       );
-      const res = await fetchAllowed({
+      const reqOpts = {
         url: msg.url,
         method: (msg.options && msg.options.method) || 'GET',
         headers: mergedHeaders,
@@ -1399,7 +1400,10 @@ export function createRuleRunner({
         lookup,
         transport,
         timeoutMs: normalizeHttpTimeoutMs((msg.options && msg.options.timeout) || (entry && entry.timeoutMs), DEFAULT_HTTP_TIMEOUT_MS),
-      });
+      };
+      const res = webviewBridge && webviewBridge.isAvailable()
+        ? await webviewBridge.fetchWithShield({ ...reqOpts, interactive: false, fetchAllowedFn: fetchAllowed })
+        : await fetchAllowed(reqOpts);
       reply({ statusCode: res.statusCode, headers: res.headers, body: res.body });
     } catch (err) {
       reply({

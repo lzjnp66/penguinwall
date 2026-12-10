@@ -140,6 +140,7 @@
     st.loading = true;
     st.error = "";
     st.blockedHost = "";
+    st.cfChallenge = false;
     st.tocOpen = false;
     if (ui.view === "reader") PW.renderReader();
 
@@ -159,7 +160,9 @@
       if (!res || !res.ok) {
         st.error = (res && res.error) || "章节加载失败";
         st.blockedHost = (res && res.blockedHost) || "";
+        st.cfChallenge = !!(res && res.cfChallenge);
       } else {
+        st.cfChallenge = false;
         st.chapterData = res;
         if (st.chapters[idx] && res.cached) st.chapters[idx].cached = true;
         pushReaderLiveSnapshot(restoreRatio || 0);
@@ -346,7 +349,8 @@
           esc(st.error || "加载失败") +
         "</div>" +
         '<div class="rd-ctrl-group" style="margin-top:12px;">' +
-          '<button class="btn tiny primary" data-rd-act="reloadCh">重试本章</button>' +
+          (isOnline && st.cfChallenge ? '<button class="btn tiny primary" data-rd-act="shieldChapter">点击过盾并重试</button>' : "") +
+          '<button class="btn tiny ' + (isOnline && st.cfChallenge ? "ghost" : "primary") + '" data-rd-act="reloadCh">重试本章</button>' +
           (isOnline ? '<button class="btn tiny ghost" data-rd-act="openSwitch">一键换源</button>' : "") +
         "</div></div>";
     } else if (isComic && PW.renderComicStage) {
@@ -423,8 +427,68 @@
     "</div>";
   }
 
+  function openReaderShield(opts, onSuccess) {
+    toast("正在打开网页过盾窗口，请在弹窗内完成人机验证…");
+    return PW.readerApi("/v1/reader/shield", {
+      method: "POST",
+      body: opts || {},
+    }).then(function (res) {
+      if (res && res.ok) {
+        toast("过盾成功（已启用 WebView2 代抓）");
+        if (typeof onSuccess === "function") onSuccess(res);
+      } else {
+        toast((res && res.error) || "人机验证未通过", "warn");
+      }
+      return res;
+    });
+  }
+
+  function handleReaderShieldClick(target, cbs) {
+    var act = target && target.dataset && target.dataset.rdAct;
+    if (!act) return false;
+    var st = rd();
+    var c = cbs || {};
+    if (act === "shieldSrc") {
+      var sid = target.dataset.rdId || "";
+      openReaderShield({ sourceId: sid }, function () {
+        st.sources.forEach(function (s) { if (s.id === sid) s.pingNote = "已过盾 · WebView2 代抓就绪"; });
+        if (ui.view === "reader" && PW.renderReader) PW.renderReader();
+      });
+      return true;
+    }
+    if (act === "shieldExplore") {
+      openReaderShield({ sourceId: st.exploreSourceId }, function () {
+        if (c.fetchExplore) c.fetchExplore(st.exploreSourceId, st.exploreCategoryId, st.explorePage);
+      });
+      return true;
+    }
+    if (act === "shieldDetail" && st.detail) {
+      openReaderShield({ sourceId: st.detail.sourceId, url: st.detail.detailUrl }, function () {
+        if (c.openOnlineDetail) c.openOnlineDetail(st.detail.sourceId, st.detail.detailUrl);
+      });
+      return true;
+    }
+    if (act === "shieldSearchSrc") {
+      openReaderShield({ sourceId: target.dataset.rdId || "" }, function () {
+        if (c.runSearch) c.runSearch(st.searchQuery);
+      });
+      return true;
+    }
+    if (act === "shieldChapter" && st.book) {
+      var curCh = st.chapters[st.chapterIndex] || {};
+      openReaderShield({ sourceId: st.book.sourceId || "", url: curCh.url || st.book.tocUrl || st.book.detailUrl || "" }, function () {
+        if ((!st.chapters || !st.chapters.length) && c.openShelfBook) c.openShelfBook(st.book.id);
+        else loadReaderChapter(st.chapterIndex, 0);
+      });
+      return true;
+    }
+    return false;
+  }
+
+  PW.handleReaderShieldClick = handleReaderShieldClick;
   PW.loadReaderChapter = loadReaderChapter;
   PW.loadReaderPrefs = loadReaderPrefs;
+  PW.openReaderShield = openReaderShield;
   PW.pushReaderLiveSnapshot = pushReaderLiveSnapshot;
   PW.renderReaderPage = renderReaderPage;
   PW.saveReaderPrefs = saveReaderPrefs;

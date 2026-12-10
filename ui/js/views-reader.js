@@ -88,6 +88,7 @@
     st.exploreLoading = true;
     st.exploreError = "";
     st.exploreBlockedHost = "";
+    st.exploreCfChallenge = false;
     if (ui.view === "reader") renderReader();
 
     var q = "/v1/reader/explore?sourceId=" + encodeURIComponent(sourceId) +
@@ -99,10 +100,12 @@
         st.exploreCategories = res.categories || [];
         st.exploreCategoryId = res.categoryId || st.exploreCategoryId;
         st.exploreItems = res.items || [];
+        st.exploreCfChallenge = false;
       } else {
         st.exploreItems = [];
         st.exploreError = (res && res.error) || "发现页加载失败";
         st.exploreBlockedHost = (res && res.blockedHost) || "";
+        st.exploreCfChallenge = !!(res && res.cfChallenge);
       }
       if (ui.view === "reader") renderReader();
     });
@@ -140,6 +143,9 @@
     st.book = book;
     st.subTab = "read";
     st.loading = true;
+    st.error = "";
+    st.blockedHost = "";
+    st.cfChallenge = false;
     st.chapterData = null;
     st.comicPageIdx = 0;
     if (ui.view === "reader") renderReader();
@@ -152,6 +158,7 @@
         st.loading = false;
         st.error = (res && res.error) || "目录加载失败";
         st.blockedHost = (res && res.blockedHost) || "";
+        st.cfChallenge = !!(res && res.cfChallenge);
         if (ui.view === "reader") renderReader();
         return;
       }
@@ -174,6 +181,7 @@
           name: "详情加载失败",
           intro: (res && res.error) || "",
           blockedHost: (res && res.blockedHost) || "",
+          cfChallenge: !!(res && res.cfChallenge),
           chapters: [],
         };
       } else {
@@ -343,7 +351,9 @@
     var body = st.exploreLoading
       ? '<div class="empty-state"><p>正在加载发现书单…</p></div>'
       : ((st.exploreBlockedHost || st.exploreError)
-        ? '<div class="rd-blocked-banner">' + (st.exploreBlockedHost ? "<b>白名单拦截：</b>" + esc(st.exploreBlockedHost) + " · " : "") + esc(st.exploreError) + "</div>"
+        ? '<div class="rd-blocked-banner">' + (st.exploreBlockedHost ? "<b>白名单拦截：</b>" + esc(st.exploreBlockedHost) + " · " : "") + esc(st.exploreError) +
+            (st.exploreCfChallenge ? ' <button class="btn tiny primary" style="margin-left:8px;" data-rd-act="shieldExplore">点击过盾并重试</button>' : "") +
+          "</div>"
         : (st.exploreItems.length
           ? onlineCardsHtml(st.exploreItems) + '<div class="rd-ctrl-group" style="justify-content:center;"><button class="btn tiny ghost" data-rd-act="explorePage" data-rd-val="-1"' + (st.explorePage <= 1 ? " disabled" : "") + '>上一页</button><span class="rd-card-sub">第 ' + st.explorePage + ' 页</span><button class="btn tiny ghost" data-rd-act="explorePage" data-rd-val="1">下一页</button></div>'
           : '<div class="empty-state"><p>点上方「加载分类」或输入书名搜索</p></div>'));
@@ -361,6 +371,7 @@
       '<button class="btn primary" data-rd-act="runSearch">聚合搜索</button></div></div>';
     var pills = st.searchStatus.length
       ? '<div class="rd-status-strip">' + st.searchStatus.map(function (s) {
+        if (s.cfChallenge) return '<button class="rd-status-pill blocked" style="cursor:pointer;" data-rd-act="shieldSearchSrc" data-rd-id="' + esc(s.sourceId) + '" title="点击弹窗过盾">' + esc(s.sourceName + " · 需过盾（点击验证）") + "</button>";
         var cls = s.blockedHost ? "blocked" : (s.ok ? "ok" : "err");
         return '<span class="rd-status-pill ' + cls + '">' + esc(s.sourceName + " · " + (s.blockedHost ? ("拦截 " + s.blockedHost) : (s.ok ? (s.count + " 本 · " + s.ms + "ms") : s.error))) + "</span>";
       }).join("") + "</div>"
@@ -377,7 +388,7 @@
     if (!d) return "";
     if (d.loading) return '<div class="empty-state"><p>正在加载书籍详情与目录…</p></div>';
     if (d.blockedHost || (d.intro && !d.chapters.length && d.name === "详情加载失败")) {
-      return '<div class="rd-blocked-banner">' + (d.blockedHost ? "<b>白名单拦截：</b>" + esc(d.blockedHost) + " · " : "") + esc(d.intro || "加载失败") + "</div>";
+      return '<div class="rd-blocked-banner">' + (d.blockedHost ? "<b>白名单拦截：</b>" + esc(d.blockedHost) + " · " : "") + esc(d.intro || "加载失败") + (d.cfChallenge ? ' <button class="btn tiny primary" style="margin-left:8px;" data-rd-act="shieldDetail">点击过盾并重试</button>' : "") + "</div>";
     }
     var chs = d.chapters || [];
     return '<div class="rd-src-card">' +
@@ -415,6 +426,7 @@
             '<div class="rd-ctrl-group">' +
               (rw > 0 ? '<button class="btn tiny primary" data-rd-act="rewriteSrc" data-rd-id="' + esc(s.id) + '">AI 改写</button>' : "") +
               '<button class="btn tiny ghost" data-rd-act="editSrc" data-rd-id="' + esc(s.id) + '">调试</button>' +
+              '<button class="btn tiny ghost" data-rd-act="shieldSrc" data-rd-id="' + esc(s.id) + '">过盾</button>' +
               '<button class="btn tiny ghost" data-rd-act="pingSrc" data-rd-id="' + esc(s.id) + '">测速</button>' +
               '<button class="btn tiny danger" data-rd-act="delSrc" data-rd-id="' + esc(s.id) + '">删除</button>' +
             "</div></div></div>";
@@ -545,6 +557,7 @@
   function handleReaderClick(target) {
     if (PW.handleReaderMediaClick && PW.handleReaderMediaClick(target)) return true;
     if (PW.handleReaderStudioClick && PW.handleReaderStudioClick(target)) return true;
+    if (PW.handleReaderShieldClick && PW.handleReaderShieldClick(target, { fetchExplore: fetchExplore, openOnlineDetail: openOnlineDetail, runSearch: runSearch, openShelfBook: openShelfBook })) return true;
     var st = rd();
     if (target.dataset.rdTab) {
       st.subTab = target.dataset.rdTab;
