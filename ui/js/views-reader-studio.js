@@ -286,6 +286,7 @@
       obj = JSON.parse(ds.draftText || "");
     } catch (err) {
       ds.parseError = "JSON 语法错误：" + (err && err.message ? err.message : String(err));
+      toast(ds.parseError, "warn");
       if (ui.view === "reader") PW.renderReader();
       return;
     }
@@ -326,6 +327,18 @@
           summary: { total: 1, ok: 0, warn: 0, error: 1, blocked: 0, rewrite: 0 }
         };
       }
+      if (ui.view === "reader" && rd().subTab === "studio") PW.renderReader();
+    }).catch(function (err) {
+      var msg = (err && err.message) ? err.message : String(err || "调试请求异常");
+      ds.debugBusy = false;
+      ds.debugResult = {
+        ok: false,
+        blockedHosts: [],
+        needsRewrite: detectNeedsRewrite(obj),
+        errors: [msg],
+        logs: [{ step: ds.step || "all", stage: "request", level: "error", message: msg }],
+        summary: { total: 1, ok: 0, warn: 0, error: 1, blocked: 0, rewrite: 0 }
+      };
       if (ui.view === "reader" && rd().subTab === "studio") PW.renderReader();
     });
   }

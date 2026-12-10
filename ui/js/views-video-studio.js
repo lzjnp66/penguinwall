@@ -172,6 +172,7 @@
       obj = JSON.parse(ds.draftText || "");
     } catch (err) {
       ds.parseError = "JSON 语法错误：" + (err && err.message ? err.message : String(err));
+      toast(ds.parseError, "warn");
       if (ui.view === "video") PW.renderVideo();
       return;
     }
@@ -207,6 +208,17 @@
           summary: { total: 1, ok: 0, warn: 0, error: 1, blocked: 0 }
         };
       }
+      if (ui.view === "video" && vs().subTab === "studio") PW.renderVideo();
+    }).catch(function (err) {
+      var msg = (err && err.message) ? err.message : String(err || "调试请求异常");
+      ds.debugBusy = false;
+      ds.debugResult = {
+        ok: false,
+        blockedHosts: [],
+        errors: [msg],
+        logs: [{ step: ds.step || "all", stage: "request", level: "error", message: msg }],
+        summary: { total: 1, ok: 0, warn: 0, error: 1, blocked: 0 }
+      };
       if (ui.view === "video" && vs().subTab === "studio") PW.renderVideo();
     });
   }

@@ -15,6 +15,7 @@
 | **BUG-009** | §3.4B 顶部灵动岛 | 灵动岛展开大岛中「常用应用」区域占位置过小，与下方文件中转搁板空间比例失衡 | 调整展开大岛布局，让「常用应用」区与「文件中转搁板」各占约一半空间，展示更均衡舒展 | 2026-12-05 | 🟢 **已编码待验** |
 | **BUG-010** | §3.4B / §3.4A 常用应用 | 灵动岛与收纳体系中的「常用应用」列表不支持用户自行编辑 | 支持用户自定义添加、删除、排序或重置「常用应用」条目，并持久化保存 | 2026-12-05 | 🟢 **已编码待验** |
 | **BUG-011** | §3.4B / §3.4A 灵动岛与收纳盒 | 从灵动岛和收纳盒里打开软件时，鼠标会不受控制且自动关闭壁纸软件，同时目标软件本身也打不开 | 点击灵动岛或收纳盒中的软件条目能正常启动目标软件，鼠标控制权正常且企鹅壁纸软件不自动退出 | 2026-12-06 | 🟢 **已编码待验** |
+| **BUG-012** | 阅读器书源调试器 & 影视源调试器 | 阅读器书源调试器与影视源调试器均疑似不工作 | 两个调试器各步骤均可正常触发执行并输出调试结果与日志 | 2026-12-10 | 🟢 **已编码待验** |
 
 ---
 
@@ -63,6 +64,19 @@
   - [IslandNotifications.cs](file:///e:/workspace/penguin-wall2/src/IslandNotifications.cs)：移除 `UseShellExecute = true`，统一走 `Native.OpenPath`；
   - [DesktopShelfWindows.cs](file:///e:/workspace/penguin-wall2/src/DesktopShelfWindows.cs)、[DynamicIslandWindow.cs](file:///e:/workspace/penguin-wall2/src/DynamicIslandWindow.cs)：拖出阈值由 6px 提升至 12px（`144.0`），在收起/关闭动画启动时立即禁用 `IsHitTestVisible` 并清理磁贴按压状态，先收起再异步进程外拉起。
 - **验收判据**：从灵动岛与收纳盒点击（含快速双击）打开任意已配置软件（`.exe` / `.lnk` / 目录 / 文档）时，目标软件正常拉起，鼠标指针与输入控制完全正常，壁纸软件不崩溃、不触发异常退出。
+
+### BUG-012 · 阅读器书源调试器与影视源调试器均疑似不工作
+
+- **用户反馈**：阅读器书源调试器与影视源调试器均疑似不工作。
+- **已实证根因**：
+  - [app.js](file:///e:/workspace/penguin-wall2/ui/app.js#L187-L195) 全局 `document.addEventListener("click", ...)` 在分发给 `PW.handleVideoClick` / `PW.handleReaderClick` 之前，使用了一串硬编码的 `event.target.closest("...")` 选择器白名单，未命中直接 `return`；
+  - 该白名单遗漏了阅读器工作台/调试器（`[data-rdstudio-action]`、`[data-rdstudio-allow-host]`、`[data-rdstudio-aimode]`）、影视工作台/调试器（`[data-studio-action]`、`[data-studio-allow-host]`、`[data-studio-aimode]`、`[data-video-edit]`）以及同类点击属性（`[data-video-overlay]`、`[data-video-set]`、`[data-rd-para]`），导致真机点击按钮时事件在顶层即被丢弃；此前单测绕过 `app.js` 直接调用 `handle*StudioClick`，未能覆盖该链路；
+  - 此外 `runDebug()` 在草稿 JSON 语法错误时缺少 `toast` 提示，且 `/v1/reader/debug` / `/v1/video/debug` 异步调用缺少 `.catch` 兜底（若发生异常会卡在 `debugBusy = true`）。
+- **修复要点**：
+  - [app.js](file:///e:/workspace/penguin-wall2/ui/app.js#L188)：补全 `event.target.closest(...)` 点击白名单，纳入上述全部工作台、调试器及同类遗漏属性；
+  - [views-reader-studio.js](file:///e:/workspace/penguin-wall2/ui/js/views-reader-studio.js#L281-L345)、[views-video-studio.js](file:///e:/workspace/penguin-wall2/ui/js/views-video-studio.js#L167-L226)：`runDebug()` 增加 JSON 解析失败 `toast(..., "warn")` 提示与 `.catch(...)` 异常兜底（复位 `debugBusy = false` 并写入错误日志）；
+  - [bug-012.test.mjs](file:///e:/workspace/penguin-wall2/core/test/bug-012.test.mjs)：新增 `app.js` click 委托静态完整性审计与端到端沙盒回归测试。
+- **验收判据**：在控制面板「阅读 → 写源工作台」与「影视 → 写源工作台」（及影视源列表「编辑/调试」）点击「开始调试」、白名单一键加入、AI 模式切换等按钮时，均可正常发起 `/v1/reader/debug` 与 `/v1/video/debug` 请求并返回每步解析结果与日志，异常时不卡死。
 
 ---
 
